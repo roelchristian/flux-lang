@@ -35,7 +35,6 @@ impl Machine<'_> {
             return Err(invalid());
         };
         let checked = eval
-            .p
             .callable_descriptor(transfer.body)
             .ok_or_else(invalid)?;
         if fun.bound.is_some()
@@ -183,7 +182,6 @@ impl Machine<'_> {
             return Err(invalid());
         };
         let checked = eval
-            .p
             .callable_descriptor(descriptor.body)
             .ok_or_else(invalid)?;
         if !Rc::ptr_eq(descriptor, &checked)

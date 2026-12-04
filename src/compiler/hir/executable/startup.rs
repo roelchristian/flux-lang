@@ -521,10 +521,8 @@ impl VerifiedStartup {
             return Ok(None);
         };
         let ty = &ir.program().node(import.body).ty;
-        // Native table admission supplies the closed primitive-record check.
         Ok((self.claim.stream().is_none()
-            && matches!(ty, Type::Table(_))
-            && crate::hir::kernel_call::native_whole_type(ty))
+            && matches!(ty, Type::Table(row) if crate::hir::kernel_call::native_closed_record_row(row)))
         .then_some(ComposedLocalReturned {
             import,
             slots: &self.slots,

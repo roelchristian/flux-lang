@@ -116,7 +116,7 @@ impl Machine<'_> {
             let Function::User { descriptor, .. } = &f.code else {
                 return Err(invariant(span, "tuple stage has a foreign callable kind"));
             };
-            let checked = eval.p.callable_descriptor(descriptor.body);
+            let checked = eval.callable_descriptor(descriptor.body);
             if self.image.body(descriptor.body) != Some(target.function)
                 || checked.is_none_or(|checked| !Rc::ptr_eq(&checked, descriptor))
                 || usize::from(target.bound) != f.bound.as_ref().map_or(0, |args| args.values.len())

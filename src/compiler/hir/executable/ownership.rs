@@ -101,6 +101,7 @@ enum CallOwnership {
     Seeded {
         first: OwnedFunction,
         second: OwnedFunction,
+        alternate: Option<[OwnedFunction; 2]>,
     },
     /// Construction does not invoke a callback or establish terminal ownership.
     DeferredConstruction(Option<OwnedFunction>),
@@ -151,8 +152,14 @@ impl CallClaim {
             Callee::Indirect => DynamicIndirect,
             Callee::StagedTuple(plan) => StagedTuple(region, plan),
             Callee::Seeded(plan) => Seeded {
-                first: qualify(plan.prefix.function),
-                second: qualify(plan.element.function),
+                first: qualify(plan.first.prefix.function),
+                second: qualify(plan.first.element.function),
+                alternate: plan.alternate.map(|path| {
+                    [
+                        qualify(path.prefix.function),
+                        qualify(path.element.function),
+                    ]
+                }),
             },
             Callee::Context(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Stream(site) if site.operation == CoreOp::StreamCollect => {
@@ -160,7 +167,7 @@ impl CallClaim {
             }
             Callee::Stream(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Query(site) if site.operation == CoreOp::QueryMaterialize => {
-                VerifiedDemand(None)
+                VerifiedDemand(site.callback.map(qualify))
             }
             Callee::Query(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Traversal(site) => VerifiedDemand(Some(qualify(site.callback))),
@@ -168,11 +175,11 @@ impl CallClaim {
         }
     }
 
-    fn targets(self) -> [Option<OwnedFunction>; 3] {
+    fn targets(self) -> [Option<OwnedFunction>; 4] {
         use CallOwnership::*;
         match self.target {
-            Ordinary(owner) | Captured { target: owner, .. } => [Some(owner), None, None],
-            CapturedChoice([(a, _), (b, _)]) => [Some(a), Some(b), None],
+            Ordinary(owner) | Captured { target: owner, .. } => [Some(owner), None, None, None],
+            CapturedChoice([(a, _), (b, _)]) => [Some(a), Some(b), None, None],
             StagedTuple(region, plan) => std::array::from_fn(|i| {
                 let (target, _) = plan.stage(i)?;
                 Some(OwnedFunction {
@@ -180,9 +187,16 @@ impl CallClaim {
                     function: target.function,
                 })
             }),
-            Seeded { first, second } => [Some(first), Some(second), None],
-            DeferredConstruction(owner) | VerifiedDemand(owner) => [owner, None, None],
-            NativeLeaf | DynamicIndirect | LegacyDemand => [None, None, None],
+            Seeded {
+                first,
+                second,
+                alternate,
+            } => {
+                let [third, fourth] = alternate.map_or([None, None], |path| path.map(Some));
+                [Some(first), Some(second), third, fourth]
+            }
+            DeferredConstruction(owner) | VerifiedDemand(owner) => [owner, None, None, None],
+            NativeLeaf | DynamicIndirect | LegacyDemand => [None; 4],
         }
     }
 }
@@ -1023,9 +1037,7 @@ last := step 5n
         let syntax = crate::parser::parse(source).unwrap();
         let checked = prepare(&syntax, Mode::Script).unwrap();
         let ir = checked.execution_ir();
-        let action = ExecutableModule::admit_strict_formal_actions(ir)
-            .unwrap()
-            .unwrap();
+        let action = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
         let mut proof = RegionOwnership::collect(ir, Region::Action, &action).unwrap();
         proof.verify(ir, Region::Action, &action).unwrap();
         let (index, site, call) = proof
@@ -1099,17 +1111,20 @@ last := step 5n
                 matches!(call.target, CallOwnership::Seeded { .. }).then_some((i, *call))
             })
             .unwrap();
-        let CallOwnership::Seeded { first, second } = seed.target else {
-            unreachable!()
-        };
+        assert!(matches!(
+            seed.target,
+            CallOwnership::Seeded {
+                alternate: None,
+                ..
+            }
+        ));
         // This direct dyadic source may supply the same executable function
         // to both stages. The stages remain separately checked descriptors.
         let Callee::Seeded(mut staged) = seed.descriptor else {
             unreachable!()
         };
-        staged.prefix.bound = staged.prefix.bound.saturating_add(1);
+        staged.first.prefix.bound = staged.first.prefix.bound.saturating_add(1);
         proof.calls[idx] = CallClaim {
-            target: CallOwnership::Seeded { first, second },
             descriptor: Callee::Seeded(staged),
             ..seed
         };

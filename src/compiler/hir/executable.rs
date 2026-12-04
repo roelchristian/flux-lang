@@ -29,11 +29,15 @@ pub(crate) use traversal_site::TraversalSite;
 pub(crate) use transfer::ReturnSite;
 
 pub(crate) use host_leaf::HostLeafSite;
-pub(crate) use query_site::{QuerySite, QUERY_DEMAND_PLAN_LIMIT};
+pub(crate) use query_site::{
+    window_signature as query_window_signature, QuerySite, QUERY_DEMAND_PLAN_LIMIT,
+};
 pub(crate) use shape_call::ShapeSite;
 pub(crate) use startup::{ExecutableStartup, StartupStep, VerifiedStartup};
 mod verify;
 
+#[cfg(test)]
+mod action_form_tests;
 #[cfg(test)]
 mod captura_tests;
 #[cfg(test)]
@@ -44,6 +48,10 @@ mod exceptio_tests;
 mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
+#[cfg(test)]
+mod ordinary_dense_read_tests;
+#[cfg(test)]
+mod ordinary_negate_tests;
 #[cfg(test)]
 mod seeded_tests;
 #[cfg(test)]
@@ -220,10 +228,22 @@ pub(crate) struct SeededTarget {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SeededPlan {
-    pub(crate) mode: super::SeededMode,
+pub(crate) struct SeededPath {
     pub(crate) prefix: SeededTarget,
     pub(crate) element: SeededTarget,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SeededPlan {
+    pub(crate) mode: super::SeededMode,
+    pub(crate) first: SeededPath,
+    pub(crate) alternate: Option<SeededPath>,
+}
+
+impl SeededPlan {
+    pub(crate) fn paths(self) -> impl Iterator<Item = SeededPath> {
+        std::iter::once(self.first).chain(self.alternate)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1012,6 +1032,17 @@ impl ExecutableModule {
         self.islands && self.closed_root_action().is_some()
     }
 
+    pub(crate) fn query_window_lane(&self) -> bool {
+        // Only strict composed actions can have independently verified
+        // startup imports. Ordinary islands and Preview remain unchanged.
+        self.general_actions() && !self.action_imports.is_empty()
+    }
+
+    fn admits_whole_type(&self, ty: &Type) -> bool {
+        vm_whole_type(ty, self.general_actions())
+            || self.query_window_lane() && query_site::window_register(ty)
+    }
+
     pub(crate) fn islands(&self) -> bool {
         self.islands
     }
@@ -1083,27 +1114,20 @@ impl ExecutableModule {
         Ok(image)
     }
 
-    pub(crate) fn admit_eager_matmul_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::islands_eager_matmul(ir);
-        if let Some(image) = &image {
-            verify::module_with_eager_matmul(ir, image)?;
-            if VerifiedStartup::claim(ir, image)?.is_none() {
-                return Ok(None);
-            }
-        }
-        Ok(image)
-    }
-
-    pub(crate) fn admit_strict_formal_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        // Explicit VM is the only route that can certify an immutable
-        // local stream terminal. Preview continues using admit_actions.
+    pub(crate) fn admit_strict_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        // Establish the strict local-stream cohort before the additional
+        // callable-formal and reducer-choice claims. Preview uses admit_actions.
         if let Some(image) = lower::actions_with_imports(ir, Vec::new()) {
             verify::module_with_local_streams(ir, &image)?;
             return Ok(Some(image));
         }
-        let image = lower::actions_with_formals(ir);
+        if let Some(image) = lower::actions_with_formals(ir) {
+            verify::module_with_formals(ir, &image)?;
+            return Ok(Some(image));
+        }
+        let image = lower::actions_with_seeded_choices(ir);
         if let Some(image) = &image {
-            verify::module_with_formals(ir, image)?;
+            verify::module_with_seeded_choices(ir, image)?;
         }
         Ok(image)
     }
@@ -1111,13 +1135,42 @@ impl ExecutableModule {
     fn post_operand_site(
         &self,
         ir: ExecutionIr<'_>,
+        owner: Origin,
         source: ExprId,
     ) -> Option<super::NativeKernelSite> {
-        super::NativeKernelSite::admit(ir, source).or_else(|| {
-            if self.action_imports.is_empty() {
-                None
+        super::NativeKernelSite::admit(ir, source)
+            .or_else(|| {
+                if self.general_actions() && matches!(owner, Origin::ActionBody { .. }) {
+                    super::NativeKernelSite::admit_action_form(ir, source)
+                        .or_else(|| super::NativeKernelSite::admit_action_dense_read(ir, source))
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                if self.action_imports.is_empty() {
+                    None
+                } else {
+                    super::NativeKernelSite::admit_composed_rows(ir, source)
+                }
+            })
+    }
+
+    fn lifted_native_site(
+        &self,
+        ir: ExecutionIr<'_>,
+        owner: Origin,
+        body: ExprId,
+        source: ExprId,
+    ) -> Option<super::NativeKernelSite> {
+        // Preserve pre-existing named packed forks and their ordinary
+        // suffix. The new pure leaf is not evidence of a ready candidate,
+        // and the legacy island compiler does not enroll it.
+        ready_packed::replay_site(ir.program(), owner, body, source).or_else(|| {
+            if self.general_actions() {
+                super::NativeKernelSite::admit_dense_negate(ir, source)
             } else {
-                super::NativeKernelSite::admit_composed_rows(ir, source)
+                None
             }
         })
     }
@@ -1196,6 +1249,17 @@ impl ExecutableModule {
         let image = lower::islands_stream_startup(ir);
         if let Some(image) = &image {
             verify::module_with_stream_startup(ir, image)?;
+            if VerifiedStartup::claim(ir, image)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(image)
+    }
+
+    pub(crate) fn admit_eager_matmul_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands_eager_matmul(ir);
+        if let Some(image) = &image {
+            verify::module_with_eager_matmul(ir, image)?;
             if VerifiedStartup::claim(ir, image)?.is_none() {
                 return Ok(None);
             }

@@ -84,6 +84,10 @@ impl CapturaBindings {
         }
     }
 
+    pub(super) fn callable_body(&self, symbol: SymbolId) -> Option<ExprId> {
+        self.definitions.get(&symbol).copied()
+    }
+
     /// The checked value initializer, not the body of a declared callable,
     /// bound formal, or pattern. Callers must separately prove lexical access.
     pub(super) fn immutable_value(&self, symbol: SymbolId) -> Option<ExprId> {
@@ -251,14 +255,64 @@ impl CapturaBindings {
         Some(stages)
     }
 
-    /// Follow the exact reducer value after its factory and after the first
-    /// unary application. A closure of the right type but unknown body is
-    /// not enough to claim a fully VM-owned continuation.
-    pub(super) fn seeded_flows(
+    /// Independently derive each first-stage owner and its corresponding
+    /// second-stage owner from source. Do not flatten the two branches into
+    /// separate whitelists: a residual from a sibling path is not owned by
+    /// the producer selected for this fold.
+    pub(super) fn seeded_plan(
         &self,
         source: &HirProgram,
-        operand: ExprId,
-    ) -> Option<[CallableFlow; 2]> {
+        site: super::super::SeededSite,
+        admit_choice: bool,
+        target: impl Fn(CallableFlow) -> Option<SeededTarget>,
+    ) -> Option<SeededPlan> {
+        let operand = site.operands[0];
+        let path = |[prefix, element]: [CallableFlow; 2]| {
+            Some(SeededPath {
+                prefix: target(prefix)?,
+                element: target(element)?,
+            })
+        };
+        if let Some(flows) = self.seeded_flows(source, operand) {
+            return Some(SeededPlan {
+                mode: site.mode,
+                first: path(flows)?,
+                alternate: None,
+            });
+        }
+        if !admit_choice {
+            return None;
+        }
+        let contract = site.contract(ExecutionIr::from_prepared(source))?;
+        scalar(contract.accumulator)?;
+        scalar(contract.item)?;
+        let mut fuel = 32;
+        let [Some(first), Some(alternate)] = self.follow_application(source, operand, &mut fuel)?.0
+        else {
+            return None;
+        };
+        let mut checked = |prefix| {
+            let [Some(element), None] = self
+                .after_application(source, Flows::singleton(prefix), 1, &mut fuel)?
+                .0
+            else {
+                return None;
+            };
+            let stages = path([prefix, element])?;
+            (element.bound.checked_add(1)? == element.arity
+                && !stages.prefix.shaped
+                && !stages.element.shaped)
+                .then_some(stages)
+        };
+        Some(SeededPlan {
+            mode: site.mode,
+            first: checked(first)?,
+            alternate: Some(checked(alternate)?),
+        })
+    }
+
+    /// Preserve the older single-producer cohort and its shape contracts.
+    fn seeded_flows(&self, source: &HirProgram, operand: ExprId) -> Option<[CallableFlow; 2]> {
         let prefix = self.follow_seeded(source, operand, 32)?;
         let element = self.apply_seeded_flow(source, prefix, 1, 32)?;
         (element.bound.checked_add(1)? == element.arity).then_some([prefix, element])

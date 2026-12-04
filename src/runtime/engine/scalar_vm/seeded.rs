@@ -7,7 +7,7 @@ use super::super::{
 use super::*;
 use crate::{
     hir::{
-        executable::{SeededPlan, SeededTarget},
+        executable::{SeededPath, SeededPlan, SeededTarget},
         SeededMode, SeededSite,
     },
     hir_eval::resources,
@@ -20,7 +20,8 @@ type NativePending = PendingFold<Output>;
 #[derive(Clone, Copy)]
 struct Site {
     source: SeededSite,
-    plan: SeededPlan,
+    mode: SeededMode,
+    path: SeededPath,
     dest: Reg,
     owner: FunctionId,
     resume: Pc,
@@ -83,15 +84,24 @@ impl Machine<'_> {
         eval.tick(span)?;
         let ready = ReadyFold::seeded(plan.mode, reducer, seed, items, span)?;
         eval.record(Event::VmSeededSite);
+        let step = ready.step(eval.frames.len());
+        let path = if let (Some(alternate), FoldStep::Call(first)) = (plan.alternate, &step) {
+            self.select_seeded_path(&first.callee, [plan.first, alternate], span)?
+        } else {
+            // An empty input never demands either callable. In particular,
+            // it cannot enter the curried prefix just to select a path.
+            plan.first
+        };
         let site = Site {
             source,
-            plan,
+            mode: plan.mode,
+            path,
             dest,
             owner,
             resume,
             span,
         };
-        self.advance_seeded(eval, site, ready.step(eval.frames.len()), None)
+        self.advance_seeded(eval, site, step, None)
     }
 
     #[inline(never)]
@@ -185,7 +195,7 @@ impl Machine<'_> {
             } = match step {
                 FoldStep::Done(value) => {
                     self.put(site.dest, value, site.span)?;
-                    eval.record(match site.plan.mode {
+                    eval.record(match site.mode {
                         SeededMode::Fold => Event::VmSeededFoldPublication,
                         SeededMode::Scan => Event::VmSeededScanPublication,
                     });
@@ -195,11 +205,11 @@ impl Machine<'_> {
             };
             let stamp = return_to.stamp();
             let (target, signature) = match stamp.0 {
-                Stage::Prefix => (site.plan.prefix, contract.reducer),
-                Stage::Element => (site.plan.element, contract.residual),
+                Stage::Prefix => (site.path.prefix, contract.reducer),
+                Stage::Element => (site.path.element, contract.residual),
             };
             let extends_prefix =
-                self.checked_seeded_callee(eval.p, &callee, target, signature, span)?;
+                self.checked_seeded_callee(eval, &callee, target, signature, span)?;
             let mark = eval.frames.len();
             let frame_free = Eval::application_frame_free(&callee, 1, None);
             #[cfg(test)]
@@ -287,9 +297,29 @@ impl Machine<'_> {
         }
     }
 
+    fn select_seeded_path(&self, reducer: &V, paths: [SeededPath; 2], span: Span) -> R<SeededPath> {
+        let V::Fun(fun) = reducer else {
+            return Err(invariant(span, "verified reducer choice is not callable"));
+        };
+        let Function::User { descriptor, .. } = &fun.code else {
+            return Err(invariant(
+                span,
+                "verified reducer choice has a foreign callable kind",
+            ));
+        };
+        let owner = self.image.body(descriptor.body);
+        let bound = fun.bound.as_ref().map_or(0, |bound| bound.values.len());
+        paths
+            .into_iter()
+            .find(|path| {
+                owner == Some(path.prefix.function) && bound == usize::from(path.prefix.bound)
+            })
+            .ok_or_else(|| invariant(span, "reducer is not one of the verified source producers"))
+    }
+
     fn checked_seeded_callee(
         &self,
-        program: &HirProgram,
+        eval: &Eval<'_>,
         callee: &V,
         target: SeededTarget,
         expected: &Type,
@@ -315,7 +345,7 @@ impl Machine<'_> {
             || bound != usize::from(target.bound)
             || usize::from(function.arity) != descriptor.formals.len()
             || bound >= descriptor.formals.len()
-            || program.callable_descriptor(descriptor.body).is_none()
+            || eval.callable_descriptor(descriptor.body).is_none()
             || descriptor.shape_contract.is_some() != target.shaped
             || descriptor
                 .shape_contract

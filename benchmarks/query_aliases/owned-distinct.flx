@@ -1,0 +1,12 @@
+<< query
+rows := #: .{ id := [3z 1z 3z 2z 1z], amount := [3.0d 1.0d 3.00d 2.0d 1.00d] }
+!^ =>
+    ! print "before"
+    base := query.from rows
+    unique := query.distinct base
+    ! print (:# query.run unique)
+    ! print (:# (#: unique))
+    ! print (:# query.run (query.limit 3n unique))
+    ! print (:# query.run (query.distinct (query.limit 3n base)))
+    ! print (:# query.run (query.distinct (query.limit 0n base)))
+    ! print "after"

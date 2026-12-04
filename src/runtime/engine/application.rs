@@ -11,13 +11,56 @@ use super::{
     Eval, LexicalEnv,
 };
 use crate::{
-    hir::{EvidencePlan, Span},
+    hir::{CallableDescriptor, EvidencePlan, ExprId, Span},
     hir_eval::{
-        error, invariant, projection, resources, value::BoundArgs, wide, Action, Function, R, V,
+        error, invariant, projection, resources,
+        value::{BoundArgs, Fun},
+        wide, Action, Function, R, V,
     },
     types::Type,
 };
 use std::rc::Rc;
+
+/// An exact, unbound closed unary callback handed off by native demand.
+/// Retain the same immutable function rather than cloning its declared
+/// input/output types or copying a specialized `Fun` for application.
+/// This does not establish that an image owns the body: the machine checks
+/// that separately, immediately before taking the ordinary frame lease.
+pub(super) struct ClosedNativeUnary(Rc<Fun>);
+
+impl ClosedNativeUnary {
+    pub(super) fn capture(callback: &V, signature: &Type) -> Option<Self> {
+        let V::Fun(fun) = callback else {
+            return None;
+        };
+        let Function::User { descriptor, .. } = &fun.code else {
+            return None;
+        };
+        (matches!(signature, Type::Fun(..))
+            && fun.bound.is_none()
+            && descriptor.formals.len() == 1
+            && !descriptor.open_rows
+            && descriptor.shape_contract.is_none()
+            && matches!(descriptor.evidence, EvidencePlan::Closed)
+            && &descriptor.declared == signature
+            && fun
+                .instance
+                .as_ref()
+                .is_none_or(|actual| actual == signature))
+        .then(|| Self(Rc::clone(fun)))
+    }
+
+    fn user(&self) -> (&CallableDescriptor, &LexicalEnv) {
+        let Function::User { descriptor, env } = &self.0.code else {
+            unreachable!("closed native callback is a user function");
+        };
+        (descriptor, env)
+    }
+
+    pub(super) fn body(&self) -> ExprId {
+        self.user().0.body
+    }
+}
 
 impl Eval<'_> {
     pub(in crate::hir_eval) fn apply_one(&mut self, f: V, arg: V, span: Span) -> R<V> {
@@ -364,6 +407,30 @@ impl Eval<'_> {
             self.put_slot(scope, index, cell.take().ok_or_else(invalid)?, span)?;
         }
         Ok((body, scope))
+    }
+
+    /// Enter an exact native-demand callback without an owned type packet.
+    /// The checked closure keeps the real lexical environment. This still
+    /// opens the ordinary application/stack boundary and the same fresh
+    /// frame; the machine owns the continuation and result custody.
+    pub(super) fn prepare_closed_native_unary(
+        &mut self,
+        callback: &ClosedNativeUnary,
+        argument: V,
+        span: Span,
+    ) -> R<(usize, bool)> {
+        let (descriptor, env) = callback.user();
+        let Type::Fun(_, output) = &descriptor.declared else {
+            unreachable!("sealed unary callback has a function signature");
+        };
+        let frame_free = frame_free_type(output);
+        self.begin_application(span, false)?;
+        self.record(Event::ClosedInstanceCall);
+        self.record(Event::InlineUserValues);
+        let layout = self.entry_layout(descriptor.body, span)?;
+        let scope = self.frame_with_slots(env.clone(), layout, span, Default::default())?;
+        self.put_slot(scope, 0, argument, span)?;
+        Ok((scope, frame_free))
     }
 
     /// Evaluate operands before reaching this point. Native callbacks and

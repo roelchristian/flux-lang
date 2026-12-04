@@ -203,6 +203,7 @@ pub(crate) fn lower_live(
         callable_descriptors: Default::default(),
         record_slots: Default::default(),
         lexical_slots: Default::default(),
+        vm_plan: Default::default(),
         shape_contracts: inference.shape_contracts.clone(),
         effect_contracts: inference.effect_contracts.clone(),
         ordered_effects: inference.ordered_effects.clone(),

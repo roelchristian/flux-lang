@@ -147,6 +147,7 @@ impl MatmulStartup {
 #[cfg(test)]
 mod tests {
     use super::super::super::{lower, verify, Binding, Callee, ExecutableModule, Instruction};
+    use super::super::StartupClaim;
     use super::*;
     use crate::semantic::{prepare, Mode};
 
@@ -158,8 +159,8 @@ mod tests {
         let checked = prepare(&parsed, Mode::Script).unwrap();
         let ir = checked.execution_ir();
         let mut image = lower::islands_eager_matmul(ir).unwrap();
-        let super::super::StartupClaim::Matmul(proof) = image.startup_claim else {
-            panic!("expected matrix startup image");
+        let StartupClaim::Matmul(proof) = image.startup_claim else {
+            panic!("missing eager matrix product certificate");
         };
         verify::module_with_eager_matmul(ir, &image).unwrap();
         assert!(verify::module(ir, &image).is_err());
@@ -226,9 +227,9 @@ mod tests {
         let mut forged = proof;
         forged.published.swap(0, 1);
         assert_ne!(forged, proof);
-        image.startup_claim = super::super::StartupClaim::Matmul(forged);
+        image.startup_claim = StartupClaim::Matmul(forged);
         assert!(verify::module_with_eager_matmul(ir, &image).is_err());
-        image.startup_claim = super::super::StartupClaim::Matmul(proof);
+        image.startup_claim = StartupClaim::Matmul(proof);
         verify::module_with_eager_matmul(ir, &image).unwrap();
     }
 

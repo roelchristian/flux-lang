@@ -35,6 +35,7 @@ jobs:
         run: |
           cargo +1.85.0 clippy --locked --all-targets --features backend-audit -- -D warnings
           cargo +1.85.0 test --locked --features backend-audit --test tooling backend_audit
+          cargo +1.85.0 test --locked --features backend-audit --lib transitus_b14_injected_reference_bridge
       - name: Release build
         run: cargo +1.85.0 build --locked --release
       - name: Numerical execution equivalence smoke
@@ -45,6 +46,7 @@ jobs:
         run: |
           python3 -B benchmarks/transitus_test.py
           python3 -B benchmarks/transitus_routes_test.py
+          python3 -B benchmarks/transitus_closure_test.py
           flux=target/release/flux
           preview="$RUNNER_TEMP/transitus-preview.json"
           blocked="$RUNNER_TEMP/transitus-blocked.log"

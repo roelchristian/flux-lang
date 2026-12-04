@@ -213,16 +213,26 @@ fn evaluate_observed(
         }
     }
     let admission_start = (phases.is_some() && backend.requests_vm()).then(Instant::now);
-    let executable = if backend.requests_vm() {
+    let ir = ExecutionIr::from_prepared(program);
+    let vm_plan = if backend == ExecutionBackend::Vm {
+        super::scalar_vm::explicit_plan(ir, entry_span)?
+    } else {
+        None
+    };
+    let preview = if backend == ExecutionBackend::Preview {
         super::scalar_vm::admit(program, backend)?
     } else {
         None
     };
-    let startup = match &executable {
-        Some(images) => images.startup(ExecutionIr::from_prepared(program))?,
+    let executable = vm_plan
+        .as_ref()
+        .map(|plan| plan.images())
+        .or(preview.as_ref());
+    let startup = match executable {
+        Some(images) => images.startup(ir)?,
         None => None,
     };
-    let root = RootExecution::select(program.entry, executable.as_ref(), backend);
+    let root = RootExecution::select(program.entry, executable, backend);
     if let Some(report) = phases.as_deref_mut() {
         report.executable_admission = admission_start.map(|start| start.elapsed());
     }
@@ -276,6 +286,11 @@ fn evaluate_observed(
     if let Some((span, reason)) = unsupported {
         return Err(error(span, reason));
     }
+    if let Some(plan) = &vm_plan {
+        // Ingress has claimed startup and the root. Do not retain a partial
+        // executable that strict execution would refuse.
+        plan.remember();
+    }
     let startup_start = phases.is_some().then(Instant::now);
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
@@ -304,6 +319,7 @@ fn evaluate_observed(
         lexical_slots: program
             .lexical_slots()
             .ok_or_else(|| super::invariant(entry_span, "checked lexical slot plan is absent"))?,
+        callable_descriptors: program.callable_descriptors(),
         input,
         capabilities: capabilities.unwrap_or(HostCapabilities::ALL),
         stdin,
@@ -317,7 +333,7 @@ fn evaluate_observed(
         execution_metrics: execution,
         #[cfg(feature = "backend-audit")]
         reference_audit: reference_audit.as_ref(),
-        executable: executable.as_ref(),
+        executable,
         backend,
         vm_startup_active: false,
         controlled: token.is_some(),

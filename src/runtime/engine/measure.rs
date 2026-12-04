@@ -125,6 +125,7 @@ counters! {
     vm_propagate: VmPropagate,
     vm_recover_selected: VmRecoverSelected,
     vm_ready_packed_commits: VmReadyPackedCommit,
+    vm_staged_packed_commits: VmStagedPackedCommit,
     vm_ready_packed_replays: VmReadyPackedReplay,
     nucleus_array_calls: NucleusArrayCall,
     vm_owned_query_materialize: VmOwnedQueryMaterialize,

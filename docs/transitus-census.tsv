@@ -22,7 +22,7 @@ policy	shape-return	mixed	Verified direct and finite source-proved indirect shap
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
 policy	native-demand-edge	vm-owned	A checked unary native callback occupies one ordered VM return entry and resumes its own cursor stage before publication.	src/runtime/engine/scalar_vm/native_demand.rs	fn return_demand(
-policy	query-owned	mixed	An exact inline Source/Limit/Reshape plan may own staged whole-table demand on one VM. Other plans and callbacks keep reference materialization.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
+policy	query-owned	mixed	Exact inline or same-frame immutable Source/Limit/Reshape plans may own staged whole-table demand. Strict composed images also admit a proved positional Window or named-record Limit/Reshape from the exact saturated return of a closed named donor over its own table formal, and an inline positional Window. Each returned terminal requires its single proven live callback. The strict lane also owns bounded callback-free named Source/Limit/Distinct chains. Opaque plans and other callbacks remain outside this cohort.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
 policy	traversal-owned	mixed	Closed Optional and Result traversal over strict primitive sequences owns its exact source-identified unary callback and publication; abstract, opaque, dense, nominal and action traversal retain reference ownership.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn traverse_operation(
 policy	spectral-demand	mixed	Only source-proved unbound, monomorphic real-vector callbacks with an executable body on the same VM are admitted. The shared checked spectral cursor requests each callback and owns numerical work; opaque or unsupported callbacks stay with the ordinary reference route. This is not a whole-program claim.	src/runtime/engine/scalar_vm/spectral_demand.rs	fn spectral_operation(
 policy	stream-owned	mixed	Source-proved linear collect owns its cursor and publication. Explicit VM action images can prove bounded immutable local aliases with at most one deferred callback, and one named unary consumer supplied by such local plans or the specific inert single-map startup publication. One nonescaping scoped collector can consume its exact captured plan. Other stored plans remain outside this cohort.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
@@ -33,6 +33,9 @@ policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same o
 policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
 policy	actio-context-leaf	mixed	The admitted whole contextual image owns sequencing; the exact callback-free file-read and console leaves receive current authority, effects and cancellation from the existing native adapter.	src/runtime/engine/execution.rs	fn execute_context_leaf(
+policy	action-form	mixed	Explicit VM admission of a source-proved ArrayForm inside a verified action body consumes already returned strict dimensions and primitive cells through the shared checked kernel. The eager proof stays separate; the form-range rewrite and arbitrary deferred producers are not admitted here.	src/compiler/hir/kernel_call.rs	fn admit_action_form(
+policy	action-dense-read	mixed	Explicit verified action bodies may inspect the shape or ravel a closed primitive dense operand through the shared ordinary dense kernel, after the authored producer returns. Sequence Flatten, other owners, eager initialization and Preview are not admitted.	src/compiler/hir/kernel_call.rs	fn admit_action_dense_read(
+policy	ordinary-dense-unary	mixed	Exact real-array unary Negate and the separately verified action dense reads share one ordinary family. Their authored input returns before shared native execution; ordinary Finish preserves source order and guards. This does not expand Preview. A separate value-only triple-negate suffix may activate on strict optimized VM.	src/compiler/hir/kernel_call.rs	fn admit_dense_negate(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
 policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
@@ -83,6 +86,7 @@ hir.Literal	scalar-value	Bool Char Integer Numeric Unit
 
 operation.CoreOp	actio-context	ActionBind ActionBindOptional ActionBindResult ActionMap ActionMapOptional ActionMapResult ActionPure
 operation.CoreOp	actio-context-leaf	IoPrint IoRead
+operation.CoreOp	action-form	ArrayForm
 operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
 operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
 operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActResRecover ActResTraverse ActResUnwrap ActResWrap
@@ -91,10 +95,10 @@ operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResul
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin Any ApplyTuple ArrayAt
 operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
-operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayForm ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
+operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
 operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
 operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
-operation.CoreOp	core-gap	ArrayShape ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
+operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil ArrowRead ArrowWrite AsofJoin Cartesian CheckedDiv CheckedExp CheckedLn
 operation.CoreOp	core-gap	CheckedLog CheckedSqrt ClockMonotonic ComposedUnwrap ComposedWrap ComprehensionDictionary
 operation.CoreOp	core-gap	ComprehensionEntries ComprehensionRows Concat ContextApply ContextBind ContextCollect ContextPure
@@ -103,7 +107,7 @@ operation.CoreOp	core-gap	CxAbs CxAdjoint CxArg CxConj CxDot CxExp CxIm CxLn CxM
 operation.CoreOp	core-gap	Default DistBernoulli DistBeta DistBinomial DistCdf DistChisq
 operation.CoreOp	core-gap	DistDuniform DistExponential DistF DistGamma DistGeometric DistMean DistNormal DistPdf DistPoisson
 operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar Distinct DistinctBy Drop DropNa DtDate DtDays Execute
-operation.CoreOp	core-gap	Extend Fill Filter Flatten FsBase FsJoin FsList FsMkdir FullJoin Group GroupAll GroupAny GroupCor
+operation.CoreOp	core-gap	Extend Fill Filter FsBase FsJoin FsList FsMkdir FullJoin Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
@@ -118,9 +122,9 @@ operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh
 operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptCollect OptFilter
 operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse OptResult OptZip ParquetRead
 operation.CoreOp	core-gap	ParquetWrite Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
-operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti QueryDistinct
+operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti
 operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QuerySelect QuerySemi
-operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc QueryWindow Range ReadLine RecDrop RecGet RecMerge RecOver
+operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc Range ReadLine RecDrop RecGet RecMerge RecOver
 operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMap ResMapErr ResOk
 operation.CoreOp	core-gap	ResOptional ResPartition ResultFailure ResultSuccess Reverse RightJoin RngBootstrap
@@ -145,7 +149,8 @@ operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake Transpose
-operation.CoreOp	query-owned	QueryReshape
+operation.CoreOp	action-dense-read	ArrayShape Flatten
+operation.CoreOp	query-owned	QueryDistinct QueryReshape QueryWindow
 operation.CoreOp	closed-optional	Absent Has Present Unwrap
 operation.CoreOp	traversal-owned	OptTraverse ResTraverse
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt
@@ -251,6 +256,7 @@ image.Instruction	guarded-host-leaf	ConstructHostLeaf ForceHostLeaf
 image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move Return TailArm
 
 kernel.KernelFamily	native-site	Dense Query Spectrum Stream
+kernel.KernelFamily	ordinary-dense-unary	OrdinaryDenseUnary
 kernel.KernelFamily	closed-optional	ClosedOptional
 
 stream.Kind	stream-protocol	FlatMap Iterate Merge Range Repeat Sequence Then Unfold
