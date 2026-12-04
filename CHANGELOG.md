@@ -51,6 +51,11 @@ or root/effect force ownership change.
   evaluator entries to startup, roots, callbacks and actual VM transfers.
   Preserve schema-2 receipt compatibility and the HIR default.
 
+- **Transitus B (0.101.19 Concordia V, infrastructure):** Add manual
+  Linux, Windows and Apple Silicon candidate-evidence collection, with
+  exact runtime identity and unresolved performance gates kept explicit.
+  This does not qualify the VM or switch the default.
+
 - **Spectrum:** Add full and index-selected symmetric real eigensolvers in
   `lin`, and `lin.eigsh_apply` for budgeted matrix-free approximations
   with measured residuals, not certified eigenvalue indices. Cover the new
