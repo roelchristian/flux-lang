@@ -37,4 +37,5 @@ runs:
         # The action strips incremental artifacts and disables incremental builds.
         # PRs/scheduled/manual runs restore only; failed jobs do not persist caches.
         cache-on-failure: 'false'
-        save-if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        # Job success is enforced by cache-on-failure at post-job time.
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
