@@ -1,6 +1,6 @@
 //! Exact HIR-origin proof for one query barrier and its strict terminal.
 //! Owned terminals accept an inline producer, a checked same-frame alias,
-//! or the exact return of a narrowly verified Window donor in strict VM.
+//! or the exact return of a narrowly verified Window or Reshape donor in strict VM.
 //! Neither a result type nor storage proves an executable plan.
 use super::super::kernel_call::{
     native_closed_record_row, native_whole_type, KernelCallDescriptor,
@@ -68,12 +68,34 @@ enum Plan {
     InlineWindow,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ReturnedPlan {
+    Window,
+    LimitedReshape,
+}
+
+impl ReturnedPlan {
+    fn arity(self) -> usize {
+        match self {
+            Self::Window => 1,
+            Self::LimitedReshape => 2,
+        }
+    }
+
+    fn barrier(self) -> CoreOp {
+        match self {
+            Self::Window => CoreOp::QueryWindow,
+            Self::LimitedReshape => CoreOp::QueryReshape,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct QuerySite {
     pub(crate) origin: ExprId,
     pub(crate) operation: CoreOp,
     /// The live constructor callback, or the single required callback on
-    /// a returned-Window terminal. Other terminals derive bounded native
+    /// a returned-query terminal. Other terminals derive bounded native
     /// demand from the plan without adding such a single-callback constraint.
     pub(crate) callback: Option<FunctionId>,
 }
@@ -201,9 +223,10 @@ impl QuerySite {
     /// signature as a plan. The normal VM call/return and immutable loads
     /// still execute; this independently identifies the successful donor
     /// and the exact callback that the terminal must find on its result.
-    fn returned_window(
+    fn returned_plan(
         source: &HirProgram,
         mut producer: ExprId,
+        plan: ReturnedPlan,
         bindings: &captura::CapturaBindings,
         owner: &impl Fn(ExprId) -> Option<FunctionId>,
     ) -> Option<FunctionId> {
@@ -227,9 +250,9 @@ impl QuerySite {
         let ExprKind::Call(Target::Symbol(symbol), args) = &call.kind else {
             return None;
         };
-        let [actual] = args.as_slice() else {
+        if args.len() != plan.arity() {
             return None;
-        };
+        }
         let slot = slots.binding(*symbol)?;
         if slot.layout != LayoutId::ROOT
             || slots.read(producer) != Some(DirectSlot::Root(slot.index))
@@ -238,16 +261,12 @@ impl QuerySite {
             return None;
         }
         let body = bindings.callable_body(*symbol)?;
-        owner(body)?;
+        // The ordinary direct-call verifier checks the donor's executable
+        // body, operands and result at the exact authored producer call.
+        // `owner` is for the deferred (necessarily unary) callback only.
         let donor = source.callable_descriptor(body)?;
-        let [formal] = donor.formals.as_ref() else {
-            return None;
-        };
-        let Type::Fun(input, output) = &donor.declared else {
-            return None;
-        };
-        let input_slot = slots.binding(*formal)?;
         if donor.body != body
+            || donor.formals.len() != plan.arity()
             || donor.open_rows
             || donor.shape_contract.is_some()
             || !matches!(donor.evidence, EvidencePlan::Closed)
@@ -255,17 +274,37 @@ impl QuerySite {
                 .callee_type
                 .as_ref()
                 .is_some_and(|ty| ty != &donor.declared)
-            || input.as_ref() != &source.node(*actual).ty
-            || output.as_ref() != &call.ty
             || source.node(body).ty != call.ty
-            || slots.entry(body) != Some(input_slot.layout)
-            || input_slot.index != 0
         {
             return None;
         }
-        // This first donor cohort has just the one lexical callback and an
-        // exact Window(Source(formal)) tail. No general block/branch return,
-        // formal query, collection inference, or native plan reconstruction.
+        let layout = slots.entry(body)?;
+        let mut result = &donor.declared;
+        for (index, (actual, formal)) in args.iter().zip(donor.formals.iter()).enumerate() {
+            let Type::Fun(input, rest) = result else {
+                return None;
+            };
+            let slot = slots.binding(*formal)?;
+            if slot.layout != layout
+                || slot.index != index
+                || input.as_ref() != &source.node(*actual).ty
+                || if index + 1 == plan.arity() {
+                    !matches!(input.as_ref(), Type::Table(row) if native_closed_record_row(row))
+                } else {
+                    input.as_ref() != &Type::Prim(Prim::Z)
+                }
+            {
+                return None;
+            }
+            result = rest;
+        }
+        if result != &call.ty {
+            return None;
+        }
+        let formal = *donor.formals.last()?;
+        let actual_table = &source.node(*args.last()?).ty;
+        // A sole lexical callback and one explicitly allowed plan shape.
+        // This is not a general proof of block, branch or formal returns.
         let ExprKind::Block {
             suspended: false,
             steps,
@@ -277,16 +316,34 @@ impl QuerySite {
         let [Step::Define(callback)] = steps.as_slice() else {
             return None;
         };
+        let callback_slot = slots.binding(callback.symbol)?;
+        if slots.block(body) != Some(callback_slot.layout) {
+            return None;
+        }
         let ir = ExecutionIr::from_prepared(source);
-        let window = ir.kernel_call(*tail)?;
-        let [reference, child] = window.operands() else {
+        let barrier = match plan {
+            ReturnedPlan::Window => *tail,
+            ReturnedPlan::LimitedReshape => {
+                let limit = ir.kernel_call(*tail)?;
+                if limit.operation() != CoreOp::QueryLimit
+                    || limit.lift().is_some()
+                    || limit.result() != &call.ty
+                {
+                    return None;
+                }
+                limit_input(source, &limit)?
+            }
+        };
+        let barrier = ir.kernel_call(barrier)?;
+        let [reference, child] = barrier.operands() else {
             return None;
         };
-        if window.operation() != CoreOp::QueryWindow
-            || window.lift().is_some()
-            || window.result() != &call.ty
+        if barrier.operation() != plan.barrier()
+            || barrier.lift().is_some()
+            || barrier.result() != &call.ty
             || !matches!(source.node(*reference).kind,
                 ExprKind::Reference(Target::Symbol(symbol)) if symbol == callback.symbol)
+            || slots.read(*reference) != Some(DirectSlot::Current(callback_slot.index))
             || bindings.flow(source, *reference)?.body != callback.body
         {
             return None;
@@ -297,12 +354,12 @@ impl QuerySite {
         };
         if source_call.operation() != CoreOp::QueryFrom
             || source_call.lift().is_some()
-            || !matches!(source.node(*source_table).kind, ExprKind::Load(symbol) if symbol == *formal)
-            || &source.node(*source_table).ty != input.as_ref()
+            || !matches!(source.node(*source_table).kind, ExprKind::Load(symbol) if symbol == formal)
+            || &source.node(*source_table).ty != actual_table
         {
             return None;
         }
-        Self::barrier_callback(source, &window, bindings, owner).map(|(callback, _)| callback)
+        Self::barrier_callback(source, &barrier, bindings, owner).map(|(callback, _)| callback)
     }
 
     pub(super) fn admit(
@@ -324,17 +381,23 @@ impl QuerySite {
                 if source.arena.get(input.0)?.ty.query_row()? != row.as_ref() {
                     return None;
                 }
-                if native_whole_type(call.result()) {
-                    Self::owned_plan(source, *input, bindings, &owner, Plan::LocalReshape)?;
-                    None
-                } else if !window_lane || positional_layout(&call).is_none() {
-                    return None;
-                } else if Self::owned_plan(source, *input, bindings, &owner, Plan::InlineWindow)
-                    .is_some()
-                {
-                    None
+                let (inline, returned) = if native_whole_type(call.result()) {
+                    (Plan::LocalReshape, ReturnedPlan::LimitedReshape)
+                } else if window_lane && positional_layout(&call).is_some() {
+                    (Plan::InlineWindow, ReturnedPlan::Window)
                 } else {
-                    Some(Self::returned_window(source, *input, bindings, &owner)?)
+                    return None;
+                };
+                if Self::owned_plan(source, *input, bindings, &owner, inline).is_some() {
+                    None
+                } else if window_lane {
+                    // The same startup-verified composed lane gates both
+                    // returned cohorts. Preview never assumes these edges.
+                    Some(Self::returned_plan(
+                        source, *input, returned, bindings, &owner,
+                    )?)
+                } else {
+                    return None;
                 }
             }
             (CoreOp::QueryReshape, _) if native_whole_type(call.result()) => {
@@ -422,7 +485,8 @@ mod tests {
     const TERMINAL: &str = "query.run (query.limit 1n (query.reshape &checked (query.from input)))";
     const STORED: &str = include_str!("../../../../benchmarks/query_aliases/stored-repeat.flx");
     const OPAQUE: &str = include_str!("../../../../benchmarks/query_aliases/opaque-formal.flx");
-    const ESCAPED: &str = include_str!("../../../../benchmarks/query_aliases/opaque-returned.flx");
+    const RETURNED: &str = include_str!("../../../../benchmarks/query_aliases/opaque-returned.flx");
+    const RELAY: &str = include_str!("../../../../benchmarks/query_aliases/opaque-relay.flx");
 
     #[test]
     fn stored_local_terminal_cannot_be_relabelled_or_downgraded() {
@@ -454,6 +518,10 @@ mod tests {
     }
 
     fn terminal_owner(source: &str) -> bool {
+        terminal_owner_in(source, false)
+    }
+
+    fn terminal_owner_in(source: &str, composed: bool) -> bool {
         let syntax = crate::parser::parse(source).unwrap();
         let plan = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = plan.execution_ir();
@@ -469,8 +537,8 @@ mod tests {
             source,
             terminal,
             &captura::CapturaBindings::new(source, true),
-            false,
-            |_| Some(FunctionId(0)),
+            composed,
+            |body| (source.callable_descriptor(body)?.formals.len() == 1).then_some(FunctionId(0)),
         )
         .is_some()
     }
@@ -478,7 +546,10 @@ mod tests {
     #[test]
     fn opaque_formals_and_nonlocal_queries_are_not_owned_terminal_producers() {
         assert!(!terminal_owner(OPAQUE));
-        assert!(!terminal_owner(ESCAPED));
+        assert!(!terminal_owner(RETURNED));
+        assert!(terminal_owner_in(RETURNED, true));
+        assert!(!terminal_owner_in(OPAQUE, true));
+        assert!(!terminal_owner_in(RELAY, true));
         let captured = OWNED.replace(
             TERMINAL,
             "staged := query.limit 1n (query.reshape &checked (query.from input))\n    read(x:z):#.{id:z} := query.run staged\n    read 0z",
@@ -518,7 +589,21 @@ mod window_tests {
             "build(input",
             "foreign(t:#.{ id: z }): [z] := [300z 100z 200z]\nbuild(input",
         );
-        let syntax = crate::parser::parse(&source).unwrap();
+        assert_returned_callback(&source, 1);
+    }
+
+    #[test]
+    fn returned_reshape_requires_the_authoritative_return_and_callback() {
+        let source = include_str!("../../../../benchmarks/query_aliases/opaque-returned.flx")
+            .replace(
+                "build(gate",
+                "foreign(t:#.{id:z}):#.{id:z} := t\nbuild(gate",
+            );
+        assert_returned_callback(&source, 2);
+    }
+
+    fn assert_returned_callback(source: &str, donor_arity: u16) {
+        let syntax = crate::parser::parse(source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();
         let island = ExecutableModule::admit_islands(ir).unwrap().unwrap();
@@ -526,7 +611,19 @@ mod window_tests {
         let startup = selected.plan().unwrap();
         let mut image = ExecutableModule::admit_composed_actions(ir, startup)
             .unwrap()
-            .expect("only an exact named donor must extend the strict Window terminal");
+            .expect("only an exact named donor must extend a returned-query terminal");
+        assert!(image.sites.iter().any(|site| {
+            let Callee::Direct(target) = site.callee else {
+                return false;
+            };
+            let donor = &image.functions[target.0 as usize];
+            let Ty::Whole(result) = donor.result else {
+                return false;
+            };
+            matches!(donor.origin, Origin::Named { .. })
+                && donor.arity == donor_arity
+                && image.whole_types[usize::from(result)].query_row().is_some()
+        }), "the production image must lower the actual donor as an ordinary direct query-returning call");
         let (index, terminal) = image
             .sites
             .iter()
@@ -551,8 +648,9 @@ mod window_tests {
                 (matches!(fun.origin, Origin::Named { .. })
                     && fun.arity == correct.arity
                     && fun.result == correct.result
-                    && fun.registers.first() == correct.registers.first())
-                .then_some(FunctionId(i as u32))
+                    && fun.registers.first() == correct.registers.first()
+                    && fun.origin != correct.origin)
+                    .then_some(FunctionId(i as u32))
             })
             .expect("same-signature wrong-origin callback");
         let verify =
@@ -654,8 +752,9 @@ mod window_tests {
                     && matches!(fun.origin, Origin::Scoped { .. })
                     && fun.arity == correct.arity
                     && fun.result == correct.result
-                    && fun.registers.first() == correct.registers.first())
-                .then_some(id)
+                    && fun.registers.first() == correct.registers.first()
+                    && fun.origin != correct.origin)
+                    .then_some(id)
             })
             .unwrap();
         let verify =

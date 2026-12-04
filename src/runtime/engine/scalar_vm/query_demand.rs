@@ -72,18 +72,18 @@ impl Machine<'_> {
         let ticket = Ticket::prepare(
             &plan,
             Some(&mut |f, ty, span| {
+                let reshape =
+                    matches!(ty, Type::Fun(_, output) if matches!(output.as_ref(), Type::Table(_)));
+                let positional = window && query_window_signature(ty);
                 if site.callback.is_some() {
-                    // Exactly one Window callback must be the verifier's
-                    // owner. Check each materialization, not just creation.
-                    return window
-                        && query_window_signature(ty)
+                    // A returned plan has exactly one required callback. Its
+                    // kind and owner are checked again at every demand.
+                    return (if window { positional } else { reshape })
                         && self
                             .native_callback(f, ty, span)
                             .is_ok_and(|actual| expected.take() == Some(actual));
                 }
-                (matches!(ty, Type::Fun(_, output) if matches!(output.as_ref(), Type::Table(_)))
-                    || window && query_window_signature(ty))
-                    && self.native_callback(f, ty, span).is_ok()
+                (reshape || positional) && self.native_callback(f, ty, span).is_ok()
             }),
         )
         .filter(|_| expected.is_none())

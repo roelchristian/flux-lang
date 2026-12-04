@@ -11,7 +11,10 @@ const NESTED: &str = include_str!("../../../../../benchmarks/query_aliases/store
 const EARLIER_FAULT: &str =
     include_str!("../../../../../benchmarks/query_aliases/stored-first-fault.flx");
 const OPAQUE: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-formal.flx");
-const ESCAPED: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-returned.flx");
+const RETURNED: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-returned.flx");
+const RELAY: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-relay.flx");
+const ISOLATION: &str =
+    include_str!("../../../../../benchmarks/query_aliases/returned-capture-isolation.flx");
 
 #[test]
 fn query_materialization_owns_the_actual_table_callback_and_publication() {
@@ -33,7 +36,13 @@ fn query_materialization_owns_the_actual_table_callback_and_publication() {
         (NESTED.to_owned(), 2, false, "before\n[{id := 1}]\nafter\n"),
         (EARLIER_FAULT.to_owned(), 1, true, "before\n"),
         (OPAQUE.to_owned(), 0, false, "before\n[{id := 1}]\nafter\n"),
-        (ESCAPED.to_owned(), 0, false, "before\n[{id := 1}]\nafter\n"),
+        (
+            RETURNED.to_owned(),
+            0,
+            false,
+            "before\n[{id := 1}]\nafter\n",
+        ),
+        (RELAY.to_owned(), 0, false, "before\n[{id := 1}]\nafter\n"),
     ] {
         let owning = demanded != 0;
         let syntax = parser::parse(&source).unwrap();
@@ -119,7 +128,8 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
         ("nested", NESTED, Some(2)),
         ("first fault", EARLIER_FAULT, None),
         ("opaque formal", OPAQUE, None),
-        ("escaped value", ESCAPED, None),
+        ("exact returned Reshape", RETURNED, Some(1)),
+        ("opaque same-schema relay", RELAY, None),
     ] {
         let syntax = parser::parse(source).unwrap();
         let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -191,6 +201,71 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
                 );
                 assert!(actual_stdout.is_empty(), "{name}");
             }
+        }
+    }
+}
+
+#[test]
+fn query_returned_captures_stay_distinct_through_the_second_demand() {
+    let syntax = parser::parse(ISOLATION).unwrap();
+    let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            backend.during(|| {
+                watch::during(|| {
+                    let mut stdout = Vec::new();
+                    let result = prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        true,
+                    );
+                    (result, stdout)
+                })
+            })
+        };
+        let (expected, expected_prefix) = run(ExecutionBackend::Hir);
+        let (actual, actual_prefix) = run(ExecutionBackend::Vm);
+        assert_eq!(expected_prefix, b"before\n[{id := 1}]\nbetween\n");
+        assert_eq!(actual_prefix, expected_prefix, "optimize={optimize}");
+        let fault = expected.unwrap_err();
+        assert_eq!(fault.start, ISOLATION.find("// 1z gate").unwrap());
+        assert!(fault.message.contains("division by zero"));
+        assert_eq!(actual.unwrap_err(), fault, "optimize={optimize}");
+    }
+}
+
+#[test]
+fn query_preview_keeps_returned_reshape_terminal_unowned() {
+    for source in [RETURNED, RELAY] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            ExecutionBackend::Preview.during(|| {
+                let mut stdout = Vec::new();
+                let (_, metrics, _) = prepared
+                    .run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        true,
+                    )
+                    .unwrap();
+                assert_eq!(stdout, b"before\n[{id := 1}]\nafter\n");
+                assert!(metrics.hir_dispatches > 0);
+                assert_eq!(metrics.vm_owned_query_materialize, 0);
+                assert_eq!(metrics.vm_query_callback_entries, 0);
+            });
         }
     }
 }
