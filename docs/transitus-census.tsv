@@ -18,14 +18,17 @@ policy	vm-loop	vm-owned	Only the verified opt-in instruction, activation or retu
 policy	read-frame	mixed	The image identifies the binding, but formal/global/lexical reads consult HIR lexical storage; captures use the checked capture frame. The destination VM register does not own name lookup.	src/runtime/engine/scalar_vm.rs	eval.load_at(env, instruction.source, symbol, span)?
 policy	literal-payload	mixed	The image supplies a checked literal descriptor; decoding, execution-time guards and value construction still use the reference literal implementation.	src/runtime/engine/scalar_vm.rs	eval.eval_literal(literal, &Type::Prim(primitive)
 policy	vm-calls	mixed	A verified ordinary call can resume above a live block return lease; the call still shares application, lexical storage and native operation machinery. General closures, shape returns and dynamic cross-image dispatch are not established here.	src/runtime/engine/scalar_vm.rs	eval.prepare_apply(
-policy	shape-return	mixed	A verified closed named call owns its input-check schedule and pending result return within the VM, using shared native shape guards. The outer entry and unsupported or indirect shaped calls are not enrolled.	src/runtime/engine/scalar_vm.rs	eval.check_shape_return(&mut pending.guard, &value)?
+policy	shape-return	mixed	Verified direct and finite source-proved indirect shaped calls use the shared shape guards and pending result return within the VM. Unsupported targets and reference-driven outer entry are not enrolled.	src/runtime/engine/scalar_vm.rs	eval.check_shape_return(&mut pending.guard, &value)?
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
 policy	native-demand-edge	vm-owned	A checked unary native callback occupies one ordered VM return entry and resumes its own cursor stage before publication.	src/runtime/engine/scalar_vm/native_demand.rs	fn return_demand(
 policy	query-owned	mixed	An exact inline Source/Limit/Reshape plan may own staged whole-table demand on one VM. Other plans and callbacks keep reference materialization.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
 policy	traversal-owned	mixed	Closed Optional and Result traversal over strict primitive sequences owns its exact source-identified unary callback and publication; abstract, opaque, dense, nominal and action traversal retain reference ownership.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn traverse_operation(
 policy	spectral-demand	mixed	Only source-proved unbound, monomorphic real-vector callbacks with an executable body on the same VM are admitted. The shared checked spectral cursor requests each callback and owns numerical work; opaque or unsupported callbacks stay with the ordinary reference route. This is not a whole-program claim.	src/runtime/engine/scalar_vm/spectral_demand.rs	fn spectral_operation(
-policy	stream-owned	mixed	Only source-proved linear stream collect owns its reader, scalar callback stages, and publication on one VM. Stored/dependent or otherwise unproved plans retain guarded reference materialization.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
+policy	stream-owned	mixed	Source-proved linear collect owns its cursor and publication. Explicit VM action images can prove bounded immutable local aliases with at most one deferred callback, and one named unary consumer supplied by such local plans or the specific inert single-map startup publication. One nonescaping scoped collector can consume its exact captured plan. Other stored plans remain outside this cohort.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
+policy	staged-tuple	mixed	A two- or three-member authored tuple uses a closed verified user-body chain. The full bundle is evaluated before any stage; the tracked VM continuation and shared application retain ordered shapes, work and cleanup. Higher widths, ambiguous residuals and opaque evidence decline.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn start_tuple_application(
+policy	staged-tuple-edge	vm-owned	Only the ordered retained return edge for a checked intermediate tuple application before its next unary stage. Shared application semantics and all reachability limits still apply.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn return_tuple_application(
+policy	lexical-call-evidence	mixed	For a saturated checked named call with a closed result and one Applicative constructor slot, the action image independently proves Optional, Sequence or an exact inherited slot reaching those families. Shared lexical specialization and the frame leases remain authoritative. Other contexts and imported evidence are not established here.	src/runtime/engine/scalar_vm/captura.rs	fn evidence_call(
 policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same order as ordinary and force returns and resumes only its own suspended stage. No reference callback execution is allowed on this edge.	src/runtime/engine/scalar_vm.rs	Return::Seeded(resume)
 policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
@@ -44,7 +47,7 @@ policy	closed-structure	mixed	A verified closed tuple/projection path may run in
 policy	constructio	mixed	The admitted first-order VM island schedules ordinary block binding and aggregate evaluation. Existing lexical storage, structural value constructors, exact guards and resource policy still apply. Unsupported types and action forms remain on their respective routes.	src/runtime/engine/scalar_vm/constructio.rs	pub(super) fn construct(
 policy	constructio-step	vm-owned	Only the verified structural instruction's scheduling of the authored lexical or aggregate phase in an admitted VM island.	src/runtime/engine/scalar_vm/constructio.rs	Construct::Complete
 policy	captura-step	vm-owned	Only owned closure construction/reification and verified callback-free lexical constructor injection in admitted islands. Shared capture and native value rules still apply.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn capture(
-policy	captura-flow	mixed	Verified closed lexical body and partial-prefix ownership can transfer in the VM without HIR re-entry; unknown callable values and unsupported witnesses are not claimed.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn captured_call(
+policy	captura-flow	mixed	Verified singleton or bounded branch-selected callable bodies and exact partial prefixes transfer on one VM; arbitrary callable values, cross-image adoption, surplus bundles and unsupported evidence are not claimed.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn captured_call(
 policy	exceptio	mixed	Admitted first-order islands own match and Result recovery scheduling and same-activation lexical failure transfers. Checked native pattern, frame and Result helpers remain shared. Unadmitted controls and effects retain their existing route.	src/runtime/engine/scalar_vm/exceptio.rs	pub(super) fn control_edge(
 policy	exceptio-edge	vm-owned	Only the source-bound arm, Result and lexical boundary edges within an independently verified and selected image.	src/runtime/engine/scalar_vm/exceptio.rs	ControlEdge::Open
 policy	actio-plain	vm-owned	Only source-bound plain blocks in a completely claimed action image. Captured action construction, ordinary nested force and return run in the VM; general host/contextual forcing and eager startup are not claimed.	src/runtime/engine/scalar_vm/actio.rs	fn force_action(
@@ -217,7 +220,9 @@ image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
 image.Callee	vm-calls	Direct Indirect
-image.Callee	captura-flow	CapturedIndirect
+image.Callee	captura-flow	CapturedIndirect CapturedChoice
+image.Callee	staged-tuple	StagedTuple
+image.Callee	lexical-call-evidence	WithEvidence
 image.Callee	shape-return	Shaped
 
 image.Binding	read-frame	Capture Formal Global Lexical
@@ -309,8 +314,10 @@ boundary.machine	vm-loop	activation return-frame return-order
 boundary.machine	closed-action-edge	block-return
 boundary.machine	vm-calls	checked-call-handoff
 
+vm.Return	staged-tuple-edge	StagedTuple
 vm.Return	vm-loop	Ordinary Root
 vm.Return	seeded-edge	Seeded
+vm.ReturnEntry	staged-tuple-edge	StagedTuple
 vm.ReturnEntry	vm-loop	Ordinary
 vm.ReturnEntry	seeded-edge	Seeded
 vm.Return	actio-context-edge	Context

@@ -5,15 +5,7 @@ use std::process::{Command, Output};
 
 const QUERY: &str = include_str!("../../benchmarks/nucleus_ii/ready-in-query.flx");
 const TRAVERSAL: &str = include_str!("../../benchmarks/traversatio_v/owned-contextual.flx");
-const OPAQUE: &str = r#"<< stream
-drain(xs: stream[z]): [z] := stream.collect xs
-addone(x:z):z := + x 1z
-src := stream.map &addone (stream.from [1z 2z])
-!^ =>
-    ! print "before"
-    ! print (drain src)
-    ! print "after"
-"#;
+const STORED_STREAM: &str = include_str!("../../benchmarks/probatio_v/opaque.flx");
 const ROWS: &str = include_str!("../fixtures/compositio/rows-closed.flx");
 const EMPTY_ROWS: &str = include_str!("../fixtures/compositio/rows-empty.flx");
 
@@ -321,25 +313,24 @@ fn output_budget_cannot_replay_a_completed_root_effect() {
 }
 
 #[test]
-fn opaque_stored_stream_is_not_mislabeled_as_owned_demand() {
-    let dir = TempDir::with_script("compositio-opaque", "root.flx", OPAQUE);
+fn verified_startup_stream_drains_through_its_sealed_collector() {
+    let dir = TempDir::with_script("compositio-stored-stream", "root.flx", STORED_STREAM);
     for generic in [true, false] {
         let hir = cli(&dir, "hir", generic, &[]);
         assert!(hir.status.success(), "{hir:?}");
         assert_eq!(hir.stdout, b"before\n[2 3]\nafter\n");
         let vm = cli(&dir, "vm", generic, &[]);
-        assert!(!vm.status.success(), "{vm:?}");
-        assert!(vm.stdout.is_empty());
-        assert!(String::from_utf8(vm.stderr)
-            .unwrap()
-            .contains("VM backend cannot own an eager initializer",));
+        same(&vm, &hir);
         #[cfg(feature = "backend-audit")]
         {
             let (audit, row) = strict_row(&dir, generic, &[]);
-            assert!(audit.stdout.is_empty());
-            no_reference(&row, 1);
-            assert_eq!(row["image_entries"], 0);
-            assert_eq!(row["vm_instructions"], 0);
+            same(&audit, &vm);
+            no_reference(&row, 0);
+            assert_eq!(row["startup"]["initializers_published"], 1);
+            assert_eq!(row["paths"]["stream_owned"], 1);
+            assert_eq!(row["paths"]["stream_callback_entered"], 2);
+            assert_eq!(row["paths"]["stream_callback_returned"], 2);
+            assert_eq!(row["paths"]["stream_published"], 1);
         }
     }
 }
@@ -348,10 +339,13 @@ fn opaque_stored_stream_is_not_mislabeled_as_owned_demand() {
 fn even_a_verified_startup_cannot_grant_an_opaque_terminal() {
     const OPAQUE_AFTER_STARTUP: &str = r#"<< stream
 seed := 4n
-! =>
-    plan := stream.range 1n seed
-    pending := stream.collect plan
-    0n
+advance(x:n):n := + x 1n
+twice(x:n):n := * x 2n
+!^ =>
+    ! print "before"
+    initial := stream.map &advance (stream.range 1n seed)
+    plan := stream.map &twice initial
+    ! print (stream.collect plan)
 "#;
     let dir = TempDir::with_script(
         "compositio-opaque-after-startup",
@@ -361,6 +355,7 @@ seed := 4n
     for generic in [true, false] {
         let hir = cli(&dir, "hir", generic, &[]);
         assert!(hir.status.success(), "{hir:?}");
+        assert_eq!(hir.stdout, b"before\n[4 6 8 10]\n");
         let vm = cli(&dir, "vm", generic, &[]);
         assert!(!vm.status.success(), "{vm:?}");
         assert!(vm.stdout.is_empty());

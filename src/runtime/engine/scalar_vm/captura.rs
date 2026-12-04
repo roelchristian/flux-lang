@@ -15,6 +15,74 @@ pub(super) fn injection(eval: &Eval<'_>, head: u32, env: usize) -> Option<CoreOp
 }
 
 impl Machine<'_> {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn evidence_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        dest: Reg,
+        transfer: crate::hir::executable::EvidenceSite,
+        (callable, operands): (V, super::super::call_args::CallArgs<V>),
+        mut mark: usize,
+        span: Span,
+    ) -> R<()> {
+        use crate::hir::executable::CallWitness;
+        let invalid = || invariant(span, "verified named call changed lexical evidence");
+        let V::Fun(fun) = &callable else {
+            return Err(invalid());
+        };
+        let Function::User { descriptor, .. } = &fun.code else {
+            return Err(invalid());
+        };
+        let checked = eval
+            .p
+            .callable_descriptor(transfer.body)
+            .ok_or_else(invalid)?;
+        if fun.bound.is_some()
+            || !Rc::ptr_eq(descriptor, &checked)
+            || self.image.body(transfer.body) != Some(transfer.function)
+            || operands.len() != descriptor.formals.len()
+        {
+            return Err(invalid());
+        }
+        let expected = match transfer.witness {
+            CallWitness::Optional => CoreOp::Present,
+            CallWitness::Sequence => CoreOp::SequencePure,
+            CallWitness::Lexical(head) => injection(eval, head, self.active.env)
+                .filter(|op| matches!(op, CoreOp::Present | CoreOp::SequencePure))
+                .ok_or_else(invalid)?,
+        };
+        let source = self.image.code.code[at.0 as usize].source;
+        let signature = eval
+            .p
+            .node(source)
+            .callee_type
+            .as_ref()
+            .ok_or_else(invalid)?;
+        let callable = eval.specialize_fun(callable, signature, self.active.env);
+        let frame_free = self.call_result_frame_free(eval, dest);
+        eval.record(Event::VmDirectCall);
+        if operands.len() > 2 {
+            eval.record(Event::DirectValueBuffer);
+        }
+        let pending = eval.prepare_apply(callable, operands, None, None, span, Some(&mut mark))?;
+        let guarded = matches!(pending, Evaluation::Guarded(..));
+        let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) = pending else {
+            return Err(invalid());
+        };
+        if body != transfer.body || injection(eval, transfer.head, env) != Some(expected) {
+            return Err(invalid());
+        }
+        self.enter_checked_call(
+            eval,
+            transfer.function,
+            env,
+            at,
+            (mark, guarded, frame_free, None),
+            span,
+        )
+    }
+
     pub(super) fn capture(
         &mut self,
         eval: &mut Eval<'_>,
@@ -71,6 +139,28 @@ impl Machine<'_> {
         Ok(())
     }
 
+    pub(super) fn captured_alternative(
+        &self,
+        callable: &V,
+        targets: &[crate::hir::executable::CapturedTarget; 2],
+        span: Span,
+    ) -> R<(FunctionId, u16)> {
+        let invalid = || invariant(span, "verified callable choice has no matching owner");
+        let V::Fun(fun) = callable else {
+            return Err(invalid());
+        };
+        let Function::User { descriptor, .. } = &fun.code else {
+            return Err(invalid());
+        };
+        let owner = self.image.body(descriptor.body).ok_or_else(invalid)?;
+        let bound = fun.bound.as_ref().map_or(0, |prefix| prefix.values.len());
+        targets
+            .iter()
+            .find(|t| t.function == owner && usize::from(t.bound) == bound)
+            .map(|t| (t.function, t.bound))
+            .ok_or_else(invalid)
+    }
+
     // Post-operand application is the same checked application protocol used
     // by the reference evaluator. No physical failure or transfer retries.
     #[allow(clippy::too_many_arguments)]
@@ -92,7 +182,11 @@ impl Machine<'_> {
         let Function::User { descriptor, .. } = &fun.code else {
             return Err(invalid());
         };
-        if descriptor.shape_contract.is_some()
+        let checked = eval
+            .p
+            .callable_descriptor(descriptor.body)
+            .ok_or_else(invalid)?;
+        if !Rc::ptr_eq(descriptor, &checked)
             || self.image.body(descriptor.body) != Some(function)
             || fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) != usize::from(bound)
             || descriptor.formals.len()
@@ -101,6 +195,12 @@ impl Machine<'_> {
             return Err(invalid());
         }
         let partial = usize::from(bound) + 1 < descriptor.formals.len();
+        let shaped = !partial && descriptor.shape_contract.is_some();
+        let returns_shape = shaped
+            && descriptor
+                .shape_contract
+                .as_ref()
+                .is_some_and(|contract| contract.output.is_some());
         let source = self.image.code.code[at.0 as usize].source;
         let node = eval.p.node(source);
         let ExprKind::Call(Target::Builtin(crate::hir::CoreOp::Apply), args) = &node.kind else {
@@ -113,6 +213,10 @@ impl Machine<'_> {
         let output = eval.type_at(&node.ty, self.active.env);
         let frame_free = !partial && self.call_result_frame_free(eval, dest);
         eval.record(Event::VmIndirectCall);
+        #[cfg(test)]
+        if shaped {
+            mensura::input_attempt(span);
+        }
         let transfer = eval.prepare_apply(
             callable,
             CallArgs::unary(arg),
@@ -128,7 +232,7 @@ impl Machine<'_> {
                 Ok(())
             }
             Evaluation::Next(body, env) | Evaluation::Guarded(body, env)
-                if !partial && self.image.body(body) == Some(function) =>
+                if !partial && !returns_shape && self.image.body(body) == Some(function) =>
             {
                 let guarded = matches!(transfer, Evaluation::Guarded(..));
                 self.enter_checked_call(
@@ -138,7 +242,25 @@ impl Machine<'_> {
                     at,
                     (mark, guarded, frame_free, None),
                     span,
-                )
+                )?;
+                if shaped {
+                    eval.record(Event::VmShapeCall);
+                }
+                Ok(())
+            }
+            Evaluation::ShapeReturn(body, env, guard)
+                if returns_shape && self.image.body(body) == Some(function) =>
+            {
+                self.enter_checked_call(
+                    eval,
+                    function,
+                    env,
+                    at,
+                    (mark, false, frame_free, Some(guard)),
+                    span,
+                )?;
+                eval.record(Event::VmShapeCall);
+                Ok(())
             }
             _ => Err(invalid()),
         }

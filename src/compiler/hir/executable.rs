@@ -1,7 +1,9 @@
 //! Private, typed register image derived from independently admitted HIR.
 //! Registrum optionally executes the verified scalar image.
 mod action;
+mod call_evidence;
 mod captura;
+pub(crate) use call_evidence::{CallWitness, EvidenceSite};
 mod host_leaf;
 
 pub(crate) use action::ContextSite;
@@ -19,6 +21,8 @@ mod startup;
 mod stream_site;
 pub(crate) use stream_site::StreamSite;
 mod transfer;
+mod tuple_call;
+pub(crate) use tuple_call::TuplePlan;
 mod traversal_site;
 pub(crate) use traversal_site::TraversalSite;
 
@@ -223,6 +227,12 @@ pub(crate) struct SeededPlan {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct CapturedTarget {
+    pub(crate) function: FunctionId,
+    pub(crate) bound: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Callee {
     Scalar(CoreOp),
     Native(super::NativeKernelSite),
@@ -234,8 +244,11 @@ pub(crate) enum Callee {
     Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),
+    WithEvidence(EvidenceSite),
     Indirect,
     CapturedIndirect { function: FunctionId, bound: u16 },
+    CapturedChoice([CapturedTarget; 2]),
+    StagedTuple(TuplePlan),
 }
 
 impl Callee {
@@ -243,6 +256,7 @@ impl Callee {
         match self {
             Self::Direct(function) => Some(function),
             Self::Shaped(site) => Some(site.target),
+            Self::WithEvidence(site) => Some(site.function),
             _ => None,
         }
     }
@@ -540,7 +554,7 @@ pub(crate) struct ExecutableModule {
     /// Install callable shells before each group's eager initializers.
     groups: Vec<Group>,
     islands: bool,
-    startup_matmul: Option<startup::MatmulStartup>,
+    startup_claim: startup::StartupClaim,
     // Exact values supplied by a separately verified startup, never executable
     // transfers. Only an explicitly composed Action image can have imports.
     action_imports: Vec<StartupImport>,
@@ -1079,6 +1093,20 @@ impl ExecutableModule {
         Ok(image)
     }
 
+    pub(crate) fn admit_strict_formal_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        // Explicit VM is the only route that can certify an immutable
+        // local stream terminal. Preview continues using admit_actions.
+        if let Some(image) = lower::actions_with_imports(ir, Vec::new()) {
+            verify::module_with_local_streams(ir, &image)?;
+            return Ok(Some(image));
+        }
+        let image = lower::actions_with_formals(ir);
+        if let Some(image) = &image {
+            verify::module_with_formals(ir, image)?;
+        }
+        Ok(image)
+    }
+
     fn post_operand_site(
         &self,
         ir: ExecutionIr<'_>,
@@ -1098,9 +1126,41 @@ impl ExecutableModule {
         startup: &VerifiedStartup,
     ) -> Result<Option<Self>, Error> {
         let imports = startup.action_imports(ir)?;
-        let image = lower::actions_with_imports(ir, imports);
+        let stream = startup.stream_import(ir, &imports)?;
+        let image = if let Some(proof) = stream {
+            lower::actions_with_stream_import(ir, imports, proof)
+        } else {
+            lower::actions_with_imports(ir, imports)
+        };
+        if let Some(image) = image {
+            verify::module_with_startup(ir, &image, Some(startup))?;
+            return Ok(Some(image));
+        }
+        if stream.is_some() {
+            // A startup plan supplies a stream formal only through its
+            // own certificate; it is not a generic callable donor.
+            return Ok(None);
+        }
+
+        // This facade is reached only by explicit VM. Never let a failed
+        // verified claim change Preview eligibility or run an eager producer
+        // through the reference evaluator.
+        let imports = startup.action_imports(ir)?;
+        if imports.is_empty() {
+            return Ok(None);
+        }
+        if let Some(proof) = startup.composed_local_return(ir, &imports)? {
+            if let Some(image) =
+                lower::actions_with_composed_local_return(ir, imports.clone(), proof)
+            {
+                verify::module_with_composed_local_return(ir, &image, startup)?;
+                return Ok(Some(image));
+            }
+        }
+        let donors = captura::ImportedDonors::checked(ir, startup, &imports)?;
+        let image = lower::actions_with_imported_formals(ir, imports, &donors);
         if let Some(image) = &image {
-            verify::module_with_startup(ir, image, Some(startup))?;
+            verify::module_with_imported_formals(ir, image, startup)?;
         }
         Ok(image)
     }
@@ -1129,6 +1189,17 @@ impl ExecutableModule {
                 "action image has missing or unverified startup imports",
             )),
         }
+    }
+
+    pub(crate) fn admit_stream_startup_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands_stream_startup(ir);
+        if let Some(image) = &image {
+            verify::module_with_stream_startup(ir, image)?;
+            if VerifiedStartup::claim(ir, image)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(image)
     }
 
     pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {

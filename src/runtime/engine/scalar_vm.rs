@@ -48,6 +48,7 @@ mod native_demand;
 mod query_demand;
 mod seeded;
 mod spectral_demand;
+mod staged_tuple;
 mod stream_demand;
 mod traversal_demand;
 
@@ -215,6 +216,15 @@ impl Images {
 /// can select the additional Radix roots. Both routes use the same checked
 /// image and machine; this filter conveys no executable ownership.
 fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
+    // A known older contextual operation later in the same image cannot
+    // make the newer lexical constructor cohort part of Preview.
+    if image
+        .sites
+        .iter()
+        .any(|call| matches!(call.callee, Callee::WithEvidence(_)))
+    {
+        return false;
+    }
     let mut needs_context = false;
     for call in &image.sites {
         if let Callee::Context(site) = call.callee {
@@ -248,15 +258,23 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
         && root
             .as_ref()
             .is_none_or(|image| !image.closed_scalar_startup());
-    let strict_eager = if needs_startup && backend == ExecutionBackend::Vm {
-        ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
-    } else {
-        None
-    };
-    let islands = if strict_eager.is_some() {
-        strict_eager
-    } else if root.is_none() || scoped || needs_startup {
-        ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
+    let islands = if root.is_none() || scoped || needs_startup {
+        let explicit_startup = if needs_startup && backend == ExecutionBackend::Vm {
+            let stream =
+                ExecutableModule::admit_stream_startup_islands(ir).map_err(Control::Fatal)?;
+            if stream.is_some() {
+                stream
+            } else {
+                ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
+            }
+        } else {
+            None
+        };
+        if explicit_startup.is_some() {
+            explicit_startup
+        } else {
+            ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
+        }
     } else {
         None
     };
@@ -271,6 +289,8 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
         // Only explicit VM admits a new composition cohort. The legacy
         // Preview's startup and root selection remain independent.
         ExecutableModule::admit_composed_actions(ir, startup).map_err(Control::Fatal)?
+    } else if backend == ExecutionBackend::Vm {
+        ExecutableModule::admit_strict_formal_actions(ir).map_err(Control::Fatal)?
     } else {
         ExecutableModule::admit_actions(ir)
             .map_err(Control::Fatal)?
@@ -473,6 +493,7 @@ struct BlockReturn {
 enum Return {
     Ordinary(Continuation),
     Seeded(Box<seeded::SeededReturn>),
+    StagedTuple(Box<staged_tuple::TupleReturn>),
     Context(Box<context_action::ContextReturn>),
     Demand(Box<native_demand::NativeReturn>),
     Force(BlockReturn),
@@ -491,6 +512,7 @@ struct ReturnStack<'a> {
 enum ReturnEntry {
     Ordinary(Continuation),
     Seeded(Box<seeded::SeededReturn>),
+    StagedTuple(Box<staged_tuple::TupleReturn>),
     Context(Box<context_action::ContextReturn>),
     Demand(Box<native_demand::NativeReturn>),
 }
@@ -512,6 +534,16 @@ impl<'a> ReturnStack<'a> {
     fn push_seeded(&mut self, resume: Box<seeded::SeededReturn>, span: Span) -> R<()> {
         self.ordinary
             .try_push(ReturnEntry::Seeded(resume))
+            .map_err(|why| error(span, why))
+    }
+
+    fn push_tuple_application(
+        &mut self,
+        resume: Box<staged_tuple::TupleReturn>,
+        span: Span,
+    ) -> R<()> {
+        self.ordinary
+            .try_push(ReturnEntry::StagedTuple(resume))
             .map_err(|why| error(span, why))
     }
 
@@ -555,6 +587,7 @@ impl<'a> ReturnStack<'a> {
         match self.ordinary.last() {
             Some(ReturnEntry::Ordinary(_)) => "ordinary_call",
             Some(ReturnEntry::Seeded(_)) => "seeded_reduction",
+            Some(ReturnEntry::StagedTuple(_)) => "staged_tuple",
             Some(ReturnEntry::Context(_)) => "context_action",
             Some(ReturnEntry::Demand(pending)) => pending.trace_family(),
             None => "machine_root",
@@ -568,6 +601,7 @@ impl<'a> ReturnStack<'a> {
         match self.ordinary.pop() {
             Some(ReturnEntry::Ordinary(resume)) => Return::Ordinary(resume),
             Some(ReturnEntry::Seeded(resume)) => Return::Seeded(resume),
+            Some(ReturnEntry::StagedTuple(resume)) => Return::StagedTuple(resume),
             Some(ReturnEntry::Context(resume)) => Return::Context(resume),
             Some(ReturnEntry::Demand(resume)) => Return::Demand(resume),
             None => Return::Root,
@@ -1635,6 +1669,10 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.start_seeded(eval, at, plan, args, span)?;
                         }
+                        Callee::StagedTuple(plan) => {
+                            scope.builtin = true;
+                            self.start_tuple_application(eval, at, plan, args, span)?;
+                        }
                         Callee::Context(site) => {
                             scope.builtin = true;
                             self.construct_context(eval, site, args, dest, span)?;
@@ -1668,14 +1706,14 @@ impl<'a> Machine<'a> {
                             eval.record(match native.family {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
                                 KernelFamily::StartupData if eval.vm_startup_active => {
-                                    if matches!(
-                                        native.operation,
-                                        crate::hir::CoreOp::ArrayForm
-                                            | crate::hir::CoreOp::ArrayMatMul
-                                    ) {
-                                        Event::NucleusArrayCall
-                                    } else {
-                                        Event::NucleusRelationalCall
+                                    match native.operation {
+                                        CoreOp::ArrayForm | CoreOp::ArrayMatMul => {
+                                            Event::NucleusArrayCall
+                                        }
+                                        CoreOp::StreamFrom | CoreOp::StreamMap => {
+                                            Event::NucleusStreamCall
+                                        }
+                                        _ => Event::NucleusRelationalCall,
                                     }
                                 }
                                 KernelFamily::StartupData => {
@@ -1697,6 +1735,20 @@ impl<'a> Machine<'a> {
                                 args.into_vec(),
                             )?;
                             self.put(dest, value, span)?;
+                        }
+                        Callee::WithEvidence(transfer) => {
+                            let callable = scope.resolved.take().ok_or_else(|| {
+                                invariant(span, "missing verified constructor-bearing callable")
+                            })?;
+                            self.evidence_call(
+                                eval,
+                                at,
+                                dest,
+                                transfer,
+                                (callable, args),
+                                mark,
+                                span,
+                            )?;
                         }
                         Callee::Direct(function)
                         | Callee::Shaped(crate::hir::executable::ShapeSite {
@@ -1802,10 +1854,17 @@ impl<'a> Machine<'a> {
                                 }
                             }
                         }
-                        Callee::CapturedIndirect { function, bound } => {
+                        Callee::CapturedIndirect { .. } | Callee::CapturedChoice(_) => {
                             scope.builtin = true;
                             let CallArgs::Binary([callable, arg]) = args else {
                                 return Err(invariant(span, "invalid captured indirect operands"));
+                            };
+                            let (function, bound) = match call.callee {
+                                Callee::CapturedIndirect { function, bound } => (function, bound),
+                                Callee::CapturedChoice(targets) => {
+                                    self.captured_alternative(&callable, &targets, span)?
+                                }
+                                _ => unreachable!("matched captured call"),
                             };
                             self.captured_call(
                                 eval,
@@ -1989,6 +2048,10 @@ impl<'a> Machine<'a> {
                             self.put(resume.dest, value, span)?;
                         }
                         Return::Seeded(resume) => self.return_seeded(eval, resume, value, span)?,
+                        Return::StagedTuple(resume) => {
+                            self.return_tuple_application(eval, resume, value)?
+                        }
+
                         Return::Context(resume) => {
                             self.return_context(eval, *resume, value, span)?
                         }

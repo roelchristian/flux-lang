@@ -4,11 +4,39 @@
 use super::*;
 use std::collections::HashMap;
 
+mod formals;
+mod imports;
+pub(super) use formals::FormalBindings;
+pub(super) use imports::ImportedDonors;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct CallableFlow {
     pub(super) body: ExprId,
     pub(super) bound: u16,
     pub(super) arity: u16,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Flows([Option<CallableFlow>; 2]);
+
+impl Flows {
+    fn singleton(value: CallableFlow) -> Self {
+        Self([Some(value), None])
+    }
+
+    fn insert(&mut self, value: CallableFlow) -> Option<()> {
+        if !self.0.contains(&Some(value)) {
+            *self.0.iter_mut().find(|slot| slot.is_none())? = Some(value);
+        }
+        Some(())
+    }
+
+    fn extend(&mut self, incoming: Self) -> Option<()> {
+        for flow in incoming.0.into_iter().flatten() {
+            self.insert(flow)?;
+        }
+        Some(())
+    }
 }
 
 #[derive(Default)]
@@ -54,6 +82,12 @@ impl CapturaBindings {
         } else {
             self.definitions.insert(def.symbol, def.body);
         }
+    }
+
+    /// The checked value initializer, not the body of a declared callable,
+    /// bound formal, or pattern. Callers must separately prove lexical access.
+    pub(super) fn immutable_value(&self, symbol: SymbolId) -> Option<ExprId> {
+        self.values.get(&symbol).copied()
     }
 
     /// Exact action producers for the first whole-image contextual cohort.
@@ -121,6 +155,102 @@ impl CapturaBindings {
 }
 
 impl CapturaBindings {
+    /// Derive either one exact producer or two alternatives from admitted HIR.
+    /// This is not a reification/type lookup or a runtime callback search. Use
+    /// one shared fuel counter, so a DAG of aliased branches cannot multiply
+    /// exploration. Other native callback contracts keep their narrower flow.
+    pub(super) fn application_flows(
+        &self,
+        source: &HirProgram,
+        operand: ExprId,
+    ) -> Option<[Option<CallableFlow>; 2]> {
+        Some(self.follow_application(source, operand, &mut 32)?.0)
+    }
+
+    fn follow_application(&self, source: &HirProgram, id: ExprId, fuel: &mut u8) -> Option<Flows> {
+        *fuel = fuel.checked_sub(1)?;
+        let owner = |body| closed_flow(source, body).map(Flows::singleton);
+        match &source.node(id).kind {
+            ExprKind::Closure { body, .. } => owner(*body),
+            ExprKind::Reference(Target::Symbol(symbol)) => owner(*self.definitions.get(symbol)?),
+            ExprKind::Load(symbol) => {
+                self.follow_application(source, *self.values.get(symbol)?, fuel)
+            }
+            ExprKind::Block {
+                suspended: false,
+                tail: Some(body),
+                ..
+            } => self.follow_application(source, *body, fuel),
+            ExprKind::Cases {
+                branches,
+                otherwise,
+            } => {
+                let mut result = Flows::default();
+                for arm in branches.iter().map(|(_, arm)| *arm).chain([*otherwise]) {
+                    result.extend(self.follow_application(source, arm, fuel)?)?;
+                }
+                Some(result)
+            }
+            ExprKind::Call(Target::Symbol(symbol), args) => self.after_application(
+                source,
+                owner(*self.definitions.get(symbol)?)?,
+                u16::try_from(args.len()).ok()?,
+                fuel,
+            ),
+            ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
+                let &[callee, _] = args.as_slice() else {
+                    return None;
+                };
+                let flows = self.follow_application(source, callee, fuel)?;
+                self.after_application(source, flows, 1, fuel)
+            }
+            _ => None,
+        }
+    }
+
+    fn after_application(
+        &self,
+        source: &HirProgram,
+        flows: Flows,
+        count: u16,
+        fuel: &mut u8,
+    ) -> Option<Flows> {
+        let mut result = Flows::default();
+        for mut flow in flows.0.into_iter().flatten() {
+            flow.bound = flow.bound.checked_add(count)?;
+            match flow.bound.cmp(&flow.arity) {
+                std::cmp::Ordering::Less => result.insert(flow)?,
+                std::cmp::Ordering::Equal => {
+                    result.extend(self.follow_application(source, flow.body, fuel)?)?;
+                }
+                std::cmp::Ordering::Greater => return None,
+            }
+        }
+        Some(result)
+    }
+
+    pub(super) fn tuple_flows(
+        &self,
+        source: &HirProgram,
+        callee: ExprId,
+        width: usize,
+    ) -> Option<[Option<CallableFlow>; 3]> {
+        let mut gas = 32;
+        let mut current = self.follow_application(source, callee, &mut gas)?;
+        let mut stages = [None; 3];
+        let needed = stages.get_mut(..width)?;
+        for (index, stage) in needed.iter_mut().enumerate() {
+            let [Some(flow), None] = current.0 else {
+                return None;
+            };
+            *stage = Some(flow);
+            if index + 1 < width {
+                current = self.after_application(source, current, 1, &mut gas)?;
+            }
+        }
+        Some(stages)
+    }
+
     /// Follow the exact reducer value after its factory and after the first
     /// unary application. A closure of the right type but unknown body is
     /// not enough to claim a fully VM-owned continuation.
@@ -151,17 +281,7 @@ impl CapturaBindings {
 
     fn follow_seeded(&self, source: &HirProgram, id: ExprId, fuel: u8) -> Option<CallableFlow> {
         let fuel = fuel.checked_sub(1)?;
-        let owner = |body| {
-            let descriptor = source.callable_descriptor(body)?;
-            if descriptor.open_rows {
-                return None;
-            }
-            Some(CallableFlow {
-                body,
-                bound: 0,
-                arity: u16::try_from(descriptor.formals.len()).ok()?,
-            })
-        };
+        let owner = |body| closed_flow(source, body);
         match &source.node(id).kind {
             ExprKind::Closure { body, .. } => owner(*body),
             ExprKind::Reference(Target::Symbol(symbol)) => owner(*self.definitions.get(symbol)?),
@@ -187,4 +307,16 @@ impl CapturaBindings {
             _ => None,
         }
     }
+}
+
+fn closed_flow(source: &HirProgram, body: ExprId) -> Option<CallableFlow> {
+    let descriptor = source.callable_descriptor(body)?;
+    if descriptor.open_rows {
+        return None;
+    }
+    Some(CallableFlow {
+        body,
+        bound: 0,
+        arity: u16::try_from(descriptor.formals.len()).ok()?,
+    })
 }

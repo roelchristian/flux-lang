@@ -44,6 +44,34 @@ impl ExecutableModule {
         .then_some((source, dest, resume))
     }
 
+    pub(crate) fn tuple_stage_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+        plan: TuplePlan,
+    ) -> Option<ReturnSite> {
+        let owner = self.functions.get(caller.0 as usize)?;
+        let resume = Pc(at.0.checked_add(1)?);
+        if at.0 < owner.start.0 || resume.0 >= owner.end.0 {
+            return None;
+        }
+        let call = self.code.get(at.0 as usize)?;
+        let Instruction::Call { dest, site, .. } = call.op else {
+            return None;
+        };
+        let descriptor = self.sites.get(site.0 as usize)?;
+        let finish = self.code.get(resume.0 as usize)?;
+        (descriptor.callee == Callee::StagedTuple(plan)
+            && descriptor.operands.len() == 2
+            && finish.source == call.source
+            && finish.op == Instruction::Finish(dest))
+        .then_some(ReturnSite {
+            caller,
+            dest,
+            resume,
+        })
+    }
+
     pub(crate) fn stream_return_site(
         &self,
         caller: FunctionId,
@@ -149,7 +177,8 @@ impl ExecutableModule {
                 site,
                 resume: Some(resume),
             } => {
-                let ordinary_target = match self.sites.get(site.0 as usize)?.callee {
+                let descriptor = self.sites.get(site.0 as usize)?;
+                let ordinary_target = match descriptor.callee {
                     Callee::Direct(known)
                     | Callee::CapturedIndirect {
                         function: known, ..
@@ -157,6 +186,18 @@ impl ExecutableModule {
                     Callee::Shaped(site) => {
                         site.target == callee && site.origin == instruction.source
                     }
+                    Callee::WithEvidence(proof) => {
+                        proof.function == callee
+                            && descriptor.operands.len() == usize::from(target.arity)
+                            && matches!(target.origin, Origin::Named { .. })
+                            && resume.0 == at.0.checked_add(2)?
+                    }
+                    Callee::CapturedChoice(targets) => targets.iter().any(|t| {
+                        t.function == callee && t.bound.checked_add(1) == Some(target.arity)
+                    }),
+                    Callee::StagedTuple(plan) => plan.final_target().is_some_and(|t| {
+                        t.function == callee && t.bound.checked_add(1) == Some(target.arity)
+                    }),
                     Callee::Indirect => true,
                     _ => false,
                 };

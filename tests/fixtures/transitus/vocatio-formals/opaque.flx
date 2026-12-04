@@ -1,0 +1,6 @@
+make(seed: z): z -> z := \ x -> - seed x
+opaque(x: z): .{ g: z -> z } := .{ g := make x }
+recv(x: z, f: z -> z): z := + (@ f x) 1z
+!^ =>
+    ! print "before"
+    ! print (recv 8z (.g (opaque 30z)))

@@ -1,14 +1,67 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum StreamClaims<'a> {
+    None,
+    Local,
+    Startup(startup::StreamStartup),
+    ComposedLocalReturned(startup::ComposedLocalReturned<'a>),
+}
+
 /// Lexical plain-action roots without cross-image startup dependencies.
 pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_imports(ir, Vec::new())
+    actions_with_claims(ir, Vec::new(), false, None, StreamClaims::None)
 }
 
 /// The composed root shares already published values, not initializer code.
 pub(in super::super) fn actions_with_imports(
     ir: ExecutionIr<'_>,
     imports: Vec<StartupImport>,
+) -> Option<ExecutableModule> {
+    actions_with_claims(ir, imports, false, None, StreamClaims::Local)
+}
+
+/// Explicit VM only; this lane cannot borrow an eager initializer image.
+pub(in super::super) fn actions_with_formals(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    actions_with_claims(ir, Vec::new(), true, None, StreamClaims::Local)
+}
+
+pub(in super::super) fn actions_with_imported_formals(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+    donors: &captura::ImportedDonors,
+) -> Option<ExecutableModule> {
+    actions_with_claims(ir, imports, true, Some(donors), StreamClaims::Local)
+}
+
+pub(in super::super) fn actions_with_stream_import(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+    stream: startup::StreamStartup,
+) -> Option<ExecutableModule> {
+    actions_with_claims(ir, imports, false, None, StreamClaims::Startup(stream))
+}
+
+pub(in super::super) fn actions_with_composed_local_return(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+    proof: startup::ComposedLocalReturned<'_>,
+) -> Option<ExecutableModule> {
+    actions_with_claims(
+        ir,
+        imports,
+        false,
+        None,
+        StreamClaims::ComposedLocalReturned(proof),
+    )
+}
+
+fn actions_with_claims(
+    ir: ExecutionIr<'_>,
+    imports: Vec<StartupImport>,
+    admit_formals: bool,
+    donors: Option<&captura::ImportedDonors>,
+    stream: StreamClaims<'_>,
 ) -> Option<ExecutableModule> {
     let source = ir.program();
     let scope = source.entry?;
@@ -22,6 +75,39 @@ pub(in super::super) fn actions_with_imports(
         return None;
     }
     let mut lower = Lower::new(source, true);
+    lower.local_stream_aliases = matches!(stream, StreamClaims::Local | StreamClaims::Startup(_));
+    match stream {
+        StreamClaims::Local if imports.is_empty() => {
+            lower.stream_formals =
+                stream_site::formals::FormalSuppliers::derive(source, &lower.captura);
+            lower.captured_streams =
+                stream_site::captures::ScopedPlans::derive(source, &lower.captura);
+        }
+        StreamClaims::Startup(proof) => {
+            if imports != [proof.import] {
+                return None;
+            }
+            lower.stream_formals = stream_site::formals::FormalSuppliers::derive_with_stream(
+                source,
+                &lower.captura,
+                proof,
+            )?;
+        }
+        StreamClaims::ComposedLocalReturned(proof) => {
+            lower.stream_formals =
+                stream_site::formals::FormalSuppliers::derive_composed_local_return(
+                    source,
+                    &lower.captura,
+                    proof,
+                    &imports,
+                )?;
+        }
+        _ => {}
+    }
+    if admit_formals {
+        lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
+    }
+    lower.call_evidence = call_evidence::CallEvidence::admit(source, !imports.is_empty())?;
     lower.image.action_imports = imports;
     // Set the root mode before interning any action-bearing checked types.
     let root = FunctionId(0);
@@ -46,8 +132,8 @@ pub(in super::super) fn actions_with_imports(
                 def,
             );
             if lower.decls.len() != before + 1
-                || !def.scheme.vars.is_empty()
-                || !def.scheme.constraints.is_empty()
+                || (!def.scheme.vars.is_empty() || !def.scheme.constraints.is_empty())
+                    && !lower.call_evidence.has_named(def.symbol)
             {
                 return None;
             }
@@ -116,8 +202,12 @@ pub(in super::super) fn actions_with_imports(
         || super::super::action::action_force_ownership(source, &lower.image, &lower.captura)
             .is_err()
         || lower.image.sites.iter().any(|site| {
-            matches!(site.callee, Callee::Context(ContextSite { callback: Some(target), .. })
-                if lower.image.capture_heads(target).next().is_some())
+            matches!(
+                site.callee,
+                Callee::Context(ContextSite { callback: Some(target), .. })
+                    | Callee::Stream(StreamSite { stored: true, callback: Some(target), .. })
+                    if lower.image.capture_heads(target).next().is_some()
+            )
         })
     {
         return None;

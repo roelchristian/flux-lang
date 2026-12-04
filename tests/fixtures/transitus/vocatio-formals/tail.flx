@@ -1,0 +1,7 @@
+add(a: z, b: z): z := + a b
+make(seed: z): z -> z := \ x -> - seed x
+recv(x: z, f: z -> z): z := @ f x
+bounce(x: z): z := recv x (make 30z)
+!^ =>
+    ! print "before"
+    ! print (bounce 8z, recv 7z (@ &add 10z))

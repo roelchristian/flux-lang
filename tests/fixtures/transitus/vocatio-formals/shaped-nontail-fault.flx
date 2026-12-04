@@ -1,0 +1,7 @@
+<< arr
+donor(a: array[z | ~f...]): array[z | ~f...] := arr.axes [2n 1n] a
+recv(a: array[z], f: array[z] -> array[z]): array[z] := arr.axes [1n 3n] (@ f a)
+passed := &donor
+matrix := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+!^ =>
+    ! print (recv matrix passed)

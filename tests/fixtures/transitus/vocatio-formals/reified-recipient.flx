@@ -1,0 +1,5 @@
+make(seed: z): z -> z := \ x -> - seed x
+recv(x: z, f: z -> z): z := + (@ f x) 1z
+!^ =>
+    ! print "before"
+    ! print (@ (@ &recv 8z) (make 50z))

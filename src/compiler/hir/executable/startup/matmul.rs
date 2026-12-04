@@ -158,7 +158,9 @@ mod tests {
         let checked = prepare(&parsed, Mode::Script).unwrap();
         let ir = checked.execution_ir();
         let mut image = lower::islands_eager_matmul(ir).unwrap();
-        let proof = image.startup_matmul.unwrap();
+        let super::super::StartupClaim::Matmul(proof) = image.startup_claim else {
+            panic!("expected matrix startup image");
+        };
         verify::module_with_eager_matmul(ir, &image).unwrap();
         assert!(verify::module(ir, &image).is_err());
         let executable = ExecutableModule::admit_eager_matmul_islands(ir)
@@ -224,9 +226,9 @@ mod tests {
         let mut forged = proof;
         forged.published.swap(0, 1);
         assert_ne!(forged, proof);
-        image.startup_matmul = Some(forged);
+        image.startup_claim = super::super::StartupClaim::Matmul(forged);
         assert!(verify::module_with_eager_matmul(ir, &image).is_err());
-        image.startup_matmul = Some(proof);
+        image.startup_claim = super::super::StartupClaim::Matmul(proof);
         verify::module_with_eager_matmul(ir, &image).unwrap();
     }
 

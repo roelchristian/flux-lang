@@ -82,6 +82,9 @@ enum ReturnEdge {
     Ordinary(Pc),
     /// Preserve the caller's expression and resume its exact Finish.
     Retained,
+    /// Intermediate stages retain the caller's Finish; the final stage
+    /// has an ordinary handoff if it saturates.
+    Staged(Option<Pc>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,6 +95,8 @@ enum CallOwnership {
         target: OwnedFunction,
         prefix: u16,
     },
+    CapturedChoice([(OwnedFunction, u16); 2]),
+    StagedTuple(Region, TuplePlan),
     DynamicIndirect,
     Seeded {
         first: OwnedFunction,
@@ -125,6 +130,8 @@ impl CallClaim {
             Callee::Native(site) => match site.operation {
                 CoreOp::StreamCollect | CoreOp::QueryMaterialize => LegacyDemand,
                 CoreOp::StreamRange
+                | CoreOp::StreamFrom
+                | CoreOp::StreamMap
                 | CoreOp::StreamRepeat
                 | CoreOp::StreamTake
                 | CoreOp::QueryFrom
@@ -133,17 +140,24 @@ impl CallClaim {
             },
             Callee::Direct(id) => Ordinary(qualify(id)),
             Callee::Shaped(site) => Ordinary(qualify(site.target)),
+            Callee::WithEvidence(site) => Ordinary(qualify(site.function)),
             Callee::CapturedIndirect { function, bound } => Captured {
                 target: qualify(function),
                 prefix: bound,
             },
+            Callee::CapturedChoice(targets) => {
+                CapturedChoice(targets.map(|target| (qualify(target.function), target.bound)))
+            }
             Callee::Indirect => DynamicIndirect,
+            Callee::StagedTuple(plan) => StagedTuple(region, plan),
             Callee::Seeded(plan) => Seeded {
                 first: qualify(plan.prefix.function),
                 second: qualify(plan.element.function),
             },
             Callee::Context(site) => DeferredConstruction(site.callback.map(qualify)),
-            Callee::Stream(site) if site.operation == CoreOp::StreamCollect => VerifiedDemand(None),
+            Callee::Stream(site) if site.operation == CoreOp::StreamCollect => {
+                VerifiedDemand(site.callback.map(qualify))
+            }
             Callee::Stream(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Query(site) if site.operation == CoreOp::QueryMaterialize => {
                 VerifiedDemand(None)
@@ -154,13 +168,21 @@ impl CallClaim {
         }
     }
 
-    fn targets(self) -> [Option<OwnedFunction>; 2] {
+    fn targets(self) -> [Option<OwnedFunction>; 3] {
         use CallOwnership::*;
         match self.target {
-            Ordinary(owner) | Captured { target: owner, .. } => [Some(owner), None],
-            Seeded { first, second } => [Some(first), Some(second)],
-            DeferredConstruction(owner) | VerifiedDemand(owner) => [owner, None],
-            NativeLeaf | DynamicIndirect | LegacyDemand => [None, None],
+            Ordinary(owner) | Captured { target: owner, .. } => [Some(owner), None, None],
+            CapturedChoice([(a, _), (b, _)]) => [Some(a), Some(b), None],
+            StagedTuple(region, plan) => std::array::from_fn(|i| {
+                let (target, _) = plan.stage(i)?;
+                Some(OwnedFunction {
+                    region,
+                    function: target.function,
+                })
+            }),
+            Seeded { first, second } => [Some(first), Some(second), None],
+            DeferredConstruction(owner) | VerifiedDemand(owner) => [owner, None, None],
+            NativeLeaf | DynamicIndirect | LegacyDemand => [None, None, None],
         }
     }
 }
@@ -267,6 +289,7 @@ impl RegionOwnership {
                         let descriptor = &image.sites[site.0 as usize];
                         let target = CallClaim::classify(region, descriptor.callee);
                         let returns = match (resume, target) {
+                            (_, CallOwnership::StagedTuple(..)) => ReturnEdge::Staged(resume),
                             (Some(next), _) => ReturnEdge::Ordinary(next),
                             (
                                 None,
@@ -395,16 +418,19 @@ impl RegionOwnership {
                         let claim = self.calls.get(site.0 as usize).ok_or_else(bad)?;
                         let descriptor = &image.sites[site.0 as usize];
                         let expected_target = CallClaim::classify(region, descriptor.callee);
-                        let expected_return = if let Some(next) = resume {
-                            ReturnEdge::Ordinary(next)
-                        } else if matches!(
-                            expected_target,
-                            CallOwnership::Seeded { .. } | CallOwnership::VerifiedDemand(_)
-                        ) {
-                            ReturnEdge::Retained
-                        } else {
-                            ReturnEdge::Immediate
-                        };
+                        let expected_return =
+                            if matches!(expected_target, CallOwnership::StagedTuple(..)) {
+                                ReturnEdge::Staged(resume)
+                            } else if let Some(next) = resume {
+                                ReturnEdge::Ordinary(next)
+                            } else if matches!(
+                                expected_target,
+                                CallOwnership::Seeded { .. } | CallOwnership::VerifiedDemand(_)
+                            ) {
+                                ReturnEdge::Retained
+                            } else {
+                                ReturnEdge::Immediate
+                            };
                         if claim.descriptor != descriptor.callee
                             || claim.operands != descriptor.operands
                             || claim.target != expected_target
@@ -426,6 +452,10 @@ impl RegionOwnership {
                             || !descriptor.operands.in_registers(function.register_count())
                             || resume
                                 .is_some_and(|next| next.0 != pc + 2 || next.0 >= function.end.0)
+                            || matches!(descriptor.callee, Callee::WithEvidence(proof)
+                            if image.return_site(id, at, proof.function).is_none_or(|site| {
+                                site.caller != id || site.dest != dest || Some(site.resume) != resume
+                            }))
                         {
                             return Err(bad());
                         }
@@ -954,6 +984,46 @@ last := step 5n
             proof.calls[idx] = call;
             proof.verify(ir, Region::Full, full).unwrap();
         });
+    }
+
+    #[test]
+    fn region_ownership_requires_stored_stream_consumer_to_callback_edge() {
+        let source = include_str!("../../../../benchmarks/fluxus_b08/local-alias.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let checked = prepare(&syntax, Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let action = ExecutableModule::admit_strict_formal_actions(ir)
+            .unwrap()
+            .unwrap();
+        let mut proof = RegionOwnership::collect(ir, Region::Action, &action).unwrap();
+        proof.verify(ir, Region::Action, &action).unwrap();
+        let (index, site, call) = proof
+            .calls
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match call.descriptor {
+                Callee::Stream(site) if site.stored => Some((index, site, *call)),
+                _ => None,
+            })
+            .unwrap();
+        let target = OwnedFunction {
+            region: Region::Action,
+            function: site.callback.unwrap(),
+        };
+        assert_eq!(call.target, CallOwnership::VerifiedDemand(Some(target)));
+        assert_eq!(call.returns, ReturnEdge::Retained);
+        for incorrect in [
+            CallOwnership::VerifiedDemand(None),
+            CallOwnership::VerifiedDemand(Some(OwnedFunction {
+                region: Region::Island,
+                ..target
+            })),
+        ] {
+            proof.calls[index].target = incorrect;
+            assert!(proof.verify(ir, Region::Action, &action).is_err());
+        }
+        proof.calls[index] = call;
+        proof.verify(ir, Region::Action, &action).unwrap();
     }
 
     #[test]

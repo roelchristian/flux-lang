@@ -1,0 +1,8 @@
+add(a: z, b: z): z := + a b
+bad(y: z): z := % y 0z
+recv(x: z, f: z -> z): z := + (@ f x) 1z
+!^ =>
+    ! print "before"
+    ! print (recv 7z (@ &add 10z))
+    ! print (recv 8z &bad)
+    ! print "after"
