@@ -13,8 +13,12 @@ mod array_builder;
 #[cfg(feature = "backend-audit")]
 mod audit;
 #[cfg(feature = "backend-audit")]
+mod audit_trace;
+#[cfg(feature = "backend-audit")]
 #[doc(hidden)]
 pub use audit::with_backend_audit_route;
+#[cfg(feature = "backend-audit")]
+pub(in crate::hir_eval) use audit_trace::Phase as ReferencePhase;
 pub(in crate::hir_eval) mod call_args;
 mod captures;
 pub(in crate::hir_eval) use captures::LexicalEnv;
@@ -102,8 +106,33 @@ pub(in crate::hir_eval) struct Eval<'a> {
     #[cfg(feature = "backend-audit")]
     reference_audit: Option<&'a audit::ReferenceAudit>,
     executable: Option<&'a scalar_vm::Images>,
-    vm_requested: bool,
+    backend: super::ExecutionBackend,
     vm_startup_active: bool,
+}
+
+#[cfg(feature = "backend-audit")]
+impl<'a> Eval<'a> {
+    pub(in crate::hir_eval) fn trace_phase(
+        &self,
+        phase: ReferencePhase,
+        origin: &'static str,
+        continuation: &'static str,
+    ) -> Option<audit_trace::PhaseScope<'a>> {
+        self.reference_audit
+            .and_then(audit::ReferenceAudit::trace)
+            .map(|trace| trace.phase(phase, origin, continuation, false))
+    }
+
+    fn trace_stage(
+        &self,
+        stage: ReferencePhase,
+        origin: &'static str,
+        continuation: &'static str,
+    ) -> Option<audit_trace::PhaseScope<'a>> {
+        self.reference_audit
+            .and_then(audit::ReferenceAudit::trace)
+            .map(|trace| trace.phase(stage, origin, continuation, true))
+    }
 }
 
 impl Eval<'_> {

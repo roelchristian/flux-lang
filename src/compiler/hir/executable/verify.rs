@@ -19,13 +19,46 @@ mod constructio;
 mod exceptio;
 
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
+    if image.startup_matmul.is_some() {
+        return Err(diagnose(
+            Span::default(),
+            "unexpected strict eager matrix product",
+        ));
+    }
+    verify_module(ir, image)
+}
+
+pub(super) fn module_with_eager_matmul(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    let proof = startup::MatmulStartup::derive(ir);
+    if !image.islands
+        || image.general_actions()
+        || proof.is_none_or(|proof| {
+            image.startup_matmul != Some(proof)
+                || !image
+                    .functions
+                    .iter()
+                    .any(|function| function.origin == proof.owner)
+        })
+    {
+        return Err(diagnose(
+            Span::default(),
+            "incorrect strict eager matrix product",
+        ));
+    }
+    verify_module(ir, image)
+}
+
+fn verify_module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
     Verify::new(ir.program(), image)?.verify()?;
     if image.general_actions() {
         let bindings = super::captura::CapturaBindings::new(ir.program(), true);
         super::action::action_force_ownership(ir.program(), image, &bindings).map_err(|span| {
             diagnose(
                 span,
-                "force has no closed action producer in its contextual image",
+                "force has no closed action producer in its verified image",
             )
         })?;
     }
@@ -153,9 +186,13 @@ impl<'a> Verify<'a> {
                 return Err(invalid("unsupported or duplicate callable type"));
             }
         }
+        // A rejected startup candidate can leave an inert type descriptor.
+        // Only an independently verified startup owner may use this allowance.
+        let has_startup = image.islands && !image.general_actions();
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !vm_whole_type(ty, image.general_actions())
+            if !(vm_whole_type(ty, image.general_actions())
+                || has_startup && startup::value_type(ty))
                 || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
             {
                 return Err(invalid("unsupported or duplicate whole register type"));
@@ -378,6 +415,36 @@ impl<'a> Verify<'a> {
                 });
                 continue;
             }
+            if matches!(function.origin, Origin::Initializer { .. }) {
+                let def = function
+                    .origin
+                    .definition(self.source)
+                    .ok_or_else(|| invalid("startup owner is not an eager root definition"))?;
+                let body = def.body;
+                if self.image.general_actions()
+                    || !seen.insert(body)
+                    || function.arity != 0
+                    || !function.variables.is_empty()
+                    || !def.scheme.vars.is_empty()
+                    || !def.scheme.constraints.is_empty()
+                    || !def.scheme.row_lacks.is_empty()
+                    || def.scheme.ty != self.source.node(body).ty
+                    || !startup::value_type(&def.scheme.ty)
+                    || scalar(&def.scheme.ty)
+                        .or_else(|| self.whole_types.get(&def.scheme.ty).copied())
+                        != Some(function.result)
+                {
+                    return Err(invalid(
+                        "startup owner or its closed result signature differs",
+                    ));
+                }
+                self.owners.push(Owner {
+                    origin: function.origin,
+                    body,
+                    formals: &[],
+                });
+                continue;
+            }
             let (body, formals, declared, symbol) = match function.origin {
                 Origin::Anonymous(expr) => {
                     let node = self
@@ -421,7 +488,9 @@ impl<'a> Verify<'a> {
                 return Err(invalid("duplicate executable body owner"));
             }
             let (inputs, result, variables) = island_signature(declared, formals.len(), |ty| {
-                self.whole_types.get(ty).copied()
+                vm_whole_type(ty, self.image.general_actions())
+                    .then(|| self.whole_types.get(ty).copied())
+                    .flatten()
             })
             .ok_or_else(|| invalid("unsupported island callable signature"))?;
             if function.result != result
@@ -463,7 +532,13 @@ impl<'a> Verify<'a> {
             return scalar(ty).or_else(|| match ty {
                 Type::Never => Some(Ty::Never),
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
-                _ => self.whole_types.get(ty).copied(),
+                _ if vm_whole_type(ty, self.image.general_actions())
+                    || matches!(frame.owner.origin, Origin::Initializer { .. })
+                        && startup::value_type(ty) =>
+                {
+                    self.whole_types.get(ty).copied()
+                }
+                _ => None,
             });
         }
         if frame.root_locals_frame {
@@ -681,6 +756,19 @@ impl<'a> Verify<'a> {
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
+        let initializer = matches!(frame.owner.origin, Origin::Initializer { .. });
+        if initializer
+            && !startup::may_evaluate(
+                ExecutionIr::from_prepared(self.source),
+                frame.owner.origin,
+                id,
+                self.image.startup_matmul,
+            )
+        {
+            return Err(invalid(
+                "operation is not an admitted eager initializer expression",
+            ));
+        }
         let nested = self.nested_owner();
         if depth >= MAX_DEPTH
             || self.image.general_actions() && depth >= MAX_ACTION_IMAGE_DEPTH
@@ -835,6 +923,15 @@ impl<'a> Verify<'a> {
                     return Err(invalid("reference type mismatch"));
                 }
                 self.expect(id, frame, Instruction::Reference { dest, function })?;
+            }
+            ExprKind::Block {
+                suspended: true, ..
+            } if initializer => {
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Construct(Construct::SuspendInert(dest)),
+                )?;
             }
             ExprKind::Block {
                 suspended: true, ..
@@ -1257,12 +1354,20 @@ impl<'a> Verify<'a> {
                                 || self.checked_stream_site(id).is_none())
                             && (actual.operation != CoreOp::QueryMaterialize
                                 || self.query_site(id).is_none())
-                            && super::super::NativeKernelSite::admit(
-                                ExecutionIr::from_prepared(self.source),
-                                id,
-                            )
-                            .or(packed_replay)
-                                == Some(actual) =>
+                            && (if initializer {
+                                startup::initializer_kernel(
+                                    ExecutionIr::from_prepared(self.source),
+                                    frame.owner.origin,
+                                    id,
+                                    self.image.startup_matmul,
+                                )
+                            } else {
+                                super::super::NativeKernelSite::admit(
+                                    ExecutionIr::from_prepared(self.source),
+                                    id,
+                                )
+                                .or(packed_replay)
+                            }) == Some(actual) =>
                     {
                         false
                     }

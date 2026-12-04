@@ -20,6 +20,32 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus B (0.101.05 Radix):** Verify ordinary guarded action roots
+  without relying on an unrelated contextual operation. Root construction,
+  forcing, fallible scopes and ordered traversal can stay on one VM.
+  Inspection still returns suspended values without forcing them a second
+  time. HIR remains the default.
+
+**0.101.04 Initium II** — Admit complete closed aggregate startup schedules,
+including exact dense and column-table constructors and inert captured values,
+under the existing independently verified lexical layout. No backend default
+or root/effect force ownership change.
+
+- **Transitus (0.101.03 Unitas):** Verify one program-level map of startup,
+  entry, callable and native continuation ownership across existing images.
+  Keep legacy bridges explicit, without changing lowering coverage or the
+  production backend.
+
+- **Transitus B (0.101.02 Electio):** Select reference HIR or verified VM
+  execution consistently through the CLI, REPL, and scoped Rust embedding.
+  VM selection refuses incomplete ownership without running or restarting on
+  HIR. The production default remains HIR; the mixed Registrum preview is
+  still available as a separate developer mode.
+
+- **Transitus (0.101.01 Probatio V):** Optionally attribute bounded reference
+  evaluator entries to startup, roots, callbacks and actual VM transfers.
+  Preserve schema-2 receipt compatibility and the HIR default.
+
 - **Transitus B (0.101.19 Concordia V, infrastructure):** Add manual
   Linux, Windows and Apple Silicon candidate-evidence collection, with
   exact runtime identity and unresolved performance gates kept explicit.

@@ -13,20 +13,21 @@ use super::{
 use crate::{
     hir::{
         executable::{
-            ActionBlock, ActionInstruction, Binding, Callee, Capture, ExecutableModule, FunctionId,
-            Instruction, Origin, Pc, Reg, ReturnSite,
+            ownership::{self, EntryOwner, Ingress, Region, RegionOwnership, StartupOwner},
+            ActionBlock, ActionInstruction, Binding, Callee, Capture, ContextSite,
+            ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg, ReturnSite,
         },
-        Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
+        CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
     hir_eval::{
         as_bool,
         resources::{TrackedVec, ValueBuilder},
-        wide, Action, Function, V,
+        wide, Action, ExecutionBackend, Function, V,
     },
     resolve::SymbolId,
     types::Type,
 };
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 mod actio;
 #[cfg(test)]
@@ -66,35 +67,79 @@ mod ready_packed_tests;
 #[cfg(test)]
 mod reditus;
 
-thread_local! {
-    static ENABLED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Scoped developer-only execution opt-in used by the CLI and differential
-/// tests. Nested invocations and unwinding restore the previous selection.
+/// Compatibility toggle for developer-only mixed execution. Explicit
+/// [ExecutionBackend] scopes take precedence.
 #[doc(hidden)]
 pub fn with_registrum<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            ENABLED.set(self.0);
-        }
-    }
-    let _reset = Restore(ENABLED.replace(enabled));
-    run()
+    ExecutionBackend::during_registrum(enabled, run)
 }
 
 pub(super) struct Image {
     code: ExecutableModule,
-    bodies: Vec<Option<FunctionId>>,
-    actions: Option<Vec<Option<FunctionId>>>,
+    owners: RegionOwnership,
     /// Only functions with a callback-free lexical site are stored here.
     contextual_captures: std::collections::HashMap<FunctionId, Box<[u32]>>,
 }
 
 pub(super) struct Images {
     scalar: [Option<Image>; 3],
-    folds: Box<[FoldSite]>,
+    ingress: Ingress,
+    startup: Option<crate::hir::executable::VerifiedStartup>,
+    // This HIR-owned adapter may discover a VM callback in another physical
+    // image after preparation. It does not confer verified inter-region ownership.
+    reference_folds: Box<[FoldSite]>,
+}
+
+/// A root claimed before any authored initialization or effect. A raw
+/// non-action entry uses an ordinary verified return but never goes through
+/// the reference action driver to produce its entry-contract diagnostic.
+#[derive(Clone, Copy)]
+pub(super) enum RootExecution<'a> {
+    Absent,
+    OwnedAction {
+        source: ExprId,
+        image: &'a Image,
+        function: FunctionId,
+    },
+    NonAction {
+        source: ExprId,
+        image: &'a Image,
+        function: FunctionId,
+    },
+    Reference(ExprId),
+}
+
+impl<'a> RootExecution<'a> {
+    pub(super) fn select(
+        entry: Option<ExprId>,
+        images: Option<&'a Images>,
+        backend: ExecutionBackend,
+    ) -> Self {
+        let Some(source) = entry else {
+            return Self::Absent;
+        };
+        if let Some(images) = images {
+            if let Some((image, function)) = images.entry_owner(source, images.ingress.closed) {
+                return Self::OwnedAction {
+                    source,
+                    image,
+                    function,
+                };
+            }
+            // Keep the experimental Preview's reference treatment of raw
+            // entries; strict VM uses only a verified raw expression owner.
+            if backend == ExecutionBackend::Vm {
+                if let Some((image, function)) = images.entry_owner(source, images.ingress.scalar) {
+                    return Self::NonAction {
+                        source,
+                        image,
+                        function,
+                    };
+                }
+            }
+        }
+        Self::Reference(source)
+    }
 }
 
 impl Images {
@@ -102,22 +147,23 @@ impl Images {
         &self,
         ir: ExecutionIr<'hir>,
     ) -> R<Option<(&Image, crate::hir::executable::ExecutableStartup<'hir, '_>)>> {
-        let Some(image) = self.scalar[0].as_ref() else {
+        let StartupOwner::Verified(region) = self.ingress.startup else {
             return Ok(None);
         };
-        Ok(image
-            .code
-            .claim_startup(ir)
-            .map_err(Control::Fatal)?
-            .map(|startup| (image, startup)))
+        let image = self.scalar[region.slot()]
+            .as_ref()
+            .expect("verified startup region");
+        let schedule = self.startup.as_ref().expect("verified startup schedule");
+        Ok(Some((image, schedule.view(ir).map_err(Control::Fatal)?)))
     }
 
-    pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
-        [0, 2].into_iter().find_map(|index| {
-            let image = self.scalar[index].as_ref()?;
-            let (scope, function) = image.code.closed_root_action()?;
-            (scope == entry).then_some((image, function))
-        })
+    fn entry_owner(
+        &self,
+        entry: ExprId,
+        claim: Option<EntryOwner>,
+    ) -> Option<(&Image, FunctionId)> {
+        let owner = claim.filter(|owner| owner.source == entry)?.target;
+        Some((self.scalar[owner.region.slot()].as_ref()?, owner.function))
     }
 
     pub(super) fn eligible(
@@ -136,7 +182,8 @@ impl Images {
         env: usize,
         selected_arm: Option<Origin>,
     ) -> Option<(&Image, FunctionId)> {
-        self.scalar.iter().flatten().find_map(|image| {
+        Region::ORDER.into_iter().find_map(|region| {
+            let image = self.scalar[region.slot()].as_ref()?;
             let function = image.body(body)?;
             let origin = image.code.functions[function.0 as usize].origin;
             if matches!(
@@ -144,6 +191,7 @@ impl Images {
                 Origin::RootActionTail { .. }
                     | Origin::NestedActionBody { .. }
                     | Origin::ActionBody { .. }
+                    | Origin::Initializer { .. }
             ) || matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
                 && selected_arm != Some(origin)
             {
@@ -156,21 +204,30 @@ impl Images {
     }
 
     pub(super) fn fold_site(&self, origin: ExprId) -> Option<FoldSite> {
-        self.folds
+        self.reference_folds
             .binary_search_by_key(&origin.0, |site| site.origin.0)
             .ok()
-            .map(|index| self.folds[index])
+            .map(|index| self.reference_folds[index])
     }
 }
 
-pub(super) fn enabled() -> bool {
-    ENABLED.get()
+/// Keep the developer preview's calibrated root domain. Explicit VM mode
+/// can select the additional Radix roots. Both routes use the same checked
+/// image and machine; this filter conveys no executable ownership.
+fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
+    let mut needs_context = false;
+    for call in &image.sites {
+        if let Callee::Context(site) = call.callee {
+            if !ContextSite::leaf(site.op) && site.op != CoreOp::Absent {
+                return true;
+            }
+            needs_context = true;
+        }
+    }
+    !needs_context
 }
 
-pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
-    if !enabled() {
-        return Ok(None);
-    }
+pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option<Images>> {
     let ir = ExecutionIr::from_prepared(program);
     let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
     let scoped = program.arena.iter().any(|node| match &node.kind {
@@ -183,7 +240,22 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
             .any(|step| matches!(step, crate::hir::Step::Define(def) if !def.formals.is_empty())),
         _ => false,
     });
-    let islands = if root.is_none() || scoped {
+    let needs_startup = program
+        .groups
+        .iter()
+        .flatten()
+        .any(|def| def.formals.is_empty())
+        && root
+            .as_ref()
+            .is_none_or(|image| !image.closed_scalar_startup());
+    let strict_eager = if needs_startup && backend == ExecutionBackend::Vm {
+        ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
+    } else {
+        None
+    };
+    let islands = if strict_eager.is_some() {
+        strict_eager
+    } else if root.is_none() || scoped || needs_startup {
         ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
     } else {
         None
@@ -194,33 +266,67 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
     {
         None
     } else {
-        ExecutableModule::admit_actions(ir).map_err(Control::Fatal)?
+        ExecutableModule::admit_actions(ir)
+            .map_err(Control::Fatal)?
+            .filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))
     };
     if root.is_none() && islands.is_none() && actions.is_none() {
         return Ok(None);
     }
-    let scalar =
-        [root, islands, actions].map(|code| code.map(|code| Image::new(code, program.arena.len())));
-    let folds = (0..program.arena.len())
+    let physical = [root, islands, actions];
+    let ownership::Ownership {
+        ingress,
+        regions,
+        startup,
+    } = ownership::assemble(ir, physical.each_ref().map(Option::as_ref)).map_err(Control::Fatal)?;
+    let mut owners = regions.into_iter();
+    let scalar = physical.map(|code| {
+        let region = owners.next().expect("three independently verified regions");
+        code.zip(region)
+            .map(|(code, region)| Image::new(code, region))
+    });
+    let reference_folds = (0..program.arena.len())
         .filter_map(|index| FoldSite::admit(ir, ExprId(index)))
         .filter(|site| site.verify(ir))
         .collect();
-    Ok(Some(Images { scalar, folds }))
+    Ok(Some(Images {
+        scalar,
+        ingress,
+        startup,
+        reference_folds,
+    }))
 }
 
 impl Image {
-    fn new(code: ExecutableModule, arena_len: usize) -> Self {
-        let mut bodies = vec![None; arena_len];
-        let mut actions = code.general_actions().then(|| vec![None; arena_len]);
+    #[cfg(feature = "backend-audit")]
+    pub(super) fn trace_delegate(
+        &self,
+        expr: ExprId,
+        function: FunctionId,
+    ) -> super::audit_trace::Delegate {
+        let origin = match self.code.functions[function.0 as usize].origin {
+            Origin::Named { .. } => "named",
+            Origin::Scoped { .. } => "scoped",
+            Origin::Anonymous(_) => "anonymous",
+            Origin::MatchArm { .. } => "match_arm",
+            Origin::RecoveryArm { .. } => "recovery_arm",
+            Origin::Entry => "entry",
+            Origin::RootActionTail { .. } => "root_action_tail",
+            Origin::NestedActionBody { .. } => "nested_action_body",
+            Origin::ActionBody { .. } => "action_body",
+            Origin::Initializer { .. } => "initializer",
+        };
+        super::audit_trace::Delegate {
+            expr_id: expr.0,
+            function: function.0,
+            origin,
+        }
+    }
+
+    fn new(code: ExecutableModule, owners: RegionOwnership) -> Self {
         let mut contextual_captures = std::collections::HashMap::new();
-        for (index, function) in code.functions.iter().enumerate() {
-            let body = code.code[function.start.0 as usize].source;
+        for index in 0..code.functions.len() {
             let id = FunctionId(index as u32);
-            if let Origin::ActionBody { scope } = function.origin {
-                actions.as_mut().expect("verified action image")[scope.0] = Some(id);
-            } else {
-                bodies[body.0] = Some(id);
-            }
             let mut heads = code.capture_heads(id).collect::<Vec<_>>();
             if !heads.is_empty() {
                 heads.sort_unstable();
@@ -230,14 +336,17 @@ impl Image {
         }
         Self {
             code,
-            bodies,
-            actions,
+            owners,
             contextual_captures,
         }
     }
 
     fn body(&self, body: ExprId) -> Option<FunctionId> {
-        self.bodies.get(body.0).copied().flatten()
+        self.owners.body(body)
+    }
+
+    fn action(&self, scope: ExprId) -> Option<FunctionId> {
+        self.owners.action(scope)
     }
 
     fn single_block(&self, function: FunctionId, scope: ExprId, span: Span) -> R<ActionBlock> {
@@ -421,6 +530,28 @@ impl<'a> ReturnStack<'a> {
 
     fn push_force(&mut self, resume: BlockReturn) {
         self.force.publish(self.ordinary.len(), resume);
+    }
+
+    #[cfg(feature = "backend-audit")]
+    fn trace_continuation(&self) -> &'static str {
+        let depth = self.ordinary.len();
+        let force_next = match &self.force {
+            ForceSlots::Disabled => false,
+            ForceSlots::Inline(slot) => slot.as_ref().is_some_and(|(at, _)| *at == depth),
+            ForceSlots::Tracked(slots) => slots
+                .last()
+                .is_some_and(|(at, value)| *at == depth && value.is_some()),
+        };
+        if force_next {
+            return "action_force";
+        }
+        match self.ordinary.last() {
+            Some(ReturnEntry::Ordinary(_)) => "ordinary_call",
+            Some(ReturnEntry::Seeded(_)) => "seeded_reduction",
+            Some(ReturnEntry::Context(_)) => "context_action",
+            Some(ReturnEntry::Demand(pending)) => pending.trace_family(),
+            None => "machine_root",
+        }
     }
 
     fn pop(&mut self) -> Return {
@@ -1134,6 +1265,10 @@ impl<'a> Machine<'a> {
         use super::call_args::CallArgs;
         #[cfg(feature = "backend-audit")]
         let _reference_scope = eval.reference_audit.map(|audit| audit.machine());
+        #[cfg(feature = "backend-audit")]
+        let trace = eval
+            .reference_audit
+            .and_then(super::audit::ReferenceAudit::trace);
         eval.record(Event::VmImageEntry);
         #[cfg(test)]
         let _construction_watch = constructio::watch::machine();
@@ -1144,6 +1279,38 @@ impl<'a> Machine<'a> {
         loop {
             let at = self.active.pc;
             let instruction = &self.image.code.code[at.0 as usize];
+            #[cfg(feature = "backend-audit")]
+            if let Some(trace) = trace {
+                let kind = match instruction.op {
+                    Instruction::Call { site, .. } => {
+                        match self.image.code.sites[site.0 as usize].callee {
+                            Callee::Native(native) => {
+                                crate::builtins::for_operation(native.operation)
+                                    .map_or("shared_kernel", |entry| entry.canonical)
+                            }
+                            Callee::Stream(_) => "stream_demand",
+                            Callee::Query(_) => "query_demand",
+                            Callee::Traversal(_) => "traversal_demand",
+                            Callee::Spectral(_) => "spectral_demand",
+                            Callee::Context(_) => "context",
+                            Callee::Seeded(_) => "seeded",
+                            _ => "call",
+                        }
+                    }
+                    Instruction::ForceBlock { .. } | Instruction::ForceHostLeaf { .. } => "force",
+                    Instruction::Action(_) => "action",
+                    Instruction::Return(_) => "return",
+                    Instruction::Finish(_) => "result_settlement",
+                    _ => "instruction",
+                };
+                trace.machine_location(super::audit_trace::MachineLocation {
+                    function: self.active.function.0,
+                    pc: at.0,
+                    expr_id: instruction.source.0,
+                    instruction: kind,
+                    continuation: self.returns.trace_continuation(),
+                });
+            }
             #[cfg(test)]
             if profiling {
                 let site =
@@ -1375,8 +1542,14 @@ impl<'a> Machine<'a> {
                         .ok_or_else(|| invariant(span, "missing verified call scope"))?
                         .resolved = Some(value);
                 }
-                Instruction::Call { dest, site, .. } => {
-                    let call = &self.image.code.sites[site.0 as usize];
+                Instruction::Call { dest, .. } => {
+                    let call = self
+                        .image
+                        .owners
+                        .call(&self.image.code, self.active.function, at, instruction)
+                        .ok_or_else(|| {
+                            invariant(span, "missing verified program call ownership")
+                        })?;
                     if let Callee::Direct(function) = call.callee {
                         if !self.image.code.islands()
                             && call.operands.len() > 2
@@ -1487,6 +1660,23 @@ impl<'a> Machine<'a> {
                                 })?;
                             eval.record(match native.family {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
+                                KernelFamily::StartupData if eval.vm_startup_active => {
+                                    if matches!(
+                                        native.operation,
+                                        crate::hir::CoreOp::ArrayForm
+                                            | crate::hir::CoreOp::ArrayMatMul
+                                    ) {
+                                        Event::NucleusArrayCall
+                                    } else {
+                                        Event::NucleusRelationalCall
+                                    }
+                                }
+                                KernelFamily::StartupData => {
+                                    return Err(invariant(
+                                        span,
+                                        "startup kernel entered outside its schedule",
+                                    ));
+                                }
                                 KernelFamily::Spectrum => Event::VmNativeSpectrumCall,
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
@@ -1870,7 +2060,8 @@ reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
             assert_eq!(vm_work, work);
             assert_eq!(reference.nucleus_array_calls, 0);
             assert_eq!(reference.vm_fold_callback_vm_returns, 0);
-            assert_eq!(vm.nucleus_array_calls, 3);
+            assert_eq!(vm.vm_startup_initializer_publications, 1);
+            assert_eq!(vm.nucleus_array_calls, 4); // one dense constructor and three dots
             assert_eq!(vm.vm_fold_callback_vm_returns, 3);
             assert_eq!(vm.vm_fold_callback_resumes, 6);
         }

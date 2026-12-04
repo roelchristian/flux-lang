@@ -116,6 +116,7 @@ impl<'a> Lower<'a> {
                 functions: Vec::new(),
                 groups: Vec::new(),
                 islands,
+                startup_matmul: None,
                 globals: Vec::new(),
                 entry: None,
                 constants: Vec::new(),
@@ -259,7 +260,8 @@ impl<'a> Lower<'a> {
             if let Type::Var(id) = ty {
                 return variables.contains(id).then_some(Ty::Variable(*id));
             }
-            return self.whole_type(ty);
+            let initializer = matches!(self.active_owner, Some((Origin::Initializer { .. }, _, _)));
+            return self.intern_whole(ty, initializer);
         }
         if !callable_type(ty) {
             return None;
@@ -277,12 +279,19 @@ impl<'a> Lower<'a> {
     }
 
     fn whole_type(&mut self, ty: &'a Type) -> Option<Ty> {
+        self.intern_whole(ty, false)
+    }
+
+    fn intern_whole(&mut self, ty: &'a Type, initializer: bool) -> Option<Ty> {
+        if !(vm_whole_type(ty, self.image.general_actions())
+            || initializer && startup::value_type(ty))
+        {
+            return None;
+        }
         if let Some(id) = self.whole_types.get(ty) {
             return Some(*id);
         }
-        if self.image.whole_types.len() == MAX_WHOLE_TYPES
-            || !vm_whole_type(ty, self.image.general_actions())
-        {
+        if self.image.whole_types.len() == MAX_WHOLE_TYPES {
             return None;
         }
         let id = Ty::Whole(self.image.whole_types.len() as u16);
@@ -485,6 +494,19 @@ impl<'a> Lower<'a> {
             return None;
         }
         let node = self.source.node(id);
+        let initializer = self.active_owner.as_ref().and_then(|(owner, _, _)| {
+            matches!(owner, Origin::Initializer { .. }).then_some(*owner)
+        });
+        if initializer.is_some_and(|owner| {
+            !startup::may_evaluate(
+                ExecutionIr::from_prepared(self.source),
+                owner,
+                id,
+                self.image.startup_matmul,
+            )
+        }) {
+            return None;
+        }
         let ty = self.ty(&node.ty)?;
         if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. }) {
             return None;
@@ -570,6 +592,11 @@ impl<'a> Lower<'a> {
                     return None;
                 }
                 self.emit(id, Instruction::Reference { dest, function })?;
+            }
+            ExprKind::Block {
+                suspended: true, ..
+            } if initializer.is_some() => {
+                self.emit(id, Instruction::Construct(Construct::SuspendInert(dest)))?;
             }
             ExprKind::Block {
                 suspended: true, ..
@@ -822,6 +849,14 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Scalar(*op)
                     }
+                    Target::Builtin(_) if initializer.is_some() => {
+                        Callee::Native(startup::initializer_kernel(
+                            ExecutionIr::from_prepared(self.source),
+                            initializer?,
+                            id,
+                            self.image.startup_matmul,
+                        )?)
+                    }
                     Target::Builtin(CoreOp::Apply) if self.image.islands => {
                         let [callee, operand] = args.as_slice() else {
                             return None;
@@ -1060,21 +1095,41 @@ impl<'a> Lower<'a> {
 // does not prevent a scalar closure born inside it from running; a match or
 // typed recovery can enter a compiled arm after the reference evaluator selects it.
 pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    island_image(ir, true, None).or_else(|| island_image(ir, false, None))
+}
+
+pub(super) fn islands_eager_matmul(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    let proof = startup::MatmulStartup::derive(ir)?;
+    let image = island_image(ir, true, Some(proof))?;
+    image
+        .functions
+        .iter()
+        .any(|function| function.origin == proof.owner)
+        .then_some(image)
+}
+
+fn island_image(
+    ir: ExecutionIr<'_>,
+    startup: bool,
+    matmul: Option<startup::MatmulStartup>,
+) -> Option<ExecutableModule> {
     use crate::hir::Step;
     let source = ir.program();
     if source.arena.len() > MAX_NODES || source.groups.len() > MAX_NODES {
         return None;
     }
     let mut lower = Lower::new(source, true);
+    lower.image.startup_matmul = matmul;
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
-            lower.add_definition(
-                Origin::Named {
-                    group: group as u32,
-                    slot: slot as u32,
-                },
-                def,
-            );
+            let (group, slot) = (group as u32, slot as u32);
+            if def.formals.is_empty() {
+                if startup {
+                    let _ = lower.add_initializer(Origin::Initializer { group, slot }, def);
+                }
+            } else {
+                lower.add_definition(Origin::Named { group, slot }, def);
+            }
         }
     }
     for (i, node) in source.arena.iter().enumerate() {
@@ -1166,6 +1221,25 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
             }
         }
     }
+    let requested = source
+        .groups
+        .iter()
+        .flatten()
+        .filter(|def| def.formals.is_empty())
+        .count();
+    let admitted = lower
+        .decls
+        .iter()
+        .zip(&rejected)
+        .filter(|(decl, rejected)| !**rejected && matches!(decl.origin, Origin::Initializer { .. }))
+        .count();
+    if admitted != requested {
+        for (decl, reject) in lower.decls.iter().zip(&mut rejected) {
+            if matches!(decl.origin, Origin::Initializer { .. }) {
+                *reject = true;
+            }
+        }
+    }
     let mut index = 0;
     let mut next = 0;
     let relocated: Vec<_> = rejected
@@ -1212,6 +1286,33 @@ pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
 }
 
 impl<'a> Lower<'a> {
+    fn add_initializer(&mut self, origin: Origin, def: &'a Definition) -> Option<()> {
+        if self.decls.len() >= MAX_NODES
+            || !def.scheme.vars.is_empty()
+            || !def.scheme.constraints.is_empty()
+            || !def.scheme.row_lacks.is_empty()
+            || def.scheme.ty != self.source.node(def.body).ty
+            || !startup::may_evaluate(
+                ExecutionIr::from_prepared(self.source),
+                origin,
+                def.body,
+                self.image.startup_matmul,
+            )
+        {
+            return None;
+        }
+        let result = scalar(&def.scheme.ty).or_else(|| self.intern_whole(&def.scheme.ty, true))?;
+        self.decls.push(Decl {
+            origin,
+            body: def.body,
+            formals: Vec::new(),
+            inputs: Vec::new(),
+            result,
+            variables: Vec::new(),
+        });
+        Some(())
+    }
+
     fn add_definition(&mut self, origin: Origin, def: &'a Definition) {
         if def
             .scheme

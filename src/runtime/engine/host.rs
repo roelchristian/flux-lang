@@ -2,6 +2,7 @@
 use super::{
     control::{uncaught, Control},
     measure::{Counters, ExecutionMetrics},
+    scalar_vm::RootExecution,
     Eval,
 };
 use crate::{
@@ -9,7 +10,8 @@ use crate::{
     hir::{ExecutionIr, HirProgram, Span},
     hir_eval::{
         cancellation, error, inspect, invariant, resources, value::presentation::present, wide,
-        CancellationToken, FsInput, PresentationOptions, RuntimeInput, RuntimeOptions, R, V,
+        CancellationToken, ExecutionBackend, FsInput, PresentationOptions, RuntimeInput,
+        RuntimeOptions, R, V,
     },
     Error, HostCapabilities, HostEnvironment,
 };
@@ -174,21 +176,60 @@ fn evaluate_observed(
         execution,
         cancellation: token,
     } = observed;
-    // Admit (or decline) the experimental scalar image before any runtime
-    // charge, initializer, or host interaction. No replay after selection.
-    let executable = super::scalar_vm::admit(program)?;
+    // Capture the request once for this evaluator. Host callbacks may run
+    // independent executions under a different scoped request.
+    let backend = ExecutionBackend::selected();
+    let entry_span = program
+        .entry
+        .map_or_else(Span::default, |id| program.node(id).span);
+    if backend == ExecutionBackend::Vm {
+        // Preserve host configuration and up-front cancellation precedence
+        // even when VM admission would decline. This does not open a ledger
+        // or consume the existing authored execution checkpoint.
+        options.validate().map_err(Control::Fatal)?;
+        if token.is_some_and(CancellationToken::is_cancelled) {
+            return Err(error(entry_span, cancellation::CANCELLED));
+        }
+    }
+    let executable = if backend.requests_vm() {
+        super::scalar_vm::admit(program, backend)?
+    } else {
+        None
+    };
     let startup = match &executable {
         Some(images) => images.startup(ExecutionIr::from_prepared(program))?,
         None => None,
     };
-    let vm_requested = super::scalar_vm::enabled();
+    let root = RootExecution::select(program.entry, executable.as_ref(), backend);
+    let unsupported = if backend == ExecutionBackend::Vm {
+        // An executable island does not prove ownership of startup or entry.
+        // Decline unowned execution before any authored work or host I/O.
+        let mut unsupported = None;
+        if startup.is_none() {
+            let eager = program
+                .groups
+                .iter()
+                .flatten()
+                .find(|def| def.formals.is_empty());
+            unsupported = eager.map(|def| {
+                (
+                    def.span,
+                    "VM backend cannot own an eager initializer in this program",
+                )
+            });
+        }
+        if let (None, RootExecution::Reference(entry)) = (unsupported, root) {
+            unsupported = Some((
+                program.node(entry).span,
+                "VM backend cannot own this program entry",
+            ));
+        }
+        unsupported
+    } else {
+        None
+    };
     #[cfg(feature = "backend-audit")]
-    let request = super::audit::Request::current().map_err(|why| {
-        let span = program
-            .entry
-            .map_or_else(Span::default, |id| program.node(id).span);
-        error(span, why)
-    })?;
+    let request = super::audit::Request::current().map_err(|why| error(entry_span, why))?;
     #[cfg(feature = "backend-audit")]
     let reference_audit = request.as_ref().and_then(super::audit::Request::reference);
     #[cfg(feature = "backend-audit")]
@@ -199,10 +240,17 @@ fn evaluate_observed(
     let _audit = request.map(|request| {
         request.observe(
             execution.expect("audit counters when requested"),
-            vm_requested && executable.is_none(),
+            if backend == ExecutionBackend::Vm {
+                unsupported.is_some()
+            } else {
+                backend.requests_vm() && executable.is_none()
+            },
             reference_audit.as_ref(),
         )
     });
+    if let Some((span, reason)) = unsupported {
+        return Err(error(span, reason));
+    }
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
     let _io = crate::hir_eval::io_budget::Scope::enter();
@@ -221,9 +269,6 @@ fn evaluate_observed(
         resources::enter(options)
     }
     .map_err(Control::Fatal)?;
-    let entry_span = program
-        .entry
-        .map_or_else(Span::default, |id| program.node(id).span);
     cancellation::checkpoint(entry_span)?;
     let native_stack_anchor = 0u8;
     let mut eval = Eval {
@@ -247,7 +292,7 @@ fn evaluate_observed(
         #[cfg(feature = "backend-audit")]
         reference_audit: reference_audit.as_ref(),
         executable: executable.as_ref(),
-        vm_requested,
+        backend,
         vm_startup_active: false,
         controlled: token.is_some(),
         numerical_metrics: numerical.is_some().then(NumericalMetrics::default),
@@ -256,54 +301,99 @@ fn evaluate_observed(
             peak_expression_depth: 0,
         }),
     };
-    if let Some((image, startup)) = startup {
-        super::initium::execute(&mut eval, image, &startup)?;
-    } else {
-        // Type-directed contextual calls are not in the authored SCC graph.
-        // Install the independently admitted callable shells without evaluating
-        // any of their bodies, then keep the lexical initializer order intact.
-        let early = program.early_callables();
-        if let Some(plan) = &early {
-            for &(group, slot) in &plan.positions {
-                let def = &program.groups[group][slot];
-                cancellation::checkpoint(def.span)?;
-                eval.define_fun(def, 0)?;
-            }
-        }
-        for group in &program.groups {
-            for d in group {
-                if !d.formals.is_empty()
-                    && !early
-                        .as_ref()
-                        .is_some_and(|plan| plan.symbols.contains(&d.symbol))
-                {
-                    eval.define_fun(d, 0)?;
+    {
+        #[cfg(feature = "backend-audit")]
+        let _stage = eval.trace_stage(
+            super::ReferencePhase::EagerInitialization,
+            "host.startup",
+            "initializer",
+        );
+        if let Some((image, startup)) = startup {
+            super::initium::execute(&mut eval, image, &startup)?;
+        } else {
+            // Type-directed contextual calls are not in the authored SCC graph.
+            // Install the independently admitted callable shells without evaluating
+            // any of their bodies, then keep the lexical initializer order intact.
+            let early = program.early_callables();
+            if let Some(plan) = &early {
+                for &(group, slot) in &plan.positions {
+                    let def = &program.groups[group][slot];
+                    cancellation::checkpoint(def.span)?;
+                    eval.define_fun(def, 0)?;
                 }
             }
-            for d in group {
-                if d.formals.is_empty() {
-                    eval.prepare_binding(0, d.symbol, d.span)?;
-                    let v = eval.eval(d.body, 0)?;
-                    eval.put(0, d.symbol, v, d.span)?;
+            for group in &program.groups {
+                for d in group {
+                    if !d.formals.is_empty()
+                        && !early
+                            .as_ref()
+                            .is_some_and(|plan| plan.symbols.contains(&d.symbol))
+                    {
+                        eval.define_fun(d, 0)?;
+                    }
+                }
+                for d in group {
+                    if d.formals.is_empty() {
+                        eval.prepare_binding(0, d.symbol, d.span)?;
+                        let v = eval.eval(d.body, 0)?;
+                        eval.put(0, d.symbol, v, d.span)?;
+                    }
                 }
             }
         }
     }
-    let value = if let Some(id) = program.entry {
-        if let Some((image, tail)) = executable
-            .as_ref()
-            .and_then(|images| images.closed_root_action(id))
-        {
-            super::scalar_vm::run_closed_root_action(&mut eval, image, tail, id)?
-        } else {
-            let v = eval.eval(id, 0)?;
-            // A scalar expression result can still reach this legacy driver.
+    let value = match root {
+        RootExecution::Absent => V::Unit,
+        RootExecution::OwnedAction {
+            source,
+            image,
+            function,
+        } => {
+            #[cfg(feature = "backend-audit")]
+            let _stage = eval.trace_stage(
+                super::ReferencePhase::RootForce,
+                "host.verified_root",
+                "root_action",
+            );
+            super::scalar_vm::run_closed_root_action(&mut eval, image, function, source)?
+        }
+        RootExecution::NonAction {
+            source,
+            image,
+            function,
+        } => {
+            // Evaluate before checking the entry contract: faults in this
+            // authored expression outrank the non-action diagnostic.
+            let mark = eval.frames.len();
+            let value = super::scalar_vm::run(&mut eval, image, function, 0, (mark, 0))?;
+            eval.reject_non_action_entry(value, program.node(source).span)?
+        }
+        RootExecution::Reference(id) => {
+            let v = {
+                #[cfg(feature = "backend-audit")]
+                let _stage = eval.trace_stage(
+                    super::ReferencePhase::RootConstruction,
+                    "host.root_value",
+                    "root_expression",
+                );
+                eval.eval(id, 0)?
+            };
+            #[cfg(feature = "backend-audit")]
+            let _stage = eval.trace_stage(
+                super::ReferencePhase::RootForce,
+                "host.reference_force",
+                "root_action",
+            );
             eval.record(super::measure::Event::HirRootActionEntry);
             eval.execute(v, program.node(id).span)?
         }
-    } else {
-        V::Unit
     };
+    #[cfg(feature = "backend-audit")]
+    let _stage = eval.trace_stage(
+        super::ReferencePhase::Finalization,
+        "host.completion",
+        "root_return",
+    );
     cancellation::checkpoint(entry_span)?;
     if let (Some(report), Some(mut counters)) = (numerical, eval.numerical_metrics) {
         counters.work_units = options.resources.max_work - eval.fuel.remaining();
@@ -438,7 +528,8 @@ pub fn run_in_host_cancellation(
     )
 }
 
-/// Reference execution for an admitted, immutable graph with explicit host grants.
+/// Execute an admitted, immutable graph with explicit host grants.
+/// Uses the scoped [ExecutionBackend] selection.
 pub fn run_admitted_in_host(
     program: crate::hir::ExecutionIr<'_>,
     host: HostEnvironment<'_>,

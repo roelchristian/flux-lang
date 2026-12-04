@@ -123,6 +123,36 @@ mod tests {
     const SOURCE: &str = include_str!("../../../../../benchmarks/transitus/actio-ii/mixed.flx");
 
     #[test]
+    fn rejects_a_guarded_root_leaf_claimed_for_a_different_force() {
+        let parsed =
+            crate::parser::parse("!^ =>\n    ! print \"first\"\n    ! print \"second\"\n").unwrap();
+        let checked = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let mut image = lower::actions(ir).expect("guarded root with two exact leaves");
+        super::super::module(ir, &image).unwrap();
+        let leaves = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, site)| {
+                if let Callee::Context(context) = site.callee {
+                    (context.op == CoreOp::IoPrint).then_some((index, context))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let &[(first, original), (_, foreign)] = leaves.as_slice() else {
+            panic!("expected two verified leaf calls");
+        };
+        image.sites[first].callee = Callee::Context(ContextSite {
+            origin: foreign.origin,
+            ..original
+        });
+        assert!(super::super::module(ir, &image).is_err());
+    }
+
+    #[test]
     fn rejects_forged_plain_action_owners_registers_and_payload_types() {
         let parsed = crate::parser::parse(SOURCE).unwrap();
         let checked = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();

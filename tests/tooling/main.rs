@@ -9,11 +9,13 @@ mod captura_ii;
 mod cli;
 mod constantia;
 mod derivatio;
+mod electio;
 mod elevatio;
 mod instrumenta;
 mod layout;
 mod mathematica;
 mod operation_catalogue;
+mod radix;
 mod repl;
 
 mod puncta;

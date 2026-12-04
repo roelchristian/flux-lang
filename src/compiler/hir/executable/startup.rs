@@ -2,10 +2,95 @@
 //! Describing or claiming a schedule does not reserve runtime slots, call a
 //! function, evaluate a global, force the entry action or grant host authority.
 use super::{
-    diagnose, Error, ExecutableModule, ExecutionIr, ExprId, FunctionId, Origin, Span, Ty, MAX_NODES,
+    diagnose, scalar, scalar_kernel, vm_whole_type, Error, ExecutableModule, ExecutionIr, ExprId,
+    FunctionId, Origin, Span, Ty, MAX_NODES,
 };
-use crate::hir::{Definition, HirProgram, LayoutId};
-use std::fmt::Write;
+use crate::{
+    hir::{Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite, Target},
+    types::Type,
+};
+use std::{borrow::Cow, fmt::Write, rc::Rc};
+
+mod matmul;
+pub(super) use matmul::MatmulStartup;
+
+/// Closed, bounded register types for startup. Streams and queries carry
+/// latent native demand, and cannot be smuggled in through another carrier.
+pub(super) fn value_type(ty: &Type) -> bool {
+    vm_whole_type(ty, true)
+        && ty
+            .find_map(|t| {
+                (matches!(t, Type::Var(_) | Type::ApplyCtor(..) | Type::Constructor(_))
+                    || t.stream_element().is_some()
+                    || t.query_row().is_some())
+                .then_some(())
+            })
+            .is_none()
+}
+
+/// Classify only the current expression. The iterative executable verifier
+/// separately proves exact child order, checked operand types and return.
+pub(super) fn may_evaluate(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    id: ExprId,
+    matmul: Option<MatmulStartup>,
+) -> bool {
+    let source = ir.program();
+    let Some(def) = owner.definition(source) else {
+        return false;
+    };
+    let node = source.node(id);
+    if !value_type(&node.ty) {
+        return false;
+    }
+    let available = |symbol| {
+        let slots = source.lexical_slots()?;
+        let current = slots.binding(def.symbol)?;
+        let referenced = slots.binding(symbol)?;
+        Some(
+            current.layout == LayoutId::ROOT
+                && referenced.layout == LayoutId::ROOT
+                && referenced.index < current.index,
+        )
+    };
+    match &node.kind {
+        ExprKind::Literal(_) | ExprKind::Sequence(_) | ExprKind::Record(_) | ExprKind::Tuple(_) => {
+            true
+        }
+        ExprKind::Load(symbol) | ExprKind::Reference(Target::Symbol(symbol)) => {
+            available(*symbol) == Some(true)
+        }
+        ExprKind::Closure { body, .. } => source.callable_descriptor(*body).is_some(),
+        // Construct the exact authored suspension, never its body.
+        ExprKind::Block {
+            suspended: true, ..
+        } => matches!(&node.ty, Type::Action(_)),
+        ExprKind::Call(Target::Builtin(op), args) => {
+            initializer_kernel(ir, owner, id, matmul).is_some()
+                || node
+                    .lift_mode
+                    .is_none_or(|mode| mode == super::LiftMode::Scalar)
+                    && scalar_kernel(*op)
+                    && scalar(&node.ty).is_some()
+                    && args
+                        .iter()
+                        .all(|arg| scalar(&source.node(*arg).ty).is_some())
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn initializer_kernel(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    id: ExprId,
+    matmul: Option<MatmulStartup>,
+) -> Option<NativeKernelSite> {
+    matmul
+        .and_then(|proof| proof.kernel(ir, owner, id))
+        .or_else(|| NativeKernelSite::admit_initializer(ir, id))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Install {
@@ -22,7 +107,7 @@ struct Binding {
     install: Install,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Startup {
     /// The instruction's position is its admitted lexical root slot. The
     /// source definition retains the symbol, span, body and runtime policy.
@@ -120,12 +205,19 @@ impl Startup {
     }
 }
 
-/// A schedule paired with the full, already verified scalar image, never with
-/// per-body islands. Only this type can issue steps to the startup driver.
-pub(crate) struct ExecutableStartup<'hir, 'image> {
-    schedule: Startup,
+/// A schedule paired with an independently verified image which owns every
+/// eager initializer. Only this type issues steps to the startup driver.
+pub(crate) struct ExecutableStartup<'hir, 'plan> {
+    schedule: Cow<'plan, VerifiedStartup>,
     program: &'hir HirProgram,
-    initializers: &'image [FunctionId],
+}
+
+#[derive(Clone)]
+pub(crate) struct VerifiedStartup {
+    schedule: Startup,
+    slots: Rc<LexicalSlots>,
+    initializers: Box<[FunctionId]>,
+    matmul: Option<MatmulStartup>,
 }
 
 pub(crate) enum StartupStep<'hir> {
@@ -141,22 +233,64 @@ pub(crate) enum StartupStep<'hir> {
     },
 }
 
-impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
+impl VerifiedStartup {
     pub(super) fn claim(
-        ir: ExecutionIr<'hir>,
-        image: &'image ExecutableModule,
+        ir: ExecutionIr<'_>,
+        image: &ExecutableModule,
     ) -> Result<Option<Self>, Error> {
-        // Empty or islands-only images make no startup claim.
-        if image.islands || image.globals.is_empty() {
+        let initializers = Self::image_initializers(image);
+        if initializers.is_empty() {
             return Ok(None);
         }
         let Some(schedule) = Startup::lower(ir) else {
             return Ok(None);
         };
         schedule.verify(ir)?;
+        if !Self::check_functions(ir, image, &schedule, &initializers)? {
+            return Ok(None);
+        }
+        let slots = ir.program().lexical_slots().ok_or_else(|| {
+            diagnose(Span::default(), "missing admitted startup lexical identity")
+        })?;
+        Ok(Some(Self {
+            schedule,
+            slots,
+            initializers,
+            matmul: image.startup_matmul,
+        }))
+    }
+
+    fn image_initializers(image: &ExecutableModule) -> Box<[FunctionId]> {
+        if image.islands {
+            image
+                .functions
+                .iter()
+                .enumerate()
+                .filter_map(|(index, function)| {
+                    matches!(function.origin, Origin::Initializer { .. })
+                        .then_some(FunctionId(index as u32))
+                })
+                .collect()
+        } else {
+            image.globals.clone().into_boxed_slice()
+        }
+    }
+
+    fn check_functions(
+        ir: ExecutionIr<'_>,
+        image: &ExecutableModule,
+        schedule: &Startup,
+        ids: &[FunctionId],
+    ) -> Result<bool, Error> {
+        if image.startup_matmul.is_some() && image.startup_matmul != MatmulStartup::derive(ir) {
+            return Err(diagnose(
+                Span::default(),
+                "incorrect eager matrix product certificate",
+            ));
+        }
         let program = ir.program();
-        let mut initializers = image.globals.iter();
-        let mut all_scalar = true;
+        let mut initializers = ids.iter();
+        let mut supported = true;
         for binding in &schedule.bindings {
             if binding.install != Install::Initializer {
                 continue;
@@ -166,14 +300,36 @@ impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
                 .next()
                 .and_then(|id| image.functions.get(id.0 as usize))
             else {
-                return Err(diagnose(def.span, "missing startup initializer function"));
+                // A partial island cannot claim or execute any of startup.
+                return if image.islands {
+                    Ok(false)
+                } else {
+                    Err(diagnose(def.span, "missing startup initializer function"))
+                };
             };
-            if function.origin
-                != (Origin::Named {
+            let expected = if image.islands {
+                Origin::Initializer {
                     group: binding.group,
                     slot: binding.position,
-                })
-                || function.arity != 0
+                }
+            } else {
+                Origin::Named {
+                    group: binding.group,
+                    slot: binding.position,
+                }
+            };
+            if function.origin != expected {
+                // An absent earlier eager owner is a clean decline; image
+                // verification already checks all present qualified origins.
+                if image.islands {
+                    return Ok(false);
+                }
+                return Err(diagnose(
+                    def.span,
+                    "incorrect startup initializer ownership",
+                ));
+            }
+            if function.arity != 0
                 || !function.variables.is_empty()
                 || !image
                     .code
@@ -185,9 +341,14 @@ impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
                     "incorrect startup initializer ownership",
                 ));
             }
-            // Narrow initial cohort: a returned scalar cannot retain a lexical
-            // activation or require the reference outer callable specialisation.
-            all_scalar &= matches!(function.result, Ty::Scalar(_));
+            supported &= if image.islands {
+                scalar(&def.scheme.ty) == Some(function.result)
+                    || matches!(function.result, Ty::Whole(index)
+                        if image.whole_types.get(usize::from(index)) == Some(&def.scheme.ty)
+                            && value_type(&def.scheme.ty))
+            } else {
+                matches!(function.result, Ty::Scalar(_))
+            };
         }
         if initializers.next().is_some() {
             return Err(diagnose(
@@ -195,16 +356,71 @@ impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
                 "unclaimed startup initializer function",
             ));
         }
-        Ok(all_scalar.then_some(Self {
-            schedule,
-            program,
-            initializers: &image.globals,
+        Ok(supported)
+    }
+
+    pub(crate) fn view<'hir>(
+        &self,
+        ir: ExecutionIr<'hir>,
+    ) -> Result<ExecutableStartup<'hir, '_>, Error> {
+        self.verify_source(ir)?;
+        Ok(ExecutableStartup {
+            schedule: Cow::Borrowed(self),
+            program: ir.program(),
+        })
+    }
+
+    fn verify_source(&self, ir: ExecutionIr<'_>) -> Result<(), Error> {
+        if ir
+            .program()
+            .lexical_slots()
+            .is_some_and(|slots| Rc::ptr_eq(&slots, &self.slots))
+        {
+            Ok(())
+        } else {
+            Err(diagnose(
+                Span::default(),
+                "startup belongs to another HIR admission",
+            ))
+        }
+    }
+
+    pub(super) fn verify_attachment(
+        &self,
+        ir: ExecutionIr<'_>,
+        image: &ExecutableModule,
+    ) -> Result<(), Error> {
+        self.verify_source(ir)?;
+        self.schedule.verify(ir)?;
+        if self.initializers != Self::image_initializers(image)
+            || self.matmul != image.startup_matmul
+            || !Self::check_functions(ir, image, &self.schedule, &self.initializers)?
+        {
+            return Err(diagnose(
+                Span::default(),
+                "startup belongs to another executable image",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl<'hir> ExecutableStartup<'hir, '_> {
+    #[cfg(test)]
+    pub(super) fn claim(
+        ir: ExecutionIr<'hir>,
+        image: &ExecutableModule,
+    ) -> Result<Option<Self>, Error> {
+        Ok(VerifiedStartup::claim(ir, image)?.map(|plan| Self {
+            schedule: Cow::Owned(plan),
+            program: ir.program(),
         }))
     }
 
     pub(crate) fn steps(&self) -> impl Iterator<Item = StartupStep<'hir>> + '_ {
-        let mut initializers = self.initializers.iter().copied();
+        let mut initializers = self.schedule.initializers.iter().copied();
         self.schedule
+            .schedule
             .bindings
             .iter()
             .enumerate()
@@ -278,6 +494,38 @@ mod tests {
         let second = image.globals[1].0 as usize;
         image.functions[first].start = image.functions[second].start;
         assert!(image.claim_startup(ir).is_err());
+    }
+
+    #[test]
+    fn initium_ii_initializer_origin_and_inert_suspension_cannot_be_forged() {
+        let source = crate::parser::parse("a := [1z]\nb := [2z]\nsaved := ! =>\n    0n\n").unwrap();
+        let ready = prepare(&source, Mode::Script).unwrap();
+        let ir = ready.execution_ir();
+        let mut image = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        let plan = VerifiedStartup::claim(ir, &image).unwrap().unwrap();
+        let ids = plan.initializers.clone();
+        assert_eq!(ids.len(), 3);
+        let first = ids[0].0 as usize;
+        let second = ids[1].0 as usize;
+        let original = image.functions[first].origin;
+        image.functions[first].origin = image.functions[second].origin;
+        assert!(super::super::verify::module(ir, &image).is_err());
+        assert!(plan.verify_attachment(ir, &image).is_err());
+        image.functions[first].origin = original;
+
+        let last = ids[2].0 as usize;
+        let at = image.functions[last].start.0 as usize + 1;
+        let super::super::Instruction::Construct(super::super::Construct::SuspendInert(dest)) =
+            image.code[at].op
+        else {
+            panic!("inert suspension not lowered");
+        };
+        image.code[at].op =
+            super::super::Instruction::Action(super::super::ActionInstruction::Force {
+                dest,
+                action: dest,
+            });
+        assert!(super::super::verify::module(ir, &image).is_err());
     }
 
     #[test]

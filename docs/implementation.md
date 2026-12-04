@@ -386,14 +386,53 @@ is now a check on the fallback path, not a per-binding hash probe. See the
 
 ### Registrum scalar execution (experimental)
 
-The ordinary interpreter is the reference and remains the default.
-`FLUX_REGISTRUM=1 flux FILE` (also `run-hir`, `profile`, and `phases`)
-can execute the privately verified Forma Machinae scalar image. This is a
-developer experiment, not a stability or performance guarantee. It admits
-the complete supported root declaration cohort before running any initializer
-or charging an expression; an unsupported image declines cleanly to HIR.
-The surrounding authored action entry remains in the reference interpreter.
-No work already performed is replayed after selecting a scalar activation.
+The reference HIR interpreter remains the production default. A leading
+`--backend default|hir|vm` applies to script execution, `run-hir`, `profile`,
+`phases`, and the REPL; `FLUX_BACKEND` supplies the same choice when no flag
+is present. `run-hir` remains the checked-input execution alias: use
+`flux --backend hir run-hir FILE` to explicitly select the reference runtime.
+
+| Selection | Execution contract |
+| --- | --- |
+| `default` | Current production backend (HIR). |
+| `hir` | Reference execution only, with no VM delegation. |
+| `vm` | Independently verified VM execution and shared native kernels. Unsupported startup or root admission is diagnosed before any authored effects; later unsupported execution fails without a reference restart. |
+| Preview | Developer-only `FLUX_REGISTRUM=1` when neither explicit selector is set; verified VM regions can run inside otherwise reference execution. |
+
+Strict `vm` is not yet a promise that every valid Flux program is executable.
+It never treats a compiled island as proof of whole-program ownership, never
+falls back to the recursive evaluator, and does not require an audit build to
+enforce this constraint. Optional backend audits still report actual
+execution. No work already performed is replayed after selection.
+
+Rust embeddings can use `ExecutionBackend::Hir.during(|| prepared.run())` or
+`ExecutionBackend::Vm.during(|| …)` for explicit selection without changing
+the shape of `RuntimeOptions`. The scope applies to the current thread and
+restores the previous choice on return or unwind; nested calls do not change
+an execution that has already started. Explicit scopes, including `Default`,
+also take precedence over the old developer toggle. With strict VM selection,
+invalid host options and an already cancelled token are reported, in that
+order, before VM ownership admission. This check performs no authored work
+and leaves the existing runtime cancellation checkpoints in place.
+
+Radix distinguishes no entry, independently verified suspended roots,
+supported raw non-action entries, and reference roots before runtime work.
+A verified suspended root enters the ordinary action block protocol once;
+nested forces, fallible propagation, host-leaf checks and native traversal
+keep their established owners. Guarded read and print leaves no longer
+need a separate contextual operation to qualify: each forced value still
+needs an exact, checked producer. The existing developer Preview retains
+its earlier root selection for reproducible mixed-execution measurements;
+explicit VM selects the new roots using the same verifier and machine.
+The host settles a single completed
+value with the shared script status or inspection presentation rules.
+In particular, inspecting a suspended value does not force that value.
+Unowned startup and roots still decline strict VM execution rather than
+falling back. A guarded root does not widen dynamic force admission by
+itself: neither an unrelated known leaf nor Optional absence can prove an
+opaque action producer. Cross-region startup and general dynamic action
+owners remain separate work.
+
 
 Registrum shares checked lexical frames, application admission, scalar
 kernels and literal guards with HIR. Its tracked temporary register windows
