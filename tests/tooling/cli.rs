@@ -270,6 +270,8 @@ partial := @ add 3z
     let before = metrics(&plain.stderr);
     let after = metrics(&observed.stderr);
     assert!(!before.contains_key("hir_dispatches"));
+    assert!(!before.contains_key("vm_inline_scalar_calls"));
+    assert_eq!(after["vm_inline_scalar_calls"], 0);
     assert_eq!(before["work_units"], after["work_units"]);
     for key in [
         "hir_dispatches",
@@ -1136,9 +1138,112 @@ fn vocatio_matches_partial_captures_and_elides_wide_argument_buffers() {
             metric(&reference, "call_preparations")
         );
         assert_eq!(
-            metric(&vm, "direct_value_buffers") + 1,
+            metric(&vm, "direct_value_buffers") + 1 + metric(&vm, "vm_inline_scalar_calls"),
             metric(&reference, "direct_value_buffers")
         );
+    }
+}
+
+#[test]
+fn transitus_c02_inline_scalar_kernels_preserve_metrics_and_every_work_cutoff() {
+    let file = script(
+        r#"<< math
+value(x:z):z := + (| (-: x)) (// 9z 2z)
+exact(a:z, b:z):b := && (== a a) (&& (/= a b) (<= a b))
+real(a:r):b := == (math.sqrt a) 3r
+! =>
+    ? =>
+        && (== (value -6z) 10z)
+            (&& (real 9r)
+                (exact 1234567890123456789012345678901234567890z 1234567890123456789012345678901234567891z)) : 0n
+        _ : 1n
+"#,
+    );
+    let metric = |out: &Output, key| {
+        text(&out.stderr)
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(name, value)| (name == key).then(|| value.parse::<usize>().unwrap()))
+            .unwrap()
+    };
+    for optimize in ["0", "1"] {
+        let run = |backend, verb, work: usize| {
+            let mut command = flux();
+            command
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_MAX_WORK", work.to_string())
+                .args(["--backend", backend, verb]);
+            if verb == "phases" {
+                command
+                    .env("FLUX_EXECUTION_METRICS", "1")
+                    .env("FLUX_MACHINA_METRICS", "1");
+            }
+            command.arg(file.join("test.flx")).output().unwrap()
+        };
+        let reference = run("hir", "phases", 1_000_000);
+        let vm = run("vm", "phases", 1_000_000);
+        assert!(reference.status.success(), "{}", text(&reference.stderr));
+        assert!(vm.status.success(), "{}", text(&vm.stderr));
+        assert!(reference.stdout.is_empty() && vm.stdout.is_empty());
+        assert_eq!(metric(&vm, "vm_image_entries"), 1);
+        assert_eq!(metric(&vm, "hir_dispatches"), 0);
+        assert_eq!(metric(&vm, "hir_fallback_dispatches"), 0);
+        assert_eq!(metric(&reference, "vm_inline_scalar_calls"), 0);
+        let inline = metric(&vm, "vm_inline_scalar_calls");
+        assert!(inline > 8);
+        assert_eq!(metric(&vm, "direct_value_buffers"), 0);
+        assert_eq!(metric(&reference, "direct_value_buffers"), inline);
+        let spent = metric(&reference, "work_units");
+        assert_eq!(metric(&vm, "work_units"), spent);
+        // Compare the first exhausted decision at each positive cutoff, not
+        // just the work totals or a truncated diagnostic category.
+        for limit in 1..=spent {
+            let reference = run("hir", "run-hir", limit);
+            let vm = run("vm", "run-hir", limit);
+            assert_eq!(reference.status, vm.status, "work={limit}");
+            assert_eq!(reference.stdout, vm.stdout, "work={limit}");
+            assert_eq!(reference.stderr, vm.stderr, "work={limit}");
+            assert_eq!(vm.status.success(), limit == spent, "work={limit}");
+        }
+    }
+}
+
+#[test]
+fn transitus_c02_inline_scalar_keeps_left_widening_failure_before_right_zero() {
+    let file = script(
+        r#"fail(x:z):z := * (* x x) (// 1z 0z)
+! =>
+    ? =>
+        == (fail 8z) 0z : 0n
+        _ : 1n
+"#,
+    );
+    for optimize in ["0", "1"] {
+        for (bits, expected) in [
+            (
+                "6",
+                ":1:18: R0001: exact numeric resource bit limit exceeded",
+            ),
+            ("1024", ":1:26: R0001: division by zero"),
+        ] {
+            let run = |backend| {
+                flux()
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_MAX_EXACT_BITS", bits)
+                    .args(["--backend", backend, "run-hir"])
+                    .arg(file.join("test.flx"))
+                    .output()
+                    .unwrap()
+            };
+            let reference = run("hir");
+            let vm = run("vm");
+            assert_eq!(vm.status.code(), Some(1));
+            assert!(vm.stdout.is_empty());
+            assert_eq!(reference.status, vm.status);
+            assert_eq!(reference.stdout, vm.stdout);
+            assert_eq!(reference.stderr, vm.stderr);
+            assert!(text(&vm.stderr).contains(expected), "{}", text(&vm.stderr));
+        }
     }
 }
 

@@ -1721,19 +1721,22 @@ impl<'a> Machine<'a> {
                     match call.callee {
                         Callee::Scalar(op) => {
                             scope.builtin = true;
+                            let primitive;
                             let result = match &call.evidence {
                                 Some(crate::core::operation::Operation::Numeric {
                                     result, ..
-                                }) => result.clone(),
-                                _ => Type::Prim(
-                                    self.image
-                                        .code
-                                        .register_primitive(self.active.function, dest),
-                                ),
+                                }) => result,
+                                _ => {
+                                    primitive = Type::Prim(
+                                        self.image
+                                            .code
+                                            .register_primitive(self.active.function, dest),
+                                    );
+                                    &primitive
+                                }
                             };
-                            eval.record(Event::DirectValueBuffer);
                             let value =
-                                eval.core(op, args.into_vec(), &result, None, call.lift, span)?;
+                                eval.core_inline_scalar(op, args, result, call.lift, span)?;
                             self.put(dest, value, span)?;
                         }
                         Callee::Seeded(plan) => {

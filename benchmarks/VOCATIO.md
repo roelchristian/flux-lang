@@ -22,14 +22,17 @@ In the VM run, `vm_register_calls` identifies the wide direct transfer
 without a transient argument vector; `vm_indirect_calls`,
 `vm_partial_calls` and `vm_tail_transfers` check the other paths.
 `direct_value_buffers` counts argument-buffer sites, not allocator
-operations or bytes. Native scalar primitives still take their existing
-owned arguments; partials still own a tracked backing. In particular,
+operations or bytes. Since Transitus C.02, the verified VM scalar path
+uses inline operands too; `vm_inline_scalar_calls` counts that separate
+transport, not wide register calls. Partials still own a tracked backing.
+In particular,
 `partial_backings` records retained prefix allocation, not saturation.
 The same checked source order and logical work must hold in both runs.
 This is a structural result, not a throughput claim.
 
-Standalone Linux x86-64 development build, Rust 1.85, matching result and
-counters with both numerical optimization policies:
+Historical pre-Transitus C.02 comparison: standalone Linux x86-64
+development build, Rust 1.85, matching result and counters with both
+numerical optimization policies:
 
 | Metric | Reference | VM |
 | --- | ---: | ---: |
@@ -43,8 +46,8 @@ counters with both numerical optimization policies:
 | Tracked peak bytes | 1,520 | 2,600 |
 
 The VM reserves tracked scratch for registers and continuations. This
-fixture demonstrates the removal of one transient direct buffer, not lower
-total memory. It does not measure allocator operations, RSS or throughput.
+historical measurement demonstrates the removal of one transient direct
+buffer, not lower total memory. It does not measure allocator operations, RSS or throughput.
 
 ## Transitus B.07: closed factory and shaped indirect calls
 
