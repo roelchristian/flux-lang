@@ -20,6 +20,11 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus B (0.101.19 Concordia V, infrastructure):** Add manual
+  Linux, Windows and Apple Silicon candidate-evidence collection, with
+  exact runtime identity and unresolved performance gates kept explicit.
+  This does not qualify the VM or switch the default.
+
 - **Spectrum:** Add full and index-selected symmetric real eigensolvers in
   `lin`, and `lin.eigsh_apply` for budgeted matrix-free approximations
   with measured residuals, not certified eigenvalue indices. Cover the new

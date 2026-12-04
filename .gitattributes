@@ -1,2 +1,7 @@
 # The source formatter emits LF on every host.
 *.flx text eol=lf
+
+# Cross-platform candidate evidence hashes the exact collector and build inputs.
+tools/concordia_v.py text eol=lf
+Cargo.toml text eol=lf
+Cargo.lock text eol=lf
