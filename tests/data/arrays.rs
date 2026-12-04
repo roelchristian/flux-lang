@@ -285,13 +285,13 @@ fn grade_releases_finished_key_storage_without_waiving_earlier_admission() {
     // and the new high-water mark. The lower caps still reject grade itself.
     for (source, out, fits, too_small) in [
         (
-            include_str!("../../benchmarks/alveus/grade-inline.flx"),
+            include_str!("../../tests/fixtures/sorting/grade-inline.flx"),
             "(1024, ?1 1, ?1 1024)\n",
             "100000",
             "85000",
         ),
         (
-            include_str!("../../benchmarks/alveus/grade-wide.flx"),
+            include_str!("../../tests/fixtures/sorting/grade-wide.flx"),
             "(1024, ?1 1024, ?1 1)\n",
             "230000",
             "215000",

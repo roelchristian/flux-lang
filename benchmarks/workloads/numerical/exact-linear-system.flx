@@ -1,0 +1,22 @@
+<< lin
+
+-- A strictly diagonally dominant tridiagonal system with x = [1, ..., n].
+-- Exact rational elimination exercises arithmetic growth and pivot handling.
+width := 24n
+entry(i: n, j: n): q := ? =>
+    = i j : 4q
+    = (| (- (:z i) (:z j))) 1z : -1q
+    _ : 0q
+rhs(i: n): q := ? =>
+    = i 0n : 2q
+    = i (- width 1n) : + (* 3q (:q width)) 1q
+    _ : * 2q (+ (:q i) 1q)
+indices := .. 0n (- width 1n)
+matrix := [| entry i j ; i: indices, j: indices]
+right := form [width] [rhs i ; i: indices]
+missing: ?array[q] := ?0
+solution := ^= lin.solve matrix right =>
+    _ : ?! missing
+
+!^ =>
+    ! print (dim solution, +/ (,. solution))

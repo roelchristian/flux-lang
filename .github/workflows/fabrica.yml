@@ -8,6 +8,8 @@ on:
       - tools/fabrica_*.py
       - tools/test_fabrica_*.py
       - docs/fabrica-*.md
+      - benchmarks/pgo/**
+      - benchmarks/workloads/**
 
 permissions:
   contents: read

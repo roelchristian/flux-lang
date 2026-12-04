@@ -168,10 +168,10 @@ v := [|10z 20z]
 }
 
 #[test]
-fn mensura_retains_the_frozen_calculation_and_handled_rejections() {
+fn calibration_retains_the_frozen_calculation_and_handled_rejections() {
     equivalent(
-        include_str!("../../benchmarks/mensura/calibration.flx"),
-        Outcome::Ok(include_str!("../../benchmarks/mensura/expected.stdout")),
+        include_str!("../fixtures/calibration/calibration.flx"),
+        Outcome::Ok(include_str!("../fixtures/calibration/expected.stdout")),
         &[],
     );
 }

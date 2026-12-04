@@ -225,7 +225,7 @@ fn forward_scc_uses_verified_schedule_without_reference_entry() {
 fn imported_initializers_publish_to_linked_lexical_slots() {
     let loaded = crate::modules::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/benchmarks/initium/main.flx"
+        "/tests/fixtures/startup/main.flx"
     ))
     .unwrap();
     let ready = loaded.prepare(Mode::Script).unwrap();
@@ -713,7 +713,8 @@ fn initium_eager_matmul_preserves_authored_failures_work_caps_and_cancellation()
 
 #[test]
 fn initium_eager_matmul_composes_with_existing_ravel_and_late_structure_reads() {
-    const STRUCTURE: &str = include_str!("../../../../benchmarks/transitus/structure.flx");
+    const STRUCTURE: &str =
+        include_str!("../../../../benchmarks/qualification/transitus/structure.flx");
     let ravel = format!("<< arr\n{EAGER_MATMUL}!^ =>\n    ! print (arr.ravel product)\n");
     for (source, expected_stdout, shaped) in [
         (ravel.as_str(), b"[19 22 43 50]\n".as_slice(), false),
@@ -1525,7 +1526,7 @@ fn initium_literal_rows_startup_preserves_work_and_first_cell_failure() {
 #[test]
 fn initium_literal_rows_startup_still_refuses_unowned_reconciliation_schedule() {
     const FULL: &str =
-        include_str!("../../../../benchmarks/oeconomia/composite-reconciliation/canonical.flx");
+        include_str!("../../../../benchmarks/workloads/composite/reconciliation.flx");
     program(FULL, |ready| {
         for optimize in [false, true] {
             let options = RuntimeOptions {

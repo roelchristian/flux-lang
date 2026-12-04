@@ -5,7 +5,7 @@ use flux_lang::{
 };
 use std::io::{self, Write};
 
-const SOURCE: &str = include_str!("../../benchmarks/pondus/order.flx");
+const SOURCE: &str = include_str!("../../tests/fixtures/sorting/cancellation-order.flx");
 const EXPECTED: &[u8] = b"before\n[0b 1b 0b]\n[2 1 3]\n";
 
 fn observe(

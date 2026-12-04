@@ -1,0 +1,21 @@
+<< lin
+
+-- Factor a dense diagonal matrix once, then solve 24 independently sized RHS.
+-- Powers of two make every operation exact in binary64; stdout is stable.
+width := 48n
+entry(i: n, j: n): r := ? (= i j) 2r 0r
+indices := .. 0n (- width 1n)
+matrix := [| entry i j ; i: indices, j: indices]
+missing_solver: ?(array[r] -> array[r]^linerr) := ?0
+missing_array: ?array[r] := ?0
+solver := ^= lin.lu_solver matrix =>
+    _ : ?! missing_solver
+solve(k: n): r :=
+    right := form [width] [* 2r (:r k) ; i: indices]
+    solution := ^= @ solver right =>
+        _ : ?! missing_array
+    +/ (,. solution)
+answers := [solve k ; k: .. 1n 24n]
+
+!^ =>
+    ! print (# answers, :z (+/ answers))

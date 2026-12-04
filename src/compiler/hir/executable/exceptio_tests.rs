@@ -1,6 +1,7 @@
 use super::*;
 
-const SCRIPT: &str = include_str!("../../../../benchmarks/exceptio_ii/verified_control.flx");
+const SCRIPT: &str =
+    include_str!("../../../../tests/fixtures/effects/exceptions/verified_control.flx");
 
 #[test]
 fn verifier_rejects_foreign_arm_input_ordinal_and_target() {

@@ -1,0 +1,17 @@
+<< act
+<< io
+<< "../../../../examples/modules/effects/finalization.flx" : fin
+
+cleanup : !(() ^ ioerr) := !^ =>
+    ack := ^? ! io.read "cleanup"
+    ()
+
+settle := fin.ensure (io.read "primary") cleanup
+
+report(value: s ^ fin.finalization_error[ioerr,ioerr]): !(() ^ ioerr) := print value
+plan := act.bind &report settle
+
+!^ =>
+    ! print "start"
+    shown := ^? ! plan
+    ! print "done"

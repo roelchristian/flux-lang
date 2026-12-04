@@ -48,7 +48,7 @@ report := stat.describe strided
 #[test]
 fn momenta_grouped_record_keeps_group_order_and_existing_layout() {
     equivalent(
-        include_str!("../../benchmarks/momenta/grouped.flx"),
+        include_str!("../../tests/fixtures/statistics/grouped-summary.flx"),
         Outcome::Ok(
             "([B A], [?1 3 ?1 4], [?1 4 ?1 4], [?1 3 ?1 4])
 ",

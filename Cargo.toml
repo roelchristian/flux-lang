@@ -38,5 +38,5 @@ unicode-width = "=0.2.3"
 
 [[example]]
 name = "transitus-c-embedding"
-path = "benchmarks/transitus_c/embedding_probe.rs"
+path = "benchmarks/qualification/transitus_c/embedding_probe.rs"
 required-features = ["backend-audit"]

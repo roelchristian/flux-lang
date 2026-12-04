@@ -40,19 +40,19 @@ jobs:
         run: cargo +1.85.0 build --locked --release
       - name: Numerical execution equivalence smoke
         if: matrix.os == 'ubuntu-latest'
-        run: python3 benchmarks/numerical_equivalence.py target/release/flux target/release/flux --cases 2
+        run: python3 tests/oracles/numerical_equivalence.py target/release/flux target/release/flux --cases 2
       - name: Transitus preview and fail-closed gate
         if: matrix.os == 'ubuntu-latest'
         run: |
-          python3 -B benchmarks/transitus_test.py
-          python3 -B benchmarks/transitus_routes_test.py
-          python3 -B benchmarks/transitus_closure_test.py
+          python3 -B benchmarks/qualification/transitus_test.py
+          python3 -B benchmarks/qualification/transitus_routes_test.py
+          python3 -B benchmarks/qualification/transitus_closure_test.py
           flux=target/release/flux
           preview="$RUNNER_TEMP/transitus-preview.json"
           blocked="$RUNNER_TEMP/transitus-blocked.log"
           # Compare the same build with and without the opt-in VM. This is
           # calibration, not the independent release cutover.
-          python3 -B benchmarks/transitus.py "$flux" "$flux" --registrum-preview --skip-perf > "$preview" || {
+          python3 -B benchmarks/qualification/transitus.py "$flux" "$flux" --registrum-preview --skip-perf > "$preview" || {
             cat "$preview"
             exit 1
           }
@@ -69,7 +69,7 @@ jobs:
           PYTHON
 
           status=0
-          python3 -B benchmarks/transitus.py "$flux" "$flux" --cutover > "$blocked" 2>&1 || status=$?
+          python3 -B benchmarks/qualification/transitus.py "$flux" "$flux" --cutover > "$blocked" 2>&1 || status=$?
           if [ "$status" -ne 2 ] || ! grep -Fq "cutover needs a receipt" "$blocked"; then
             cat "$blocked"
             echo "Expected the cutover request without a release receipt to be rejected"
@@ -78,15 +78,15 @@ jobs:
       - name: Exact systems and decomposition residuals
         if: matrix.os == 'ubuntu-latest'
         run: |
-          python3 benchmarks/algebra_oracle.py target/release/flux
-          python3 -B benchmarks/spectrum_oracle.py target/release/flux
-          python3 -B benchmarks/exactitudo.py target/release/flux --rows 32
+          python3 tests/oracles/algebra_oracle.py target/release/flux
+          python3 -B tests/oracles/spectrum_oracle.py target/release/flux
+          python3 -B tests/oracles/exactitudo.py target/release/flux --rows 32
       - name: Typed relational and interchange smoke
         if: matrix.os == 'ubuntu-latest'
-        run: python3 -B benchmarks/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
+        run: python3 -B tests/oracles/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
       - name: Mensura calibration oracle
         if: matrix.os == 'ubuntu-latest'
-        run: python3 -B benchmarks/mensura/compare.py --check-report --run flux "$(target/release/flux --version | head -n 1)" target/release/flux
+        run: python3 -B tests/oracles/calibration.py target/release/flux
       - name: Linux process quota contract
         if: matrix.os == 'ubuntu-latest'
         run: |

@@ -97,7 +97,8 @@ mod tests {
     };
     use std::io;
 
-    const CLOCK: &str = include_str!("../../../../benchmarks/actio_iii/host-clock-now.flx");
+    const CLOCK: &str =
+        include_str!("../../../../tests/fixtures/effects/control/host-clock-now.flx");
     const HOST_THEN_CALLABLES: &str = r#"<< "clock"
 via(anchor:~m[n], instrument:~m[n], x:n):n | applicative ~m := x
 make(anchor:~m[n]):(n->n) | applicative ~m := \ x ->

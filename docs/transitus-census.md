@@ -80,7 +80,7 @@ Examples in the tracked implementation:
   scalar fold or scan selects between two independently verified reducer
   producers. Each producer carries its own ordered prefix and residual body;
   a matching signature or a sibling residual does not convey ownership.
-  See [the dynamic seeded witness](../benchmarks/traversatio_vi/README.md).
+  See [the dynamic seeded regressions](../tests/tooling/backend_audit.rs).
   Other shapes, open evidence, unproven callbacks and seeded owners reaching
   deferred demand keep their old paths.
   Whole-action images containing a seeded or contextual site decline when
@@ -98,7 +98,7 @@ Examples in the tracked implementation:
   primitive sequences. The same ordered return stack consumes one native
   demand token at a time; opaque, abstract, and action traversals are not
   included. Closed scalar Optional absence now fits ordinary VM islands.
-  See [Traversatio V](../benchmarks/TRAVERSATIO-V.md), [Nucleus](../benchmarks/NUCLEUS.md) and the
+  See [traversal regressions](../tests/data/traversatio_v_baseline.rs) and the
   [audited route regressions](../tests/tooling/backend_audit.rs).
 * Initium can claim the entire startup schedule for an opt-in full scalar
   image with at least one initializer and only scalar initializer returns.
@@ -106,15 +106,15 @@ Examples in the tracked implementation:
   publication to root lexical slots. Callable shells still use shared native
   frame installation. A reference-evaluation attempt during claimed startup
   fails immediately. This does not claim the final program entry or broader
-  startup (see [Initium](../benchmarks/initium/README.md)).
+  startup (see [startup regressions](../tests/tooling/backend_audit.rs)).
 * Program preparation is not execution. Running a file, running an admitted
   HIR program, viewing a REPL value and profiling a prepared program all pass
   through existing host orchestration; the census does not label them as
   VM-owned. Plain file execution and `run-hir` share the `cli` witness
   and opt-in switch; invocation-level tests distinguish those commands.
   The JSON distinguishes REPL inspection from evaluation.
-* No new backend or timing metrics are introduced here. Reuse [Machina VII
-  execution measurements](../benchmarks/MACHINA_VII.md), native-call
+* No new backend or timing metrics are introduced here. Reuse [shared benchmark
+  measurements](../benchmarks/README.md), native-call
   counters and independent differential workloads. A sampled counter only
   witnesses the measured path. Rerun workload and cutover gates on the
   integrated F.01–F.05 tree; this PR is neither that run nor a production

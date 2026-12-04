@@ -4,7 +4,7 @@ use crate::{
     ResourcePolicy, RuntimeOptions,
 };
 
-const MIXED: &str = include_str!("../../../../benchmarks/transitus/reditus.flx");
+const MIXED: &str = include_str!("../../../../benchmarks/qualification/transitus/reditus.flx");
 
 #[test]
 fn forced_block_waits_for_ordinary_direct_and_indirect_returns() {

@@ -1,7 +1,0 @@
-square(x:z):z := * x x
-large(x:z):b := > x 100z
-items := .. 1z 20z
-squares := @: &square items
-selected := ?: &large squares
-!^ =>
-    ! print (+/ selected)

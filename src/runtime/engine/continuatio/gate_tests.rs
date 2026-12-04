@@ -7,7 +7,7 @@ use crate::{
 };
 use std::io;
 
-const SOURCE: &str = include_str!("../../../../benchmarks/continuatio_ii/staged.flx");
+const SOURCE: &str = include_str!("../../../../tests/fixtures/streams/seeded/staged.flx");
 const MARKER: &[u8] = b"before\n";
 
 #[derive(Clone, Copy)]

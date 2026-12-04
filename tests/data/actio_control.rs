@@ -246,7 +246,7 @@ fn paired_strict(
 
 fn loaded(name: &str) -> LoadedProgram {
     let root = Path::new(option_env!("CARGO_MANIFEST_DIR").unwrap_or("."));
-    modules::load(root.join("benchmarks/actio_iii").join(name)).unwrap()
+    modules::load(root.join("tests/fixtures/effects/control").join(name)).unwrap()
 }
 
 fn file_trace(path: &str, present: bool) -> Vec<Event> {
@@ -277,7 +277,7 @@ fn grants() -> HostCapabilities {
 
 #[test]
 fn actio_control_rechecks_grants_and_short_circuits_the_nominal_result_context() {
-    let source = include_str!("../../benchmarks/actio_iii/guarded_context.flx");
+    let source = include_str!("../../tests/fixtures/effects/control/guarded_context.flx");
     let (definitions, _) = source.split_once("\n!^ =>\n").unwrap();
     let passive = parser::parse(&format!("{definitions}\n! =>\n    ()\n")).unwrap();
     let passive = prepare(&passive, Mode::Script).unwrap();
@@ -459,7 +459,7 @@ fn actio_control_owned_cleanup_closes_each_reader_and_does_not_resume_after_canc
                 assert!(error.message.contains("cancelled"), "{error:?}");
                 assert_eq!(
                     error.start,
-                    include_str!("../../benchmarks/actio_iii/owned-cleanup.flx")
+                    include_str!("../../tests/fixtures/effects/control/owned-cleanup.flx")
                         .find("! io.read")
                         .unwrap(),
                 );

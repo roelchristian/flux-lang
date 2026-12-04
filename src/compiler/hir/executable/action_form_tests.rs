@@ -104,7 +104,7 @@ fn action_form_does_not_claim_the_reference_range_schedule() {
 #[test]
 fn preview_fixture_places_context_acceptance_before_the_ordinary_form_site() {
     let syntax = parse(include_str!(
-        "../../../../benchmarks/nucleus_iii/action-form-preview.flx"
+        "../../../../tests/fixtures/embedding/action-form-preview.flx"
     ))
     .unwrap();
     let prepared = prepare(&syntax, Mode::Script).unwrap();

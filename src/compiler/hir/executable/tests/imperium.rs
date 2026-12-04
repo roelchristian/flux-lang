@@ -3,7 +3,8 @@
 use super::*;
 use crate::{hir::ValuePatternKind as P, hir_eval::with_registrum, FsInput, RuntimeOptions};
 
-const SOURCE: &str = include_str!("../../../../../benchmarks/continuatio/imperium_nested.flx");
+const SOURCE: &str =
+    include_str!("../../../../../tests/fixtures/effects/continuatio/imperium_nested.flx");
 
 #[test]
 fn source_and_image_reject_an_identically_named_sibling_binder() {

@@ -4,11 +4,14 @@ use crate::{
     FsInput, HostCapabilities, HostCapability, HostEnvironment, RuntimeOptions,
 };
 
-const MIXED: &str = include_str!("../../../../benchmarks/transitus/actio-ii/mixed.flx");
+const MIXED: &str =
+    include_str!("../../../../benchmarks/qualification/transitus/actio-ii/mixed.flx");
 const RETURNED: &str =
-    include_str!("../../../../benchmarks/transitus/actio-ii/returned-action.flx");
-const DEPTH: &str = include_str!("../../../../benchmarks/transitus/actio-ii/depth-work.flx");
-const GUARDED: &str = include_str!("../../../../benchmarks/transitus/actio-ii/guarded-pid.flx");
+    include_str!("../../../../benchmarks/qualification/transitus/actio-ii/returned-action.flx");
+const DEPTH: &str =
+    include_str!("../../../../benchmarks/qualification/transitus/actio-ii/depth-work.flx");
+const GUARDED: &str =
+    include_str!("../../../../benchmarks/qualification/transitus/actio-ii/guarded-pid.flx");
 
 #[test]
 fn plain_action_cohort_owns_nested_forces_and_action_valued_returns() {
@@ -133,7 +136,8 @@ fn the_nested_vm_force_uses_current_host_grants_and_preserves_fault_checkpoints(
 
 #[test]
 fn exceptio_failure_is_settled_before_the_action_result_reaches_its_caller() {
-    let source = include_str!("../../../../benchmarks/transitus/actio-ii/typed-return.flx");
+    let source =
+        include_str!("../../../../benchmarks/qualification/transitus/actio-ii/typed-return.flx");
     let parsed = parse(source).unwrap();
     let checked = semantic::prepare(&parsed, semantic::Mode::Script).unwrap();
     for optimize in [false, true] {
@@ -172,7 +176,7 @@ fn exceptio_failure_is_settled_before_the_action_result_reaches_its_caller() {
 #[test]
 fn nested_action_and_seeded_returns_share_control_scope_ownership() {
     let source = include_str!(
-        "../../../../benchmarks/transitus/ordered-return-join/actio-seeded-control.flx"
+        "../../../../benchmarks/qualification/transitus/ordered-return-join/actio-seeded-control.flx"
     );
     let parsed = parse(source).unwrap();
     let checked = semantic::prepare(&parsed, semantic::Mode::Script).unwrap();
