@@ -802,3 +802,58 @@ fn dense_sum_keeps_authored_rounding_and_rank_zero_failure() {
         assert_no_reference(&good, generic, b"before\n1\n");
     }
 }
+
+const PACKED_CONTRACTION: &str =
+    include_str!("../../benchmarks/initium_ii/eager-packed-contraction.flx");
+
+#[test]
+fn unchanged_packed_contraction_owns_startup_and_uses_shared_matrix_kernel() {
+    let dir = TempDir::with_script(
+        "initium-unchanged-packed-contraction",
+        "root.flx",
+        PACKED_CONTRACTION,
+    );
+    for generic in [true, false] {
+        for backend in ["hir", "vm"] {
+            let output = command(&dir, backend, generic, &[])
+                .arg("root.flx")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                output.stdout.is_empty() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+        }
+        let checked = check(&dir, generic, &[]);
+        assert!(
+            checked.status.success() && checked.stdout.is_empty(),
+            "{checked:?}"
+        );
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        assert!(
+            hir.status.success() && vm.status.success(),
+            "{hir:?}\n{vm:?}"
+        );
+        assert!(hir.stdout.is_empty() && vm.stdout.is_empty());
+        assert_eq!(metric(&vm, "work_units"), metric(&hir, "work_units"));
+        for (key, count) in [
+            ("hir_dispatches", 0),
+            ("hir_fallback_dispatches", 0),
+            ("hir_root_action_entries", 0),
+            ("vm_startup_initializer_publications", 2),
+            ("vm_startup_numeric_calls", 4),
+            ("vm_exact_root_reads", 3),
+            ("nucleus_array_calls", 2),
+            ("packed_matrix_products", usize::from(!generic)),
+            ("vm_ready_packed_commits", 0),
+            ("vm_ready_packed_replays", 0),
+            ("vm_staged_packed_commits", 0),
+        ] {
+            assert_eq!(metric(&vm, key), count, "{key}: {vm:?}");
+        }
+        #[cfg(feature = "backend-audit")]
+        assert_no_reference(&dir, generic, b"");
+    }
+}

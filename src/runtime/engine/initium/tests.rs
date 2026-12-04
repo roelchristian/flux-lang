@@ -1065,3 +1065,118 @@ fn initium_closed_real_compare_preserves_operand_failure_and_work_boundaries() {
         }
     });
 }
+
+const REAL_MATRIX_WRAPPER: &str =
+    include_str!("../../../../benchmarks/initium_ii/eager-real-matrix-wrapper.flx");
+
+#[test]
+fn initium_closed_matrix_wrapper_publishes_ordered_real_cells_without_fallback() {
+    program(REAL_MATRIX_WRAPPER, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let (expected, hir) = run(ExecutionBackend::Hir);
+            let ((actual, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+            let (hir_status, _, hir_work) = hir.unwrap();
+            let (status, vm, work) = vm.unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(actual, b"[2 2]\n[14 32 32 77]\n");
+            assert_eq!((status, work), (hir_status, hir_work));
+            assert!(matches!(
+                transitions.as_slice(),
+                [
+                    Transition::Callable(0),
+                    Transition::Enter(1, ..),
+                    Transition::Return(1, ..),
+                    Transition::Publish(1, ..),
+                    Transition::Enter(2, ..),
+                    Transition::Return(2, ..),
+                    Transition::Publish(2, ..)
+                ]
+            ));
+            assert_eq!(vm.vm_startup_initializer_publications, 2);
+            assert_eq!(vm.vm_startup_numeric_calls, 4);
+            assert_eq!(vm.packed_matrix_products, usize::from(optimize));
+            assert_eq!(vm.hir_dispatches, 0);
+            assert_eq!(vm.hir_fallback_dispatches, 0);
+            assert_eq!(vm.hir_root_action_entries, 0);
+            let (preview_output, preview) = run(ExecutionBackend::Preview);
+            let (preview_status, preview, preview_work) = preview.unwrap();
+            assert_eq!(
+                (preview_output, preview_status, preview_work),
+                (actual, status, work)
+            );
+            assert_eq!(preview.vm_startup_initializer_publications, 0);
+            assert_eq!(preview.vm_startup_numeric_calls, 0);
+        }
+    });
+}
+
+#[test]
+fn initium_closed_matrix_wrapper_preserves_source_failure_and_budget_order() {
+    for (extent, culprit, diagnostic, published) in [
+        ("[6n]", "arr.mul a b", "arr.mul requires rank-two arrays", 1),
+        (
+            "[6n 2n]",
+            "(form",
+            "array shape does not match the number of elements",
+            0,
+        ),
+    ] {
+        let changed = REAL_MATRIX_WRAPPER.replace("[2n 3n]", extent);
+        program(&changed, |ready| {
+            for optimize in [false, true] {
+                let options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                let run = |backend: ExecutionBackend| {
+                    let (out, result) = backend.during(|| measured(&ready, false, options));
+                    (out, result.map(|(status, _, work)| (status, work)))
+                };
+                let ((out, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+                let (hir_out, hir) = run(ExecutionBackend::Hir);
+                assert_eq!(out, hir_out);
+                assert!(out.is_empty());
+                assert_eq!(vm, hir);
+                let failure = vm.unwrap_err();
+                assert_eq!(failure.start, changed.find(culprit).unwrap());
+                assert!(failure.message.contains(diagnostic), "{failure:?}");
+                assert_eq!(
+                    transitions
+                        .iter()
+                        .filter(|item| matches!(item, Transition::Publish(..)))
+                        .count(),
+                    published
+                );
+                assert!(matches!(transitions.last(), Some(Transition::Enter(..))));
+            }
+        });
+    }
+    program(REAL_MATRIX_WRAPPER, |ready| {
+        for optimize in [false, true] {
+            let base = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                let (out, result) = backend.during(|| measured(&ready, false, options));
+                (out, result.map(|(status, _, work)| (status, work)))
+            };
+            let work = run(ExecutionBackend::Hir, base).1.unwrap().1;
+            for cap in 1..=work {
+                let mut options = base;
+                options.resources.max_work = cap;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, options),
+                    run(ExecutionBackend::Hir, options),
+                    "work limit {cap}; optimize={optimize}"
+                );
+            }
+        }
+    });
+}

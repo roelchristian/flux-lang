@@ -68,6 +68,14 @@ struct Site {
     kernel: NativeKernelSite,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MatrixCall {
+    owner: Origin,
+    expression: ExprId,
+    wrapper: Origin,
+    body: ExprId,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in super::super) struct DataStartup(Rc<Recipe>);
 
@@ -75,14 +83,17 @@ pub(in super::super) struct DataStartup(Rc<Recipe>);
 struct Recipe {
     sites: Box<[Site]>,
     reads: Box<[Read]>,
+    matrix_calls: Box<[MatrixCall]>,
 }
 
-struct Discover<'a> {
+struct Discover<'a, 'schedule> {
     ir: ExecutionIr<'a>,
     slots: Rc<LexicalSlots>,
+    schedule: &'schedule Startup,
     published: HashMap<SymbolId, Publication>,
     sites: Vec<Site>,
     reads: Vec<Read>,
+    matrix_calls: Vec<MatrixCall>,
     visits: usize,
 }
 
@@ -94,9 +105,11 @@ impl DataStartup {
         let mut scan = Discover {
             ir,
             slots: program.lexical_slots()?,
+            schedule: &schedule,
             published: HashMap::new(),
             sites: Vec::new(),
             reads: Vec::new(),
+            matrix_calls: Vec::new(),
             visits: 0,
         };
         for (slot, binding) in schedule.bindings.iter().enumerate() {
@@ -119,7 +132,8 @@ impl DataStartup {
             let Some(kind) = Kind::of_type(&def.scheme.ty) else {
                 continue;
             };
-            let (sites, reads) = (scan.sites.len(), scan.reads.len());
+            let (sites, reads, calls) =
+                (scan.sites.len(), scan.reads.len(), scan.matrix_calls.len());
             if scan.expr(owner, slot, body, kind, 0).is_some() {
                 scan.published.insert(
                     def.symbol,
@@ -133,6 +147,7 @@ impl DataStartup {
             } else {
                 scan.sites.truncate(sites);
                 scan.reads.truncate(reads);
+                scan.matrix_calls.truncate(calls);
             }
             // Leave the entire extended lane unselected on proof exhaustion.
             if scan.visits > MAX_VISITS || scan.over_limit() {
@@ -149,6 +164,7 @@ impl DataStartup {
         Some(Self(Rc::new(Recipe {
             sites: scan.sites.into_boxed_slice(),
             reads: scan.reads.into_boxed_slice(),
+            matrix_calls: scan.matrix_calls.into_boxed_slice(),
         })))
     }
 
@@ -159,11 +175,18 @@ impl DataStartup {
             .find(|site| site.owner == owner && site.kernel.origin == id)
             .map(|site| site.kernel)
     }
+
+    pub(super) fn matrix_call(&self, owner: Origin, expression: ExprId) -> bool {
+        self.0
+            .matrix_calls
+            .iter()
+            .any(|call| call.owner == owner && call.expression == expression)
+    }
 }
 
-impl Discover<'_> {
+impl Discover<'_, '_> {
     fn over_limit(&self) -> bool {
-        self.sites.len() > MAX_SITES || self.reads.len() > MAX_READS
+        self.sites.len() + self.matrix_calls.len() > MAX_SITES || self.reads.len() > MAX_READS
     }
 
     fn expr(
@@ -250,8 +273,112 @@ impl Discover<'_> {
                 self.expr(owner, slot, left, Kind::RealArray, depth + 1)?;
                 self.expr(owner, slot, right, Kind::RealArray, depth + 1)
             }
+            (Kind::RealArray, ExprKind::Call(Target::Symbol(symbol), args)) => {
+                let &[left, right] = args.as_slice() else {
+                    return None;
+                };
+                let p = self.ir.program();
+                let ExprKind::Load(source) = p.node(left).kind else {
+                    return None;
+                };
+                if owner.definition(p)?.body != id
+                    || node.lift_mode.is_some()
+                    || node.table_schema.is_some()
+                    || node.evidence.is_some()
+                {
+                    return None;
+                }
+                let wrapper = self.matrix_wrapper(slot, *symbol)?;
+                let def = wrapper.definition(p)?;
+                if node
+                    .callee_type
+                    .as_ref()
+                    .is_some_and(|ty| ty != &def.scheme.ty)
+                {
+                    return None;
+                }
+                self.expr(owner, slot, left, Kind::RealArray, depth + 1)?;
+                let [input] = self.site::<1>(owner, right, CoreOp::Transpose, None)?;
+                if Kind::of_type(&p.node(right).ty) != Some(Kind::RealArray)
+                    || !matches!(p.node(input).kind, ExprKind::Load(symbol) if symbol == source)
+                {
+                    return None;
+                }
+                self.expr(owner, slot, input, Kind::RealArray, depth + 2)?;
+                self.matrix_calls.push(MatrixCall {
+                    owner,
+                    expression: id,
+                    wrapper,
+                    body: def.body,
+                });
+                Some(())
+            }
             _ => None,
         }
+    }
+
+    /// Only a prior installed, closed real binary wrapper whose whole body
+    /// is the ordinary multiplication of its two independently admitted
+    /// formal slots, in order. This does not admit an arbitrary eager call.
+    fn matrix_wrapper(&self, here: usize, symbol: SymbolId) -> Option<Origin> {
+        let p = self.ir.program();
+        let slot = self.slots.binding(symbol)?;
+        let binding = self.schedule.bindings.get(slot.index)?;
+        if slot.layout != LayoutId::ROOT
+            || slot.index >= here
+            || binding.install != Install::GroupCallable
+        {
+            return None;
+        }
+        let origin = Origin::Named {
+            group: binding.group,
+            slot: binding.position,
+        };
+        let def = origin.definition(p)?;
+        let Type::Fun(left, next) = &def.scheme.ty else {
+            return None;
+        };
+        let Type::Fun(right, output) = next.as_ref() else {
+            return None;
+        };
+        let call = self.ir.kernel_call(def.body)?;
+        let [a, b] = call.operands() else {
+            return None;
+        };
+        let layout = self.slots.entry(def.body)?;
+        let native = NativeKernelSite::admit(self.ir, def.body)?;
+        if def.symbol != symbol
+            || def.formals.len() != 2
+            || !def.scheme.vars.is_empty()
+            || !def.scheme.constraints.is_empty()
+            || !def.scheme.row_lacks.is_empty()
+            || p.shape_contracts(symbol).is_some()
+            || p.action_effect_contracts().contains_key(&symbol)
+            || [left.as_ref(), right.as_ref(), output.as_ref()]
+                .into_iter()
+                .any(|ty| Kind::of_type(ty) != Some(Kind::RealArray))
+            || native.operation != CoreOp::ArrayMatMul
+            || native.family != KernelFamily::Dense
+            || call.result() != output.as_ref()
+            || call.schema().is_some()
+            || p.node(def.body).callee_type.is_some()
+            || !matches!(&p.node(def.body).evidence, Some(Operation::Builtin(name)) if name == "arr.mul")
+        {
+            return None;
+        }
+        for (index, (&operand, &formal)) in [a, b].into_iter().zip(&def.formals).enumerate() {
+            if !matches!(p.node(operand).kind, ExprKind::Load(symbol) if symbol == formal)
+                || Kind::of_type(&p.node(operand).ty) != Some(Kind::RealArray)
+                || self
+                    .slots
+                    .binding(formal)
+                    .is_none_or(|slot| slot.layout != layout || slot.index != index)
+                || self.slots.read(operand) != Some(DirectSlot::Current(index))
+            {
+                return None;
+            }
+        }
+        Some(origin)
     }
 
     fn site<const ARITY: usize>(
@@ -293,8 +420,13 @@ impl Discover<'_> {
         // Range is not in the general callback-free catalogue. This closed
         // integer form calls only range_with_fuel; its exact endpoint types
         // and every authored operand are separately verified by the recipe walk.
+        let checked_transpose = operation == CoreOp::Transpose
+            && NativeKernelSite::admit(self.ir, id)
+                .is_some_and(|site| site.family == KernelFamily::Dense);
         if contract.effect != Effect::Pure
-            || (operation != CoreOp::Range && contract.callbacks != CallbackBehavior::NoCallbacks)
+            || (operation != CoreOp::Range
+                && !checked_transpose
+                && contract.callbacks != CallbackBehavior::NoCallbacks)
         {
             return None;
         }
@@ -389,6 +521,7 @@ mod tests {
         image.startup_claim = StartupClaim::ClosedData(DataStartup(Rc::new(Recipe {
             sites,
             reads: proof.0.reads.clone(),
+            matrix_calls: proof.0.matrix_calls.clone(),
         })));
         assert!(verify::module_with_closed_data(ir, &image).is_err());
         assert!(lease.verify_attachment(ir, &image).is_err());
@@ -455,6 +588,7 @@ mod tests {
         image.startup_claim = StartupClaim::ClosedData(DataStartup(Rc::new(Recipe {
             sites: forged,
             reads: proof.0.reads.clone(),
+            matrix_calls: proof.0.matrix_calls.clone(),
         })));
         assert!(verify::module_with_closed_data(ir, &image).is_err());
         image.startup_claim = StartupClaim::ClosedData(proof);
@@ -522,6 +656,118 @@ mod tests {
 
         for argument in ["+ (* a (+ 1r 2r)) 2r", "+ (* 3r a) 2r", "+ (* a 3r) a"] {
             let changed = SOURCE.replace("+ (* a 3r) 2r", argument);
+            let syntax = parser::parse(&changed).unwrap();
+            let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+            assert!(
+                ExecutableModule::admit_closed_data_islands(prepared.execution_ir())
+                    .unwrap()
+                    .is_none(),
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
+    fn closed_data_matrix_wrapper_binds_exact_owner_operands_and_transpose() {
+        const SOURCE: &str =
+            include_str!("../../../../../benchmarks/initium_ii/eager-real-matrix-wrapper.flx");
+        let source = SOURCE.replace(
+            "a := :r",
+            "other(x:array[r], y:array[r]):array[r] := arr.mul x y\na := :r",
+        );
+        let syntax = parser::parse(&source).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::islands_closed_data(ir).unwrap();
+        let StartupClaim::ClosedData(proof) = &image.startup_claim else {
+            panic!("missing matrix startup certificate");
+        };
+        let proof = proof.clone();
+        let &[call] = proof.0.matrix_calls.as_ref() else {
+            panic!("expected one startup wrapper call");
+        };
+        let (at, target) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(at, site)| {
+                if let Callee::Direct(function) = site.callee {
+                    Some((at, function))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(image.functions[target.0 as usize].origin, call.wrapper);
+        let (other, same_signature) = image
+            .functions
+            .iter()
+            .enumerate()
+            .find(|(_, f)| matches!(f.origin, Origin::Named { .. }) && f.origin != call.wrapper)
+            .unwrap();
+        assert_eq!(
+            same_signature.result,
+            image.functions[target.0 as usize].result
+        );
+        let named = same_signature.origin;
+        let original = image.sites[at].clone();
+        image.sites[at].callee = Callee::Direct(super::super::FunctionId(other as u32));
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites[at] = original.clone();
+        image.sites[at].operands.first.0 += 1;
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites[at] = original;
+
+        let mut forged = proof.0.matrix_calls.clone();
+        forged[0].wrapper = named;
+        image.startup_claim = StartupClaim::ClosedData(DataStartup(Rc::new(Recipe {
+            sites: proof.0.sites.clone(),
+            reads: proof.0.reads.clone(),
+            matrix_calls: forged,
+        })));
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.startup_claim = StartupClaim::ClosedData(proof);
+
+        let site = image
+            .sites
+            .iter_mut()
+            .find_map(|site| match site.callee {
+                Callee::Native(kernel) if kernel.operation == CoreOp::Transpose => Some(site),
+                _ => None,
+            })
+            .unwrap();
+        let Callee::Native(transpose) = site.callee else {
+            unreachable!();
+        };
+        site.callee = Callee::Native(NativeKernelSite {
+            family: KernelFamily::Dense,
+            ..transpose
+        });
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites.iter_mut().find(|site|
+            matches!(site.callee, Callee::Native(kernel) if kernel.operation == CoreOp::Transpose)
+        ).unwrap().callee = Callee::Native(transpose);
+        verify::module_with_closed_data(ir, &image).unwrap();
+        assert!(VerifiedStartup::claim(ir, &image).unwrap().is_some());
+    }
+
+    #[test]
+    fn closed_data_matrix_wrapper_does_not_admit_other_calls_or_transposes() {
+        const SOURCE: &str =
+            include_str!("../../../../../benchmarks/initium_ii/eager-real-matrix-wrapper.flx");
+        for changed in [
+            SOURCE.replace("arr.mul a b", "arr.mul b a"),
+            SOURCE.replace("arr.mul a b", "arr.mul a a"),
+            SOURCE.replace("multiply a (|: a)", "multiply a a"),
+            SOURCE.replace(
+                "gram := multiply a (|: a)",
+                "b := a\ngram := multiply a (|: b)",
+            ),
+            SOURCE.replace(
+                "gram := multiply a (|: a)",
+                "b := |: a\ngram := arr.mul a b",
+            ),
+        ] {
             let syntax = parser::parse(&changed).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
             assert!(

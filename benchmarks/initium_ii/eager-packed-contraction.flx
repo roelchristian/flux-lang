@@ -1,0 +1,8 @@
+<< arr
+multiply(a:array[r], b:array[r]):array[r] := arr.mul a b
+a := :r (form [64n 64n] (.. 1z 4096z))
+gram := multiply a (|: a)
+! =>
+    ? =>
+        && (== (dim gram) [64n 64n]) (&& (= (?! .: [1n 64n] gram) 8476000r) (= (?! .: [64n 64n] gram) 1057312096r)) : 0n
+        _ : 1n

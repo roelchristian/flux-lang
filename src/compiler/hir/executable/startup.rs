@@ -124,6 +124,9 @@ pub(super) fn may_evaluate(
                         .iter()
                         .all(|arg| scalar(&source.node(*arg).ty).is_some())
         }
+        ExprKind::Call(Target::Symbol(_), _) => {
+            matches!(claim, StartupClaim::ClosedData(data) if data.matrix_call(owner, id))
+        }
         _ => false,
     }
 }
