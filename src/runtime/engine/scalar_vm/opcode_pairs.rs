@@ -387,7 +387,9 @@ fn registrum_opcode_pair_survey() {
         ("arith", "poly(x:z):z := + (* x x) (* 3z x)\n!^ =>\n    ! print poly 7z\n", "70\n"),
         ("recursion", "sum(x:n):n := ? =>\n    = x 0n : 0n\n    _ : + x (sum (- x 1n))\n!^ =>\n    ! print sum 11n\n", "66\n"),
         ("short_circuit", "pick(x:q):q := ? =>\n    = x 0q : 7q\n    _ : / 1q x\n!^ =>\n    ! print pick 0q\n", "7\n"),
-        ("fallback", "xs := [1z 2z]\n!^ =>\n    ! print xs\n", "[1 2]\n"),
+        // Literal sequences are now admitted at startup; concatenation
+        // is still an unowned eager expression and is the fallback control.
+        ("fallback", "xs := +: [1z] [2z]\n!^ =>\n    ! print xs\n", "[1 2]\n"),
     ];
     for optimize in [false, true] {
         let normal = RuntimeOptions {
@@ -414,6 +416,8 @@ fn registrum_opcode_pair_survey() {
                                 exit.status,
                                 metrics.scalar_vm_instructions,
                                 cost.unwrap().work_units,
+                                metrics.hir_fallback_dispatches,
+                                metrics.vm_startup_initializer_publications,
                             )
                         });
                     (output, result)
@@ -422,13 +426,16 @@ fn registrum_opcode_pair_survey() {
             let (unprofiled_stdout, unprofiled) = run(true, normal);
             let ((stdout, vm), profile) = survey(|| run(true, normal));
             let ((reference_stdout, reference), control) = survey(|| run(false, normal));
-            let (status, dispatches, work) = vm.unwrap();
+            let (status, dispatches, work, fallback, startup) = vm.unwrap();
             assert_eq!(status, 0, "{label}");
             assert_eq!(stdout, expected.as_bytes(), "{label}");
             assert_eq!(stdout, reference_stdout, "{label}");
-            assert_eq!(reference.unwrap(), (status, 0, work), "{label}");
+            assert_eq!(reference.unwrap(), (status, 0, work, 0, 0), "{label}");
             assert_eq!(stdout, unprofiled_stdout);
-            assert_eq!((status, dispatches, work), unprofiled.unwrap());
+            assert_eq!(
+                (status, dispatches, work, fallback, startup),
+                unprofiled.unwrap()
+            );
             assert_eq!(profile.dispatches, dispatches, "{label}");
             assert_eq!(control.dispatches, 0);
             let rows = profile.pairs.iter().flatten();
@@ -441,8 +448,20 @@ fn registrum_opcode_pair_survey() {
                 .all(|row| row.leaf_candidate <= row.linear && row.linear <= row.adjacent));
             if label == "fallback" {
                 assert_eq!(dispatches, 0, "fallback is not a measured route");
+                assert_eq!(
+                    startup, 0,
+                    "fallback did not publish startup through the VM"
+                );
+                assert_eq!(
+                    fallback, 11,
+                    "explicit Preview stayed on HIR for this control"
+                );
             } else {
                 assert!(dispatches > 0, "{label} must enter Registrum");
+                assert_eq!(
+                    startup, 0,
+                    "{label} must measure its authored body, not eager startup"
+                );
                 assert!(rows.clone().map(|row| row.leaf_candidate).sum::<usize>() > 0);
                 assert!(
                     rows.clone().map(|row| row.linear).sum::<usize>()

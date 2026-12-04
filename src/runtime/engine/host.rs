@@ -191,7 +191,7 @@ fn evaluate_observed(
         }
     }
     let executable = if backend.requests_vm() {
-        super::scalar_vm::admit(program)?
+        super::scalar_vm::admit(program, backend)?
     } else {
         None
     };

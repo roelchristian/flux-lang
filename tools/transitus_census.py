@@ -241,7 +241,7 @@ def require_route_selection(root):
             "if backend == ExecutionBackend::Vm { options.validate().map_err(Control::Fatal)?; "
             "if token.is_some_and(CancellationToken::is_cancelled) { "
             "return Err(error(entry_span, cancellation::CANCELLED)); } } let executable",
-            "let executable = if backend.requests_vm() { super::scalar_vm::admit(program)? } "
+            "let executable = if backend.requests_vm() { super::scalar_vm::admit(program, backend)? } "
             "else { None };",
             "if let Some((span, reason)) = unsupported { return Err(error(span, reason)); }")
     require("src/runtime/engine/execution.rs",

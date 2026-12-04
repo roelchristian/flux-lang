@@ -149,6 +149,7 @@ impl Images {
                 Origin::RootActionTail { .. }
                     | Origin::NestedActionBody { .. }
                     | Origin::ActionBody { .. }
+                    | Origin::Initializer { .. }
             ) || matches!(origin, Origin::MatchArm { .. } | Origin::RecoveryArm { .. })
                 && selected_arm != Some(origin)
             {
@@ -168,7 +169,7 @@ impl Images {
     }
 }
 
-pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
+pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option<Images>> {
     let ir = ExecutionIr::from_prepared(program);
     let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
     let scoped = program.arena.iter().any(|node| match &node.kind {
@@ -181,7 +182,22 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
             .any(|step| matches!(step, crate::hir::Step::Define(def) if !def.formals.is_empty())),
         _ => false,
     });
-    let islands = if root.is_none() || scoped {
+    let needs_startup = program
+        .groups
+        .iter()
+        .flatten()
+        .any(|def| def.formals.is_empty())
+        && root
+            .as_ref()
+            .is_none_or(|image| !image.closed_scalar_startup());
+    let strict_eager = if needs_startup && backend == ExecutionBackend::Vm {
+        ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
+    } else {
+        None
+    };
+    let islands = if strict_eager.is_some() {
+        strict_eager
+    } else if root.is_none() || scoped || needs_startup {
         ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
     } else {
         None
@@ -238,6 +254,7 @@ impl Image {
             Origin::RootActionTail { .. } => "root_action_tail",
             Origin::NestedActionBody { .. } => "nested_action_body",
             Origin::ActionBody { .. } => "action_body",
+            Origin::Initializer { .. } => "initializer",
         };
         super::audit_trace::Delegate {
             expr_id: expr.0,
@@ -1583,6 +1600,23 @@ impl<'a> Machine<'a> {
                                 })?;
                             eval.record(match native.family {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
+                                KernelFamily::StartupData if eval.vm_startup_active => {
+                                    if matches!(
+                                        native.operation,
+                                        crate::hir::CoreOp::ArrayForm
+                                            | crate::hir::CoreOp::ArrayMatMul
+                                    ) {
+                                        Event::NucleusArrayCall
+                                    } else {
+                                        Event::NucleusRelationalCall
+                                    }
+                                }
+                                KernelFamily::StartupData => {
+                                    return Err(invariant(
+                                        span,
+                                        "startup kernel entered outside its schedule",
+                                    ));
+                                }
                                 KernelFamily::Spectrum => Event::VmNativeSpectrumCall,
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
@@ -1966,7 +2000,8 @@ reduce(acc:z, x:z):z := + acc (* x (arr.dot weights weights))
             assert_eq!(vm_work, work);
             assert_eq!(reference.nucleus_array_calls, 0);
             assert_eq!(reference.vm_fold_callback_vm_returns, 0);
-            assert_eq!(vm.nucleus_array_calls, 3);
+            assert_eq!(vm.vm_startup_initializer_publications, 1);
+            assert_eq!(vm.nucleus_array_calls, 4); // one dense constructor and three dots
             assert_eq!(vm.vm_fold_callback_vm_returns, 3);
             assert_eq!(vm.vm_fold_callback_resumes, 6);
         }

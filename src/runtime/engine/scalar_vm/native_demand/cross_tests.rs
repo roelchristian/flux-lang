@@ -35,7 +35,8 @@ fn query_callback_parks_under_linear_stream_and_seeded_fold_without_reentry() {
                     assert_eq!(exit.status, 0);
                     assert_eq!(output, b"before\n[{id := 1}]\nafter\n");
                     if vm {
-                        assert_eq!(stats.vm_image_entries, 1);
+                        assert_eq!(stats.vm_startup_initializer_publications, 1);
+                        assert_eq!(stats.vm_image_entries, 2); // startup and one composed body
                         assert_eq!(stats.vm_owned_query_materialize, 1);
                         assert_eq!(stats.vm_query_callback_entries, 1);
                         assert_eq!(stats.vm_query_callback_returns, 1);
