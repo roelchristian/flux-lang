@@ -81,3 +81,116 @@ fn action_dense_reads_do_not_admit_sequence_flatten_or_non_action_owners() {
             .is_none());
     }
 }
+
+const EXACT_ROOT_READ: &str =
+    include_str!("../../../../benchmarks/nucleus_iii/action-exact-root-read.flx");
+
+#[test]
+fn exact_root_reads_verify_owner_overload_and_authored_operands() {
+    let syntax = parse(EXACT_ROOT_READ).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = ExecutableModule::admit_actions(ir).unwrap().unwrap();
+    let native_sites: Vec<_> = image
+        .sites
+        .iter()
+        .enumerate()
+        .filter_map(|(at, site)| match site.callee {
+            Callee::Native(native) => Some((at, native)),
+            _ => None,
+        })
+        .collect();
+    for (op, count) in [(CoreOp::Lookup, 8), (CoreOp::EqualWhole, 3)] {
+        assert_eq!(
+            native_sites
+                .iter()
+                .filter(|(_, native)| native.operation == op
+                    && native.family == KernelFamily::ExactRootRead)
+                .count(),
+            count
+        );
+    }
+    let &(slot, original) = native_sites
+        .iter()
+        .find(|(_, native)| native.operation == CoreOp::Lookup)
+        .unwrap();
+    let &(_, other_lookup) = native_sites
+        .iter()
+        .filter(|(_, native)| native.operation == CoreOp::Lookup)
+        .nth(1)
+        .unwrap();
+    let first = ir.kernel_call(original.origin).unwrap();
+    let second = ir.kernel_call(other_lookup.origin).unwrap();
+    assert_ne!(original.origin, other_lookup.origin);
+    assert_eq!(first.result(), second.result());
+    assert!(first
+        .operands()
+        .iter()
+        .zip(second.operands())
+        .all(|(a, b)| ir.program().node(*a).ty == ir.program().node(*b).ty));
+    assert_eq!(
+        NativeKernelSite::admit_exact_root_read(ir, original.origin),
+        Some(original)
+    );
+    assert!(NativeKernelSite::admit(ir, original.origin).is_none());
+    assert!(NativeKernelSite::admit_initializer(ir, original.origin).is_none());
+    assert!(image
+        .post_operand_site(ir, Origin::Anonymous(original.origin), original.origin)
+        .is_none());
+
+    let authored = image.sites[slot].clone();
+    for substituted in [
+        other_lookup,
+        NativeKernelSite {
+            operation: CoreOp::EqualWhole,
+            ..original
+        },
+        NativeKernelSite {
+            family: KernelFamily::ClosedOptional,
+            ..original
+        },
+    ] {
+        image.sites[slot].callee = Callee::Native(substituted);
+        assert!(verify::module(ir, &image).is_err());
+    }
+    image.sites[slot] = authored.clone();
+    image.sites[slot].operands.first.0 += 1;
+    assert!(verify::module(ir, &image).is_err());
+    image.sites[slot] = authored;
+
+    let mut shape_owners = 0;
+    for function in &image.functions {
+        let owner @ Origin::Named { .. } = function.origin else {
+            continue;
+        };
+        let body = owner.definition(ir.program()).unwrap().body;
+        assert_eq!(
+            named_formal_shape(ir, owner, body).map(|site| site.operation),
+            Some(CoreOp::ArrayShape)
+        );
+        assert!(named_formal_shape(ir, owner, original.origin).is_none());
+        shape_owners += 1;
+    }
+    assert_eq!(shape_owners, 2);
+    verify::module(ir, &image).unwrap();
+}
+
+#[test]
+fn exact_root_reads_do_not_admit_other_collections_or_nonformal_shape_bodies() {
+    for source in [
+        "!^ =>\n    ! print (== [1z] [1z])\n",
+        "!^ =>\n    ! print (.: 1n [4r])\n",
+        "!^ =>\n    ! print (.: [1n] (form [1n] [4z]))\n",
+        "shape(a:array[r]):[n] := dim (|: a)\n!^ =>\n    ! print (shape (form [1n] [4r]))\n",
+        "lookup(a:array[r]):?r := .: [1n] a\n!^ =>\n    ! print (lookup (form [1n] [4r]))\n",
+    ] {
+        let syntax = parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_actions(prepared.execution_ir())
+                .unwrap()
+                .is_none(),
+            "{source}"
+        );
+    }
+}

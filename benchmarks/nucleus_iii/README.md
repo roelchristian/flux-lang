@@ -92,3 +92,13 @@ three eager matrix publications feed one checked shaped call and the two
 late dense reads. The regression compares both optimizers against the
 61-work HIR reference and checks explicit VM ownership with no reference
 entries. It does not admit other eager products or broaden Preview.
+
+`action-exact-root-read.flx` isolates the read suffix needed by several
+numerical workloads without requiring their eager initializers. Exact named
+`dim` bodies can read their own real or Boolean dense formal, and the action
+can inspect matching real or Boolean coordinates and compare whole natural
+sequences. The shared mechanisms preserve signed zero, strided access,
+present false versus absence, rank-zero access, shape comparison, work,
+and fatal absence after an authored output prefix. Exact source and operand
+window checks remain in the verifier. This does not qualify the larger
+packed or fused workloads, or extend Preview.

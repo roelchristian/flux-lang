@@ -237,7 +237,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
     if image.sites.iter().any(|call| {
         matches!(call.callee, Callee::Native(site)
             if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)
-                || site.family == KernelFamily::OrdinaryDenseUnary)
+                || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead))
     }) {
         return false;
     }
@@ -1757,6 +1757,7 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
                                 KernelFamily::ClosedOptional => Event::VmClosedOptional,
+                                KernelFamily::ExactRootRead => Event::VmExactRootRead,
                             });
                             eval.record(Event::DirectValueBuffer);
                             let value = eval.invoke_kernel_call(

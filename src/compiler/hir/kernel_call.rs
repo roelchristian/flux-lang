@@ -80,6 +80,7 @@ impl<'hir> KernelCallDescriptor<'hir> {
 pub(crate) enum KernelFamily {
     Dense,
     OrdinaryDenseUnary,
+    ExactRootRead,
     StartupData,
     Spectrum,
     Query,
@@ -223,6 +224,47 @@ impl NativeKernelSite {
             origin,
             operation,
             family: KernelFamily::OrdinaryDenseUnary,
+        })
+    }
+
+    /// Closed action-only observations on already evaluated operands.
+    /// These two exact overloads cannot invoke a callback, regardless of
+    /// what the general Lookup or structural equality rules admit.
+    pub(crate) fn admit_exact_root_read(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::builtins::{Availability, Effect};
+
+        let call = ir.kernel_call(origin)?;
+        let &[left, right] = call.operands() else {
+            return None;
+        };
+        let operation = call.operation();
+        let spec = crate::builtins::for_operation(operation)?;
+        let ty = |id| &ir.program().node(id).ty;
+        let naturals =
+            |input: &Type| matches!(input, Type::Seq(item) if **item == Type::Prim(Prim::N));
+        let signature = match (operation, call.result()) {
+            (CoreOp::Lookup, Type::Optional(item)) => {
+                matches!(item.as_ref(), Type::Prim(Prim::R | Prim::B))
+                    && ty(right).array_element() == Some(item.as_ref())
+            }
+            (CoreOp::EqualWhole, Type::Prim(Prim::B)) => naturals(ty(right)),
+            _ => false,
+        };
+        (signature
+            && naturals(ty(left))
+            && spec.effect == Effect::Pure
+            && spec.availability == Availability::Runtime
+            && spec.arity == 2
+            && call.lift().is_none()
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && call.result() == &call.source.ty
+            && matches!(&call.source.evidence, Some(Operation::Builtin(name))
+                if name == spec.canonical))
+        .then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::ExactRootRead,
         })
     }
 

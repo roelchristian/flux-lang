@@ -236,7 +236,7 @@ def require_route_selection(root):
             ".any(|call| matches!(call.callee, Callee::WithEvidence(_))) { return false; }",
             "if image.sites.iter().any(|call| { matches!(call.callee, Callee::Native(site)"
             " if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)"
-            " || site.family == KernelFamily::OrdinaryDenseUnary) }) { return false; }"
+            " || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead)) }) { return false; }"
             " let mut needs_context = false;",
             ".filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))")
     require("src/cli/config.rs",

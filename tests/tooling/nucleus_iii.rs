@@ -556,3 +556,80 @@ fn unchanged_structure_cli_is_strictly_owned_after_eager_matmul_and_late_dense_r
         assert_no_reference(&dir, generic, OUTPUT);
     }
 }
+
+const EXACT_ROOT_READ: &str =
+    include_str!("../../benchmarks/nucleus_iii/action-exact-root-read.flx");
+const EXACT_ROOT_OUTPUT: &[u8] =
+    b"[3 2]\n[3]\n?1 -0\n?1 -4\n?1 0b\n?0\n?0\n?0\n?0\n-0\n1b\n0b\n0b\n";
+
+#[test]
+fn closed_root_observations_preserve_coordinate_and_sequence_semantics() {
+    let dir = TempDir::with_script("strict-action-root-read", "root.flx", EXACT_ROOT_READ);
+    for generic in [true, false] {
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        let preview = measured(&dir, None, generic);
+        for result in [&hir, &vm, &preview] {
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(result.stdout, EXACT_ROOT_OUTPUT);
+            assert_eq!(metric(result, "work_units"), metric(&hir, "work_units"));
+        }
+        for (name, count) in [
+            ("hir_dispatches", 0),
+            ("hir_fallback_dispatches", 0),
+            ("hir_root_action_entries", 0),
+            ("vm_startup_initializer_publications", 0),
+            ("vm_root_action_forced", 1),
+            ("vm_exact_root_reads", 11),
+            ("vm_ready_packed_commits", 0),
+            ("vm_ready_packed_replays", 0),
+        ] {
+            assert_eq!(metric(&vm, name), count, "{name}: {vm:?}");
+        }
+        assert!(metric(&preview, "hir_dispatches") > 0);
+        assert_eq!(metric(&preview, "vm_root_action_forced"), 0);
+        assert_eq!(metric(&preview, "vm_exact_root_reads"), 0);
+        #[cfg(feature = "backend-audit")]
+        assert_no_reference(&dir, generic, EXACT_ROOT_OUTPUT);
+    }
+}
+
+#[test]
+fn closed_root_reads_preserve_unwrap_failure_and_work_boundaries() {
+    const SOURCE: &str = concat!(
+        "!^ =>\n",
+        "    ! print \"before\"\n",
+        "    values := form [1n] [-0.0r]\n",
+        "    ! print (?! .: [2n] values)\n",
+        "    ! print \"after\"\n",
+    );
+    let failure = TempDir::with_script("root-read-absence", "root.flx", SOURCE);
+    let success = TempDir::with_script(
+        "root-read-work",
+        "root.flx",
+        &SOURCE.replace("[2n] values", "[1n] values"),
+    );
+    for generic in [true, false] {
+        let result = check(&failure, generic, &[]);
+        assert!(!result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, b"before\n");
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(diagnostic.contains("root.flx:4:13:") && diagnostic.contains("cannot unwrap ?0"));
+
+        let hir = measured(&success, Some("hir"), generic);
+        let limit = metric(&hir, "work_units");
+        assert!(hir.status.success(), "{hir:?}");
+        let output = b"before\n-0\nafter\n";
+        assert_eq!(hir.stdout, output);
+        for cap in 1..limit {
+            let result = check(&success, generic, &[("FLUX_MAX_WORK", &cap.to_string())]);
+            assert!(!result.status.success(), "work {cap}: {result:?}");
+            assert!(output.starts_with(&result.stdout));
+        }
+        assert!(
+            check(&success, generic, &[("FLUX_MAX_WORK", &limit.to_string())])
+                .status
+                .success()
+        );
+    }
+}

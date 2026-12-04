@@ -34,7 +34,8 @@ policy	actio-context	mixed	Only independently verified lexical producers and clo
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
 policy	actio-context-leaf	mixed	The admitted whole contextual image owns sequencing; the exact callback-free file-read and console leaves receive current authority, effects and cancellation from the existing native adapter.	src/runtime/engine/execution.rs	fn execute_context_leaf(
 policy	action-form	mixed	Explicit VM admission of a source-proved ArrayForm inside a verified action body consumes already returned strict dimensions and primitive cells through the shared checked kernel. The eager proof stays separate; the form-range rewrite and arbitrary deferred producers are not admitted here.	src/compiler/hir/kernel_call.rs	fn admit_action_form(
-policy	action-dense-read	mixed	Explicit verified action bodies may inspect the shape or ravel a closed primitive dense operand through the shared ordinary dense kernel, after the authored producer returns. Sequence Flatten, other owners, eager initialization and Preview are not admitted.	src/compiler/hir/kernel_call.rs	fn admit_action_dense_read(
+policy	action-dense-read	mixed	Explicit verified action bodies may inspect the shape or ravel a closed primitive dense operand through the shared ordinary dense kernel, after the authored producer returns. An exact named unary helper that reads its own real or Boolean array formal may reuse dim. Sequence Flatten, other owners, eager initialization and Preview are not admitted.	src/compiler/hir/kernel_call.rs	fn admit_action_dense_read(
+policy	exact-root-read	mixed	Explicit VM action bodies may consume closed natural coordinate sequences and real or Boolean dense operands, yielding the matching Optional, or compare two whole natural sequences. Already evaluated operands enter the ordinary checked kernels; other overloads, startup and Preview are not admitted.	src/compiler/hir/kernel_call.rs	fn admit_exact_root_read(
 policy	ordinary-dense-unary	mixed	Exact real-array unary Negate and the separately verified action dense reads share one ordinary family. Their authored input returns before shared native execution; ordinary Finish preserves source order and guards. This does not expand Preview. A separate value-only triple-negate suffix may activate on strict optimized VM.	src/compiler/hir/kernel_call.rs	fn admit_dense_negate(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
@@ -113,7 +114,8 @@ operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVaria
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
 operation.CoreOp	core-gap	InnerJoin IoExists IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinCholeskySolver LinDet
 operation.CoreOp	spectral-demand	LinEigshApply
-operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinLuSolver LinNorm LinPow LinQr LinQrSolver LinRank LinSolve LinTrace Lookup
+operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinLuSolver LinNorm LinPow LinQr LinQrSolver LinRank LinSolve LinTrace
+operation.CoreOp	exact-root-read	Lookup
 operation.CoreOp	core-gap	Map MaterializeSequence MathAcos MathAcosh MathAsin MathAsinh MathAtan MathAtan2 MathAtanh MathBeta
 operation.CoreOp	core-gap	MathCeil MathChoose MathCos MathCosh MathDeg MathDivisors MathE MathErf MathErfc MathExp MathExpm1
 operation.CoreOp	core-gap	MathFact MathFactor MathFib MathFloor MathFrac MathGamma MathGcd MathHypot MathIsqrt MathLcm
@@ -257,6 +259,7 @@ image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move Return TailArm
 
 kernel.KernelFamily	native-site	Dense Query Spectrum Stream
 kernel.KernelFamily	ordinary-dense-unary	OrdinaryDenseUnary
+kernel.KernelFamily	exact-root-read	ExactRootRead
 kernel.KernelFamily	closed-optional	ClosedOptional
 
 stream.Kind	stream-protocol	FlatMap Iterate Merge Range Repeat Sequence Then Unfold
