@@ -1,0 +1,385 @@
+//! Exact, callback-free numeric data recipes for explicit VM startup.
+//! The certificate identifies source sites and earlier publications; it does
+//! not contain values, pre-evaluate rank/volume, or authorize a fused path.
+use super::{
+    ExecutionIr, ExprId, ExprKind, Install, LayoutId, NativeKernelSite, Origin, Startup, Type,
+};
+use crate::{
+    builtins::{self, Availability, Effect},
+    core::{operation::Operation, semantics::CallbackBehavior},
+    hir::{CoreOp, DirectSlot, KernelFamily, LexicalSlots, LiftMode},
+    resolve::SymbolId,
+    types::Prim,
+};
+use std::{collections::HashMap, rc::Rc};
+
+const MAX_SITES: usize = 64;
+const MAX_READS: usize = 256;
+const MAX_VISITS: usize = 4096;
+const MAX_RECIPE_DEPTH: usize = 12;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kind {
+    Natural,
+    Integer,
+    Shape,
+    Range,
+    IntegralArray,
+    RealArray,
+}
+
+impl Kind {
+    fn of_type(ty: &Type) -> Option<Self> {
+        match ty {
+            Type::Prim(Prim::N) => Some(Self::Natural),
+            Type::Prim(Prim::Z) => Some(Self::Integer),
+            Type::Seq(item) if **item == Type::Prim(Prim::N) => Some(Self::Shape),
+            Type::Seq(item) if **item == Type::Prim(Prim::Z) => Some(Self::Range),
+            _ => match ty.array_element() {
+                Some(Type::Prim(Prim::Z)) => Some(Self::IntegralArray),
+                Some(Type::Prim(Prim::R)) => Some(Self::RealArray),
+                _ => None,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Publication {
+    slot: usize,
+    owner: Origin,
+    body: ExprId,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Read {
+    owner: Origin,
+    expression: ExprId,
+    symbol: SymbolId,
+    publication: Publication,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Site {
+    owner: Origin,
+    kernel: NativeKernelSite,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in super::super) struct DataStartup(Rc<Recipe>);
+
+#[derive(Debug, Eq, PartialEq)]
+struct Recipe {
+    sites: Box<[Site]>,
+    reads: Box<[Read]>,
+}
+
+struct Discover<'a> {
+    ir: ExecutionIr<'a>,
+    slots: Rc<LexicalSlots>,
+    published: HashMap<SymbolId, Publication>,
+    sites: Vec<Site>,
+    reads: Vec<Read>,
+    visits: usize,
+}
+
+impl DataStartup {
+    pub(in super::super) fn derive(ir: ExecutionIr<'_>) -> Option<Self> {
+        let program = ir.program();
+        let schedule = Startup::lower(ir)?;
+        schedule.verify(ir).ok()?;
+        let mut scan = Discover {
+            ir,
+            slots: program.lexical_slots()?,
+            published: HashMap::new(),
+            sites: Vec::new(),
+            reads: Vec::new(),
+            visits: 0,
+        };
+        for (slot, binding) in schedule.bindings.iter().enumerate() {
+            if binding.install != Install::Initializer {
+                continue;
+            }
+            let owner = Origin::Initializer {
+                group: binding.group,
+                slot: binding.position,
+            };
+            let def = owner.definition(program)?;
+            let body = def.body;
+            if !def.scheme.vars.is_empty()
+                || !def.scheme.constraints.is_empty()
+                || !def.scheme.row_lacks.is_empty()
+                || def.scheme.ty != program.node(body).ty
+            {
+                continue;
+            }
+            let Some(kind) = Kind::of_type(&def.scheme.ty) else {
+                continue;
+            };
+            let (sites, reads) = (scan.sites.len(), scan.reads.len());
+            if scan.expr(owner, slot, body, kind, 0).is_some() {
+                scan.published.insert(
+                    def.symbol,
+                    Publication {
+                        slot,
+                        owner,
+                        body,
+                        kind,
+                    },
+                );
+            } else {
+                scan.sites.truncate(sites);
+                scan.reads.truncate(reads);
+            }
+            // Leave the entire extended lane unselected on proof exhaustion.
+            if scan.visits > MAX_VISITS || scan.over_limit() {
+                return None;
+            }
+        }
+        if !scan
+            .sites
+            .iter()
+            .any(|site| site.kernel.operation == CoreOp::ToReal)
+        {
+            return None;
+        }
+        Some(Self(Rc::new(Recipe {
+            sites: scan.sites.into_boxed_slice(),
+            reads: scan.reads.into_boxed_slice(),
+        })))
+    }
+
+    pub(in super::super) fn kernel(&self, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
+        self.0
+            .sites
+            .iter()
+            .find(|site| site.owner == owner && site.kernel.origin == id)
+            .map(|site| site.kernel)
+    }
+}
+
+impl Discover<'_> {
+    fn over_limit(&self) -> bool {
+        self.sites.len() > MAX_SITES || self.reads.len() > MAX_READS
+    }
+
+    fn expr(
+        &mut self,
+        owner: Origin,
+        slot: usize,
+        id: ExprId,
+        expect: Kind,
+        depth: usize,
+    ) -> Option<()> {
+        self.visits += 1;
+        if self.visits > MAX_VISITS || depth >= MAX_RECIPE_DEPTH {
+            return None;
+        }
+        let node = self.ir.program().node(id);
+        if Kind::of_type(&node.ty) != Some(expect) {
+            return None;
+        }
+        if let ExprKind::Load(symbol) = node.kind {
+            let publication = *self.published.get(&symbol)?;
+            let expected = self.slots.binding(symbol)?;
+            if publication.kind != expect
+                || expected.layout != LayoutId::ROOT
+                || expected.index != publication.slot
+                || publication.slot >= slot
+                || self.slots.read(id) != Some(DirectSlot::Root(expected.index))
+                || self.ir.program().node(publication.body).ty != node.ty
+            {
+                return None;
+            }
+            self.reads.push(Read {
+                owner,
+                expression: id,
+                symbol,
+                publication,
+            });
+            return Some(());
+        }
+        match (expect, &node.kind) {
+            (Kind::Integer | Kind::Natural, ExprKind::Literal(_)) => Some(()),
+            (Kind::Shape, ExprKind::Sequence(dims)) => {
+                for &dim in dims {
+                    self.expr(owner, slot, dim, Kind::Natural, depth + 1)?;
+                }
+                Some(())
+            }
+            (Kind::Range, _) => {
+                let [lo, hi] = self.site::<2>(owner, id, CoreOp::Range, None)?;
+                self.expr(owner, slot, lo, Kind::Integer, depth + 1)?;
+                self.expr(owner, slot, hi, Kind::Integer, depth + 1)
+            }
+            (Kind::IntegralArray, _) => {
+                let [shape, items] = self.site::<2>(owner, id, CoreOp::ArrayForm, None)?;
+                self.expr(owner, slot, shape, Kind::Shape, depth + 1)?;
+                self.expr(owner, slot, items, Kind::Range, depth + 1)
+            }
+            (Kind::RealArray, _) => {
+                let [array] =
+                    self.site::<1>(owner, id, CoreOp::ToReal, Some(LiftMode::LeftArray))?;
+                self.expr(owner, slot, array, Kind::IntegralArray, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    fn site<const ARITY: usize>(
+        &mut self,
+        owner: Origin,
+        id: ExprId,
+        operation: CoreOp,
+        lift: Option<LiftMode>,
+    ) -> Option<[ExprId; ARITY]> {
+        let call = self.ir.kernel_call(id)?;
+        let node = self.ir.program().node(id);
+        let operands: [ExprId; ARITY] = call.operands().try_into().ok()?;
+        let spec = builtins::for_operation(operation)?;
+        if operation != call.operation()
+            || spec.arity != ARITY
+            || spec.availability != Availability::Runtime
+            || call.lift() != lift
+            || call.schema().is_some()
+            || node.callee_type.is_some()
+            || call.result() != &node.ty
+            || !matches!(&node.evidence, Some(Operation::Builtin(name))
+                if builtins::lookup(name).and_then(|entry| entry.op) == Some(operation))
+        {
+            return None;
+        }
+        let types = operands
+            .each_ref()
+            .map(|id| &self.ir.program().node(*id).ty);
+        let contract = spec.execution_contract(&types, call.result(), lift);
+        // Range is not in the general callback-free catalogue. This closed
+        // integer form calls only range_with_fuel; its exact endpoint types
+        // and every authored operand are separately verified by the recipe walk.
+        if contract.effect != Effect::Pure
+            || (operation != CoreOp::Range && contract.callbacks != CallbackBehavior::NoCallbacks)
+        {
+            return None;
+        }
+        self.sites.push(Site {
+            owner,
+            kernel: NativeKernelSite {
+                origin: id,
+                operation,
+                family: KernelFamily::StartupNumericData,
+            },
+        });
+        Some(operands)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        super::{lower, verify, Binding, Callee, ExecutableModule, Instruction},
+        StartupClaim, VerifiedStartup,
+    };
+    use super::*;
+    use crate::{parser, semantic};
+
+    const SLOTS: &str = include_str!("../../../../../benchmarks/initium_ii/eager-range-slots.flx");
+
+    #[test]
+    fn closed_data_rejects_forged_read_operation_lift_and_startup_lease() {
+        let syntax = parser::parse(SLOTS).unwrap();
+        let program = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let ir = program.execution_ir();
+        let mut image = lower::islands_closed_data(ir).unwrap();
+        verify::module_with_closed_data(ir, &image).unwrap();
+        assert!(verify::module(ir, &image).is_err());
+        let lease = VerifiedStartup::claim(ir, &image).unwrap().unwrap();
+        lease.verify_attachment(ir, &image).unwrap();
+
+        let StartupClaim::ClosedData(proof) = &image.startup_claim else {
+            panic!("missing numeric data startup certificate");
+        };
+        let proof = proof.clone();
+        assert_eq!(proof.0.sites.len(), 3);
+        let mut read = proof
+            .0
+            .reads
+            .iter()
+            .filter(|edge| edge.publication.kind == Kind::Integer);
+        let lo = *read.next().unwrap();
+        let hi = *read.next().unwrap();
+        assert_ne!(lo.symbol, hi.symbol);
+        let pc = image
+            .code
+            .iter()
+            .position(|instruction| {
+                instruction.source == hi.expression
+                    && matches!(instruction.op, Instruction::Read { .. })
+            })
+            .unwrap();
+        let original = image.code[pc].op.clone();
+        let Instruction::Read { dest, .. } = original else {
+            unreachable!()
+        };
+        image.code[pc].op = Instruction::Read {
+            dest,
+            binding: Binding::Lexical(lo.symbol),
+        };
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.code[pc].op = original;
+
+        let sites = &mut image.sites;
+        let cast = sites
+            .iter()
+            .position(|site| matches!(site.callee, Callee::Native(site) if site.operation == CoreOp::ToReal))
+            .unwrap();
+        sites[cast].lift = Some(LiftMode::LeftSequence);
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites[cast].lift = Some(LiftMode::LeftArray);
+
+        let correct = image.sites[cast].callee;
+        let Callee::Native(mut forged) = correct else {
+            unreachable!()
+        };
+        forged.family = KernelFamily::Dense;
+        image.sites[cast].callee = Callee::Native(forged);
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites[cast].callee = correct;
+
+        let mut sites = proof.0.sites.clone();
+        sites[0].kernel.origin = hi.expression;
+        image.startup_claim = StartupClaim::ClosedData(DataStartup(Rc::new(Recipe {
+            sites,
+            reads: proof.0.reads.clone(),
+        })));
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        assert!(lease.verify_attachment(ir, &image).is_err());
+        image.startup_claim = StartupClaim::ClosedData(proof);
+        verify::module_with_closed_data(ir, &image).unwrap();
+
+        let foreign_source = SLOTS.replace("hi := 4z", "hi := 5z");
+        let foreign_syntax = parser::parse(&foreign_source).unwrap();
+        let foreign = semantic::prepare(&foreign_syntax, semantic::Mode::Script).unwrap();
+        assert!(lease
+            .verify_attachment(foreign.execution_ir(), &image)
+            .is_err());
+    }
+
+    #[test]
+    fn closed_data_declines_other_sources_or_an_unowned_later_initializer() {
+        for source in [
+            SLOTS.replace(".. lo hi", "[1z 2z 3z 4z]"),
+            SLOTS.replace("lo := 1z", "lo := + 0z 1z"),
+            SLOTS.replace("a := :r integral", "a := :r integral\nb := + a 1r"),
+        ] {
+            let syntax = parser::parse(&source).unwrap();
+            let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+            assert!(
+                ExecutableModule::admit_closed_data_islands(prepared.execution_ir())
+                    .unwrap()
+                    .is_none(),
+                "{source}"
+            );
+        }
+    }
+}

@@ -1311,6 +1311,17 @@ impl ExecutableModule {
         Ok(image)
     }
 
+    pub(crate) fn admit_closed_data_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands_closed_data(ir);
+        if let Some(image) = &image {
+            verify::module_with_closed_data(ir, image)?;
+            if VerifiedStartup::claim(ir, image)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(image)
+    }
+
     pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
         let image = lower::islands(ir);
         if let Some(image) = &image {

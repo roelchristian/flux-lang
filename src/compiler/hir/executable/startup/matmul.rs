@@ -159,9 +159,10 @@ mod tests {
         let checked = prepare(&parsed, Mode::Script).unwrap();
         let ir = checked.execution_ir();
         let mut image = lower::islands_eager_matmul(ir).unwrap();
-        let StartupClaim::Matmul(proof) = image.startup_claim else {
+        let StartupClaim::Matmul(proof) = &image.startup_claim else {
             panic!("missing eager matrix product certificate");
         };
+        let proof = *proof;
         verify::module_with_eager_matmul(ir, &image).unwrap();
         assert!(verify::module(ir, &image).is_err());
         let executable = ExecutableModule::admit_eager_matmul_islands(ir)

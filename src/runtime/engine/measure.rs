@@ -62,6 +62,7 @@ counters! {
     vm_startup_initializer_entries: VmStartupInitializerEntry,
     vm_startup_initializer_returns: VmStartupInitializerReturn,
     vm_startup_initializer_publications: VmStartupInitializerPublication,
+    vm_startup_numeric_calls: VmStartupNumericCall,
     vm_root_action_constructed: VmRootActionConstructed,
     vm_root_action_forced: VmRootActionForced,
     vm_root_local_binds: VmRootLocalBind,

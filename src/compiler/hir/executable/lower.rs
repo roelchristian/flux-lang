@@ -518,7 +518,7 @@ impl<'a> Lower<'a> {
                 ExecutionIr::from_prepared(self.source),
                 owner,
                 id,
-                self.image.startup_claim,
+                &self.image.startup_claim,
             )
         }) {
             return None;
@@ -857,13 +857,18 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Call(target, args) => {
                 let native_lift = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
-                    let (owner, root, _) = self.active_owner.as_ref()?;
-                    Some(self.image.lifted_native_site(
-                        ExecutionIr::from_prepared(self.source),
-                        *owner,
-                        *root,
-                        id,
-                    )?)
+                    let ir = ExecutionIr::from_prepared(self.source);
+                    if let Some(owner) = initializer {
+                        Some(startup::initializer_kernel(
+                            ir,
+                            owner,
+                            id,
+                            &self.image.startup_claim,
+                        )?)
+                    } else {
+                        let (owner, root, _) = self.active_owner.as_ref()?;
+                        Some(self.image.lifted_native_site(ir, *owner, *root, id)?)
+                    }
                 } else {
                     None
                 };
@@ -882,7 +887,7 @@ impl<'a> Lower<'a> {
                             ExecutionIr::from_prepared(self.source),
                             initializer?,
                             id,
-                            self.image.startup_claim,
+                            &self.image.startup_claim,
                         )?)
                     }
                     Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
@@ -1213,6 +1218,16 @@ pub(super) fn islands_eager_matmul(ir: ExecutionIr<'_>) -> Option<ExecutableModu
         .then_some(image)
 }
 
+pub(super) fn islands_closed_data(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    let proof = startup::DataStartup::derive(ir)?;
+    let image = island_image(ir, true, startup::StartupClaim::ClosedData(proof))?;
+    image
+        .functions
+        .iter()
+        .any(|function| matches!(function.origin, Origin::Initializer { .. }))
+        .then_some(image)
+}
+
 fn island_image(
     ir: ExecutionIr<'_>,
     startup: bool,
@@ -1401,7 +1416,7 @@ impl<'a> Lower<'a> {
                 ExecutionIr::from_prepared(self.source),
                 origin,
                 def.body,
-                self.image.startup_claim,
+                &self.image.startup_claim,
             )
         {
             return None;

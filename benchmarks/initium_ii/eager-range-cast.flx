@@ -1,0 +1,4 @@
+<< arr
+a := :r (form [2n 2n] (.. 1z 4z))
+!^ =>
+    ! print (arr.ravel a)

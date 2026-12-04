@@ -92,3 +92,33 @@ The focused `initium_eager_matmul` tests compare authored diagnostics and
 logical budgets with HIR, observe the exact published cells without holding
 runtime array storage, and reject same-typed slot substitution and an
 attempt to replace the startup-only call with a generic native descriptor.
+
+### Closed eager range, form and real conversion
+
+An explicit VM startup may now acquire a separate verified recipe for
+`:r (form SHAPE (.. LO HI))`, with exact integer range endpoints and a dense
+real result. The operand graph can be written inline or split across earlier
+published root slots; each read is independently checked for its authored
+symbol, order, HIR identity, and concrete type. The certificate is bounded
+in sites, reads, analysis visits, and expression depth. It carries no values,
+does not infer dimensions, and does not permit forward reads, arbitrary
+callbacks, computations for range endpoints, or other conversions.
+
+The VM retains the ordinary Range, ArrayForm and ToReal dispatch boundaries
+and does not invoke the HIR form-range rewrite or a packed replay. As a
+result, the optimized reference evaluator may use less tracked memory for
+an inline form-range, where it can avoid retaining the strict sequence;
+this is not memory or performance qualification. In either VM policy the
+three normal kernels retain their exact work, operand order, and original
+failure opportunities. Startup still claims the entire schedule before
+executing any initializer, and the root requires its own existing proof.
+The HIR default and the developer Preview are unchanged.
+
+The `eager-range-cast.flx` and `eager-range-slots.flx` fixtures use an already
+admitted `arr.ravel` root. The focused `closed_data` tests check source and
+slot forgery, full-schedule refusal, rank zero and empty ranges, logical
+work/failure parity under both policies, and strict publications without
+reference entry. Audit rows report the new `startup.numeric_calls` witness.
+This prepares only one shared prerequisite of the packed-expression,
+fused-comparison, and packed-contraction benchmarks: their downstream eager
+operations and terminal checks require separate qualification.

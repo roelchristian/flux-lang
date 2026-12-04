@@ -782,3 +782,153 @@ fn initium_eager_matmul_composes_with_existing_ravel_and_late_structure_reads() 
         });
     }
 }
+
+const RANGE_CAST: &str = include_str!("../../../../benchmarks/initium_ii/eager-range-cast.flx");
+const RANGE_SLOTS: &str = include_str!("../../../../benchmarks/initium_ii/eager-range-slots.flx");
+
+#[test]
+fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
+    let scalar = RANGE_CAST.replace("[2n 2n] (.. 1z 4z)", "[] (.. 2z 2z)");
+    let empty = RANGE_CAST.replace("[2n 2n] (.. 1z 4z)", "[0n] (.. 2z 1z)");
+    for (source, count, expected) in [
+        (RANGE_CAST, 1, b"[1 2 3 4]\n".as_slice()),
+        (RANGE_SLOTS, 7, b"[1 2 3 4]\n".as_slice()),
+        (scalar.as_str(), 1, b"[2]\n".as_slice()),
+        (empty.as_str(), 1, b"[]\n".as_slice()),
+    ] {
+        program(source, |ready| {
+            for optimize in [false, true] {
+                let options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                let run =
+                    |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+                let (reference, hir) = run(ExecutionBackend::Hir);
+                assert_eq!(reference, expected);
+                let ((output, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+                assert_eq!(output, reference);
+                let (status, vm, work) = vm.unwrap();
+                let (hir_status, _, hir_work) = hir.unwrap();
+                assert_eq!((status, work), (hir_status, hir_work));
+                let published: Vec<_> = transitions
+                    .iter()
+                    .filter_map(|transition| match transition {
+                        Transition::Publish(slot, ..) => Some(*slot),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(published, (0..count).collect::<Vec<_>>());
+                assert_eq!(vm.vm_startup_initializer_entries, count);
+                assert_eq!(vm.vm_startup_initializer_returns, count);
+                assert_eq!(vm.vm_startup_initializer_publications, count);
+                assert_eq!(vm.vm_startup_numeric_calls, 3);
+                assert_eq!(vm.hir_dispatches, 0);
+                assert_eq!(vm.hir_fallback_dispatches, 0);
+                assert_eq!(vm.hir_root_action_entries, 0);
+                let (preview_out, preview) = run(ExecutionBackend::Preview);
+                assert_eq!(preview_out, output);
+                let (_, preview, preview_work) = preview.unwrap();
+                assert_eq!(preview_work, work);
+                assert_eq!(preview.vm_startup_numeric_calls, 0);
+                assert_eq!(preview.vm_startup_initializer_publications, 0);
+            }
+        });
+    }
+}
+
+#[test]
+fn initium_closed_data_preserves_authored_failure_and_work_boundaries() {
+    for source in [RANGE_CAST, RANGE_SLOTS] {
+        program(source, |ready| {
+            for optimize in [false, true] {
+                let base = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                let run = |backend: ExecutionBackend, options| {
+                    let (out, result) = backend.during(|| measured(&ready, false, options));
+                    (out, result.map(|(code, _, work)| (code, work)))
+                };
+                let (_, hir) = run(ExecutionBackend::Hir, base);
+                for cap in 1..=hir.unwrap().1 {
+                    let mut options = base;
+                    options.resources.max_work = cap;
+                    assert_eq!(
+                        run(ExecutionBackend::Vm, options),
+                        run(ExecutionBackend::Hir, options),
+                        "work {cap} optimize={optimize}\n{source}"
+                    );
+                }
+
+                for (elements, exact_bits) in [(3, 1024), (1000, 2)] {
+                    let mut options = base;
+                    options.resources.max_elements = elements;
+                    options.resources.max_exact_bits = exact_bits;
+                    let hir = run(ExecutionBackend::Hir, options);
+                    assert!(hir.0.is_empty() && hir.1.is_err());
+                    assert_eq!(run(ExecutionBackend::Vm, options), hir);
+                }
+            }
+        });
+    }
+    let wrong = RANGE_CAST.replace("[2n 2n]", "[2n 3n]");
+    program(&wrong, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let hir = run(ExecutionBackend::Hir);
+            let (vm, transitions) = trace(|| run(ExecutionBackend::Vm));
+            assert_eq!(vm, hir);
+            assert!(vm.0.is_empty());
+            let failure = vm.1.unwrap_err();
+            // Grouping is part of the admitted ArrayForm source span.
+            assert_eq!(failure.start, wrong.find("(form").unwrap());
+            assert!(matches!(transitions.as_slice(), [Transition::Enter(0, ..)]));
+        }
+    });
+}
+
+#[test]
+fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
+    let unsupported = RANGE_CAST.replace("!^ =>", "b := + a 1r\n!^ =>");
+    program(&unsupported, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let (hir, reference) =
+                ExecutionBackend::Hir.during(|| measured(&ready, false, options));
+            assert_eq!(hir, b"[1 2 3 4]\n");
+            assert!(reference.is_ok());
+            let ((out, vm), partial) =
+                trace(|| ExecutionBackend::Vm.during(|| measured(&ready, false, options)));
+            assert!(out.is_empty() && partial.is_empty());
+            assert!(vm
+                .unwrap_err()
+                .message
+                .contains("VM backend cannot own an eager initializer"));
+        }
+    });
+    program(RANGE_CAST, |ready| {
+        let options = RuntimeOptions::default();
+        let token = CancellationToken::new();
+        token.cancel();
+        let run = |backend: ExecutionBackend| {
+            backend.during(|| {
+                let (out, result) = embedded(&ready, false, options, Some(&token));
+                (out, result.map(|exit| exit.status))
+            })
+        };
+        let hir = run(ExecutionBackend::Hir);
+        let (vm, partial) = trace(|| run(ExecutionBackend::Vm));
+        assert_eq!(vm, hir);
+        assert!(vm.0.is_empty() && partial.is_empty());
+        assert!(vm.1.unwrap_err().message.contains("execution cancelled"));
+    });
+}
