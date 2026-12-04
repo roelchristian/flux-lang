@@ -682,7 +682,10 @@ fn unchanged_fused_comparison_runs_ordinary_strict_vm_without_reference() {
             ("vm_ready_packed_commits", 0),
             ("vm_ready_packed_replays", 0),
             ("vm_staged_packed_commits", 0),
-            ("fused_output_cells", 0),
+            ("vm_startup_ready_compare_attempts", usize::from(!generic)),
+            ("vm_startup_ready_compare_commits", usize::from(!generic)),
+            ("vm_startup_ready_compare_replays", 0),
+            ("fused_output_cells", if generic { 0 } else { 8000 }),
         ] {
             assert_eq!(metric(&vm, key), count, "{key}: {vm:?}");
         }

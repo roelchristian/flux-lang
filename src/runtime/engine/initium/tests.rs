@@ -944,6 +944,7 @@ fn initium_packed_startup_retains_the_second_controlled_range_chunk() {
         RANGE_CAST
             .replace("[2n 2n] (.. 1z 4z)", &format!("[{n}n] (.. 1z {n}z)"))
             .replace("(arr.ravel a)", "(dim a)")
+            .replace("!^ =>", "b := <= (-: a) a\n!^ =>")
     };
     let short = source(256);
     let long = source(257);
@@ -1023,6 +1024,9 @@ fn initium_packed_startup_retains_the_second_controlled_range_chunk() {
                 assert_eq!(row["startup"]["initializers_published"], 0);
                 assert_eq!(row["startup"]["numeric_calls"], 1);
                 assert_eq!(row["startup"]["packed_range_forms"], 0);
+                assert_eq!(row["startup"]["ready_compare_attempted"], 0);
+                assert_eq!(row["startup"]["ready_compare_committed"], 0);
+                assert_eq!(row["startup"]["ready_compare_replayed"], 0);
                 assert_eq!(row["paths"]["root_action_forced"], 0);
             }
 
@@ -1031,13 +1035,19 @@ fn initium_packed_startup_retains_the_second_controlled_range_chunk() {
             assert_eq!(on, off);
             assert_eq!(off, (b"[257]\n".to_vec(), Ok(0)));
             for row in [&off_aux, &on_aux] {
-                assert_eq!(row["startup"]["initializers_published"], 1);
-                assert_eq!(row["startup"]["numeric_calls"], 3);
+                assert_eq!(row["startup"]["initializers_published"], 2);
+                assert_eq!(row["startup"]["numeric_calls"], 5);
                 assert_eq!(row["startup"]["packed_range_forms"], 0);
+                assert_eq!(row["startup"]["ready_compare_attempted"], 0);
+                assert_eq!(row["startup"]["ready_compare_committed"], 0);
+                assert_eq!(row["startup"]["ready_compare_replayed"], 0);
             }
             let (positive, row) = observed("uncontrolled-on", true, false, None);
             assert_eq!(positive, off);
             assert_eq!(row["startup"]["packed_range_forms"], 1);
+            assert_eq!(row["startup"]["ready_compare_attempted"], 1);
+            assert_eq!(row["startup"]["ready_compare_committed"], 1);
+            assert_eq!(row["startup"]["ready_compare_replayed"], 0);
         })
     });
 }
@@ -1141,7 +1151,7 @@ fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
 const REAL_COMPARE: &str = include_str!("../../../../benchmarks/initium_ii/eager-real-compare.flx");
 
 #[test]
-fn initium_closed_real_compare_keeps_separate_ordered_kernels_and_signed_zero() {
+fn initium_closed_real_compare_preserves_ordered_charges_and_signed_zero() {
     let scalar = REAL_COMPARE.replace("[3n] (.. -1z 1z)", "[] (.. 0z 0z)");
     let empty = REAL_COMPARE.replace("[3n] (.. -1z 1z)", "[0n] (.. 1z 0z)");
     let broadcast = REAL_COMPARE.replace("<= (-: a) a", "<= (-: a) (:r (form [1n] (.. 0z 0z)))");
@@ -1180,6 +1190,10 @@ fn initium_closed_real_compare_keeps_separate_ordered_kernels_and_signed_zero() 
                 assert_eq!(metrics.vm_startup_initializer_returns, 3);
                 assert_eq!(metrics.vm_startup_initializer_publications, 3);
                 assert_eq!(metrics.vm_startup_numeric_calls, sites);
+                let eligible = usize::from(optimize && sites == 6);
+                assert_eq!(metrics.vm_startup_ready_compare_attempts, eligible);
+                assert_eq!(metrics.vm_startup_ready_compare_commits, eligible);
+                assert_eq!(metrics.vm_startup_ready_compare_replays, 0);
                 assert_eq!(metrics.hir_dispatches, 0);
                 assert_eq!(metrics.hir_fallback_dispatches, 0);
                 assert_eq!(metrics.hir_root_action_entries, 0);
@@ -1194,9 +1208,47 @@ fn initium_closed_real_compare_keeps_separate_ordered_kernels_and_signed_zero() 
                 );
                 assert_eq!(preview.vm_startup_initializer_publications, 0);
                 assert_eq!(preview.vm_startup_numeric_calls, 0);
+                assert_eq!(preview.vm_startup_ready_compare_attempts, 0);
+                assert_eq!(preview.vm_startup_ready_compare_commits, 0);
             }
         });
     }
+}
+
+#[test]
+fn initium_ready_comparison_reuses_the_earlier_array_when_headroom_declines() {
+    let source = include_str!("../../../../benchmarks/initium_ii/eager-fused-comparison.flx");
+    program(source, |ready| {
+        let wide = RuntimeOptions::default();
+        let mut limited = wide;
+        // Insufficient headroom for the conservative ready-plan proof,
+        // but adequate for the two authored packed native operations.
+        limited.resources.max_memory = 256 * 1024;
+        let run = |options| ExecutionBackend::Vm.during(|| measured(&ready, false, options));
+        let (packed_out, packed) = run(wide);
+        let (ordinary_out, ordinary) = run(limited);
+        assert!(packed_out.is_empty() && ordinary_out.is_empty());
+        let (packed_status, packed, packed_work) = packed.unwrap();
+        let (ordinary_status, ordinary, ordinary_work) = ordinary.unwrap();
+        assert_eq!(packed_status, 0);
+        assert_eq!(
+            (ordinary_status, ordinary_work),
+            (packed_status, packed_work)
+        );
+        assert_eq!(packed.vm_startup_ready_compare_attempts, 1);
+        assert_eq!(packed.vm_startup_ready_compare_commits, 1);
+        assert_eq!(ordinary.vm_startup_ready_compare_attempts, 1);
+        assert_eq!(ordinary.vm_startup_ready_compare_commits, 0);
+        for evidence in [packed, ordinary] {
+            assert_eq!(evidence.vm_startup_ready_compare_replays, 0);
+            assert_eq!(evidence.vm_startup_numeric_calls, 5);
+            assert_eq!(evidence.vm_startup_initializer_entries, 2);
+            assert_eq!(evidence.vm_startup_initializer_publications, 2);
+            assert_eq!(evidence.hir_dispatches, 0);
+            assert_eq!(evidence.hir_fallback_dispatches, 0);
+            assert_eq!(evidence.hir_root_action_entries, 0);
+        }
+    });
 }
 
 #[test]

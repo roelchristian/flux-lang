@@ -1292,11 +1292,25 @@ impl<'a> Machine<'a> {
     #[inline(never)]
     fn attempt_ready_packed(&mut self, eval: &mut Eval<'_>, at: Pc, span: Span) -> R<()> {
         use crate::hir_eval::numerical_plan::{self, Attempt};
-        let Some(site) = self
-            .image
-            .code
-            .ready_packed_entry(eval.p, self.active.function, at)
-        else {
+        let code = &self.image.code;
+        let owner = self.active.function;
+        let (site, startup_compare) = if let Some(site) = code.ready_packed_entry(eval.p, owner, at)
+        {
+            (site, false)
+        } else if eval.vm_startup_active
+            && eval.backend == ExecutionBackend::Vm
+            && self.active.env == 0
+            && !eval.controlled
+            && crate::hir_eval::resources::optimized()
+        {
+            let Some(site) =
+                code.startup_ready_comparison(ExecutionIr::from_prepared(eval.p), owner, at)
+            else {
+                return Ok(());
+            };
+            eval.record(Event::VmStartupReadyCompareAttempt);
+            (site, true)
+        } else {
             return Ok(());
         };
         match numerical_plan::try_vm_ready(eval, site.origin, self.active.env) {
@@ -1307,12 +1321,24 @@ impl<'a> Machine<'a> {
                 })?;
                 scope.builtin = true;
                 self.active.pc = site.finish;
-                eval.record(Event::VmReadyPackedCommit);
+                if startup_compare {
+                    // Count the two authored startup kernels the checked plan
+                    // charged. This is separate from its physical commitment.
+                    eval.record(Event::VmStartupNumericCall); // Negate
+                    eval.record(Event::VmStartupNumericCall); // Le
+                    eval.record(Event::VmStartupReadyCompareCommit);
+                } else {
+                    eval.record(Event::VmReadyPackedCommit);
+                }
             }
             Attempt::Replay => {
-                eval.record(Event::VmReadyPackedReplay);
-                #[cfg(test)]
-                ready_packed_tests::record_replay();
+                if startup_compare {
+                    eval.record(Event::VmStartupReadyCompareReplay);
+                } else {
+                    eval.record(Event::VmReadyPackedReplay);
+                    #[cfg(test)]
+                    ready_packed_tests::record_replay();
+                }
             }
             Attempt::Miss => {}
         }

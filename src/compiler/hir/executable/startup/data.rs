@@ -152,6 +152,30 @@ impl DataStartup {
         })))
     }
 
+    /// Both authored loads carry the same exact prior publication, not
+    /// merely an equal type or a root symbol that could still be unready.
+    pub(super) fn same_ready_real_publication(
+        &self,
+        owner: Origin,
+        left: ExprId,
+        right: ExprId,
+    ) -> Option<SymbolId> {
+        if left == right {
+            return None;
+        }
+        let read = |id| {
+            self.0
+                .reads
+                .iter()
+                .find(|read| read.owner == owner && read.expression == id)
+        };
+        let (left, right) = (read(left)?, read(right)?);
+        (left.symbol == right.symbol
+            && left.publication == right.publication
+            && left.publication.kind == Kind::RealArray)
+            .then_some(left.symbol)
+    }
+
     pub(in super::super) fn kernel(&self, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
         self.0
             .sites
