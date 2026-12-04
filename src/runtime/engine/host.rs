@@ -9,9 +9,9 @@ use crate::{
     eval::Output,
     hir::{ExecutionIr, HirProgram, Span},
     hir_eval::{
-        cancellation, error, inspect, invariant, resources, value::presentation::present, wide,
-        CancellationToken, ExecutionBackend, FsInput, PresentationOptions, RuntimeInput,
-        RuntimeOptions, R, V,
+        cancellation, error, inspect, invariant, phase_detail, resources,
+        value::presentation::present, wide, CancellationToken, ExecutionBackend, FsInput,
+        PresentationOptions, RuntimeInput, RuntimeOptions, RuntimePhaseDetail, R, V,
     },
     Error, HostCapabilities, HostEnvironment,
 };
@@ -140,6 +140,8 @@ pub struct RuntimePhaseReport {
     /// their rendering. Final accounting and the host's `finish` (including
     /// entry exit-status handling) are excluded.
     pub root_execution: Duration,
+    /// Additional exclusive intervals and occurrence counts, only in v2.
+    pub detail: Option<RuntimePhaseDetail>,
     pub execution: Option<ExecutionMetrics>,
     pub numerical: Option<NumericalMetrics>,
 }
@@ -203,6 +205,10 @@ fn evaluate_observed(
     let entry_span = program
         .entry
         .map_or_else(Span::default, |id| program.node(id).span);
+    let detailed = phases
+        .as_ref()
+        .is_some_and(|report| report.detail.is_some());
+    let detail_scope = phase_detail::Scope::enter(detailed);
     if backend == ExecutionBackend::Vm {
         // Preserve host configuration and up-front cancellation precedence
         // even when VM admission would decline. This does not open a ledger
@@ -291,6 +297,7 @@ fn evaluate_observed(
         // executable that strict execution would refuse.
         plan.remember();
     }
+    detail_scope.stage(phase_detail::Stage::Startup);
     let startup_start = phases.is_some().then(Instant::now);
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
@@ -393,6 +400,7 @@ fn evaluate_observed(
         }
         bound
     });
+    detail_scope.stage(phase_detail::Stage::Root);
     let value = match root {
         RootExecution::Absent => V::Unit,
         RootExecution::OwnedAction {
@@ -439,9 +447,14 @@ fn evaluate_observed(
             eval.execute(v, program.node(id).span)?
         }
     };
-    if let (Some(report), Some(start)) = (phases, root_start) {
-        report.root_execution = start.elapsed();
-    }
+    let settle_start = root_start.map(|start| {
+        let bound = Instant::now();
+        if let Some(report) = phases.as_deref_mut() {
+            report.root_execution = bound.duration_since(start);
+        }
+        bound
+    });
+    detail_scope.stage(phase_detail::Stage::Settlement);
     #[cfg(feature = "backend-audit")]
     let _stage = eval.trace_stage(
         super::ReferencePhase::Finalization,
@@ -473,6 +486,22 @@ fn evaluate_observed(
         };
     }
     complete(&eval);
+    if let (Some(report), Some(start), Some(mut detail)) =
+        (phases, settle_start, detail_scope.detail())
+    {
+        detail.retained_executable_plans = usize::from(
+            program
+                .lexical_slots()
+                .is_some_and(|generation| program.vm_plan.contains_generation(&generation)),
+        );
+        detail.runtime_settlement = start.elapsed();
+        detail.executable_preparation = report
+            .executable_admission
+            .unwrap_or_default()
+            .saturating_sub(detail.executable_lowering)
+            .saturating_sub(detail.executable_verification);
+        report.detail = Some(detail);
+    }
     Ok(value)
 }
 
@@ -692,28 +721,101 @@ pub(crate) fn run_phase_measured_prevalidated(
     args: &[String],
     sink: &mut dyn Write,
     options: RuntimeOptions,
-    (measure_execution, measure_numerical): (bool, bool),
+    metrics: (bool, bool),
+) -> Result<(Output, RuntimePhaseReport), Error> {
+    run_host_phases(
+        program,
+        HostEnvironment {
+            files: input,
+            stdin,
+            arguments: args,
+            stdout: sink,
+            capabilities: HostCapabilities::ALL,
+        },
+        options,
+        None,
+        (metrics, false),
+    )
+}
+
+pub(crate) fn run_phase_detail_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+    metrics: (bool, bool),
+) -> Result<(Output, RuntimePhaseReport), Error> {
+    run_host_phases(
+        program,
+        HostEnvironment {
+            files: input,
+            stdin,
+            arguments: args,
+            stdout: sink,
+            capabilities: HostCapabilities::ALL,
+        },
+        options,
+        None,
+        (metrics, true),
+    )
+}
+
+/// Observe an already admitted graph without re-admitting it or changing its
+/// current host, backend, or cancellation policy.
+#[doc(hidden)]
+pub fn run_admitted_in_host_phase_detail(
+    program: ExecutionIr<'_>,
+    host: HostEnvironment<'_>,
+    options: RuntimeOptions,
+    token: Option<&CancellationToken>,
+) -> Result<(Output, RuntimePhaseReport), Error> {
+    run_host_phases(
+        program.program(),
+        host,
+        options,
+        token,
+        ((false, false), true),
+    )
+}
+
+fn run_host_phases(
+    program: &HirProgram,
+    host: HostEnvironment<'_>,
+    options: RuntimeOptions,
+    cancellation: Option<&CancellationToken>,
+    ((measure_execution, measure_numerical), detailed): ((bool, bool), bool),
 ) -> Result<(Output, RuntimePhaseReport), Error> {
     let execution = measure_execution.then(Counters::default);
     let mut numerical = measure_numerical.then(NumericalMetrics::default);
-    let mut report = RuntimePhaseReport::default();
+    let mut report = RuntimePhaseReport {
+        detail: detailed.then(RuntimePhaseDetail::default),
+        ..RuntimePhaseReport::default()
+    };
     let value = evaluate_observed(
         program,
-        input,
-        stdin,
-        args,
-        sink,
+        host.files,
+        host.stdin,
+        host.arguments,
+        host.stdout,
         RunObservation {
             options,
+            capabilities: Some(host.capabilities),
             numerical: numerical.as_mut(),
             execution: execution.as_ref(),
             phases: Some(&mut report),
+            cancellation,
             ..Default::default()
         },
         |_| {},
     )
     .map_err(Control::into_error)?;
+    let finish_start = detailed.then(Instant::now);
     let output = finish(program, value)?;
+    if let (Some(detail), Some(start)) = (&mut report.detail, finish_start) {
+        detail.runtime_settlement += start.elapsed();
+    }
     report.execution = execution.as_ref().map(Counters::snapshot);
     report.numerical = numerical;
     Ok((output, report))

@@ -417,6 +417,79 @@ fn phases_optional_detail_separates_actual_startup_and_root_without_repeating_ou
 }
 
 #[test]
+fn phases_v2_reconciles_exclusive_children_and_keeps_authored_status() {
+    const SOURCE: &str =
+        "start := + 1n 2n\n!^ =>\n    ! print \"once\"\n    ! print start\n    7n\n";
+    let dir = TempDir::with_script("instrumenta-phase-detail-v2", "root.flx", SOURCE);
+    for backend in ["hir", "vm"] {
+        for optimize in ["0", "1"] {
+            let measured = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "phases", "root.flx"])
+                .env("FLUX_TRANSITUS_PHASE_DETAIL", "2")
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_MACHINA_METRICS", "0")
+                .env("FLUX_EXECUTION_METRICS", "0")
+                .output()
+                .unwrap();
+            assert_eq!(measured.status.code(), Some(7), "{measured:?}");
+            assert_eq!(measured.stdout, b"once\n3\n");
+            let stderr = std::str::from_utf8(&measured.stderr).unwrap();
+            let fields = stderr
+                .lines()
+                .map(|line| {
+                    let (key, value) = line.split_once('\t').unwrap();
+                    (key, value.parse::<u128>().unwrap())
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(fields.len(), if backend == "vm" { 23 } else { 22 });
+            assert_eq!(fields["runtime_phase_schema"], 2);
+            assert_eq!(
+                fields.contains_key("executable_admission_ns"),
+                backend == "vm"
+            );
+            let admission = fields.get("executable_admission_ns").copied().unwrap_or(0);
+            let sum = |names: &[&str]| names.iter().map(|name| fields[name]).sum::<u128>();
+            assert_eq!(
+                admission,
+                sum(&[
+                    "executable_lowering_ns",
+                    "executable_verification_ns",
+                    "executable_preparation_ns",
+                ])
+            );
+            assert_eq!(
+                fields["eval_ns"],
+                admission
+                    + sum(&[
+                        "runtime_startup_ns",
+                        "root_execution_ns",
+                        "runtime_settlement_ns",
+                        "runtime_other_ns",
+                    ])
+            );
+            assert!(
+                fields["frontend_prepare_ns"]
+                    >= sum(&["parse_ns", "resolve_ns", "infer_ns", "elaborate_ns"])
+            );
+            assert_eq!(fields["executable_cache_hits"], 0);
+            assert_eq!(
+                fields["executable_cache_misses"],
+                u128::from(backend == "vm")
+            );
+            assert_eq!(fields["executable_lowering_attempts"] > 0, backend == "vm");
+            assert_eq!(
+                fields["executable_verification_attempts"] > 0,
+                backend == "vm"
+            );
+            assert_eq!(fields["startup_render_ns"], 0);
+            assert_eq!(fields["startup_host_io_ns"], 0);
+            assert!(sum(&["root_render_ns", "root_host_io_ns"]) <= fields["root_execution_ns"]);
+        }
+    }
+}
+
+#[test]
 fn phases_optional_detail_does_not_publish_partial_attribution_or_force_entryless_input() {
     let dir = TempDir::new("instrumenta-phase-detail-negative");
     fs::write(dir.join("empty.flx"), "limit := 0n\n").unwrap();
@@ -435,22 +508,24 @@ fn phases_optional_detail_does_not_publish_partial_attribution_or_force_entryles
             .output()
             .unwrap()
     };
-    let empty = invoke("empty.flx", "1");
-    assert!(empty.status.success(), "{empty:?}");
-    assert!(empty.stdout.is_empty());
-    assert_eq!(
-        std::str::from_utf8(&empty.stderr).unwrap().lines().count(),
-        5
-    );
-    let before = invoke("fault.flx", "0");
-    let detailed = invoke("fault.flx", "1");
-    assert!(!detailed.status.success(), "{detailed:?}");
-    assert_eq!(detailed.status, before.status);
-    assert_eq!(detailed.stdout, b"before\n");
-    assert_eq!(detailed.stderr, before.stderr);
-    assert!(!std::str::from_utf8(&detailed.stderr)
-        .unwrap()
-        .contains("runtime_phase_schema"));
+    for schema in ["1", "2"] {
+        let empty = invoke("empty.flx", schema);
+        assert!(empty.status.success(), "{empty:?}");
+        assert!(empty.stdout.is_empty());
+        assert_eq!(
+            std::str::from_utf8(&empty.stderr).unwrap().lines().count(),
+            5
+        );
+        let before = invoke("fault.flx", "0");
+        let detailed = invoke("fault.flx", schema);
+        assert!(!detailed.status.success(), "{detailed:?}");
+        assert_eq!(detailed.status, before.status);
+        assert_eq!(detailed.stdout, b"before\n");
+        assert_eq!(detailed.stderr, before.stderr);
+        assert!(!std::str::from_utf8(&detailed.stderr)
+            .unwrap()
+            .contains("runtime_phase_schema"));
+    }
 }
 
 #[test]

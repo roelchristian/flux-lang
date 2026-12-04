@@ -260,6 +260,22 @@ impl Prepared<'_> {
         )
     }
 
+    /// Observe v2 execution cost subdivisions, without replaying any effects.
+    #[doc(hidden)]
+    pub fn run_with_host_phase_detail(
+        &self,
+        input: &mut dyn crate::RuntimeInput,
+        stdin: &mut dyn std::io::BufRead,
+        arguments: &[String],
+        output: &mut dyn std::io::Write,
+        options: crate::RuntimeOptions,
+        metrics: (bool, bool),
+    ) -> Result<(eval::Output, hir_eval::RuntimePhaseReport), Error> {
+        hir_eval::run_phase_detail_prevalidated(
+            &self.hir, input, stdin, arguments, output, options, metrics,
+        )
+    }
+
     /// Run exactly once and report whole-run tracked resources on success.
     pub fn run_with_host_resource_metrics(
         &self,

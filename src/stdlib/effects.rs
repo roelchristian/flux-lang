@@ -6,7 +6,9 @@ use super::{
 };
 use crate::{
     csv::{self, CsvFault, CsvFaultKind, RuntimeInput},
-    hir_eval::{decimal::COEFFICIENT_LIMIT, resources::SharedValues, value::Text},
+    hir_eval::{
+        decimal::COEFFICIENT_LIMIT, phase_detail::host_io, resources::SharedValues, value::Text,
+    },
     host_fault::{FileFault, IoFault, IoKind},
     standard_errors,
 };
@@ -471,7 +473,7 @@ fn write_data(
     struct Pending(PathBuf);
     impl Drop for Pending {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+            let _ = host_io(|| std::fs::remove_file(&self.0));
         }
     }
 
@@ -485,11 +487,12 @@ fn write_data(
     for _ in 0..16 {
         let seq = SERIAL.fetch_add(1, Ordering::Relaxed);
         let temporary = parent.join(format!(".flux-data-{}-{seq}.tmp", std::process::id()));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
+        match host_io(|| {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+        }) {
             Ok(file) => {
                 pending = Some((Pending(temporary), file));
                 break;
@@ -508,13 +511,13 @@ fn write_data(
     // Close a successfully encoded private file before publishing it. Linking
     // in the same directory is atomic and refuses to overwrite any target.
     super::data_exchange::write(format, file, path, table)?;
-    fs::hard_link(&pending.0, destination).map_err(io_error)
+    host_io(|| fs::hard_link(&pending.0, destination)).map_err(io_error)
 }
 
 fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> R<V> {
     use super::data_exchange::{fold_stream, Fault};
     use std::ops::ControlFlow::{Break, Continue};
-    let opened = match eval.input.open(&spec.path) {
+    let opened = match host_io(|| eval.input.open(&spec.path)) {
         Ok(input) => input,
         Err(e) => {
             return data_outcome(
@@ -772,7 +775,7 @@ fn execute(
         }
         Action::IoExists(path) => on_io(
             program,
-            match std::fs::metadata(&**path) {
+            match host_io(|| std::fs::metadata(&**path)) {
                 Ok(_) => Ok(V::Bool(true)),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(V::Bool(false)),
                 Err(e) => Err(IoFault::system(path, e, false)),

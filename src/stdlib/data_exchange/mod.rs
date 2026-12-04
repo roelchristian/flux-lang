@@ -8,7 +8,10 @@ pub(super) use stream::fold_stream;
 use super::{resources, Table, TableSchema, V};
 use crate::{
     csv::RuntimeInput,
-    hir_eval::io_budget::{IoStop, MeteredRead, MeteredWrite},
+    hir_eval::{
+        io_budget::{IoStop, MeteredRead, MeteredWrite},
+        phase_detail::host_io,
+    },
     host_fault::{FileFault, IoFault},
 };
 use arrow_array::{builder::make_builder, RecordBatch};
@@ -191,9 +194,7 @@ impl Budget {
 }
 
 fn load(input: &mut dyn RuntimeInput, path: &str) -> Result<(Vec<u8>, Memory)> {
-    let opened = input
-        .open(path)
-        .map_err(|e| FileFault::system(path, e, false))?;
+    let opened = host_io(|| input.open(path)).map_err(|e| FileFault::system(path, e, false))?;
     if opened
         .byte_len
         .is_some_and(|len| len > FILE_BYTES as u64 || len > resources::available_memory() as u64)

@@ -63,6 +63,7 @@ use super::{
 };
 use crate::{
     core::operation::Operation,
+    hir_eval::phase_detail,
     parser::SyntaxId,
     resolve::SymbolId,
     types::{Prim, Type},
@@ -1144,9 +1145,9 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::actions(ir);
+        let image = phase_detail::lowering(|| lower::actions(ir));
         if let Some(image) = &image {
-            verify::module(ir, image)?;
+            phase_detail::verification(|| verify::module(ir, image))?;
         }
         Ok(image)
     }
@@ -1154,17 +1155,18 @@ impl ExecutableModule {
     pub(crate) fn admit_strict_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
         // Establish the strict local-stream cohort before the additional
         // callable-formal and reducer-choice claims. Preview uses admit_actions.
-        if let Some(image) = lower::actions_with_imports(ir, Vec::new()) {
-            verify::module_with_local_streams(ir, &image)?;
+        if let Some(image) = phase_detail::lowering(|| lower::actions_with_imports(ir, Vec::new()))
+        {
+            phase_detail::verification(|| verify::module_with_local_streams(ir, &image))?;
             return Ok(Some(image));
         }
-        if let Some(image) = lower::actions_with_formals(ir) {
-            verify::module_with_formals(ir, &image)?;
+        if let Some(image) = phase_detail::lowering(|| lower::actions_with_formals(ir)) {
+            phase_detail::verification(|| verify::module_with_formals(ir, &image))?;
             return Ok(Some(image));
         }
-        let image = lower::actions_with_seeded_choices(ir);
+        let image = phase_detail::lowering(|| lower::actions_with_seeded_choices(ir));
         if let Some(image) = &image {
-            verify::module_with_seeded_choices(ir, image)?;
+            phase_detail::verification(|| verify::module_with_seeded_choices(ir, image))?;
         }
         Ok(image)
     }
@@ -1227,12 +1229,12 @@ impl ExecutableModule {
         let imports = startup.action_imports(ir)?;
         let stream = startup.stream_import(ir, &imports)?;
         let image = if let Some(proof) = stream {
-            lower::actions_with_stream_import(ir, imports, proof)
+            phase_detail::lowering(|| lower::actions_with_stream_import(ir, imports, proof))
         } else {
-            lower::actions_with_imports(ir, imports)
+            phase_detail::lowering(|| lower::actions_with_imports(ir, imports))
         };
         if let Some(image) = image {
-            verify::module_with_startup(ir, &image, Some(startup))?;
+            phase_detail::verification(|| verify::module_with_startup(ir, &image, Some(startup)))?;
             return Ok(Some(image));
         }
         if stream.is_some() {
@@ -1249,17 +1251,22 @@ impl ExecutableModule {
             return Ok(None);
         }
         if let Some(proof) = startup.composed_local_return(ir, &imports)? {
-            if let Some(image) =
+            if let Some(image) = phase_detail::lowering(|| {
                 lower::actions_with_composed_local_return(ir, imports.clone(), proof)
-            {
-                verify::module_with_composed_local_return(ir, &image, startup)?;
+            }) {
+                phase_detail::verification(|| {
+                    verify::module_with_composed_local_return(ir, &image, startup)
+                })?;
                 return Ok(Some(image));
             }
         }
         let donors = captura::ImportedDonors::checked(ir, startup, &imports)?;
-        let image = lower::actions_with_imported_formals(ir, imports, &donors);
+        let image =
+            phase_detail::lowering(|| lower::actions_with_imported_formals(ir, imports, &donors));
         if let Some(image) = &image {
-            verify::module_with_imported_formals(ir, image, startup)?;
+            phase_detail::verification(|| {
+                verify::module_with_imported_formals(ir, image, startup)
+            })?;
         }
         Ok(image)
     }
@@ -1291,9 +1298,9 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_stream_startup_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::islands_stream_startup(ir);
+        let image = phase_detail::lowering(|| lower::islands_stream_startup(ir));
         if let Some(image) = &image {
-            verify::module_with_stream_startup(ir, image)?;
+            phase_detail::verification(|| verify::module_with_stream_startup(ir, image))?;
             if VerifiedStartup::claim(ir, image)?.is_none() {
                 return Ok(None);
             }
@@ -1302,9 +1309,9 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_eager_matmul_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::islands_eager_matmul(ir);
+        let image = phase_detail::lowering(|| lower::islands_eager_matmul(ir));
         if let Some(image) = &image {
-            verify::module_with_eager_matmul(ir, image)?;
+            phase_detail::verification(|| verify::module_with_eager_matmul(ir, image))?;
             if VerifiedStartup::claim(ir, image)?.is_none() {
                 return Ok(None);
             }
@@ -1313,9 +1320,9 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_closed_data_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::islands_closed_data(ir);
+        let image = phase_detail::lowering(|| lower::islands_closed_data(ir));
         if let Some(image) = &image {
-            verify::module_with_closed_data(ir, image)?;
+            phase_detail::verification(|| verify::module_with_closed_data(ir, image))?;
             if VerifiedStartup::claim(ir, image)?.is_none() {
                 return Ok(None);
             }
@@ -1324,9 +1331,9 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_literal_rows_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::islands_literal_rows(ir);
+        let image = phase_detail::lowering(|| lower::islands_literal_rows(ir));
         if let Some(image) = &image {
-            verify::module_with_literal_rows(ir, image)?;
+            phase_detail::verification(|| verify::module_with_literal_rows(ir, image))?;
             if VerifiedStartup::claim(ir, image)?.is_none() {
                 return Ok(None);
             }
@@ -1335,9 +1342,9 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::islands(ir);
+        let image = phase_detail::lowering(|| lower::islands(ir));
         if let Some(image) = &image {
-            verify::module(ir, image)?;
+            phase_detail::verification(|| verify::module(ir, image))?;
         }
         Ok(image)
     }
@@ -1345,9 +1352,9 @@ impl ExecutableModule {
     /// Compile below the HIR admission boundary. A clean decline is different
     /// from a malformed compiler image.
     pub(crate) fn admit(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = lower::module(ir);
+        let image = phase_detail::lowering(|| lower::module(ir));
         if let Some(image) = &image {
-            verify::module(ir, image)?;
+            phase_detail::verification(|| verify::module(ir, image))?;
         }
         Ok(image)
     }

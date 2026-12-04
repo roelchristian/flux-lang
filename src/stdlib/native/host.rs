@@ -5,7 +5,7 @@ use super::super::{
 };
 use super::{optional, sequence, string};
 use crate::{
-    hir_eval::{io_budget::MeteredBufRead, value::Text},
+    hir_eval::{io_budget::MeteredBufRead, phase_detail::host_io, value::Text},
     host_fault::{FileFault, IoFault, IoKind},
     HostCapabilities,
 };
@@ -49,10 +49,11 @@ fn read_line(input: &mut dyn BufRead) -> Result<Option<String>, FileFault> {
 }
 
 fn directory(path: &str) -> Result<Vec<String>, IoFault> {
-    let entries = std::fs::read_dir(path).map_err(|e| IoFault::system(path, e, false))?;
+    let mut entries =
+        host_io(|| std::fs::read_dir(path)).map_err(|e| IoFault::system(path, e, false))?;
     let mut names = Vec::new();
     let mut bytes = 0usize;
-    for item in entries {
+    while let Some(item) = host_io(|| entries.next()) {
         let item = item.map_err(|e| IoFault::system(path, e, false))?;
         let name = item
             .file_name()
@@ -80,7 +81,7 @@ fn getenv(name: &str) -> Result<Option<String>, IoFault> {
             format!("invalid environment variable name {name:?}"),
         ));
     }
-    match std::env::var(name) {
+    match host_io(|| std::env::var(name)) {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => Err(IoFault::encoding(name)),
@@ -174,7 +175,7 @@ pub(super) fn execute(
         },
         (FsMkdir, [V::String(path)]) => effects::on_io(
             program,
-            std::fs::create_dir(&**path)
+            host_io(|| std::fs::create_dir(&**path))
                 .map(|()| V::Unit)
                 .map_err(|e| IoFault::system(path, e, true)),
             span,
@@ -184,7 +185,10 @@ pub(super) fn execute(
             arguments.iter().map(|arg| string(arg, span)),
             span,
         ),
-        (SysPid, []) => Ok(exact_i128(std::process::id().into(), Domain::Natural)),
+        (SysPid, []) => Ok(exact_i128(
+            host_io(std::process::id).into(),
+            Domain::Natural,
+        )),
         (SysEnv, [V::String(name)]) => io_text_option(getenv(name)),
         _ => Err(invariant(
             span,
