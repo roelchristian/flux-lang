@@ -47,6 +47,8 @@ mod impulsus;
 #[cfg(test)]
 mod leaf_pair;
 #[cfg(test)]
+mod ordinary_dense_read_tests;
+#[cfg(test)]
 mod ordinary_negate_tests;
 #[cfg(test)]
 mod seeded_tests;
@@ -1107,6 +1109,7 @@ impl ExecutableModule {
             .or_else(|| {
                 if self.general_actions() && matches!(owner, Origin::ActionBody { .. }) {
                     super::NativeKernelSite::admit_action_form(ir, source)
+                        .or_else(|| super::NativeKernelSite::admit_action_dense_read(ir, source))
                 } else {
                     None
                 }
