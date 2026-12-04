@@ -34,7 +34,8 @@ policy	actio-context	mixed	Only independently verified lexical producers and clo
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
 policy	actio-context-leaf	mixed	The admitted whole contextual image owns sequencing; the exact callback-free file-read and console leaves receive current authority, effects and cancellation from the existing native adapter.	src/runtime/engine/execution.rs	fn execute_context_leaf(
 policy	action-form	mixed	Explicit VM admission of a source-proved ArrayForm inside a verified action body consumes already returned strict dimensions and primitive cells through the shared checked kernel. The eager proof stays separate; the form-range rewrite and arbitrary deferred producers are not admitted here.	src/compiler/hir/kernel_call.rs	fn admit_action_form(
-policy	ordinary-dense-unary	mixed	Only exact real-array unary Negate enrolled in an explicit verified action image. Its authored input returns before shared native execution; ordinary Finish preserves source order and guards. Not a ready plan, fused activation or Preview path.	src/compiler/hir/kernel_call.rs	fn admit_dense_negate(
+policy	action-dense-read	mixed	Explicit verified action bodies may inspect the shape or ravel a closed primitive dense operand through the shared ordinary dense kernel, after the authored producer returns. Sequence Flatten, other owners, eager initialization and Preview are not admitted.	src/compiler/hir/kernel_call.rs	fn admit_action_dense_read(
+policy	ordinary-dense-unary	mixed	Exact real-array unary Negate and the separately verified action dense reads share one ordinary family. Their authored input returns before shared native execution; ordinary Finish preserves source order and guards. This does not expand Preview. A separate value-only triple-negate suffix may activate on strict optimized VM.	src/compiler/hir/kernel_call.rs	fn admit_dense_negate(
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
 policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
@@ -97,7 +98,7 @@ operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract Array
 operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
 operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
 operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
-operation.CoreOp	core-gap	ArrayShape ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
+operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil ArrowRead ArrowWrite AsofJoin Cartesian CheckedDiv CheckedExp CheckedLn
 operation.CoreOp	core-gap	CheckedLog CheckedSqrt ClockMonotonic ComposedUnwrap ComposedWrap ComprehensionDictionary
 operation.CoreOp	core-gap	ComprehensionEntries ComprehensionRows Concat ContextApply ContextBind ContextCollect ContextPure
@@ -106,7 +107,7 @@ operation.CoreOp	core-gap	CxAbs CxAdjoint CxArg CxConj CxDot CxExp CxIm CxLn CxM
 operation.CoreOp	core-gap	Default DistBernoulli DistBeta DistBinomial DistCdf DistChisq
 operation.CoreOp	core-gap	DistDuniform DistExponential DistF DistGamma DistGeometric DistMean DistNormal DistPdf DistPoisson
 operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar Distinct DistinctBy Drop DropNa DtDate DtDays Execute
-operation.CoreOp	core-gap	Extend Fill Filter Flatten FsBase FsJoin FsList FsMkdir FullJoin Group GroupAll GroupAny GroupCor
+operation.CoreOp	core-gap	Extend Fill Filter FsBase FsJoin FsList FsMkdir FullJoin Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
@@ -148,6 +149,7 @@ operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake Transpose
+operation.CoreOp	action-dense-read	ArrayShape Flatten
 operation.CoreOp	query-owned	QueryReshape
 operation.CoreOp	closed-optional	Absent Has Present Unwrap
 operation.CoreOp	traversal-owned	OptTraverse ResTraverse

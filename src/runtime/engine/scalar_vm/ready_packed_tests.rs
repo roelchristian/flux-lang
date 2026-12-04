@@ -275,3 +275,49 @@ fn staged_opaque_input_stays_on_reference_and_executes_once() {
         assert_eq!(run(true), run(false));
     }
 }
+
+#[test]
+fn staged_negate_leaves_controlled_checkpoints_and_prefix_order_unchanged() {
+    use crate::hir_eval::cancellation::during_poll_countdown;
+    use crate::{CancellationToken, ExecutionBackend};
+    let source = include_str!("../../../../benchmarks/nucleus_ii/staged-once.flx");
+    let syntax = parse(source).unwrap();
+    let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    let run = |backend: ExecutionBackend, poll| {
+        backend.during(|| {
+            watch::during(|| {
+                let mut output = Vec::new();
+                let token = CancellationToken::new();
+                let result = during_poll_countdown(poll, || {
+                    prepared.run_with_host_cancellation(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions::default(),
+                        &token,
+                    )
+                })
+                .map(|value| value.status);
+                (result, output)
+            })
+        })
+    };
+    let mut cancelled_after_producer = false;
+    for poll in 0..256 {
+        let reference = run(ExecutionBackend::Hir, poll);
+        assert_eq!(run(ExecutionBackend::Vm, poll), reference, "poll {poll}");
+        if reference.0.is_ok() {
+            assert_eq!(reference.1, b"staged input\narray [3 2] [0 -0 -1 -3 2 4]\n");
+            assert!(cancelled_after_producer);
+            return;
+        }
+        assert!(reference
+            .0
+            .unwrap_err()
+            .message
+            .contains("execution cancelled"));
+        cancelled_after_producer |= reference.1 == b"staged input\n";
+    }
+    panic!("the fixture did not complete within the control bound");
+}

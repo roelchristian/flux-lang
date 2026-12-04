@@ -48,6 +48,7 @@ mod native_demand;
 mod query_demand;
 mod seeded;
 mod spectral_demand;
+mod staged_packed;
 mod staged_tuple;
 mod stream_demand;
 mod traversal_demand;
@@ -270,7 +271,14 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
         && root
             .as_ref()
             .is_none_or(|image| !image.closed_scalar_startup());
-    let islands = if root.is_none() || scoped || needs_startup {
+    let strict_eager = if needs_startup && backend == ExecutionBackend::Vm {
+        ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
+    } else {
+        None
+    };
+    let islands = if strict_eager.is_some() {
+        strict_eager
+    } else if root.is_none() || scoped || needs_startup {
         ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
     } else {
         None
@@ -1594,6 +1602,13 @@ impl<'a> Machine<'a> {
                         .ok_or_else(|| {
                             invariant(span, "missing verified program call ownership")
                         })?;
+                    if matches!(call.callee, Callee::Native(native)
+                        if native.operation == CoreOp::Negate
+                            && native.family == KernelFamily::OrdinaryDenseUnary)
+                        && self.attempt_staged_packed(eval, at, span)?
+                    {
+                        continue;
+                    }
                     if let Callee::Direct(function) = call.callee {
                         if !self.image.code.islands()
                             && call.operands.len() > 2
@@ -1711,7 +1726,11 @@ impl<'a> Machine<'a> {
                                     Event::NucleusArrayCall
                                 }
                                 KernelFamily::StartupData if eval.vm_startup_active => {
-                                    if native.operation == crate::hir::CoreOp::ArrayForm {
+                                    if matches!(
+                                        native.operation,
+                                        crate::hir::CoreOp::ArrayForm
+                                            | crate::hir::CoreOp::ArrayMatMul
+                                    ) {
                                         Event::NucleusArrayCall
                                     } else {
                                         Event::NucleusRelationalCall
