@@ -354,6 +354,28 @@ impl Machine<'_> {
                 self.put(dest, value, span)?;
                 eval.record(Event::VmVariantConstruction);
             }
+            Construct::SuspendInert(dest) => {
+                if !eval.vm_startup_active
+                    || !matches!(
+                        eval.p.node(owner).kind,
+                        ExprKind::Block {
+                            suspended: true,
+                            ..
+                        }
+                    )
+                {
+                    return Err(invariant(
+                        span,
+                        "inert suspension left its verified startup owner",
+                    ));
+                }
+                let env = eval.capture_environment(owner, self.active.env);
+                self.put(
+                    dest,
+                    V::Action(Rc::new(Action::Block { expr: owner, env })),
+                    span,
+                )?;
+            }
             Construct::Text(dest) => {
                 let node = eval.p.node(owner);
                 let ExprKind::Literal(literal) = &node.kind else {

@@ -146,6 +146,10 @@ fn callback_free(op: CoreOp) -> bool {
             | CsvWrite
             | CsvDecode
             | CsvEncode
+            // Post-operand construction only. Shape and schema failures
+            // remain checked and this does not authorize folding operands.
+            | ArrayForm
+            | TableFrom
             | Present
             | Absent
             | Has
@@ -244,6 +248,14 @@ mod tests {
             FailureBehavior::TotalInCheckedScalarDomain
         ));
         assert!(checked_div.returns_recoverable_failure);
+        for constructor in [CoreOp::ArrayForm, CoreOp::TableFrom] {
+            let contract = for_operation(constructor)
+                .unwrap()
+                .execution_contract(&[], &z, None);
+            assert_eq!(contract.effect, Effect::Pure);
+            assert_eq!(contract.callbacks, CallbackBehavior::NoCallbacks);
+            assert_eq!(contract.failure, FailureBehavior::PreserveFailure);
+        }
         let map = lookup("@:").unwrap().execution_contract(&[], &b, None);
         assert_eq!(map.callbacks, CallbackBehavior::Opaque);
     }

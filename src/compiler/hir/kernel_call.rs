@@ -79,6 +79,7 @@ impl<'hir> KernelCallDescriptor<'hir> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KernelFamily {
     Dense,
+    StartupData,
     Spectrum,
     Query,
     Stream,
@@ -95,6 +96,63 @@ pub(crate) struct NativeKernelSite {
 }
 
 impl NativeKernelSite {
+    /// Eager constructors whose checked operands have already returned.
+    /// Deliberately excludes the HIR form-range and rows/table rewrites.
+    pub(crate) fn admit_initializer(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let operation = call.operation();
+        let spec = crate::builtins::for_operation(operation)?;
+        let node = call.source;
+        if call.lift().is_some()
+            || call.result() != &node.ty
+            || !matches!(&node.evidence, Some(Operation::Builtin(name))
+                if crate::builtins::lookup(name).and_then(|entry| entry.op) == Some(operation))
+        {
+            return None;
+        }
+        let ty = |id| &ir.program().node(id).ty;
+        let primitive = |ty: &Type| matches!(ty, Type::Prim(_));
+        let valid = match (operation, call.operands()) {
+            (CoreOp::ArrayForm, [dims, items]) => {
+                matches!(ty(*dims), Type::Seq(item) if **item == Type::Prim(Prim::N))
+                    && matches!(ty(*items), Type::Seq(item)
+                        if primitive(item) && node.ty.array_element() == Some(item))
+                    && !matches!(
+                        ir.program().node(*items).kind,
+                        ExprKind::Call(Target::Builtin(CoreOp::Range), _)
+                    )
+            }
+            (CoreOp::TableFrom, [cols]) => match (ty(*cols), &node.ty) {
+                (Type::Record(input), Type::Table(output)) => match output.as_ref() {
+                    Type::Record(output)
+                        if input.tail.is_none()
+                            && output.tail.is_none()
+                            && input.fields.len() == output.fields.len() =>
+                    {
+                        input.fields.iter().all(|(label, column)| {
+                            matches!(column, Type::Seq(item) if primitive(item)
+                                && output.fields.iter().any(|(key, cell)|
+                                    key == label && cell == item.as_ref()))
+                        })
+                    }
+                    _ => false,
+                },
+                _ => false,
+            },
+            _ => false,
+        };
+        let contract = spec.execution_contract(&[], &node.ty, None);
+        (valid
+            && spec.arity == call.operands().len()
+            && contract.effect == crate::builtins::Effect::Pure
+            && contract.callbacks == crate::core::semantics::CallbackBehavior::NoCallbacks)
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::StartupData,
+            })
+    }
+
     pub(crate) fn admit(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();

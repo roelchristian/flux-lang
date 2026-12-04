@@ -9,6 +9,8 @@ const SIDECAR: &str = "FLUX_BACKEND_AUDIT";
 const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
+const REPL_UNOWNED_EAGER: &[u8] =
+    b"base := 20z\ncollection := .. base (+ base 1z)\n# collection\n:quit\n";
 const STREAM: &str = r#"<< stream
 drain(xs: stream[z]): [z] := stream.collect xs
 addone(x:z):z := + x 1z
@@ -264,11 +266,19 @@ fn guarded_context_cleanup_qualifies_but_composed_native_region_is_not_full_ingr
                 assert_eq!(paths["context_callback_returned"], 1);
                 assert_eq!(paths["host_leaf_returned"], 3);
             } else {
-                assert_eq!(hit["image_entries"], 1);
+                assert_eq!(hit["image_entries"], 4);
                 assert_eq!(hit["backend"], "mixed");
-                assert!(hit["reference_eval_entries"].as_u64().unwrap() > 0);
+                // Initium II owns the three eager aggregate values, not
+                // the outer effectful query root or its remaining calls.
+                assert_eq!(hit["reference_eval_entries"], 16);
                 assert_eq!(hit["hir_root_action_entries"], 1);
-                assert_eq!(hit["startup"]["initializers_published"], 0);
+                for stage in [
+                    "initializers_entered",
+                    "initializers_returned",
+                    "initializers_published",
+                ] {
+                    assert_eq!(hit["startup"][stage], 3, "{stage}");
+                }
                 assert_eq!(paths["query_callback_returned"], 1);
                 assert_eq!(paths["query_published"], 1);
                 assert_eq!(paths["stream_callback_returned"], 2);
@@ -314,29 +324,83 @@ fn repl_value_root_owns_all_scalar_startup_and_skips_type_only_requests() {
 }
 
 #[test]
-fn repl_unowned_eager_structure_retains_reference_startup() {
-    let dir = TempDir::new("probatio-unowned-repl-start");
+fn repl_distinguishes_owned_startup_from_unsupported_eager_work() {
+    let dir = TempDir::new("probatio-eager-repl-start");
+    for (source, owned) in [
+        (
+            b"base := 20z\ncollection := [base 22z]\n# collection\n:quit\n".as_slice(),
+            true,
+        ),
+        (REPL_UNOWNED_EAGER, false),
+    ] {
+        let path = dir.join(format!("audit-{owned}.jsonl"));
+        let mut command = flux();
+        command
+            .arg("repl")
+            .env("FLUX_REGISTRUM", "1")
+            .env(SIDECAR, &path)
+            .env(MODE, "strict");
+        let output = piped_output(&mut command, source);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"2 : n\n");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let record = row(&path);
+        witnessed(&record, "repl", "strict");
+        assert_eq!(record["reference_reentries_refused"], 0);
+        assert_eq!(record["hir_root_action_entries"], 1);
+        if owned {
+            assert_eq!(record["backend"], "mixed");
+            assert_eq!(record["reference_eval_entries"], 3);
+        } else {
+            assert_eq!(record["backend"], "hir");
+            assert!(record["reference_eval_entries"].as_u64().unwrap() > 3);
+        }
+        for stage in [
+            "initializers_entered",
+            "initializers_returned",
+            "initializers_published",
+        ] {
+            assert_eq!(
+                record["startup"][stage],
+                if owned { 2 } else { 0 },
+                "{stage}"
+            );
+        }
+    }
+}
+
+#[test]
+fn repl_explicit_vm_refuses_unowned_eager_work_before_evaluation() {
+    let dir = TempDir::new("probatio-repl-decline");
     let path = dir.join("audit.jsonl");
     let mut command = flux();
     command
-        .arg("repl")
-        .env("FLUX_REGISTRUM", "1")
+        .args(["--backend", "vm", "repl"])
         .env(SIDECAR, &path)
         .env(MODE, "strict");
-    let output = piped_output(
-        &mut command,
-        b"base := 20z\ncollection := [base 22z]\n# collection\n:quit\n",
-    );
+    let output = piped_output(&mut command, REPL_UNOWNED_EAGER);
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"2 : n\n");
-    assert!(output.stderr.is_empty(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("VM backend cannot own an eager initializer in this program"));
     let record = row(&path);
     witnessed(&record, "repl", "strict");
-    assert_ne!(record["backend"], "vm");
-    assert!(record["reference_eval_entries"].as_u64().unwrap() > 0);
-    assert_eq!(record["reference_reentries_refused"], 0);
-    assert_eq!(record["startup"]["initializers_entered"], 0);
-    assert_eq!(record["startup"]["initializers_published"], 0);
+    assert_eq!(record["backend"], "none");
+    assert_eq!(record["unsupported_entries"], 1);
+    for counter in [
+        "reference_eval_entries",
+        "hir_eval_entries",
+        "vm_instructions",
+    ] {
+        assert_eq!(record[counter], 0, "{counter}");
+    }
+    for stage in [
+        "initializers_entered",
+        "initializers_returned",
+        "initializers_published",
+    ] {
+        assert_eq!(record["startup"][stage], 0, "{stage}");
+    }
 }
 
 #[test]
@@ -444,18 +508,19 @@ fn traced(record: &Value, total: u64) -> &[Value] {
 }
 
 #[test]
-fn reference_trace_explains_historical_mixed_entries_and_staged_numeric_decline() {
+fn reference_trace_separates_verified_startup_mixed_roots_and_staged_numeric_misses() {
     let cases = [
         (
             "query.flx",
             include_str!("../../benchmarks/nucleus_ii/ready-in-query.flx"),
-            [37, 37],
+            [16, 16],
             b"before
 [{id := 1}]
 after
 "
             .as_slice(),
             1,
+            3,
         ),
         (
             "traversal.flx",
@@ -470,19 +535,21 @@ err 44
 "
             .as_slice(),
             6,
+            0,
         ),
         (
             "staged.flx",
             include_str!("../../benchmarks/nucleus_ii/staged-once.flx"),
-            [29, 27],
+            [28, 26],
             b"staged input
 array [3 2] [0 -0 -1 -3 2 4]
 "
             .as_slice(),
             0,
+            1,
         ),
     ];
-    for (name, source, counts, stdout, delegates) in cases {
+    for (name, source, counts, stdout, delegates, publications) in cases {
         let dir = TempDir::with_script("probatio-trace-mixed", name, source);
         for optimize in [0, 1] {
             let path = dir.join(format!("trace-{optimize}.jsonl"));
@@ -502,8 +569,17 @@ array [3 2] [0 -0 -1 -3 2 4]
             let record = row(&path);
             let entries = traced(&record, counts[optimize]);
             assert_eq!(record["reference_reentries_refused"], 0);
+            assert_eq!(record["backend"], "mixed");
             assert_eq!(record["hir_root_action_entries"], 1);
             assert!(entries.iter().all(|e| e["owner"] == "hir"));
+            assert!(entries.iter().all(|e| e["stage"] != "eager_initialization"));
+            for stage in [
+                "initializers_entered",
+                "initializers_returned",
+                "initializers_published",
+            ] {
+                assert_eq!(record["startup"][stage], publications, "{name}: {stage}");
+            }
             assert!(entries.iter().any(|e| e["stage"] == "root_construction"));
             assert!(entries.iter().any(|e| e["stage"] == "root_force"));
             assert!(entries.iter().any(|e| e["phase"] == "operand_preparation"));
@@ -512,17 +588,18 @@ array [3 2] [0 -0 -1 -3 2 4]
                 delegates
             );
             if name == "query.flx" {
-                assert!(entries.iter().any(|e| e["stage"] == "eager_initialization"));
+                assert_eq!(record["image_entries"], 4);
                 assert_eq!(record["paths"]["ready_packed_committed"], optimize);
                 assert_eq!(record["paths"]["stream_callback_returned"], 2);
             }
             if name == "staged.flx" {
-                assert_eq!(record["unsupported_entries"], 1);
+                assert_eq!(record["image_entries"], 1);
+                assert_eq!(record["unsupported_entries"], 0);
                 assert_eq!(record["paths"]["ready_packed_committed"], 0);
                 assert_eq!(record["paths"]["ready_packed_replayed"], 0);
                 assert!(entries
                     .iter()
-                    .all(|e| e["first_reference_reason"] == "no_executable_image"));
+                    .all(|e| e["first_reference_reason"] == "no_eligible_edge"));
             }
         }
     }

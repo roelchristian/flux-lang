@@ -551,15 +551,20 @@ pub(crate) fn assemble(
         .iter()
         .flatten()
         .find(|def| def.formals.is_empty());
-    let startup = images[Region::Full.slot()]
-        .map(|image| VerifiedStartup::claim(ir, image))
-        .transpose()?
-        .flatten();
-    let scheduled = match first_eager {
-        None => StartupOwner::NoInitializers,
-        Some(_) if startup.is_some() => StartupOwner::Verified(Region::Full),
-        Some(first) => StartupOwner::Reference(first.body),
-    };
+    let mut startup = None;
+    let mut scheduled = first_eager.map_or(StartupOwner::NoInitializers, |first| {
+        StartupOwner::Reference(first.body)
+    });
+    for region in [Region::Full, Region::Island] {
+        let Some(image) = images[region.slot()] else {
+            continue;
+        };
+        if let Some(plan) = VerifiedStartup::claim(ir, image)? {
+            scheduled = StartupOwner::Verified(region);
+            startup = Some(plan);
+            break;
+        }
+    }
     let ingress = Ingress {
         startup: scheduled,
         closed,
@@ -646,29 +651,52 @@ fn verify_ingress(
         .iter()
         .flatten()
         .find(|d| d.formals.is_empty());
-    // Physical admission has independently verified the initializer inventory.
-    // A forged plan may not demote a fully claimable scalar schedule to a
-    // reference route any more than it may promote an unclaimable schedule.
-    let startup_expected = full.is_some_and(|image| {
-        !image.globals.is_empty()
-            && image.globals.iter().all(|id| {
-                image
-                    .functions
-                    .get(id.0 as usize)
-                    .is_some_and(|f| matches!(f.result, Ty::Scalar(_)))
-            })
-    });
-    if startup.is_some() != startup_expected {
+    // The physical verifier separately checked each eager owner. Neither
+    // demotion nor a switch to a sibling with overlapping numeric IDs
+    // changes the qualified initializer plan.
+    let eager_count = ir
+        .program()
+        .groups
+        .iter()
+        .flatten()
+        .filter(|def| def.formals.is_empty())
+        .count();
+    let expected_startup = if full.is_some_and(|image| image.closed_scalar_startup()) {
+        Some(Region::Full)
+    } else if eager_count != 0
+        && images[Region::Island.slot()].is_some_and(|image| {
+            image
+                .functions
+                .iter()
+                .filter(|f| matches!(f.origin, Origin::Initializer { .. }))
+                .count()
+                == eager_count
+        })
+    {
+        Some(Region::Island)
+    } else {
+        None
+    };
+    let claimed_startup = match ingress.startup {
+        StartupOwner::Verified(region) => Some(region),
+        _ => None,
+    };
+    if startup.is_some() != expected_startup.is_some() || claimed_startup != expected_startup {
         return Err(diagnose(
             Span::default(),
             "missing or ineligible startup claim",
         ));
     }
     match (ingress.startup, startup, first_eager) {
-        (StartupOwner::Verified(Region::Full), Some(schedule), Some(_)) => {
+        (
+            StartupOwner::Verified(region @ (Region::Full | Region::Island)),
+            Some(schedule),
+            Some(_),
+        ) => {
             schedule.verify_attachment(
                 ir,
-                full.ok_or_else(|| diagnose(Span::default(), "missing startup image"))?,
+                images[region.slot()]
+                    .ok_or_else(|| diagnose(Span::default(), "missing startup image"))?,
             )?;
         }
         (StartupOwner::NoInitializers, None, None) => {}
