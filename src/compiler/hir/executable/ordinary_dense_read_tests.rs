@@ -72,7 +72,10 @@ fn action_dense_reads_verify_exact_origin_operation_and_register_window() {
 fn action_dense_reads_do_not_admit_sequence_flatten_or_non_action_owners() {
     for source in [
         "!^ =>\n    ! print (,. [[1z 2z] [3z]])\n",
+        "!^ =>\n    ! print (+/ [1r 2r])\n",
+        "!^ =>\n    ! print (+/ (form [2n] [1z 2z]))\n",
         "extent(x:array[z]):[n] := dim x\n! =>\n    0n\n",
+        "total(x:array[r]):array[r] := +/ x\n!^ =>\n    ! print (total (form [1n] [4r]))\n",
     ] {
         let syntax = parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
@@ -80,6 +83,38 @@ fn action_dense_reads_do_not_admit_sequence_flatten_or_non_action_owners() {
             .unwrap()
             .is_none());
     }
+}
+
+#[test]
+fn action_real_sum_verifies_its_ordinary_owner_and_exact_operand_window() {
+    let syntax = parse("!^ =>\n    ! print (+/ (form [2n] [1r 2r]))\n").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = ExecutableModule::admit_actions(ir).unwrap().unwrap();
+    let at = image
+        .sites
+        .iter()
+        .position(|site| {
+            matches!(site.callee, Callee::Native(native)
+            if native.operation == CoreOp::Sum && native.family == KernelFamily::OrdinaryDenseUnary)
+        })
+        .unwrap();
+    let authored = image.sites[at].clone();
+    let Callee::Native(sum) = authored.callee else {
+        unreachable!();
+    };
+    assert!(NativeKernelSite::admit(ir, sum.origin).is_none());
+    assert!(NativeKernelSite::admit_initializer(ir, sum.origin).is_none());
+    image.sites[at].callee = Callee::Native(NativeKernelSite {
+        operation: CoreOp::ArraySumAxis,
+        ..sum
+    });
+    assert!(verify::module(ir, &image).is_err());
+    image.sites[at] = authored.clone();
+    image.sites[at].operands.first.0 += 1;
+    assert!(verify::module(ir, &image).is_err());
+    image.sites[at] = authored;
+    verify::module(ir, &image).unwrap();
 }
 
 const EXACT_ROOT_READ: &str =

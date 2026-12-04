@@ -23,6 +23,7 @@ struct KeyPlan<'a> {
     row_type: &'a Type,
     key_type: &'a Type,
     column: Option<usize>,
+    projection_only: bool,
 }
 
 impl<'a> KeyPlan<'a> {
@@ -36,6 +37,7 @@ impl<'a> KeyPlan<'a> {
             row_type,
             key_type,
             column,
+            projection_only: false,
         }
     }
 
@@ -54,13 +56,24 @@ impl<'a> KeyPlan<'a> {
                 .cell(index, slot)
                 .ok_or_else(|| invariant(span, "checked join column index out of bounds"))
         } else {
-            eval.apply_unary(
-                self.callback.clone(),
-                self.row(index, span)?,
-                self.row_type.clone(),
-                self.key_type.clone(),
-                span,
-            )
+            let row = self.row(index, span)?;
+            if self.projection_only {
+                eval.apply_join_projection(
+                    self.callback.clone(),
+                    row,
+                    self.row_type.clone(),
+                    self.key_type.clone(),
+                    span,
+                )
+            } else {
+                eval.apply_unary(
+                    self.callback.clone(),
+                    row,
+                    self.row_type.clone(),
+                    self.key_type.clone(),
+                    span,
+                )
+            }
         }
     }
 
@@ -105,6 +118,20 @@ pub(super) fn apply(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
+    apply_with_key_policy(op, args, types, output, schema, eval, span, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_with_key_policy(
+    op: CoreOp,
+    args: Vec<V>,
+    types: &[Type],
+    output: &Type,
+    schema: Option<&Rc<TableSchema>>,
+    eval: &mut Eval<'_>,
+    span: Span,
+    projection_only: bool,
+) -> R<V> {
     use CoreOp::*;
     eval.tick(span)?;
     if op == CrossJoin {
@@ -147,8 +174,18 @@ pub(super) fn apply(
         return Err(invariant(span, "join checked key witnesses differ"));
     }
     input_limit(left, right, span)?;
-    let fixed_left = KeyPlan::new(left_fn, left, left_ty, left_key);
-    let fixed_right = KeyPlan::new(right_fn, right, right_ty, right_key);
+    let mut fixed_left = KeyPlan::new(left_fn, left, left_ty, left_key);
+    let mut fixed_right = KeyPlan::new(right_fn, right, right_ty, right_key);
+    if projection_only {
+        if op != InnerJoin
+            || left.projection_slot(left_fn).is_none()
+            || right.projection_slot(right_fn).is_none()
+        {
+            return Err(invariant(span, "invalid verified eager join projections"));
+        }
+        fixed_left.projection_only = true;
+        fixed_right.projection_only = true;
+    }
     if matches!(op, SemiJoin | AntiJoin) {
         pairs::filter(op, &fixed_left, &fixed_right, eval, span)
     } else {

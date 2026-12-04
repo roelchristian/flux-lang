@@ -350,6 +350,7 @@ pub(crate) enum Construct {
 pub(crate) enum Capture {
     Make { dest: Reg, body: ExprId },
     Reify { dest: Reg, symbol: SymbolId },
+    JoinKey { dest: Reg },
     Pure { dest: Reg, operand: Reg, head: u32 },
 }
 
@@ -1315,6 +1316,17 @@ impl ExecutableModule {
         let image = lower::islands_closed_data(ir);
         if let Some(image) = &image {
             verify::module_with_closed_data(ir, image)?;
+            if VerifiedStartup::claim(ir, image)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(image)
+    }
+
+    pub(crate) fn admit_literal_rows_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands_literal_rows(ir);
+        if let Some(image) = &image {
+            verify::module_with_literal_rows(ir, image)?;
             if VerifiedStartup::claim(ir, image)?.is_none() {
                 return Ok(None);
             }

@@ -1,0 +1,8 @@
+<< arr
+multiply(a:array[r], b:array[r]):array[r] := arr.mul a b
+a := :r (form [2n 3n] (.. 1z 6z))
+gram := multiply a (|: a)
+
+!^ =>
+    ! print (dim gram)
+    ! print (,. gram)

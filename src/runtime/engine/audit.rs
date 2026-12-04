@@ -266,6 +266,10 @@ impl Drop for Observation<'_> {
                 "initializers_returned": metrics.vm_startup_initializer_returns,
                 "initializers_published": metrics.vm_startup_initializer_publications,
                 "numeric_calls": metrics.vm_startup_numeric_calls,
+                "packed_range_forms": metrics.vm_startup_packed_range_forms,
+                "ready_compare_attempted": metrics.vm_startup_ready_compare_attempts,
+                "ready_compare_committed": metrics.vm_startup_ready_compare_commits,
+                "ready_compare_replayed": metrics.vm_startup_ready_compare_replays,
             });
         }
         let mut row = witness.to_string();

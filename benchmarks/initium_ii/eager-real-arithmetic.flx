@@ -1,0 +1,8 @@
+shape(a:array[r]):[n] := dim a
+a := :r (form [3n] (.. -1z 1z))
+b := + (* a 3r) 2r
+
+!^ =>
+    ! print (shape b)
+    ! print (,. b)
+    ! print (?! .: [] (+/ b))
