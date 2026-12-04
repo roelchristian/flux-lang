@@ -58,3 +58,20 @@ used; neither the plan nor the callable escapes. Direct invocation from a
 different scope, forwarding, reification, multiple ingress sites, a second
 deferred callback and stored returned factories remain outside this cohort.
 Two activations verify that captured values do not alias another invocation.
+
+## Direct return into a sealed collector formal
+
+`returned-formal.flx` passes the result of one closed, root-named unary
+factory directly to the named collector. The producer's exact ordinary call
+and returned expression are checked separately from the consumer transfer.
+The factory returns an inline scalar plan with at most one deferred unary
+root-named callback, and the consumer's existing cursor verifies its live
+image-local owner before pulling. No returned stream is admitted merely because the
+producer and consumer types agree.
+
+The factory cannot escape, have other direct use sites, or return a plan via
+a branch, stored alias, imported value or forwarding callable. A capturing
+callback, a second factory or multiple deferred callbacks are outside this
+cohort. The result is not a general
+interprocedural query or stream provenance mechanism. Only explicit VM uses
+the additional proof; Preview and the default selection remain unchanged.

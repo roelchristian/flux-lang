@@ -1,10 +1,14 @@
 //! The first formal-supplied cohort: one unary named consumer
 //! whose whole body collects its stream. Types constrain, not identify,
-//! donors; one unknown call or callable escape seals no terminal.
+//! donors; one unknown call or callable escape seals no terminal. A direct
+//! supplier can be an immutable read or a checked return of one named factory.
 use super::super::startup::StreamStartup;
 use super::{PlanProof, StreamSite};
 use crate::{
-    hir::{DirectSlot, EvidencePlan, ExecutionIr, ExprId, ExprKind, HirProgram, LiftMode, Target},
+    hir::{
+        DirectSlot, EvidencePlan, ExecutionIr, ExprId, ExprKind, HirProgram, LayoutId, LiftMode,
+        Target,
+    },
     resolve::SymbolId,
     types::Type,
 };
@@ -24,6 +28,9 @@ pub(in super::super) struct FormalSuppliers {
     terminal: Option<Terminal>,
     // Exact call and actual expression coordinates, not executable register IDs.
     supplies: HashMap<ExprId, ExprId>,
+    // A producer call must publish the exact checked ordinary return for
+    // this authored operand. Keep these claims distinct from consumer calls.
+    returned: HashMap<ExprId, (super::super::Origin, ExprId)>,
 }
 
 impl FormalSuppliers {
@@ -127,6 +134,8 @@ impl FormalSuppliers {
         }
         let (def, origin, formal, load, input, output) = consumer?;
         let mut supplies = HashMap::new();
+        let mut returned = HashMap::new();
+        let mut factory = None;
         let mut expected = None;
         let is_sealed = |symbol: SymbolId| symbol == def.symbol || symbol == formal;
         for (index, node) in source.arena.iter().enumerate() {
@@ -156,13 +165,15 @@ impl FormalSuppliers {
                             .is_some_and(|ty| ty != &def.scheme.ty)
                         || &node.ty != output.as_ref()
                         || &source.node(*actual).ty != input.as_ref()
-                        || !matches!(source.node(*actual).kind, ExprKind::Load(_))
                     {
                         return None;
                     }
                     let callback = if let Some(published) = stream {
+                        if !matches!(source.node(*actual).kind, ExprKind::Load(_)) {
+                            return None;
+                        }
                         Some(published.supplying_callback(source, *actual)?)
-                    } else {
+                    } else if matches!(source.node(*actual).kind, ExprKind::Load(_)) {
                         let PlanProof {
                             stored: true,
                             callback,
@@ -171,6 +182,16 @@ impl FormalSuppliers {
                         else {
                             return None;
                         };
+                        callback
+                    } else {
+                        let (symbol, owner, argument, callback) =
+                            Self::returned_supplier(source, captura, *actual)?;
+                        if factory.is_some_and(|previous| previous != symbol)
+                            || returned.insert(*actual, (owner, argument)).is_some()
+                        {
+                            return None;
+                        }
+                        factory = Some(symbol);
                         callback
                     };
                     if expected.is_some_and(|prior| prior != callback) {
@@ -182,6 +203,30 @@ impl FormalSuppliers {
                 _ => {}
             }
         }
+        if let Some(factory) = factory {
+            // The initial returned cohort is a closed caller-to-collector
+            // chain. A reference, an indirect call, or another consumer is
+            // not proved by the result type, even if it would return a stream.
+            for (index, node) in source.arena.iter().enumerate() {
+                match &node.kind {
+                    ExprKind::Load(symbol)
+                    | ExprKind::Reference(
+                        Target::Symbol(symbol) | Target::NominalContext(_, symbol),
+                    )
+                    | ExprKind::Call(Target::NominalContext(_, symbol), _)
+                        if *symbol == factory =>
+                    {
+                        return None;
+                    }
+                    ExprKind::Call(Target::Symbol(symbol), _)
+                        if *symbol == factory && !returned.contains_key(&ExprId(index)) =>
+                    {
+                        return None;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let terminal = Terminal {
             origin,
             id: def.body,
@@ -190,7 +235,88 @@ impl FormalSuppliers {
         Some(Self {
             terminal: Some(terminal),
             supplies,
+            returned,
         })
+    }
+
+    fn returned_supplier(
+        source: &HirProgram,
+        captura: &super::super::captura::CapturaBindings,
+        actual: ExprId,
+    ) -> Option<(SymbolId, super::super::Origin, ExprId, Option<ExprId>)> {
+        use super::super::{scalar, Origin};
+        let node = source.arena.get(actual.0)?;
+        let ExprKind::Call(Target::Symbol(symbol), args) = &node.kind else {
+            return None;
+        };
+        let [argument] = args.as_slice() else {
+            return None;
+        };
+        let slots = source.lexical_slots()?;
+        let binding = slots.binding(*symbol)?;
+        if binding.layout != LayoutId::ROOT
+            || slots.read(actual) != Some(DirectSlot::Root(binding.index))
+            || !node.lift_mode.is_none_or(|mode| mode == LiftMode::Scalar)
+        {
+            return None;
+        }
+        let (group, slot, def) = source.groups.iter().enumerate().find_map(|(group, defs)| {
+            defs.iter()
+                .enumerate()
+                .find(|(_, def)| def.symbol == *symbol)
+                .map(|(slot, def)| (group, slot, def))
+        })?;
+        let Type::Fun(input, result) = &def.scheme.ty else {
+            return None;
+        };
+        scalar(input)?;
+        scalar(result.stream_element()?)?;
+        let desc = source.callable_descriptor(def.body)?;
+        if def.formals.len() != 1
+            || !def.scheme.vars.is_empty()
+            || !def.scheme.constraints.is_empty()
+            || !def.scheme.row_lacks.is_empty()
+            || desc.body != def.body
+            || desc.formals.as_ref() != def.formals.as_slice()
+            || desc.declared != def.scheme.ty
+            || desc.open_rows
+            || desc.shape_contract.is_some()
+            || !matches!(desc.evidence, EvidencePlan::Closed)
+            || source.action_effect_contracts().contains_key(symbol)
+            || source.contextual_methods.values().any(|id| id == symbol)
+            || node
+                .callee_type
+                .as_ref()
+                .is_some_and(|ty| ty != &def.scheme.ty)
+            || &source.arena.get(argument.0)?.ty != input.as_ref()
+            || &source.arena.get(def.body.0)?.ty != result.as_ref()
+            || &node.ty != result.as_ref()
+        {
+            return None;
+        }
+
+        // Only the whole authored body supplies the plan. Do not traverse
+        // a local binding, a branch or a second returned callable here.
+        let PlanProof {
+            callbacks,
+            callback,
+            ..
+        } = StreamSite::owned_plan(source, def.body, captura, &Some, false)?;
+        if callbacks > 1
+            || callback
+                .is_some_and(|body| !source.groups.iter().flatten().any(|def| def.body == body))
+        {
+            return None;
+        }
+        Some((
+            *symbol,
+            Origin::Named {
+                group: u32::try_from(group).ok()?,
+                slot: u32::try_from(slot).ok()?,
+            },
+            *argument,
+            callback,
+        ))
     }
 
     pub(in super::super) fn callback_at(&self, id: ExprId) -> Option<Option<ExprId>> {
@@ -208,13 +334,17 @@ impl FormalSuppliers {
         callee: super::super::Callee,
         resolve_body: impl Fn(ExprId) -> Option<super::super::FunctionId>,
     ) -> bool {
-        let Some(actual) = self.supplies.remove(&id) else {
+        let (origin, actual) = if let Some(returned) = self.returned.remove(&id) {
+            returned
+        } else if let Some(actual) = self.supplies.remove(&id) {
+            let Some(terminal) = self.terminal else {
+                return false;
+            };
+            (terminal.origin, actual)
+        } else {
             return true;
         };
-        let Some(def) = self
-            .terminal
-            .and_then(|site| site.origin.definition(source))
-        else {
+        let Some(def) = origin.definition(source) else {
             return false;
         };
         target == &Target::Symbol(def.symbol)
@@ -224,7 +354,7 @@ impl FormalSuppliers {
     }
 
     pub(in super::super) fn verified(&self) -> bool {
-        self.supplies.is_empty()
+        self.supplies.is_empty() && self.returned.is_empty()
     }
 }
 
@@ -278,6 +408,90 @@ mod tests {
         };
         assert!(verify::module_with_local_streams(ir, &image).is_err());
         image.code[pc].op = original;
+        verify::module_with_local_streams(ir, &image).unwrap();
+    }
+
+    const RETURNED: &str = include_str!("../../../../../benchmarks/fluxus_b08/returned-formal.flx");
+
+    #[test]
+    fn returned_stream_formal_rejects_a_same_typed_factory_or_return_register() {
+        use crate::hir::executable::{Callee, FunctionId};
+
+        let fixture = RETURNED.replace(
+            "drain(plan:",
+            "standby(k:n):stream[n] := stream.range 2n k\ndrain(plan:",
+        );
+        let syntax = parser::parse(&fixture).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let bindings = crate::hir::executable::captura::CapturaBindings::new(source, true);
+        let proof = FormalSuppliers::derive(source, &bindings);
+        assert!(proof.terminal.is_some());
+        let mut returned = proof.returned.into_iter();
+        let (producer_call, (origin, _)) = returned.next().unwrap();
+        assert!(returned.next().is_none());
+        let factory_body = origin.definition(source).unwrap().body;
+        let standby_start = fixture.find("stream.range 2n k").unwrap();
+        let mut image = lower::actions_with_imports(ir, vec![]).unwrap();
+        verify::module_with_local_streams(ir, &image).unwrap();
+        assert!(verify::module(ir, &image).is_err());
+
+        let (site, result) = image
+            .code
+            .iter()
+            .find_map(|location| match location.op {
+                Instruction::Call { site, dest, .. } if location.source == producer_call => {
+                    Some((site.0 as usize, dest))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            image.register_whole(FunctionId(0), result),
+            Some(&source.node(producer_call).ty)
+        );
+        let original = image.sites[site].callee;
+        let standby = image
+            .functions
+            .iter()
+            .position(|function| {
+                function
+                    .origin
+                    .definition(source)
+                    .is_some_and(|def| source.node(def.body).span.start == standby_start)
+            })
+            .map(|index| FunctionId(index as u32))
+            .unwrap();
+        assert_ne!(original, Callee::Direct(standby));
+        image.sites[site].callee = Callee::Direct(standby);
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+        image.sites[site].callee = original;
+
+        // The range passed to map and the mapped return share a type. The
+        // verifier must still bind Return to the exact mapped body result.
+        let range = ir.kernel_call(factory_body).unwrap().operands()[1];
+        assert_eq!(source.node(range).ty, source.node(factory_body).ty);
+        let range_register = image
+            .code
+            .iter()
+            .find_map(|location| match location.op {
+                Instruction::Call { dest, .. } if location.source == range => Some(dest),
+                _ => None,
+            })
+            .unwrap();
+        let return_pc = image
+            .code
+            .iter()
+            .position(|location| {
+                location.source == factory_body && matches!(location.op, Instruction::Return(_))
+            })
+            .unwrap();
+        let original = image.code[return_pc].op.clone();
+        assert_ne!(original, Instruction::Return(range_register));
+        image.code[return_pc].op = Instruction::Return(range_register);
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+        image.code[return_pc].op = original;
         verify::module_with_local_streams(ir, &image).unwrap();
     }
 
