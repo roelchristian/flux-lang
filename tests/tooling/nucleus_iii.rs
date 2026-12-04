@@ -690,3 +690,115 @@ fn unchanged_fused_comparison_runs_ordinary_strict_vm_without_reference() {
         assert_no_reference(&dir, generic, b"");
     }
 }
+
+const PACKED_EXPRESSION: &str =
+    include_str!("../../benchmarks/initium_ii/eager-packed-expression.flx");
+const REAL_ARITHMETIC: &str = include_str!("../../benchmarks/initium_ii/eager-real-arithmetic.flx");
+
+#[test]
+fn unchanged_packed_expression_runs_ordinary_strict_vm_without_reference() {
+    let dir = TempDir::with_script(
+        "initium-unchanged-packed-expression",
+        "root.flx",
+        PACKED_EXPRESSION,
+    );
+    for generic in [true, false] {
+        for backend in ["hir", "vm"] {
+            let output = command(&dir, backend, generic, &[])
+                .arg("root.flx")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(
+                output.stdout.is_empty() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+        }
+        let checked = check(&dir, generic, &[]);
+        assert!(
+            checked.status.success() && checked.stdout.is_empty(),
+            "{checked:?}"
+        );
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        assert!(
+            hir.status.success() && vm.status.success(),
+            "{hir:?}\n{vm:?}"
+        );
+        assert!(hir.stdout.is_empty() && vm.stdout.is_empty());
+        assert_eq!(metric(&vm, "work_units"), metric(&hir, "work_units"));
+        for (key, count) in [
+            ("hir_dispatches", 0),
+            ("hir_fallback_dispatches", 0),
+            ("hir_root_action_entries", 0),
+            ("vm_startup_initializer_publications", 2),
+            ("vm_startup_numeric_calls", 5),
+            ("vm_exact_root_reads", 2),
+            ("nucleus_array_calls", 2),
+            ("vm_ready_packed_commits", 0),
+            ("vm_ready_packed_replays", 0),
+            ("vm_staged_packed_commits", 0),
+            ("fused_output_cells", 0),
+        ] {
+            assert_eq!(metric(&vm, key), count, "{key}: {vm:?}");
+        }
+        #[cfg(feature = "backend-audit")]
+        assert_no_reference(&dir, generic, b"");
+    }
+}
+
+#[test]
+fn closed_startup_arithmetic_and_dense_sum_preserve_work_and_preview() {
+    let fixture = TempDir::with_script("initium-real-arithmetic", "root.flx", REAL_ARITHMETIC);
+    let expected = b"[3]\n[-1 2 5]\n6\n";
+    for generic in [true, false] {
+        let hir = measured(&fixture, Some("hir"), generic);
+        let vm = measured(&fixture, Some("vm"), generic);
+        let preview = measured(&fixture, None, generic);
+        let work = metric(&hir, "work_units");
+        for output in [&hir, &vm, &preview] {
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, expected);
+            assert_eq!(metric(output, "work_units"), work);
+        }
+        assert_eq!(metric(&vm, "vm_startup_numeric_calls"), 5);
+        assert_eq!(metric(&vm, "vm_startup_initializer_publications"), 2);
+        assert_eq!(metric(&preview, "vm_startup_numeric_calls"), 0);
+        assert_eq!(metric(&preview, "vm_root_action_forced"), 0);
+        for cap in 1..work {
+            let output = check(&fixture, generic, &[("FLUX_MAX_WORK", &cap.to_string())]);
+            assert!(!output.status.success(), "work limit {cap}: {output:?}");
+            assert!(expected.starts_with(&output.stdout));
+        }
+        assert!(
+            check(&fixture, generic, &[("FLUX_MAX_WORK", &work.to_string())])
+                .status
+                .success()
+        );
+    }
+}
+
+#[test]
+fn dense_sum_keeps_authored_rounding_and_rank_zero_failure() {
+    const SOURCE: &str = concat!(
+        "!^ =>\n",
+        "    ! print \"before\"\n",
+        "    values := form [4n] [1e16r 1r -1e16r 1r]\n",
+        "    ! print (?! .: [] (+/ values))\n",
+    );
+    let good = TempDir::with_script("dense-sum-order", "root.flx", SOURCE);
+    let invalid = SOURCE.replace("form [4n] [1e16r 1r -1e16r 1r]", "form [] [0r]");
+    let bad = TempDir::with_script("dense-sum-rank-zero", "root.flx", &invalid);
+    for generic in [true, false] {
+        let outcome = check(&good, generic, &[]);
+        assert!(outcome.status.success(), "{outcome:?}");
+        assert_eq!(outcome.stdout, b"before\n1\n");
+        let outcome = check(&bad, generic, &[]);
+        assert!(!outcome.status.success(), "{outcome:?}");
+        assert_eq!(outcome.stdout, b"before\n");
+        let diagnostic = String::from_utf8(outcome.stderr).unwrap();
+        assert!(diagnostic.contains("root.flx:4:23:") && diagnostic.contains("rank zero has none"));
+        #[cfg(feature = "backend-audit")]
+        assert_no_reference(&good, generic, b"before\n1\n");
+    }
+}

@@ -184,8 +184,8 @@ impl NativeKernelSite {
             })
     }
 
-    /// Exact reads of a checked dense value, not the sequence overload or a
-    /// claim about any code that produces the operand. The action verifier
+    /// Exact unary operations on a checked dense value, not the sequence
+    /// overload or a claim about the operand producer. The action verifier
     /// checks the authored operand register before the existing native call.
     pub(crate) fn admit_action_dense_read(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         use crate::builtins::{Availability, Effect};
@@ -199,18 +199,19 @@ impl NativeKernelSite {
         let element @ Type::Prim(_) = input.array_element()? else {
             return None;
         };
-        let Type::Seq(output) = call.result() else {
-            return None;
-        };
-        let result_matches = match (operation, output.as_ref()) {
-            (CoreOp::ArrayShape, Type::Prim(Prim::N)) => true,
-            (CoreOp::Flatten, item) => item == element,
+        let result_matches = match (operation, call.result()) {
+            (CoreOp::ArrayShape, Type::Seq(item)) => **item == Type::Prim(Prim::N),
+            (CoreOp::Flatten, Type::Seq(item)) => item.as_ref() == element,
+            // The existing ordered kernel owns the last-axis/rank guard,
+            // exact shape of the result, work and numerical failures.
+            (CoreOp::Sum, output) => {
+                *element == Type::Prim(Prim::R) && output.array_element() == Some(element)
+            }
             _ => false,
         };
         let spec = crate::builtins::for_operation(operation)?;
-        // These two dense branches never call Flux code. In particular the
-        // overloaded Flatten is selected by the admitted operand type, not
-        // by a value tag or by the global callback classification.
+        // These exact dense branches never call Flux code. In particular
+        // Flatten and Sum dispatch by admitted type, not a runtime tag.
         (spec.effect == Effect::Pure
             && spec.availability == Availability::Runtime
             && spec.arity == 1

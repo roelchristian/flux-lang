@@ -230,6 +230,20 @@ impl Discover<'_> {
                     self.site::<1>(owner, id, CoreOp::Negate, Some(LiftMode::LeftArray))?;
                 self.expr(owner, slot, array, Kind::RealArray, depth + 1)
             }
+            (
+                Kind::RealArray,
+                ExprKind::Call(Target::Builtin(op @ (CoreOp::Add | CoreOp::Mul)), _),
+            ) => {
+                let [array, constant] =
+                    self.site::<2>(owner, id, *op, Some(LiftMode::LeftArray))?;
+                let scalar = self.ir.program().node(constant);
+                if scalar.ty != Type::Prim(Prim::R) || !matches!(scalar.kind, ExprKind::Literal(_))
+                {
+                    return None;
+                }
+                // A scalar literal is not a supplier, nor a new startup recipe.
+                self.expr(owner, slot, array, Kind::RealArray, depth + 1)
+            }
             (Kind::BoolArray, ExprKind::Call(Target::Builtin(CoreOp::Le), _)) => {
                 let [left, right] =
                     self.site::<2>(owner, id, CoreOp::Le, Some(LiftMode::ArrayPair))?;
@@ -251,13 +265,15 @@ impl Discover<'_> {
         let node = self.ir.program().node(id);
         let operands: [ExprId; ARITY] = call.operands().try_into().ok()?;
         let spec = builtins::for_operation(operation)?;
-        let evidence = if operation == CoreOp::Negate {
+        let evidence = match operation {
             // Keep the exact Numeric witness, but use the startup owner and
             // family below; this does not authorize staged Negate fusion.
-            NativeKernelSite::admit_dense_negate(self.ir, id).is_some()
-        } else {
-            matches!(&node.evidence, Some(Operation::Builtin(name))
-                if builtins::lookup(name).and_then(|entry| entry.op) == Some(operation))
+            CoreOp::Negate => NativeKernelSite::admit_dense_negate(self.ir, id).is_some(),
+            CoreOp::Add | CoreOp::Mul => matches!(&node.evidence,
+                Some(Operation::Numeric { operator, result })
+                    if operator == spec.canonical && result == &node.ty),
+            _ => matches!(&node.evidence, Some(Operation::Builtin(name))
+                if builtins::lookup(name).and_then(|entry| entry.op) == Some(operation)),
         };
         if operation != call.operation()
             || spec.arity != ARITY
@@ -392,7 +408,7 @@ mod tests {
         for source in [
             SLOTS.replace(".. lo hi", "[1z 2z 3z 4z]"),
             SLOTS.replace("lo := 1z", "lo := + 0z 1z"),
-            SLOTS.replace("a := :r integral", "a := :r integral\nb := + a 1r"),
+            SLOTS.replace("a := :r integral", "a := :r integral\nb := - a 1r"),
         ] {
             let syntax = parser::parse(&source).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -474,6 +490,45 @@ mod tests {
                     .unwrap()
                     .is_none(),
                 "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn closed_data_literal_broadcast_verifies_numeric_witness_and_excludes_computed_scalars() {
+        const SOURCE: &str =
+            include_str!("../../../../../benchmarks/initium_ii/eager-real-arithmetic.flx");
+        let syntax = parser::parse(SOURCE).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::islands_closed_data(ir).unwrap();
+        for operation in [CoreOp::Add, CoreOp::Mul] {
+            let at = image
+                .sites
+                .iter()
+                .position(|site| matches!(site.callee, Callee::Native(kernel) if kernel.operation == operation))
+                .unwrap();
+            let original = image.sites[at].clone();
+            assert_eq!(original.lift, Some(LiftMode::LeftArray));
+            image.sites[at].lift = Some(LiftMode::RightArray);
+            assert!(verify::module_with_closed_data(ir, &image).is_err());
+            image.sites[at] = original.clone();
+            image.sites[at].evidence = Some(Operation::Builtin("literal".into()));
+            assert!(verify::module_with_closed_data(ir, &image).is_err());
+            image.sites[at] = original;
+        }
+        verify::module_with_closed_data(ir, &image).unwrap();
+        assert!(VerifiedStartup::claim(ir, &image).unwrap().is_some());
+
+        for argument in ["+ (* a (+ 1r 2r)) 2r", "+ (* 3r a) 2r", "+ (* a 3r) a"] {
+            let changed = SOURCE.replace("+ (* a 3r) 2r", argument);
+            let syntax = parser::parse(&changed).unwrap();
+            let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+            assert!(
+                ExecutableModule::admit_closed_data_islands(prepared.execution_ir())
+                    .unwrap()
+                    .is_none(),
+                "{changed}"
             );
         }
     }

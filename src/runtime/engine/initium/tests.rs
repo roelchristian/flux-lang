@@ -895,7 +895,7 @@ fn initium_closed_data_preserves_authored_failure_and_work_boundaries() {
 
 #[test]
 fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
-    let unsupported = RANGE_CAST.replace("!^ =>", "b := + a 1r\n!^ =>");
+    let unsupported = RANGE_CAST.replace("!^ =>", "b := - a 1r\n!^ =>");
     program(&unsupported, |ready| {
         for optimize in [false, true] {
             let options = RuntimeOptions {
