@@ -94,5 +94,7 @@ and [layout rules](docs/specification.md#restricted-offside-syntax).
 - [Type and evidence judgments](docs/type-evidence.md): how checking composes type, shape, contextual, and effect evidence.
 - [Implementation guide](docs/implementation.md): contributor checks, benchmarks,
   and [host limits](docs/implementation.md#runtime-policy).
+- [Testing policy](TESTING.md): semantic ownership, regression admission and CI tiers;
+  [Probatio VI evidence](docs/testing/README.md) records consolidation mappings and measurements.
 - [Migration guide](docs/migration.md): convert older source or replay a pinned tool.
 - [Changelog](CHANGELOG.md): release highlights.

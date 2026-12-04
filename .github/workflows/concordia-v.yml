@@ -38,9 +38,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: linux-x64, runner: ubuntu-24.04 }
-          - { platform: windows-x64, runner: windows-2022 }
-          - { platform: macos-arm64, runner: macos-15 }
+          - { platform: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { platform: windows-x64, runner: windows-2022, target: x86_64-pc-windows-msvc }
+          - { platform: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,6 +60,29 @@ jobs:
         run: |
           python -B tools/concordia_v.py collect --candidate "$CANDIDATE" \
             --platform "$EVIDENCE_PLATFORM" --run "$EVIDENCE_RUN" --out "$RUNNER_TEMP/concordia-evidence"
+      - name: Complete candidate examples matrix
+        shell: bash
+        env:
+          CANDIDATE: ${{ needs.input.outputs.sha }}
+          EVIDENCE_TARGET: ${{ matrix.target }}
+          EVIDENCE_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
+          EXAMPLE_TEST: corpus::every_public_example_preserves_its_contract_across_execution_routes
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/probatio-candidate"
+          git rev-parse HEAD > "$RUNNER_TEMP/probatio-candidate/revision.txt"
+          test "$(cat "$RUNNER_TEMP/probatio-candidate/revision.txt")" = "$CANDIDATE"
+          rustc +1.85.0 -vV > "$RUNNER_TEMP/probatio-candidate/rustc.txt"
+          cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test examples "$EXAMPLE_TEST" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-candidate/examples-list.txt"
+          grep -Fx "$EXAMPLE_TEST: test" "$RUNNER_TEMP/probatio-candidate/examples-list.txt"
+          cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test examples "$EXAMPLE_TEST" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-candidate/examples.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probatio-candidate-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/probatio-candidate/
+          if-no-files-found: warn
+          retention-days: 45
       - uses: actions/upload-artifact@v4
         if: always()
         with:

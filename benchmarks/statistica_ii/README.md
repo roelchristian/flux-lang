@@ -20,6 +20,6 @@ with no length-proportional output. The statistical operation retains its
 original per-operand logical work and process cancellation checkpoints even
 though it no longer builds a boxed sequence copy of either operand.
 
-See `tests/data/statistica_dense.rs` for packed/generic parity on contiguous,
+See `tests/data/statistics.rs` (`dense_layouts`) for packed/generic parity on contiguous,
 offset and strided views, exact decimal tie representations, validation
 precedence, and a tight-memory execution of this fixture.

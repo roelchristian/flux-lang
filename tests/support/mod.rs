@@ -108,6 +108,41 @@ pub fn piped_output(command: &mut Command, input: &[u8]) -> Output {
     child.wait_with_output().expect("wait for Flux output")
 }
 
+/// Match the ordinary CLI optimizer policy for in-process semantic witnesses.
+/// Resource and host-policy contracts use explicit options in their own tests;
+/// only this scheduled optimized/generic selector is inherited here.
+pub fn semantic_options() -> flux_lang::RuntimeOptions {
+    flux_lang::RuntimeOptions {
+        optimize: match std::env::var("FLUX_OPTIMIZE") {
+            Ok(value) => match value.as_str() {
+                "0" => false,
+                "1" => true,
+                _ => panic!("FLUX_OPTIMIZE must be 0 or 1"),
+            },
+            Err(std::env::VarError::NotPresent) => true,
+            Err(std::env::VarError::NotUnicode(_)) => panic!("FLUX_OPTIMIZE must be 0 or 1"),
+        },
+        ..Default::default()
+    }
+}
+
+/// Provide an explicit stack for deep source fixtures without changing libtest's
+/// process-wide defaults. Deep authored call/application fixtures still exercise
+/// their full contract when moved out of a subprocess.
+pub fn with_semantic_stack<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("flux-semantic-fixture".to_owned())
+            .stack_size(8 * 1024 * 1024)
+            .spawn_scoped(scope, run)
+            .expect("start semantic fixture worker");
+        match worker.join() {
+            Ok(result) => result,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    })
+}
+
 pub fn configure_execution(command: &mut Command, generic: bool, limits: &[(&str, &str)]) {
     for variable in [
         "FLUX_OPTIMIZE",

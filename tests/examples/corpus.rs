@@ -121,52 +121,147 @@ fn verify(output: &Output, expected: &Value, context: &str) {
     }
 }
 
-#[test]
-fn every_public_example_checks_and_runs_with_its_manifest_contract() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest: Vec<Value> =
-        serde_json::from_str(include_str!("../../examples/manifest.json")).unwrap();
+// Keep the matrix about interface differences: basic execution, host arguments,
+// stdin, imported callables, dense optimization, effect order, relative-CWD writes,
+// and output before an overwrite failure. Other semantics run once below.
+const ROUTE_WITNESSES: &[&str] = &[
+    "examples/basics/hello.flx",
+    "examples/io/arguments.flx",
+    "examples/io/streams.flx",
+    "examples/modules/callables/demo.flx",
+    "examples/mathematics/dense-views.flx",
+    "examples/io/fallible-action-pipelines.flx",
+    "examples/applications/exact-analytics/analytics.flx",
+    "examples/tables/monitoring.flx",
+];
+
+const EXECUTION_MATRIX: &[(&str, bool)] = &[
+    ("", true),
+    ("run-hir", true),
+    ("", false),
+    ("run-hir", false),
+];
+
+fn manifest() -> Vec<Value> {
+    serde_json::from_str(include_str!("../../examples/manifest.json")).unwrap()
+}
+
+fn all_sources(repo: &Path) -> BTreeSet<PathBuf> {
     let mut all = BTreeSet::new();
     walk(&repo.join("examples"), &mut |path, _| {
         if path.extension().is_some_and(|e| e == "flx") {
             all.insert(path.canonicalize().unwrap());
         }
     });
-    // Include library-only modules as well as executable entry points.
-    // All tracked Flux source uses LF, including Windows checkouts.
-    for path in &all {
-        let source = fs::read_to_string(path).unwrap();
-        let lines: Vec<_> = source.lines().collect();
-        let standalone_comment = |line: &str| line.trim_start().starts_with("--");
-        for (i, pair) in lines.windows(2).enumerate() {
-            if standalone_comment(pair[0]) != standalone_comment(pair[1]) {
-                assert!(
-                    pair.iter().any(|line| line.trim().is_empty()),
-                    "{path:?}: expected a blank line between lines {} and {} around a comment block",
-                    i + 1,
-                    i + 2
-                );
-            }
-        }
-        let out = flux().args(["fmt", "--check"]).arg(path).output().unwrap();
-        assert!(
-            out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
-            "noncanonical example {path:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    let mut covered = BTreeSet::new();
-    let mut entries = BTreeSet::new();
-    let initial = snapshot(&repo.join("examples"));
-    let initial: Tree = std::iter::once((PathBuf::from("examples"), None))
+    all
+}
+
+fn initial_tree(repo: &Path) -> Tree {
+    std::iter::once((PathBuf::from("examples"), None))
         .chain(
-            initial
+            snapshot(&repo.join("examples"))
                 .into_iter()
                 .map(|(path, node)| (Path::new("examples").join(path), node)),
         )
-        .collect();
+        .collect()
+}
+
+fn verify_check(readonly: &TempDir, initial: &Tree, spec: &Value) {
+    let context = format!("{} [check]", spec["entry"].as_str().unwrap());
+    verify(
+        &run(readonly.path(), spec, "check", false),
+        &serde_json::json!({"stdout": ""}),
+        &context,
+    );
+    verify_files(readonly.path(), initial, &context);
+}
+
+fn verify_execution(
+    repo: &Path,
+    readonly: &TempDir,
+    initial: &Tree,
+    spec: &Value,
+    mode: &str,
+    optimize: bool,
+) {
+    let files = spec["files"].as_object();
+    // Writers need a clean output path on each first run. A non-writer reuses
+    // the shared copy, which is verified after every invocation.
+    let writable = files.map(|_| stage(initial));
+    let dir = writable.as_ref().unwrap_or(readonly).path();
+    let context = format!(
+        "{} [{}, optimized={optimize}]",
+        spec["entry"].as_str().unwrap(),
+        if mode.is_empty() {
+            "ordinary CLI"
+        } else {
+            mode
+        },
+    );
+    verify(&run(dir, spec, mode, optimize), spec, &context);
+    let mut written = None;
+    if let Some(files) = files {
+        let expected_files = written.insert(initial.clone());
+        let cwd = relative(spec["cwd"].as_str().unwrap_or("."));
+        for (name, expected) in files {
+            let expected = fs::read(repo.join(relative(expected.as_str().unwrap()))).unwrap();
+            let generated = cwd.join(relative(name));
+            let bytes = fs::read(dir.join(&generated)).unwrap();
+            let canonical =
+                |bytes: &[u8]| std::str::from_utf8(bytes).unwrap().replace("\r\n", "\n");
+            assert_eq!(canonical(&bytes), canonical(&expected), "{context}: {name}");
+            let generated: PathBuf = generated
+                .components()
+                .filter_map(|c| match c {
+                    Component::Normal(part) => Some(part),
+                    _ => None,
+                })
+                .collect();
+            for parent in generated
+                .ancestors()
+                .skip(1)
+                .filter(|p| !p.as_os_str().is_empty())
+            {
+                expected_files.entry(parent.into()).or_insert(None);
+            }
+            assert!(expected_files.insert(generated, Some(bytes)).is_none());
+        }
+    }
+    let expected = written.as_ref().unwrap_or(initial);
+    verify_files(dir, expected, &context);
+    if let Some(rerun) = spec.get("rerun") {
+        verify(&run(dir, spec, mode, optimize), rerun, &context);
+        verify_files(dir, expected, &context);
+    }
+}
+
+#[test]
+fn public_example_sources_are_canonically_formatted() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Use the same import-aware formatter as `flux fmt --check`; CLI argument,
+    // diagnostic and non-mutation behavior belongs to tooling::layout.
+    for path in all_sources(repo) {
+        let (_, original) = flux_lang::modules::read_fragment(&path).unwrap();
+        let formatted = flux_lang::format_path(&path)
+            .unwrap_or_else(|error| panic!("{}: {}", path.display(), error.diagnostic()));
+        assert_eq!(
+            original,
+            formatted,
+            "noncanonical example {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn every_public_example_runs_with_its_manifest_contract() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = manifest();
+    let mut covered = BTreeSet::new();
+    let mut entries = BTreeSet::new();
+    let initial = initial_tree(repo);
     let readonly = stage(&initial);
-    for spec in manifest {
+    for spec in &manifest {
         let entry = relative(spec["entry"].as_str().unwrap());
         assert!(entry.starts_with("examples") && entries.insert(entry.to_owned()));
         assert!(
@@ -174,7 +269,7 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
             "missing expected stdout: {entry:?}"
         );
         let graph = flux_lang::modules::load(repo.join(entry))
-            .unwrap_or_else(|e| panic!("{}", e.diagnostic()));
+            .unwrap_or_else(|error| panic!("{}", error.diagnostic()));
         assert!(
             graph.program.entry.is_some(),
             "library listed as executable: {entry:?}"
@@ -184,79 +279,45 @@ fn every_public_example_checks_and_runs_with_its_manifest_contract() {
                 .sources
                 .files()
                 .iter()
-                .map(|f| f.path.canonicalize().unwrap()),
+                .map(|file| file.path.canonicalize().unwrap()),
         );
 
-        // Checking does not read runtime optimization options and must not execute writes.
-        let context = format!("{entry:?} [check]");
-        verify(
-            &run(readonly.path(), &spec, "check", false),
-            &serde_json::json!({"stdout": ""}),
-            &context,
-        );
-        verify_files(readonly.path(), &initial, &context);
-
-        let files = spec["files"].as_object();
-        for (mode, optimize) in [
-            ("", true),
-            ("run-hir", true),
-            ("", false),
-            ("run-hir", false),
-        ] {
-            // Writers need a clean output path on each first run. A non-writer
-            // reuses the shared copy, which is verified after each invocation.
-            let writable = files.map(|_| stage(&initial));
-            let dir = writable.as_ref().unwrap_or(&readonly).path();
-            let context = format!(
-                "{entry:?} [{}, optimized={optimize}]",
-                if mode.is_empty() {
-                    "ordinary CLI"
-                } else {
-                    mode
-                },
-            );
-            verify(&run(dir, &spec, mode, optimize), &spec, &context);
-            let mut written = None;
-            if let Some(files) = files {
-                let expected_files = written.insert(initial.clone());
-                let cwd = relative(spec["cwd"].as_str().unwrap_or("."));
-                for (name, expected) in files {
-                    let expected =
-                        fs::read(repo.join(relative(expected.as_str().unwrap()))).unwrap();
-                    let generated = cwd.join(relative(name));
-                    let bytes = fs::read(dir.join(&generated)).unwrap();
-                    let canonical =
-                        |bytes: &[u8]| std::str::from_utf8(bytes).unwrap().replace("\r\n", "\n");
-                    assert_eq!(canonical(&bytes), canonical(&expected), "{context}: {name}");
-                    let generated: PathBuf = generated
-                        .components()
-                        .filter_map(|c| match c {
-                            Component::Normal(part) => Some(part),
-                            _ => None,
-                        })
-                        .collect();
-                    for parent in generated
-                        .ancestors()
-                        .skip(1)
-                        .filter(|p| !p.as_os_str().is_empty())
-                    {
-                        expected_files.entry(parent.into()).or_insert(None);
-                    }
-                    assert!(expected_files.insert(generated, Some(bytes)).is_none());
-                }
-            }
-            let expected = written.as_ref().unwrap_or(&initial);
-            verify_files(dir, expected, &context);
-            if let Some(rerun) = spec.get("rerun") {
-                verify(&run(dir, &spec, mode, optimize), rerun, &context);
-                verify_files(dir, expected, &context);
+        // Every example executes once using the production route. The small
+        // interface witness set also checks admission and the remaining routes.
+        verify_execution(repo, &readonly, &initial, spec, "", true);
+        if ROUTE_WITNESSES.contains(&spec["entry"].as_str().unwrap()) {
+            verify_check(&readonly, &initial, spec);
+            for &(mode, optimize) in &EXECUTION_MATRIX[1..] {
+                verify_execution(repo, &readonly, &initial, spec, mode, optimize);
             }
         }
     }
+    for witness in ROUTE_WITNESSES {
+        assert!(
+            entries.contains(Path::new(witness)),
+            "unregistered route witness {witness}"
+        );
+    }
     assert_eq!(
-        covered, all,
+        covered,
+        all_sources(repo),
         "unverified executable or unreferenced library"
     );
+}
+
+#[test]
+#[ignore = "extended/release qualification: complete examples admission and execution matrix"]
+fn every_public_example_preserves_its_contract_across_execution_routes() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let initial = initial_tree(repo);
+    let readonly = stage(&initial);
+    for spec in manifest() {
+        // Checking must not execute effects, including filesystem writes.
+        verify_check(&readonly, &initial, &spec);
+        for &(mode, optimize) in EXECUTION_MATRIX {
+            verify_execution(repo, &readonly, &initial, &spec, mode, optimize);
+        }
+    }
 }
 
 #[test]

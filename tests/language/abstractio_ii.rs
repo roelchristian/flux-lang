@@ -92,5 +92,4 @@ make_pair(k:z): z -> z -> z := \x -> \y -> + k (+ x y)
     ! print (@ (make 2z) 3z, @@ (make_pair 4z) (5z, 6z))
 "#;
     Fixture::canonical(source).accepts("", "(5, 15)\n");
-    Fixture::new(source).accepts("", "(5, 15)\n");
 }

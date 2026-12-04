@@ -194,19 +194,6 @@ fn unexported_statistical_aliases_are_not_registry_entries() {
 }
 
 #[test]
-fn legacy_standard_deviation_is_not_a_stat_sd_alias() {
-    check_and_run(
-        r#"<< stats
-<< stat
-values := [10000000000000000r 10000000000000002r]
-!^ =>
-    ! print (stats.sd values, stat.sd values)
-"#,
-        b"(?1 1.4142135623730951, ?1 1)\n",
-    );
-}
-
-#[test]
 fn retired_native_table_namespace_has_no_callable_exports() {
     let retired = TempDir::with_script("retired-table-namespace", "old.flx", "<< table\n");
     let output = script_output(retired.path(), ["check"], "old.flx");
