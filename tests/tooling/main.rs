@@ -15,6 +15,7 @@ mod instrumenta;
 mod layout;
 mod mathematica;
 mod operation_catalogue;
+mod radix;
 mod repl;
 
 mod puncta;

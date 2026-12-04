@@ -1174,10 +1174,24 @@ impl Eval<'_> {
         Ok(value)
     }
 
+    fn require_action(value: V, span: Span) -> R<Rc<Action>> {
+        match value {
+            V::Action(action) => Ok(action),
+            _ => Err(error(span, "expected a suspended action")),
+        }
+    }
+
+    pub(super) fn reject_non_action_entry(&self, value: V, span: Span) -> R<V> {
+        self.before_force(span)?;
+        Self::require_action(value, span)?;
+        Err(invariant(
+            span,
+            "verified non-action entry returned an action",
+        ))
+    }
+
     fn execute_action(&mut self, v: V, span: Span) -> R<V> {
-        let V::Action(action) = v else {
-            return Err(error(span, "expected a suspended action"));
-        };
+        let action = Self::require_action(v, span)?;
         // Verified VM host leaves use execute_context_leaf, not this
         // recursive action driver (which can act even without Eval::eval).
         if self.backend == crate::ExecutionBackend::Vm {

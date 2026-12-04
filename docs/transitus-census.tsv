@@ -299,6 +299,11 @@ boundary.runtime	ref	force-entry install-callables
 boundary.runtime	closed-action-edge	force-closed-entry
 boundary.runtime	verified-scalar-entry	run-scalar-entry
 
+root.RootExecution	noexec	Absent
+root.RootExecution	closed-action-edge	OwnedAction
+root.RootExecution	verified-scalar-entry	NonAction
+root.RootExecution	ref	Reference
+
 boundary.machine	fold	fold-callback-return
 boundary.machine	vm-loop	activation return-frame return-order
 boundary.machine	closed-action-edge	block-return

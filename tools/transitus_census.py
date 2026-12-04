@@ -21,6 +21,7 @@ ENUMS = {
     "control": ("src/runtime/engine/control.rs", "Control"),
     "eval": ("src/runtime/engine/execution.rs", "Evaluation"),
     "vm": ("src/runtime/engine/scalar_vm.rs", "FoldDispatch Return ReturnEntry Scratch"),
+    "root": ("src/runtime/engine/scalar_vm.rs", "RootExecution"),
     "image": ("src/compiler/hir/executable.rs", "Entry Origin Callee Binding Instruction Construct ControlEdge Aggregate Part Capture ActionInstruction"),
     "actio": ("src/runtime/engine/scalar_vm/actio.rs", "ForceSlots"),
     "kernel": ("src/compiler/hir/kernel_call.rs", "KernelFamily"),
@@ -228,7 +229,8 @@ def require_route_selection(root):
             "Self::Default => Self::Hir,",
             "matches!(self, Self::Vm | Self::Preview)")
     require("src/runtime/engine/scalar_vm.rs",
-            "ExecutionBackend::during_registrum(enabled, run)")
+            "ExecutionBackend::during_registrum(enabled, run)",
+            ".filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))")
     require("src/cli/config.rs",
             'if let Some(backend) = explicit { return Ok(backend); } '
             'if let Some(value) = setting("FLUX_BACKEND")?',
@@ -243,6 +245,7 @@ def require_route_selection(root):
             "return Err(error(entry_span, cancellation::CANCELLED)); } } let executable",
             "let executable = if backend.requests_vm() { super::scalar_vm::admit(program, backend)? } "
             "else { None };",
+            "if let (None, RootExecution::Reference(entry)) = (unsupported, root)",
             "if let Some((span, reason)) = unsupported { return Err(error(span, reason)); }")
     require("src/runtime/engine/execution.rs",
             'if self.backend == crate::ExecutionBackend::Vm { return Err(invariant('

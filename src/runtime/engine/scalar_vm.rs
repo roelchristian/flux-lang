@@ -14,10 +14,10 @@ use crate::{
     hir::{
         executable::{
             ownership::{self, EntryOwner, Ingress, Region, RegionOwnership, StartupOwner},
-            ActionBlock, ActionInstruction, Binding, Callee, Capture, ExecutableModule, FunctionId,
-            Instruction, Origin, Pc, Reg, ReturnSite,
+            ActionBlock, ActionInstruction, Binding, Callee, Capture, ContextSite,
+            ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg, ReturnSite,
         },
-        Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
+        CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
     hir_eval::{
         as_bool,
@@ -90,6 +90,58 @@ pub(super) struct Images {
     reference_folds: Box<[FoldSite]>,
 }
 
+/// A root claimed before any authored initialization or effect. A raw
+/// non-action entry uses an ordinary verified return but never goes through
+/// the reference action driver to produce its entry-contract diagnostic.
+#[derive(Clone, Copy)]
+pub(super) enum RootExecution<'a> {
+    Absent,
+    OwnedAction {
+        source: ExprId,
+        image: &'a Image,
+        function: FunctionId,
+    },
+    NonAction {
+        source: ExprId,
+        image: &'a Image,
+        function: FunctionId,
+    },
+    Reference(ExprId),
+}
+
+impl<'a> RootExecution<'a> {
+    pub(super) fn select(
+        entry: Option<ExprId>,
+        images: Option<&'a Images>,
+        backend: ExecutionBackend,
+    ) -> Self {
+        let Some(source) = entry else {
+            return Self::Absent;
+        };
+        if let Some(images) = images {
+            if let Some((image, function)) = images.entry_owner(source, images.ingress.closed) {
+                return Self::OwnedAction {
+                    source,
+                    image,
+                    function,
+                };
+            }
+            // Keep the experimental Preview's reference treatment of raw
+            // entries; strict VM uses only a verified raw expression owner.
+            if backend == ExecutionBackend::Vm {
+                if let Some((image, function)) = images.entry_owner(source, images.ingress.scalar) {
+                    return Self::NonAction {
+                        source,
+                        image,
+                        function,
+                    };
+                }
+            }
+        }
+        Self::Reference(source)
+    }
+}
+
 impl Images {
     pub(super) fn startup<'hir>(
         &self,
@@ -112,16 +164,6 @@ impl Images {
     ) -> Option<(&Image, FunctionId)> {
         let owner = claim.filter(|owner| owner.source == entry)?.target;
         Some((self.scalar[owner.region.slot()].as_ref()?, owner.function))
-    }
-
-    pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
-        self.entry_owner(entry, self.ingress.closed)
-    }
-
-    /// The ordinary full-image entry, not an island discovered by entering
-    /// the recursive evaluator. The independently verified owner is exact.
-    pub(super) fn scalar_entry(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
-        self.entry_owner(entry, self.ingress.scalar)
     }
 
     pub(super) fn eligible(
@@ -169,6 +211,22 @@ impl Images {
     }
 }
 
+/// Keep the developer preview's calibrated root domain. Explicit VM mode
+/// can select the additional Radix roots. Both routes use the same checked
+/// image and machine; this filter conveys no executable ownership.
+fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
+    let mut needs_context = false;
+    for call in &image.sites {
+        if let Callee::Context(site) = call.callee {
+            if !ContextSite::leaf(site.op) && site.op != CoreOp::Absent {
+                return true;
+            }
+            needs_context = true;
+        }
+    }
+    !needs_context
+}
+
 pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option<Images>> {
     let ir = ExecutionIr::from_prepared(program);
     let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
@@ -208,7 +266,9 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
     {
         None
     } else {
-        ExecutableModule::admit_actions(ir).map_err(Control::Fatal)?
+        ExecutableModule::admit_actions(ir)
+            .map_err(Control::Fatal)?
+            .filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))
     };
     if root.is_none() && islands.is_none() && actions.is_none() {
         return Ok(None);

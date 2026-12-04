@@ -2,6 +2,7 @@
 use super::{
     control::{uncaught, Control},
     measure::{Counters, ExecutionMetrics},
+    scalar_vm::RootExecution,
     Eval,
 };
 use crate::{
@@ -199,18 +200,10 @@ fn evaluate_observed(
         Some(images) => images.startup(ExecutionIr::from_prepared(program))?,
         None => None,
     };
-    let closed_root = program.entry.and_then(|entry| {
-        executable
-            .as_ref()
-            .and_then(|images| images.closed_root_action(entry))
-    });
-    let (scalar_root, unsupported) = if backend == ExecutionBackend::Vm {
-        let scalar_root = program
-            .entry
-            .and_then(|entry| executable.as_ref()?.scalar_entry(entry));
-        // Independent admission validated HIR and every claimed image. An
-        // island does not prove ownership of startup or entry. Decline all
-        // unowned execution before doing any authored work or host I/O.
+    let root = RootExecution::select(program.entry, executable.as_ref(), backend);
+    let unsupported = if backend == ExecutionBackend::Vm {
+        // An executable island does not prove ownership of startup or entry.
+        // Decline unowned execution before any authored work or host I/O.
         let mut unsupported = None;
         if startup.is_none() {
             let eager = program
@@ -225,17 +218,15 @@ fn evaluate_observed(
                 )
             });
         }
-        if unsupported.is_none() && closed_root.is_none() && scalar_root.is_none() {
-            unsupported = program.entry.map(|entry| {
-                (
-                    program.node(entry).span,
-                    "VM backend cannot own this program entry",
-                )
-            });
+        if let (None, RootExecution::Reference(entry)) = (unsupported, root) {
+            unsupported = Some((
+                program.node(entry).span,
+                "VM backend cannot own this program entry",
+            ));
         }
-        (scalar_root, unsupported)
+        unsupported
     } else {
-        (None, None)
+        None
     };
     #[cfg(feature = "backend-audit")]
     let request = super::audit::Request::current().map_err(|why| error(entry_span, why))?;
@@ -351,22 +342,33 @@ fn evaluate_observed(
             }
         }
     }
-    let value = if let Some(id) = program.entry {
-        if let Some((image, tail)) = closed_root {
+    let value = match root {
+        RootExecution::Absent => V::Unit,
+        RootExecution::OwnedAction {
+            source,
+            image,
+            function,
+        } => {
             #[cfg(feature = "backend-audit")]
             let _stage = eval.trace_stage(
                 super::ReferencePhase::RootForce,
                 "host.verified_root",
                 "root_action",
             );
-            super::scalar_vm::run_closed_root_action(&mut eval, image, tail, id)?
-        } else if let Some((image, function)) = scalar_root {
-            // Independently admitted raw HIR can have a scalar entry. Keep
-            // the normal entry-contract diagnostic without entering HIR.
+            super::scalar_vm::run_closed_root_action(&mut eval, image, function, source)?
+        }
+        RootExecution::NonAction {
+            source,
+            image,
+            function,
+        } => {
+            // Evaluate before checking the entry contract: faults in this
+            // authored expression outrank the non-action diagnostic.
             let mark = eval.frames.len();
             let value = super::scalar_vm::run(&mut eval, image, function, 0, (mark, 0))?;
-            eval.execute(value, program.node(id).span)?
-        } else {
+            eval.reject_non_action_entry(value, program.node(source).span)?
+        }
+        RootExecution::Reference(id) => {
             let v = {
                 #[cfg(feature = "backend-audit")]
                 let _stage = eval.trace_stage(
@@ -382,12 +384,9 @@ fn evaluate_observed(
                 "host.reference_force",
                 "root_action",
             );
-            // A scalar expression result can still reach this legacy driver.
             eval.record(super::measure::Event::HirRootActionEntry);
             eval.execute(v, program.node(id).span)?
         }
-    } else {
-        V::Unit
     };
     #[cfg(feature = "backend-audit")]
     let _stage = eval.trace_stage(
