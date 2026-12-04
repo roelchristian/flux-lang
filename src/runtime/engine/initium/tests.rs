@@ -790,11 +790,11 @@ const RANGE_SLOTS: &str = include_str!("../../../../benchmarks/initium_ii/eager-
 fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
     let scalar = RANGE_CAST.replace("[2n 2n] (.. 1z 4z)", "[] (.. 2z 2z)");
     let empty = RANGE_CAST.replace("[2n 2n] (.. 1z 4z)", "[0n] (.. 2z 1z)");
-    for (source, count, expected) in [
-        (RANGE_CAST, 1, b"[1 2 3 4]\n".as_slice()),
-        (RANGE_SLOTS, 7, b"[1 2 3 4]\n".as_slice()),
-        (scalar.as_str(), 1, b"[2]\n".as_slice()),
-        (empty.as_str(), 1, b"[]\n".as_slice()),
+    for (source, count, expected, inline) in [
+        (RANGE_CAST, 1, b"[1 2 3 4]\n".as_slice(), true),
+        (RANGE_SLOTS, 7, b"[1 2 3 4]\n".as_slice(), false),
+        (scalar.as_str(), 1, b"[2]\n".as_slice(), true),
+        (empty.as_str(), 1, b"[]\n".as_slice(), false),
     ] {
         program(source, |ready| {
             for optimize in [false, true] {
@@ -823,6 +823,10 @@ fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
                 assert_eq!(vm.vm_startup_initializer_returns, count);
                 assert_eq!(vm.vm_startup_initializer_publications, count);
                 assert_eq!(vm.vm_startup_numeric_calls, 3);
+                assert_eq!(
+                    vm.vm_startup_packed_range_forms,
+                    usize::from(optimize && inline)
+                );
                 assert_eq!(vm.hir_dispatches, 0);
                 assert_eq!(vm.hir_fallback_dispatches, 0);
                 assert_eq!(vm.hir_root_action_entries, 0);
@@ -831,10 +835,211 @@ fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
                 let (_, preview, preview_work) = preview.unwrap();
                 assert_eq!(preview_work, work);
                 assert_eq!(preview.vm_startup_numeric_calls, 0);
+                assert_eq!(preview.vm_startup_packed_range_forms, 0);
                 assert_eq!(preview.vm_startup_initializer_publications, 0);
             }
         });
     }
+}
+
+#[test]
+fn initium_packed_startup_elides_the_boxed_range_not_its_work_or_lease() {
+    let large = RANGE_CAST
+        .replace("[2n 2n] (.. 1z 4z)", "[8000n] (.. 1z 8000z)")
+        .replace("(arr.ravel a)", "(dim a)");
+    program(&large, |ready| {
+        let run = |backend: ExecutionBackend, optimize, max_memory| {
+            backend.during(|| {
+                let mut out = Vec::new();
+                let mut options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                options.resources.max_memory = max_memory;
+                let result = ready.run_with_host_resource_metrics(
+                    &mut crate::FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut out,
+                    options,
+                );
+                (out, result)
+            })
+        };
+        let max_memory = RuntimeOptions::default().resources.max_memory;
+        let (ordinary_out, ordinary) = run(ExecutionBackend::Vm, false, max_memory);
+        let (packed_out, packed) = run(ExecutionBackend::Vm, true, max_memory);
+        let (hir_out, hir) = run(ExecutionBackend::Hir, true, max_memory);
+        assert_eq!(ordinary_out, b"[8000]\n");
+        assert_eq!(packed_out, ordinary_out);
+        assert_eq!(hir_out, ordinary_out);
+        let (_, ordinary) = ordinary.unwrap();
+        let (_, packed) = packed.unwrap();
+        let (_, hir) = hir.unwrap();
+        assert_eq!(packed.work_units, ordinary.work_units);
+        assert_eq!(packed.work_units, hir.work_units);
+        // The packed initializer retains two 64KB buffers at conversion,
+        // rather than a boxed 8000-element range plus the form buffer.
+        assert!(packed.tracked_peak_bytes < 256 * 1024);
+        assert!(ordinary.tracked_peak_bytes > packed.tracked_peak_bytes);
+        for backend in [ExecutionBackend::Vm, ExecutionBackend::Hir] {
+            let (output, result) = run(backend, true, 40 * 1024);
+            assert!(output.is_empty());
+            let fault = result.unwrap_err();
+            assert_eq!(fault.start, large.find("(..").unwrap());
+            assert!(fault.message.contains("memory"), "{fault:?}");
+        }
+    });
+}
+
+#[test]
+fn initium_packed_startup_declines_wide_endpoints() {
+    let wide = RANGE_CAST.replace(".. 1z 4z", ".. 9223372036854775808z 9223372036854775811z");
+    program(&wide, |ready| {
+        let run = |backend: ExecutionBackend| {
+            backend.during(|| measured(&ready, false, RuntimeOptions::default()))
+        };
+        let (out, vm) = run(ExecutionBackend::Vm);
+        let (expected, hir) = run(ExecutionBackend::Hir);
+        let (status, counters, work) = vm.unwrap();
+        let (expected_status, _, expected_work) = hir.unwrap();
+        assert_eq!(
+            (out, status, work),
+            (expected, expected_status, expected_work)
+        );
+        assert_eq!(counters.vm_startup_numeric_calls, 3);
+        assert_eq!(counters.vm_startup_packed_range_forms, 0);
+        assert_eq!(counters.hir_dispatches, 0);
+    });
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn initium_packed_startup_retains_the_second_controlled_range_chunk() {
+    use super::super::audit::Request;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct AuditDir(PathBuf);
+    impl Drop for AuditDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "flux-controlled-range-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&path).unwrap();
+    let audit = AuditDir(path);
+
+    let source = |n| {
+        RANGE_CAST
+            .replace("[2n 2n] (.. 1z 4z)", &format!("[{n}n] (.. 1z {n}z)"))
+            .replace("(arr.ravel a)", "(dim a)")
+    };
+    let short = source(256);
+    let long = source(257);
+    let form_span = short.find("(form").unwrap();
+    let range_span = long.find("(..").unwrap();
+    let cancelled_at = |result: &Result<u8, Error>, start| {
+        result
+            .as_ref()
+            .is_err_and(|err| err.start == start && err.message.contains("execution cancelled"))
+    };
+
+    program(&short, |short| {
+        program(&long, |long| {
+            let run = |ready: &Prepared<'_>, optimize, controlled: bool, cutoff| {
+                ExecutionBackend::Vm.during(|| {
+                    let token = CancellationToken::new();
+                    let invoke = || {
+                        embedded(
+                            ready,
+                            false,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            controlled.then_some(&token),
+                        )
+                    };
+                    let (out, result) = match cutoff {
+                        Some(count) => during_poll_countdown(count, invoke),
+                        None => invoke(),
+                    };
+                    (out, result.map(|exit| exit.status))
+                })
+            };
+            // Both fixtures have the same prefix and operand syntax. At this
+            // poll the ordinary 256-element case has advanced to Form; the
+            // 257-element case is still at Range, because item 257 checkpoints.
+            let cutoff = (0..32)
+                .find(|&count| {
+                    let short = run(&short, false, true, Some(count));
+                    let long = run(&long, false, true, Some(count));
+                    cancelled_at(&short.1, form_span) && cancelled_at(&long.1, range_span)
+                })
+                .expect("the generic range must poll again for item 257");
+
+            let observed = |name, optimize, controlled, cutoff| {
+                let sidecar = audit.0.join(name);
+                let result = Request::during_strict_test(sidecar.clone(), || {
+                    run(&long, optimize, controlled, cutoff)
+                });
+                let text = fs::read_to_string(sidecar).unwrap();
+                let mut rows = text.lines();
+                let row: serde_json::Value = serde_json::from_str(rows.next().unwrap()).unwrap();
+                assert!(rows.next().is_none(), "execution restarted");
+                assert_eq!(row["schema"], 2);
+                assert_eq!(row["backend"], "vm");
+                assert_eq!(row["reference_audit"], "strict");
+                assert_eq!(row["reference_trace"]["complete"], true);
+                for field in [
+                    "hir_eval_entries",
+                    "hir_fallback_entries",
+                    "hir_root_action_entries",
+                    "reference_eval_entries",
+                    "reference_reentries_refused",
+                    "unsupported_entries",
+                ] {
+                    assert_eq!(row[field], 0, "{field}");
+                }
+                (result, row)
+            };
+            let (off, off_aux) = observed("cancel-off", false, true, Some(cutoff));
+            let (on, on_aux) = observed("cancel-on", true, true, Some(cutoff));
+            assert_eq!(on, off);
+            assert!(off.0.is_empty() && cancelled_at(&off.1, range_span));
+            for row in [&off_aux, &on_aux] {
+                assert_eq!(row["startup"]["initializers_entered"], 1);
+                assert_eq!(row["startup"]["initializers_published"], 0);
+                assert_eq!(row["startup"]["numeric_calls"], 1);
+                assert_eq!(row["startup"]["packed_range_forms"], 0);
+                assert_eq!(row["paths"]["root_action_forced"], 0);
+            }
+
+            let (off, off_aux) = observed("complete-off", false, true, None);
+            let (on, on_aux) = observed("complete-on", true, true, None);
+            assert_eq!(on, off);
+            assert_eq!(off, (b"[257]\n".to_vec(), Ok(0)));
+            for row in [&off_aux, &on_aux] {
+                assert_eq!(row["startup"]["initializers_published"], 1);
+                assert_eq!(row["startup"]["numeric_calls"], 3);
+                assert_eq!(row["startup"]["packed_range_forms"], 0);
+            }
+            let (positive, row) = observed("uncontrolled-on", true, false, None);
+            assert_eq!(positive, off);
+            assert_eq!(row["startup"]["packed_range_forms"], 1);
+        })
+    });
 }
 
 #[test]

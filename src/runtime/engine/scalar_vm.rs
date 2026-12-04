@@ -53,6 +53,7 @@ mod seeded;
 mod spectral_demand;
 mod staged_packed;
 mod staged_tuple;
+mod startup_range_form;
 mod stream_demand;
 mod traversal_demand;
 
@@ -1621,6 +1622,13 @@ impl<'a> Machine<'a> {
                         if native.operation == CoreOp::Negate
                             && native.family == KernelFamily::OrdinaryDenseUnary)
                         && self.attempt_staged_packed(eval, at, span)?
+                    {
+                        continue;
+                    }
+                    if matches!(call.callee, Callee::Native(native)
+                        if native.operation == CoreOp::Range
+                            && native.family == KernelFamily::StartupNumericData)
+                        && self.attempt_startup_range_form(eval, at, span)?
                     {
                         continue;
                     }

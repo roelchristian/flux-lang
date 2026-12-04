@@ -104,22 +104,24 @@ in sites, reads, analysis visits, and expression depth. It carries no values,
 does not infer dimensions, and does not permit forward reads, arbitrary
 callbacks, computations for range endpoints, or other conversions.
 
-The VM retains the ordinary Range, ArrayForm and ToReal dispatch boundaries
-and does not invoke the HIR form-range rewrite or a packed replay. As a
-result, the optimized reference evaluator may use less tracked memory for
-an inline form-range, where it can avoid retaining the strict sequence;
-this is not memory or performance qualification. In either VM policy the
-three normal kernels retain their exact work, operand order, and original
-failure opportunities. Startup still claims the entire schedule before
-executing any initializer, and the root requires its own existing proof.
-The HIR default and the developer Preview are unchanged.
+The VM retains the authored Range, ArrayForm and ToReal boundaries. An
+optimized, uncontrolled explicit VM run can hand off a nonempty compact
+integer range directly to its one immediately following checked ArrayForm
+consumer in the same startup initializer. It reuses the shared packed range
+builder without creating a boxed sequence, calling the HIR evaluator or
+restarting the producer. The Range reservation and Form shape check stay at
+their original boundaries. The ordinary code remains independently verified;
+split, empty, wide and controlled ranges keep it unchanged. Startup still
+claims the entire schedule before executing any initializer, and the root
+requires its own existing proof. HIR default and Preview are unchanged.
 
 The `eager-range-cast.flx` and `eager-range-slots.flx` fixtures use an already
 admitted `arr.ravel` root. The focused `closed_data` tests check source and
 slot forgery, full-schedule refusal, rank zero and empty ranges, logical
 work/failure parity under both policies, and strict publications without
-reference entry. Audit rows report the new `startup.numeric_calls` witness.
-This prepares only one shared prerequisite of the packed-expression,
+reference entry. Audit rows distinguish authored `startup.numeric_calls`
+from actual successful compact `startup.packed_range_forms`. This is not
+comparison fusion or performance qualification. This covers one prerequisite of the packed-expression,
 fused-comparison, and packed-contraction benchmarks: their downstream eager
 operations and terminal checks require separate qualification.
 
