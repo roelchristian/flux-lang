@@ -77,14 +77,14 @@ pub use engine::{
     run_with_host_cancellation, run_with_host_options, run_with_host_resource_metrics, run_with_io,
     run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
     view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
-    PresentedOutput, ResourceMetrics, RuntimeLayouts,
+    PresentedOutput, ResourceMetrics, RuntimeLayouts, RuntimePhaseReport,
 };
 pub(crate) use engine::{
     run_execution_measured_prevalidated, run_measured_prevalidated, run_options_prevalidated,
-    run_profiled_prevalidated, run_with_host_cancellation_prevalidated,
-    run_with_host_options_prevalidated, view_options_prevalidated,
-    view_presented_with_host_options_prevalidated, view_timed_with_host_options_prevalidated,
-    view_with_host_options_prevalidated,
+    run_phase_measured_prevalidated, run_profiled_prevalidated,
+    run_with_host_cancellation_prevalidated, run_with_host_options_prevalidated,
+    view_options_prevalidated, view_presented_with_host_options_prevalidated,
+    view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,
 };
 #[doc(hidden)]
 pub use engine::{with_registrum, ExecutionMetrics};

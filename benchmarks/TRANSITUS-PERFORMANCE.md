@@ -60,13 +60,41 @@ case filters list omitted workloads. `--check-only` stops after attribution.
   includes executable lowering/verification, runtime initialization,
   execution, effects and output rendering. The harness does not subtract
   other clocks to invent any of these subdivisions or a startup estimate.
-  Separate compilation-to-executable, initialization, steady-state,
-  output, and portable per-child physical RSS remain qualification work.
+  Separate, opt-in executable admission and startup attribution is
+  described below. Cold process boot, effects-free steady-state, standalone
+  rendering, and portable per-child physical RSS remain unmeasured.
 * Reports retain artifact/source hashes and before/after host metadata.
   Measurements on a shared or uncontrolled host are engineering evidence,
   not controlled performance qualification.
 
-Exit status 1 means at least one selected series is incomplete; the JSON
-contains the reason and no timing for that series. Invalid artifacts or
-command-line inputs exit 2. A clean run is attributable for the selected
+Exit status 1 means at least one selected series or requested attribution
+is incomplete. Core evidence failures return the reason and no timing for
+that series. A failure confined to optional attribution records separate
+errors and preserves the already attributable raw pairs. Invalid artifacts
+or command-line inputs exit 2. A clean run is attributable for the selected
 series only. It does not authorize T.13.
+
+### Optional runtime phase attribution
+
+Use `--phase-detail` for two *separate* successful `phases` runs per
+workload and policy, after the ordinary audit/resource checks and paired
+timings. These runs are not timing samples, and their measurements cannot
+fill a missing ordinary pair. The CLI contract is opt-in via
+`FLUX_TRANSITUS_PHASE_DETAIL=1`, emits `runtime_phase_schema=1` as a
+tab-separated row, and leaves the five original phase rows intact.
+Uninstrumented pairs, audit runs and resource profiles never opt in.
+
+| Additional timing key | What was actually measured |
+| --- | --- |
+| `executable_admission_ns` | Actual executable lowering, verification, startup-view admission and root selection. Explicit HIR omits it. |
+| `runtime_startup_ns` | Runtime scope/evaluator creation, callable installation and eager initializer execution. |
+| `root_execution_ns` | Actual root construction and action execution, inclusive of callbacks, script rendering and host effects. |
+
+These intervals do not overlap each other or the frontend clocks; each is
+part of the parent `eval_ns`, not a time to add to it. Finalization and
+the host's `finish()`, including the entry exit-status check, remain in
+the remainder. The root observation is not
+steady-state execution with rendering/I/O removed; script rendering,
+process boot and RSS are not separately measured here. Reached clocks may
+read zero at the platform's resolution. Entryless or failed executions do
+not attest a partial phase report.

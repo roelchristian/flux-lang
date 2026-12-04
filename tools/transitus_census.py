@@ -242,7 +242,9 @@ def require_route_selection(root):
             "let backend = ExecutionBackend::selected();",
             "if backend == ExecutionBackend::Vm { options.validate().map_err(Control::Fatal)?; "
             "if token.is_some_and(CancellationToken::is_cancelled) { "
-            "return Err(error(entry_span, cancellation::CANCELLED)); } } let executable",
+            "return Err(error(entry_span, cancellation::CANCELLED)); } } "
+            "let admission_start = (phases.is_some() && backend.requests_vm()).then(Instant::now); "
+            "let executable",
             "let executable = if backend.requests_vm() { super::scalar_vm::admit(program, backend)? } "
             "else { None };",
             "if let (None, RootExecution::Reference(entry)) = (unsupported, root)",

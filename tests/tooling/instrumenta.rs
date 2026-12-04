@@ -339,6 +339,121 @@ fn phases_keeps_machine_protocol_and_runs_script_once() {
 }
 
 #[test]
+fn phases_optional_detail_separates_actual_startup_and_root_without_repeating_output() {
+    const SOURCE: &str = "start := + 1n 2n\n!^ =>\n    ! print \"once\"\n    ! print start\n";
+    let dir = TempDir::with_script("instrumenta-phase-detail", "root.flx", SOURCE);
+    for backend in ["hir", "vm"] {
+        for optimize in ["0", "1"] {
+            let invoke = |detail, metrics| {
+                flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "phases", "root.flx"])
+                    .env("FLUX_TRANSITUS_PHASE_DETAIL", detail)
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_MACHINA_METRICS", metrics)
+                    .env("FLUX_EXECUTION_METRICS", metrics)
+                    .output()
+                    .unwrap()
+            };
+            let ordinary = invoke("0", "0");
+            let measured = invoke("1", "0");
+            assert!(ordinary.status.success(), "{ordinary:?}");
+            assert_eq!(measured.status, ordinary.status, "{measured:?}");
+            assert_eq!(measured.stdout, b"once\n3\n");
+            assert_eq!(measured.stdout, ordinary.stdout);
+            let plain = std::str::from_utf8(&ordinary.stderr).unwrap();
+            assert_eq!(plain.lines().count(), 5, "{plain}");
+            let detailed = std::str::from_utf8(&measured.stderr).unwrap();
+            let keys = detailed
+                .lines()
+                .map(|line| line.split_once('\t').unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                keys.iter().take(5).map(|(key, _)| *key).collect::<Vec<_>>(),
+                plain
+                    .lines()
+                    .map(|line| line.split_once('\t').unwrap().0)
+                    .collect::<Vec<_>>()
+            );
+            let mut fields = vec!["runtime_phase_schema"];
+            if backend == "vm" {
+                fields.push("executable_admission_ns");
+            }
+            fields.extend(["runtime_startup_ns", "root_execution_ns"]);
+            assert_eq!(
+                keys.iter().skip(5).map(|(key, _)| *key).collect::<Vec<_>>(),
+                fields
+            );
+            assert_eq!(keys[5].1, "1");
+            let accounted: u128 = keys
+                .iter()
+                .skip(6)
+                .map(|(_, ns)| ns.parse::<u128>().unwrap())
+                .sum();
+            assert!(
+                accounted <= keys[4].1.parse::<u128>().unwrap(),
+                "{detailed}"
+            );
+
+            let with_metrics = invoke("1", "1");
+            assert_eq!(with_metrics.status, measured.status, "{with_metrics:?}");
+            assert_eq!(with_metrics.stdout, measured.stdout);
+            let metrics = std::str::from_utf8(&with_metrics.stderr).unwrap();
+            let find = |key| {
+                metrics
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once('\t')?;
+                        (name == key).then(|| value.parse::<usize>().unwrap())
+                    })
+                    .unwrap()
+            };
+            assert_eq!(find("runtime_phase_schema"), 1);
+            assert!(find("work_units") > 0);
+            assert_eq!(find("scalar_vm_instructions") > 0, backend == "vm");
+            assert_eq!(find("hir_dispatches") > 0, backend == "hir");
+        }
+    }
+}
+
+#[test]
+fn phases_optional_detail_does_not_publish_partial_attribution_or_force_entryless_input() {
+    let dir = TempDir::new("instrumenta-phase-detail-negative");
+    fs::write(dir.join("empty.flx"), "limit := 0n\n").unwrap();
+    fs::write(
+        dir.join("fault.flx"),
+        "limit := 0z\n!^ =>\n    ! print \"before\"\n    ! print (// 1z limit)\n",
+    )
+    .unwrap();
+    let invoke = |file, detail| {
+        flux()
+            .current_dir(dir.path())
+            .args(["--backend", "hir", "phases", file])
+            .env("FLUX_TRANSITUS_PHASE_DETAIL", detail)
+            .env("NO_COLOR", "1")
+            .env_remove("FLUX_MACHINA_METRICS")
+            .output()
+            .unwrap()
+    };
+    let empty = invoke("empty.flx", "1");
+    assert!(empty.status.success(), "{empty:?}");
+    assert!(empty.stdout.is_empty());
+    assert_eq!(
+        std::str::from_utf8(&empty.stderr).unwrap().lines().count(),
+        5
+    );
+    let before = invoke("fault.flx", "0");
+    let detailed = invoke("fault.flx", "1");
+    assert!(!detailed.status.success(), "{detailed:?}");
+    assert_eq!(detailed.status, before.status);
+    assert_eq!(detailed.stdout, b"before\n");
+    assert_eq!(detailed.stderr, before.stderr);
+    assert!(!std::str::from_utf8(&detailed.stderr)
+        .unwrap()
+        .contains("runtime_phase_schema"));
+}
+
+#[test]
 fn repl_presents_deferred_query_without_running_its_predicate() {
     let out = repl_output(concat!(
         "<< \"query\"\n",

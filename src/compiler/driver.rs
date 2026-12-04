@@ -242,6 +242,24 @@ impl Prepared<'_> {
         )
     }
 
+    /// Observe the actual checked runtime phases of a single execution.
+    /// The two metric flags select architecture counters and numerical
+    /// counters respectively; they do not control backend or optimization.
+    #[doc(hidden)]
+    pub fn run_with_host_phase_metrics(
+        &self,
+        input: &mut dyn crate::RuntimeInput,
+        stdin: &mut dyn std::io::BufRead,
+        arguments: &[String],
+        output: &mut dyn std::io::Write,
+        options: crate::RuntimeOptions,
+        metrics: (bool, bool),
+    ) -> Result<(eval::Output, hir_eval::RuntimePhaseReport), Error> {
+        hir_eval::run_phase_measured_prevalidated(
+            &self.hir, input, stdin, arguments, output, options, metrics,
+        )
+    }
+
     /// Run exactly once and report whole-run tracked resources on success.
     pub fn run_with_host_resource_metrics(
         &self,

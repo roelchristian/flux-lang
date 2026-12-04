@@ -11,12 +11,15 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from common import sha256
+
 from transitus import (
     Case, COUNTS, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
     Witness,
 )
-from transitus_perf import (COMPOSED, corpus, identify_binary, main, ownership, parse_phase, require_release, samples,
-                             series, witness, witness_summary)
+from transitus_perf import (COMPOSED, PHASE_DETAIL_ENV, corpus, identify_binary, main, ownership,
+                             parse_attribution, parse_phase, require_release, samples, series,
+                             witness, witness_summary)
 
 
 def record(route, backend):
@@ -54,7 +57,29 @@ def phase_text():
     return b"".join(f"{name}\t10\n".encode("ascii") for name in PHASES)
 
 
+def detail_text(backend):
+    vm = b"executable_admission_ns\t2\n" if backend == "vm" else b""
+    return phase_text() + b"runtime_phase_schema\t1\n" + vm + (
+        b"runtime_startup_ns\t0\nroot_execution_ns\t4\n"
+    )
+
+
 class AttributionTests(unittest.TestCase):
+    def test_phase_attribution_rejects_partial_mixed_and_malformed_fields(self):
+        vm = detail_text("vm")
+        hir = detail_text("hir")
+        self.assertEqual(parse_attribution(hir, "hir")["runtime_startup_ns"], 0)
+        self.assertEqual(parse_attribution(vm, "vm")["executable_admission_ns"], 2)
+        for backend, bad in [
+            ("hir", vm), ("vm", hir), ("vm", vm + b"root_execution_ns\t3\n"),
+            ("vm", vm.replace(b"phase_schema\t1", b"phase_schema\t2")),
+            ("vm", vm.replace(b"execution_ns\t4", b"execution_ns\t9")),
+            ("vm", vm.replace(b"execution_ns\t4", b"execution_ns\t-4")),
+        ]:
+            with self.subTest(backend=backend, bad=bad), self.assertRaises(ValueError):
+                parse_attribution(bad, backend)
+
+
     def test_binary_identity_never_executes_with_inherited_loaders_or_backend(self):
         with patch.dict(os.environ, {"LD_PRELOAD": "not-a-library",
                                     "DYLD_INSERT_LIBRARIES": "not-a-library",
@@ -183,7 +208,7 @@ class SeriesTests(unittest.TestCase):
         })
         self.assertEqual(rows[1]["order"], ["hir", "vm"])
 
-    def fake_runner(self, *, altered_work=False):
+    def fake_runner(self, *, altered_work=False, bad_detail=False):
         calls = []
 
         def run(cmd, *, env, timeout, input, capture_output):
@@ -191,7 +216,11 @@ class SeriesTests(unittest.TestCase):
             backend = cmd[2]
             route = cmd[3] if cmd[3] in {"phases", "profile"} else "cli"
             sidecar = env.get("FLUX_BACKEND_AUDIT")
-            calls.append((backend, route, bool(sidecar), env["FLUX_OPTIMIZE"]))
+            detailed = env.get(PHASE_DETAIL_ENV) == "1"
+            calls.append((backend, "detail" if detailed else route, bool(sidecar), env["FLUX_OPTIMIZE"]))
+            if detailed:
+                self.assertEqual(route, "phases")
+                self.assertIsNone(sidecar)
             if sidecar:
                 self.assertEqual(env[REFERENCE_ENV], "strict" if backend == "vm" else "observe")
                 Path(sidecar).write_text(json.dumps(record(route, backend)) + "\n", encoding="ascii")
@@ -199,7 +228,10 @@ class SeriesTests(unittest.TestCase):
                 self.assertNotIn(REFERENCE_ENV, env)
             stderr = b""
             if route == "phases":
-                stderr = phase_text()
+                if detailed and not (bad_detail and backend == "vm"):
+                    stderr = detail_text(backend)
+                else:
+                    stderr = phase_text()
             elif route == "profile":
                 work = 12 if not altered_work or backend == "hir" else 13
                 stderr = (
@@ -210,8 +242,8 @@ class SeriesTests(unittest.TestCase):
 
         return calls, run
 
-    def one_series(self, altered=False):
-        calls, run = self.fake_runner(altered_work=altered)
+    def one_series(self, altered=False, detailed=False, bad_detail=False):
+        calls, run = self.fake_runner(altered_work=altered, bad_detail=bad_detail)
         with TemporaryDirectory() as directory:
             root = Path(directory)
             file = root / "case.flx"
@@ -224,7 +256,8 @@ class SeriesTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "logical work"):
                         series(Path("/pinned/flux"), case, 1, proof, 2, 1, 30, False)
                     return None, calls
-                result = series(Path("/pinned/flux"), case, 1, proof, 2, 1, 30, False)
+                result = series(Path("/pinned/flux"), case, 1, proof, 2, 1, 30, False,
+                                phase_detail=detailed)
                 return result, calls
 
     def test_all_ownership_and_resource_probes_are_separate_from_samples(self):
@@ -236,13 +269,52 @@ class SeriesTests(unittest.TestCase):
         self.assertTrue(all(row[1:] == ("phases", False, "1") for row in calls[6:]))
         self.assertEqual(result["resource_profiles"]["vm"]["tracked_peak_bytes"], 80)
 
+    def test_detail_runs_once_per_backend_after_the_uninstrumented_pairs(self):
+        result, calls = self.one_series(detailed=True)
+        self.assertTrue(all(row[1] != "detail" for row in calls[:-2]))
+        self.assertEqual(calls[-2:], [("hir", "detail", False, "1"), ("vm", "detail", False, "1")])
+        self.assertNotIn("executable_admission_ns", result["profile_attribution"]["hir"])
+        self.assertEqual(result["profile_attribution"]["vm"]["executable_admission_ns"], 2)
+        self.assertTrue(all("root_execution_ns" not in pair["vm"] for pair in result["timing"]["pairs"]))
+
+    def test_failed_optional_attribution_retains_raw_pairs_and_other_backend(self):
+        result, calls = self.one_series(detailed=True, bad_detail=True)
+        self.assertEqual(len(result["timing"]["pairs"]), 2)
+        self.assertEqual(result["profile_attribution_status"], "incomplete")
+        self.assertEqual(set(result["profile_attribution"]), {"hir"})
+        self.assertIn("missing runtime phase attribution", result["profile_attribution_errors"]["vm"])
+        self.assertEqual(calls[-2:], [("hir", "detail", False, "1"), ("vm", "detail", False, "1")])
+
+    def test_failed_optional_attribution_fails_report_without_invalidation_of_raw_pairs(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "flux"
+            binary.write_bytes(b"test artifact")
+            binary.chmod(0o755)
+            build = root / "artifact.json"
+            build.write_text(json.dumps(receipt(sha256(binary))), encoding="ascii")
+            output = io.StringIO()
+            case = Case("probe", ("case.flx",), b"")
+            preserved = {"pair": 1, "hir": {"eval_ns": 10}, "vm": {"eval_ns": 9}}
+            partial_row = {"case": "probe", "optimize": 0,
+                           "profile_attribution_status": "incomplete", "timing": {"pairs": [preserved]}}
+            complete_row = {"case": "probe", "optimize": 1, "profile_attribution_status": "attributable"}
+            with redirect_stdout(output), patch("transitus_perf.corpus", return_value=iter([case])), \
+                    patch("transitus_perf.identify_binary", return_value="Flux test"), \
+                    patch("transitus_perf.series", side_effect=[partial_row, complete_row]):
+                rc = main([str(binary), "--build-receipt", str(build), "--phase-detail"])
+            report = json.loads(output.getvalue())
+            self.assertEqual(rc, 1)
+            self.assertEqual(report["status"], "incomplete")
+            self.assertEqual(report["rows"][0]["status"], "attributable")
+            self.assertEqual(report["rows"][0]["timing"]["pairs"], [preserved])
+
     def test_semantic_budget_drift_never_gets_timed(self):
         _, calls = self.one_series(altered=True)
         self.assertEqual(len(calls), 6)
         self.assertTrue(all(row[2] for row in calls))
 
     def test_incomplete_policy_gets_no_timing_and_makes_the_report_fail(self):
-        from common import sha256
         with TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / "flux"

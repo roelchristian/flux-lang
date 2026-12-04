@@ -36,8 +36,8 @@ BOUNDARIES = {
 }
 UNAVAILABLE = {
     "raw_process_startup_ns": "not instrumented independently of the phases subprocess",
-    "executable_lowering_verification_ns": "included in eval_ns when performed",
-    "runtime_initializer_ns": "included in eval_ns",
+    "executable_lowering_verification_ns": "not standalone; included in eval_ns and optional executable_admission_ns",
+    "runtime_initializer_ns": "not standalone; included in eval_ns and optional runtime_startup_ns",
     "steady_state_execution_ns": "not isolated from startup, effects or rendering",
     "render_ns": "included in eval_ns",
     "process_peak_rss_bytes": "portable report lacks a qualified per-child physical-memory source",
@@ -149,6 +149,46 @@ def parse_phase(stderr):
     return row
 
 
+PHASE_DETAIL_ENV = "FLUX_TRANSITUS_PHASE_DETAIL"
+DETAIL_BOUNDARIES = {
+    "executable_admission_ns": "VM lowering, verification, startup-view admission and root selection",
+    "runtime_startup_ns": "runtime scopes, evaluator creation, callable installation and eager initializers",
+    "root_execution_ns": "root construction/force and return, including rendering/I/O, excluding host finish",
+}
+
+
+def parse_attribution(stderr, backend):
+    required = {"runtime_phase_schema", "runtime_startup_ns", "root_execution_ns"}
+    if backend == "vm":
+        required.add("executable_admission_ns")
+    phases, details = [], {}
+    for line in stderr.splitlines():
+        label, _, value = line.partition(b"\t")
+        name = label.decode("ascii")
+        if name in PHASES:
+            phases.append(line)
+        elif name not in required or name in details or not re.fullmatch(rb"[0-9]+", value):
+            raise ValueError(f"unexpected, malformed or duplicate attribution field: {name!r}")
+        else:
+            details[name] = int(value)
+    base = parse_phase(b"\n".join(phases))
+    if details.keys() != required or details["runtime_phase_schema"] != 1:
+        raise ValueError("missing runtime phase attribution or unsupported version")
+    if sum(value for name, value in details.items() if name != "runtime_phase_schema") > base["eval_ns"]:
+        raise ValueError("runtime phase attribution exceeds its eval_ns parent")
+    return {**base, **details}
+
+
+def profile_attribution(binary, case, backend, env, timeout):
+    # This auxiliary run is not audited or timed and cannot supply a pair.
+    result = subprocess.run(command(binary, backend, "phases", case.args),
+                            env={**env, PHASE_DETAIL_ENV: "1"}, timeout=timeout,
+                            input=case.stdin, capture_output=True)
+    if result.returncode != 0 or result.stdout != case.stdout:
+        raise ValueError(f"{backend} phase attribution did not execute the named workload")
+    return parse_attribution(result.stderr, backend)
+
+
 def ownership(path, route, backend, contract):
     strict = backend == "vm"
     proof = read_audit(
@@ -231,7 +271,7 @@ def fixture_identity(case):
     }
 
 
-def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only):
+def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only, *, phase_detail=False):
     identity = fixture_identity(case)
     if not set(case.env) <= LIMITS.keys():
         raise ValueError("case may only override recorded runtime limits")
@@ -269,6 +309,18 @@ def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only):
             key: median(pair["vm"][key] / pair["hir"][key] for pair in pair_rows)
             for key in ("wall_ns", *PHASES)
         }
+    if phase_detail:
+        attributions, errors = {}, {}
+        for backend in BACKENDS:
+            try:
+                attributions[backend] = profile_attribution(binary, case, backend, env, timeout)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors[backend] = str(error)
+        # The timing samples above already passed the ordinary evidence gate.
+        # Keep them even when optional attribution cannot be qualified.
+        row["profile_attribution"] = attributions
+        row["profile_attribution_status"] = "incomplete" if errors else "attributable"
+        row["profile_attribution_errors"] = errors
     if fixture_identity(case) != identity:
         raise ValueError("fixture changed during attribution or sampling")
     return row
@@ -292,6 +344,8 @@ def main(argv=None):
     parser.add_argument("--warmup-pairs", type=int, default=1)
     parser.add_argument("--timeout-s", type=float, default=60)
     parser.add_argument("--check-only", action="store_true", help="collect untimed evidence only")
+    parser.add_argument("--phase-detail", action="store_true",
+                        help="add a separate non-timing startup and root observation for each backend")
     parser.add_argument("--output", type=Path, help="write to a new file rather than stdout")
     args = parser.parse_args(argv)
     if not 2 <= args.pairs <= 1000 or args.pairs % 2 or not 0 <= args.warmup_pairs <= 100:
@@ -315,6 +369,8 @@ def main(argv=None):
             "runner_sha256": sha256(Path(__file__).resolve()), "host_before": host_snapshot(None),
             "bounds": LIMITS, "phase_boundaries": BOUNDARIES, "unavailable": UNAVAILABLE,
             "timing_requested": not args.check_only,
+            "profile_attribution_requested": args.phase_detail,
+            "profile_attribution_boundaries": DETAIL_BOUNDARIES if args.phase_detail else None,
             "pairs_per_series": args.pairs if not args.check_only else 0,
             "discarded_warmup_pairs": args.warmup_pairs if not args.check_only else 0,
             "rows": [],
@@ -332,7 +388,7 @@ def main(argv=None):
                     proof_dir.mkdir()
                     try:
                         row = series(binary, case, policy, proof_dir, args.pairs, args.warmup_pairs,
-                                     args.timeout_s, args.check_only)
+                                     args.timeout_s, args.check_only, phase_detail=args.phase_detail)
                     except (OSError, ValueError, subprocess.SubprocessError) as error:
                         row = {
                             "case": case.name, "optimize": policy, "status": "incomplete",
@@ -344,8 +400,11 @@ def main(argv=None):
         if sha256(binary) != digest or sha256(args.build_receipt) != receipt_digest:
             raise ValueError("binary or build receipt changed; discarding all observations")
         report["host_after"] = host_snapshot(None)
-        complete = bool(report["rows"]) and all(row["status"] == "attributable"
-                                               for row in report["rows"])
+        complete = bool(report["rows"]) and all(
+            row["status"] == "attributable"
+            and (not args.phase_detail or row.get("profile_attribution_status") == "attributable")
+            for row in report["rows"]
+        )
         report["status"] = "attributable" if complete else "incomplete"
         rendered = json.dumps(report, indent=2, allow_nan=False) + "\n"
         if args.output:
