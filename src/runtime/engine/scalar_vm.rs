@@ -1,6 +1,7 @@
 //! Opt-in iterative execution of the independently verified scalar image.
 //! HIR still owns lexical frame leases, the shared call ABI and host actions.
 use super::{
+    application::ClosedSmallRoot,
     continuatio::{FoldSite, PendingFold, ReadyFold, Resumed, Step as FoldStep},
     control::Control,
     error,
@@ -1876,6 +1877,30 @@ impl<'a> Machine<'a> {
                                 eval.record(Event::VmPartialCall);
                                 self.put(dest, value, span)?;
                             } else {
+                                if mark != 0 && matches!(call.callee, Callee::Direct(_)) {
+                                    let arity = args.len();
+                                    if let Some(target) = self
+                                        .image
+                                        .code
+                                        .small_closed_root(eval.p, function, arity)
+                                        .and_then(|body| {
+                                            ClosedSmallRoot::borrow(&callable, body, arity, None)
+                                        })
+                                    {
+                                        let env = eval
+                                            .prepare_small_closed_call(target, args, mark, span)?;
+                                        eval.record(Event::VmBorrowedSmallDirectCall);
+                                        self.enter_checked_call(
+                                            eval,
+                                            function,
+                                            env,
+                                            at,
+                                            (mark, false, true, None),
+                                            span,
+                                        )?;
+                                        continue;
+                                    }
+                                }
                                 let frame_free = self.call_result_frame_free(eval, dest);
                                 let site = match call.callee {
                                     Callee::Shaped(site) => Some(site),
@@ -1968,7 +1993,7 @@ impl<'a> Machine<'a> {
                                 .iter()
                                 .next()
                                 .expect("verified callee operand");
-                            let Some(Type::Fun(input, output)) =
+                            let Some(signature @ Type::Fun(input, output)) =
                                 self.image.code.register_callable(self.active.function, reg)
                             else {
                                 return Err(invariant(span, "missing verified indirect signature"));
@@ -1992,6 +2017,33 @@ impl<'a> Machine<'a> {
                             let function = self.image.body(descriptor.body).ok_or_else(|| {
                                 invariant(span, "verified indirect target has no executable body")
                             })?;
+                            if mark != 0 {
+                                if let Some(target) = self
+                                    .image
+                                    .code
+                                    .small_closed_root(eval.p, function, 1)
+                                    .and_then(|body| {
+                                        ClosedSmallRoot::borrow(&callable, body, 1, Some(signature))
+                                    })
+                                {
+                                    let env = eval.prepare_small_closed_call(
+                                        target,
+                                        CallArgs::unary(arg),
+                                        mark,
+                                        span,
+                                    )?;
+                                    eval.record(Event::VmBorrowedSmallIndirectCall);
+                                    self.enter_checked_call(
+                                        eval,
+                                        function,
+                                        env,
+                                        at,
+                                        (mark, false, true, None),
+                                        span,
+                                    )?;
+                                    continue;
+                                }
+                            }
                             let pending = eval.prepare_apply(
                                 callable,
                                 CallArgs::unary(arg),

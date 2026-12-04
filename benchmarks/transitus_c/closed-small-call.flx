@@ -1,0 +1,9 @@
+inc(x:z):z := + x 1z
+plus3(x:z):z := + 2z (@ &inc x)
+loop(n:z, total:z):z := ? =>
+    = n 0z : total
+    _ : loop (- n 1z) (+ total (plus3 n))
+! =>
+    ? =>
+        == (loop 8000z 0z) 32028000z : 0n
+        _ : 1n

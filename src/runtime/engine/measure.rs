@@ -108,6 +108,8 @@ counters! {
     vm_inline_scalar_calls: VmInlineScalarCall,
     vm_indirect_calls: VmIndirectCall,
     vm_register_calls: VmRegisterCall,
+    vm_borrowed_small_direct_calls: VmBorrowedSmallDirectCall,
+    vm_borrowed_small_indirect_calls: VmBorrowedSmallIndirectCall,
     vm_partial_calls: VmPartialCall,
     vm_tail_transfers: VmTailTransfer,
     vm_shape_calls: VmShapeCall,
