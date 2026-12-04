@@ -82,6 +82,7 @@ pub(crate) enum KernelFamily {
     OrdinaryDenseUnary,
     ExactRootRead,
     StartupData,
+    StartupNumericData,
     Spectrum,
     Query,
     Stream,

@@ -11,40 +11,45 @@ use crate::{
 };
 use std::{borrow::Cow, fmt::Write, rc::Rc};
 
+mod data;
 mod matmul;
 mod stream;
+pub(super) use data::DataStartup;
 pub(super) use matmul::MatmulStartup;
 pub(super) use stream::StreamStartup;
 
 /// A startup island may carry at most one narrow source certificate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum StartupClaim {
     Ordinary,
     Stream(StreamStartup),
     Matmul(MatmulStartup),
+    ClosedData(DataStartup),
 }
 
 impl StartupClaim {
-    fn checked(self, ir: ExecutionIr<'_>) -> bool {
+    fn checked(&self, ir: ExecutionIr<'_>) -> bool {
         match self {
             Self::Ordinary => true,
-            Self::Stream(proof) => StreamStartup::derive(ir) == Some(proof),
-            Self::Matmul(proof) => MatmulStartup::derive(ir) == Some(proof),
+            Self::Stream(proof) => StreamStartup::derive(ir) == Some(*proof),
+            Self::Matmul(proof) => MatmulStartup::derive(ir) == Some(*proof),
+            Self::ClosedData(proof) => DataStartup::derive(ir).as_ref() == Some(proof),
         }
     }
 
-    pub(super) fn stream(self) -> Option<StreamStartup> {
+    pub(super) fn stream(&self) -> Option<StreamStartup> {
         match self {
-            Self::Stream(proof) => Some(proof),
+            Self::Stream(proof) => Some(*proof),
             _ => None,
         }
     }
 
-    fn kernel(self, ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
+    fn kernel(&self, ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
         match self {
             Self::Ordinary => None,
             Self::Stream(proof) => proof.kernel(ir, owner, id),
             Self::Matmul(proof) => proof.kernel(ir, owner, id),
+            Self::ClosedData(proof) => proof.kernel(owner, id),
         }
     }
 }
@@ -69,7 +74,7 @@ pub(super) fn may_evaluate(
     ir: ExecutionIr<'_>,
     owner: Origin,
     id: ExprId,
-    claim: StartupClaim,
+    claim: &StartupClaim,
 ) -> bool {
     let source = ir.program();
     let Some(def) = owner.definition(source) else {
@@ -127,7 +132,7 @@ pub(super) fn initializer_kernel(
     ir: ExecutionIr<'_>,
     owner: Origin,
     id: ExprId,
-    claim: StartupClaim,
+    claim: &StartupClaim,
 ) -> Option<NativeKernelSite> {
     claim
         .kernel(ir, owner, id)
@@ -138,7 +143,7 @@ pub(super) fn initializer_value(
     ir: ExecutionIr<'_>,
     owner: Origin,
     def: &Definition,
-    claim: StartupClaim,
+    claim: &StartupClaim,
 ) -> bool {
     value_type(&def.scheme.ty)
         || claim
@@ -350,7 +355,7 @@ impl VerifiedStartup {
             schedule,
             slots,
             initializers,
-            claim: image.startup_claim,
+            claim: image.startup_claim.clone(),
         }))
     }
 
@@ -379,8 +384,9 @@ impl VerifiedStartup {
         if !image.startup_claim.checked(ir) {
             return Err(diagnose(
                 Span::default(),
-                match image.startup_claim {
+                match &image.startup_claim {
                     StartupClaim::Stream(_) => "incorrect inert startup stream certificate",
+                    StartupClaim::ClosedData(_) => "incorrect numeric data startup certificate",
                     _ => "incorrect eager matrix product certificate",
                 },
             ));
@@ -442,7 +448,7 @@ impl VerifiedStartup {
                 scalar(&def.scheme.ty) == Some(function.result)
                     || matches!(function.result, Ty::Whole(index)
                         if image.whole_types.get(usize::from(index)) == Some(&def.scheme.ty)
-                            && initializer_value(ir, function.origin, def, image.startup_claim))
+                            && initializer_value(ir, function.origin, def, &image.startup_claim))
             } else {
                 matches!(function.result, Ty::Scalar(_))
             };

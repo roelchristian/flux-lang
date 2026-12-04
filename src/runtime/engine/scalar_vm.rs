@@ -280,8 +280,12 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
                 ExecutableModule::admit_stream_startup_islands(ir).map_err(Control::Fatal)?;
             if stream.is_some() {
                 stream
-            } else {
+            } else if let Some(matmul) =
                 ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
+            {
+                Some(matmul)
+            } else {
+                ExecutableModule::admit_closed_data_islands(ir).map_err(Control::Fatal)?
             }
         } else {
             None
@@ -1747,7 +1751,10 @@ impl<'a> Machine<'a> {
                                         _ => Event::NucleusRelationalCall,
                                     }
                                 }
-                                KernelFamily::StartupData => {
+                                KernelFamily::StartupNumericData if eval.vm_startup_active => {
+                                    Event::VmStartupNumericCall
+                                }
+                                KernelFamily::StartupData | KernelFamily::StartupNumericData => {
                                     return Err(invariant(
                                         span,
                                         "startup kernel entered outside its schedule",

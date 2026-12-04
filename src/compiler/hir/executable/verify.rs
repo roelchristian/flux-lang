@@ -94,6 +94,23 @@ pub(super) fn module_with_eager_matmul(
     )
 }
 
+pub(super) fn module_with_closed_data(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    let proof = startup::DataStartup::derive(ir)
+        .ok_or_else(|| diagnose(Span::default(), "incorrect numeric data startup image"))?;
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::None,
+        StartupClaim::ClosedData(proof),
+        false,
+    )
+}
+
 pub(super) fn module_with_local_streams(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
@@ -192,13 +209,17 @@ fn module_with_policy(
     if image.startup_claim != startup_claim
         || startup_claim != StartupClaim::Ordinary && (!image.islands || image.general_actions())
     {
-        let message = match (startup_claim, image.startup_claim) {
+        let message = match (&startup_claim, &image.startup_claim) {
             (StartupClaim::Ordinary, StartupClaim::Stream(_)) => {
                 "unexpected startup-only stream image"
+            }
+            (StartupClaim::Ordinary, StartupClaim::ClosedData(_)) => {
+                "unexpected numeric data startup image"
             }
             (StartupClaim::Ordinary, _) => "unexpected strict eager matrix product",
             (StartupClaim::Stream(_), _) => "incorrect startup-only stream image",
             (StartupClaim::Matmul(_), _) => "incorrect strict eager matrix product",
+            (StartupClaim::ClosedData(_), _) => "incorrect numeric data startup image",
         };
         return Err(diagnose(Span::default(), message));
     }
@@ -678,7 +699,7 @@ impl<'a> Verify<'a> {
                         ExecutionIr::from_prepared(self.source),
                         function.origin,
                         def,
-                        self.image.startup_claim,
+                        &self.image.startup_claim,
                     )
                     || scalar(&def.scheme.ty)
                         .or_else(|| self.whole_types.get(&def.scheme.ty).copied())
@@ -1031,7 +1052,7 @@ impl<'a> Verify<'a> {
                 ExecutionIr::from_prepared(self.source),
                 frame.owner.origin,
                 id,
-                self.image.startup_claim,
+                &self.image.startup_claim,
             )
         {
             return Err(invalid(
@@ -1502,12 +1523,18 @@ impl<'a> Verify<'a> {
                 let native_lift = (self.image.islands
                     && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
                 .then(|| {
-                    self.image.lifted_native_site(
-                        ExecutionIr::from_prepared(self.source),
-                        frame.owner.origin,
-                        frame.owner.body,
-                        id,
-                    )
+                    let ir = ExecutionIr::from_prepared(self.source);
+                    if matches!(frame.owner.origin, Origin::Initializer { .. }) {
+                        startup::initializer_kernel(
+                            ir,
+                            frame.owner.origin,
+                            id,
+                            &self.image.startup_claim,
+                        )
+                    } else {
+                        self.image
+                            .lifted_native_site(ir, frame.owner.origin, frame.owner.body, id)
+                    }
                 })
                 .flatten();
                 if call.lift != node.lift_mode
@@ -1643,7 +1670,7 @@ impl<'a> Verify<'a> {
                                     ExecutionIr::from_prepared(self.source),
                                     frame.owner.origin,
                                     id,
-                                    self.image.startup_claim,
+                                    &self.image.startup_claim,
                                 )
                             } else {
                                 self.image

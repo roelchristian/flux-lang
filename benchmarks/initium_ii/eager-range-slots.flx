@@ -1,0 +1,10 @@
+<< arr
+side := 2n
+shape := [side side]
+lo := 1z
+hi := 4z
+items := .. lo hi
+integral := form shape items
+a := :r integral
+!^ =>
+    ! print (arr.ravel a)
