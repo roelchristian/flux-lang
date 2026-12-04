@@ -1,12 +1,8 @@
 name: Benchmark measurement contracts
 
 on:
+  # PR coverage is unconditional in ci.yml's quality lane.
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/performance.yml
-      - benchmarks/**
-      - tests/oracles/**
 
 permissions:
   contents: read

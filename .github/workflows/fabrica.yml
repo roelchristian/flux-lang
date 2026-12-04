@@ -1,15 +1,8 @@
 name: Fabrica build and ELF contracts
 
 on:
+  # PR coverage is unconditional in ci.yml's quality lane.
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/fabrica.yml
-      - tools/fabrica_*.py
-      - tools/test_fabrica_*.py
-      - docs/fabrica-*.md
-      - benchmarks/pgo/**
-      - benchmarks/workloads/**
 
 permissions:
   contents: read
@@ -34,4 +27,4 @@ jobs:
           for tool in gcc readelf strip; do
             command -v "$tool" || exit 1
           done
-          python3 -B -m unittest discover -s tools -p 'test_fabrica_*.py' -v
+          python3 -B -m unittest discover -s tools -p 'test_fabrica*.py' -v

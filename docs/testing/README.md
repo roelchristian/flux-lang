@@ -37,7 +37,7 @@ comparison. Hosted CI and cross-platform release evidence must still be
 collected by the workflows on an integrated candidate.
 
 The second tranche keeps type admission's 2,048-independent-definition fixture
-as explicit scale qualification in weekly/high-risk Tier II validation and each
+as explicit scale qualification in every-PR/weekly Tier II validation and each
 Tier III candidate platform. A fast aggregate-over-limit semantic law remains
 in Tier I alongside forged-HIR and illegal-expansion rejections. The scale
 acceptance criterion is retained; its invocation and evidence live in the
@@ -48,3 +48,6 @@ curried fold and mutual-tail execution, plus both 120,000-step callback
 frame/work/memory cases. Tier I keeps the bounded exact-work and resource laws;
 the large-input acceptance criteria and their exact assertions remain scheduled
 and required for each candidate platform.
+
+The [CI optimisation pass](ci-optimisation.md) addresses repeated release builds,
+serial configuration checks and dependency caching, with hosted timing evidence.
