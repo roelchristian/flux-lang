@@ -4,8 +4,8 @@
 use super::{
     diagnose, Error, ExecutableModule, ExecutionIr, ExprId, FunctionId, Origin, Span, Ty, MAX_NODES,
 };
-use crate::hir::{Definition, HirProgram, LayoutId};
-use std::fmt::Write;
+use crate::hir::{Definition, HirProgram, LayoutId, LexicalSlots};
+use std::{borrow::Cow, fmt::Write, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Install {
@@ -22,7 +22,7 @@ struct Binding {
     install: Install,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Startup {
     /// The instruction's position is its admitted lexical root slot. The
     /// source definition retains the symbol, span, body and runtime policy.
@@ -122,10 +122,16 @@ impl Startup {
 
 /// A schedule paired with the full, already verified scalar image, never with
 /// per-body islands. Only this type can issue steps to the startup driver.
-pub(crate) struct ExecutableStartup<'hir, 'image> {
-    schedule: Startup,
+pub(crate) struct ExecutableStartup<'hir, 'plan> {
+    schedule: Cow<'plan, VerifiedStartup>,
     program: &'hir HirProgram,
-    initializers: &'image [FunctionId],
+}
+
+#[derive(Clone)]
+pub(crate) struct VerifiedStartup {
+    schedule: Startup,
+    slots: Rc<LexicalSlots>,
+    initializers: Box<[FunctionId]>,
 }
 
 pub(crate) enum StartupStep<'hir> {
@@ -141,10 +147,10 @@ pub(crate) enum StartupStep<'hir> {
     },
 }
 
-impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
+impl VerifiedStartup {
     pub(super) fn claim(
-        ir: ExecutionIr<'hir>,
-        image: &'image ExecutableModule,
+        ir: ExecutionIr<'_>,
+        image: &ExecutableModule,
     ) -> Result<Option<Self>, Error> {
         // Empty or islands-only images make no startup claim.
         if image.islands || image.globals.is_empty() {
@@ -155,6 +161,9 @@ impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
         };
         schedule.verify(ir)?;
         let program = ir.program();
+        let slots = program.lexical_slots().ok_or_else(|| {
+            diagnose(Span::default(), "missing admitted startup lexical identity")
+        })?;
         let mut initializers = image.globals.iter();
         let mut all_scalar = true;
         for binding in &schedule.bindings {
@@ -195,16 +204,71 @@ impl<'hir, 'image> ExecutableStartup<'hir, 'image> {
                 "unclaimed startup initializer function",
             ));
         }
-        Ok(all_scalar.then_some(Self {
+        Ok(all_scalar.then(|| Self {
             schedule,
-            program,
-            initializers: &image.globals,
+            slots,
+            initializers: image.globals.clone().into_boxed_slice(),
+        }))
+    }
+
+    pub(crate) fn view<'hir>(
+        &self,
+        ir: ExecutionIr<'hir>,
+    ) -> Result<ExecutableStartup<'hir, '_>, Error> {
+        self.verify_source(ir)?;
+        Ok(ExecutableStartup {
+            schedule: Cow::Borrowed(self),
+            program: ir.program(),
+        })
+    }
+
+    fn verify_source(&self, ir: ExecutionIr<'_>) -> Result<(), Error> {
+        if ir
+            .program()
+            .lexical_slots()
+            .is_some_and(|slots| Rc::ptr_eq(&slots, &self.slots))
+        {
+            Ok(())
+        } else {
+            Err(diagnose(
+                Span::default(),
+                "startup belongs to another HIR admission",
+            ))
+        }
+    }
+
+    pub(super) fn verify_attachment(
+        &self,
+        ir: ExecutionIr<'_>,
+        image: &ExecutableModule,
+    ) -> Result<(), Error> {
+        self.verify_source(ir)?;
+        if self.initializers.as_ref() != image.globals.as_slice() {
+            return Err(diagnose(
+                Span::default(),
+                "startup belongs to another executable image",
+            ));
+        }
+        self.schedule.verify(ir)
+    }
+}
+
+impl<'hir> ExecutableStartup<'hir, '_> {
+    #[cfg(test)]
+    pub(super) fn claim(
+        ir: ExecutionIr<'hir>,
+        image: &ExecutableModule,
+    ) -> Result<Option<Self>, Error> {
+        Ok(VerifiedStartup::claim(ir, image)?.map(|plan| Self {
+            schedule: Cow::Owned(plan),
+            program: ir.program(),
         }))
     }
 
     pub(crate) fn steps(&self) -> impl Iterator<Item = StartupStep<'hir>> + '_ {
-        let mut initializers = self.initializers.iter().copied();
+        let mut initializers = self.schedule.initializers.iter().copied();
         self.schedule
+            .schedule
             .bindings
             .iter()
             .enumerate()

@@ -160,9 +160,7 @@ impl Machine<'_> {
                 .filter(|body| body.function == function)
         } else {
             self.image
-                .actions
-                .as_ref()
-                .and_then(|owners| owners.get(expr.0).copied().flatten())
+                .action(*expr)
                 .and_then(|function| self.image.code.action_block(function))
         }
         .ok_or_else(|| invariant(span, "missing verified nested action body"))?;

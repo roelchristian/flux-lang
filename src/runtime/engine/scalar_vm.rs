@@ -13,6 +13,7 @@ use super::{
 use crate::{
     hir::{
         executable::{
+            ownership::{self, EntryOwner, Ingress, Region, RegionOwnership, StartupOwner},
             ActionBlock, ActionInstruction, Binding, Callee, Capture, ExecutableModule, FunctionId,
             Instruction, Origin, Pc, Reg, ReturnSite,
         },
@@ -75,15 +76,18 @@ pub fn with_registrum<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
 
 pub(super) struct Image {
     code: ExecutableModule,
-    bodies: Vec<Option<FunctionId>>,
-    actions: Option<Vec<Option<FunctionId>>>,
+    owners: RegionOwnership,
     /// Only functions with a callback-free lexical site are stored here.
     contextual_captures: std::collections::HashMap<FunctionId, Box<[u32]>>,
 }
 
 pub(super) struct Images {
     scalar: [Option<Image>; 3],
-    folds: Box<[FoldSite]>,
+    ingress: Ingress,
+    startup: Option<crate::hir::executable::VerifiedStartup>,
+    // This HIR-owned adapter may discover a VM callback in another physical
+    // image after preparation. It does not confer verified inter-region ownership.
+    reference_folds: Box<[FoldSite]>,
 }
 
 impl Images {
@@ -91,30 +95,33 @@ impl Images {
         &self,
         ir: ExecutionIr<'hir>,
     ) -> R<Option<(&Image, crate::hir::executable::ExecutableStartup<'hir, '_>)>> {
-        let Some(image) = self.scalar[0].as_ref() else {
+        let StartupOwner::Verified(region) = self.ingress.startup else {
             return Ok(None);
         };
-        Ok(image
-            .code
-            .claim_startup(ir)
-            .map_err(Control::Fatal)?
-            .map(|startup| (image, startup)))
+        let image = self.scalar[region.slot()]
+            .as_ref()
+            .expect("verified startup region");
+        let schedule = self.startup.as_ref().expect("verified startup schedule");
+        Ok(Some((image, schedule.view(ir).map_err(Control::Fatal)?)))
+    }
+
+    fn entry_owner(
+        &self,
+        entry: ExprId,
+        claim: Option<EntryOwner>,
+    ) -> Option<(&Image, FunctionId)> {
+        let owner = claim.filter(|owner| owner.source == entry)?.target;
+        Some((self.scalar[owner.region.slot()].as_ref()?, owner.function))
     }
 
     pub(super) fn closed_root_action(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
-        [0, 2].into_iter().find_map(|index| {
-            let image = self.scalar[index].as_ref()?;
-            let (scope, function) = image.code.closed_root_action()?;
-            (scope == entry).then_some((image, function))
-        })
+        self.entry_owner(entry, self.ingress.closed)
     }
 
     /// The ordinary full-image entry, not an island discovered by entering
     /// the recursive evaluator. The independently verified owner is exact.
     pub(super) fn scalar_entry(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
-        let image = self.scalar[0].as_ref()?;
-        let function = image.code.scalar_entry(entry)?;
-        Some((image, function))
+        self.entry_owner(entry, self.ingress.scalar)
     }
 
     pub(super) fn eligible(
@@ -133,7 +140,8 @@ impl Images {
         env: usize,
         selected_arm: Option<Origin>,
     ) -> Option<(&Image, FunctionId)> {
-        self.scalar.iter().flatten().find_map(|image| {
+        Region::ORDER.into_iter().find_map(|region| {
+            let image = self.scalar[region.slot()].as_ref()?;
             let function = image.body(body)?;
             let origin = image.code.functions[function.0 as usize].origin;
             if matches!(
@@ -153,10 +161,10 @@ impl Images {
     }
 
     pub(super) fn fold_site(&self, origin: ExprId) -> Option<FoldSite> {
-        self.folds
+        self.reference_folds
             .binary_search_by_key(&origin.0, |site| site.origin.0)
             .ok()
-            .map(|index| self.folds[index])
+            .map(|index| self.reference_folds[index])
     }
 }
 
@@ -189,13 +197,28 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
     if root.is_none() && islands.is_none() && actions.is_none() {
         return Ok(None);
     }
-    let scalar =
-        [root, islands, actions].map(|code| code.map(|code| Image::new(code, program.arena.len())));
-    let folds = (0..program.arena.len())
+    let physical = [root, islands, actions];
+    let ownership::Ownership {
+        ingress,
+        regions,
+        startup,
+    } = ownership::assemble(ir, physical.each_ref().map(Option::as_ref)).map_err(Control::Fatal)?;
+    let mut owners = regions.into_iter();
+    let scalar = physical.map(|code| {
+        let region = owners.next().expect("three independently verified regions");
+        code.zip(region)
+            .map(|(code, region)| Image::new(code, region))
+    });
+    let reference_folds = (0..program.arena.len())
         .filter_map(|index| FoldSite::admit(ir, ExprId(index)))
         .filter(|site| site.verify(ir))
         .collect();
-    Ok(Some(Images { scalar, folds }))
+    Ok(Some(Images {
+        scalar,
+        ingress,
+        startup,
+        reference_folds,
+    }))
 }
 
 impl Image {
@@ -223,18 +246,10 @@ impl Image {
         }
     }
 
-    fn new(code: ExecutableModule, arena_len: usize) -> Self {
-        let mut bodies = vec![None; arena_len];
-        let mut actions = code.general_actions().then(|| vec![None; arena_len]);
+    fn new(code: ExecutableModule, owners: RegionOwnership) -> Self {
         let mut contextual_captures = std::collections::HashMap::new();
-        for (index, function) in code.functions.iter().enumerate() {
-            let body = code.code[function.start.0 as usize].source;
+        for index in 0..code.functions.len() {
             let id = FunctionId(index as u32);
-            if let Origin::ActionBody { scope } = function.origin {
-                actions.as_mut().expect("verified action image")[scope.0] = Some(id);
-            } else {
-                bodies[body.0] = Some(id);
-            }
             let mut heads = code.capture_heads(id).collect::<Vec<_>>();
             if !heads.is_empty() {
                 heads.sort_unstable();
@@ -244,14 +259,17 @@ impl Image {
         }
         Self {
             code,
-            bodies,
-            actions,
+            owners,
             contextual_captures,
         }
     }
 
     fn body(&self, body: ExprId) -> Option<FunctionId> {
-        self.bodies.get(body.0).copied().flatten()
+        self.owners.body(body)
+    }
+
+    fn action(&self, scope: ExprId) -> Option<FunctionId> {
+        self.owners.action(scope)
     }
 
     fn single_block(&self, function: FunctionId, scope: ExprId, span: Span) -> R<ActionBlock> {
@@ -1196,6 +1214,7 @@ impl<'a> Machine<'a> {
                             Callee::Stream(_) => "stream_demand",
                             Callee::Query(_) => "query_demand",
                             Callee::Traversal(_) => "traversal_demand",
+                            Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
                             _ => "call",
@@ -1446,8 +1465,14 @@ impl<'a> Machine<'a> {
                         .ok_or_else(|| invariant(span, "missing verified call scope"))?
                         .resolved = Some(value);
                 }
-                Instruction::Call { dest, site, .. } => {
-                    let call = &self.image.code.sites[site.0 as usize];
+                Instruction::Call { dest, .. } => {
+                    let call = self
+                        .image
+                        .owners
+                        .call(&self.image.code, self.active.function, at, instruction)
+                        .ok_or_else(|| {
+                            invariant(span, "missing verified program call ownership")
+                        })?;
                     if let Callee::Direct(function) = call.callee {
                         if !self.image.code.islands()
                             && call.operands.len() > 2
