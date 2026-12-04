@@ -125,6 +125,25 @@ pub struct ResourceMetrics {
     pub runtime_layouts: RuntimeLayouts,
 }
 
+/// Optional, developer-only attribution from one actual script execution.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct RuntimePhaseReport {
+    /// Executable lowering, independent verification, startup-view admission
+    /// and actual root selection. Absent when the backend does not request a VM.
+    pub executable_admission: Option<Duration>,
+    /// Host runtime scopes and evaluator creation, callable installation and
+    /// eager initializers. Excludes executable admission above.
+    pub runtime_startup: Duration,
+    /// Root construction, execution and return, including native effects and
+    /// their rendering. Final accounting and the host's `finish` (including
+    /// entry exit-status handling) are excluded.
+    pub root_execution: Duration,
+    pub execution: Option<ExecutionMetrics>,
+    pub numerical: Option<NumericalMetrics>,
+}
+
 #[derive(Default)]
 struct RunObservation<'a> {
     options: RuntimeOptions,
@@ -133,6 +152,7 @@ struct RunObservation<'a> {
     numerical: Option<&'a mut NumericalMetrics>,
     resource: Option<&'a mut ResourceMetrics>,
     execution: Option<&'a Counters>,
+    phases: Option<&'a mut RuntimePhaseReport>,
     cancellation: Option<&'a CancellationToken>,
 }
 
@@ -174,6 +194,7 @@ fn evaluate_observed(
         numerical,
         resource,
         execution,
+        mut phases,
         cancellation: token,
     } = observed;
     // Capture the request once for this evaluator. Host callbacks may run
@@ -191,6 +212,7 @@ fn evaluate_observed(
             return Err(error(entry_span, cancellation::CANCELLED));
         }
     }
+    let admission_start = (phases.is_some() && backend.requests_vm()).then(Instant::now);
     let executable = if backend.requests_vm() {
         super::scalar_vm::admit(program, backend)?
     } else {
@@ -201,6 +223,9 @@ fn evaluate_observed(
         None => None,
     };
     let root = RootExecution::select(program.entry, executable.as_ref(), backend);
+    if let Some(report) = phases.as_deref_mut() {
+        report.executable_admission = admission_start.map(|start| start.elapsed());
+    }
     let unsupported = if backend == ExecutionBackend::Vm {
         // An executable island does not prove ownership of startup or entry.
         // Decline unowned execution before any authored work or host I/O.
@@ -251,6 +276,7 @@ fn evaluate_observed(
     if let Some((span, reason)) = unsupported {
         return Err(error(span, reason));
     }
+    let startup_start = phases.is_some().then(Instant::now);
     // Install even for ordinary nested runs, so their execution is isolated
     // from a calling host's unrelated token.
     let _io = crate::hir_eval::io_budget::Scope::enter();
@@ -342,6 +368,15 @@ fn evaluate_observed(
             }
         }
     }
+    // Share the boundary timestamp when enabled, without reading the
+    // clock at all for ordinary and paired benchmark executions.
+    let root_start = startup_start.map(|start| {
+        let bound = Instant::now();
+        if let Some(report) = phases.as_deref_mut() {
+            report.runtime_startup = bound.duration_since(start);
+        }
+        bound
+    });
     let value = match root {
         RootExecution::Absent => V::Unit,
         RootExecution::OwnedAction {
@@ -388,6 +423,9 @@ fn evaluate_observed(
             eval.execute(v, program.node(id).span)?
         }
     };
+    if let (Some(report), Some(start)) = (phases, root_start) {
+        report.root_execution = start.elapsed();
+    }
     #[cfg(feature = "backend-audit")]
     let _stage = eval.trace_stage(
         super::ReferencePhase::Finalization,
@@ -629,6 +667,40 @@ pub(crate) fn run_execution_measured_prevalidated(
     )
     .map_err(Control::into_error)?;
     Ok((finish(program, value)?, execution.snapshot(), numerical))
+}
+
+pub(crate) fn run_phase_measured_prevalidated(
+    program: &HirProgram,
+    input: &mut dyn RuntimeInput,
+    stdin: &mut dyn BufRead,
+    args: &[String],
+    sink: &mut dyn Write,
+    options: RuntimeOptions,
+    (measure_execution, measure_numerical): (bool, bool),
+) -> Result<(Output, RuntimePhaseReport), Error> {
+    let execution = measure_execution.then(Counters::default);
+    let mut numerical = measure_numerical.then(NumericalMetrics::default);
+    let mut report = RuntimePhaseReport::default();
+    let value = evaluate_observed(
+        program,
+        input,
+        stdin,
+        args,
+        sink,
+        RunObservation {
+            options,
+            numerical: numerical.as_mut(),
+            execution: execution.as_ref(),
+            phases: Some(&mut report),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .map_err(Control::into_error)?;
+    let output = finish(program, value)?;
+    report.execution = execution.as_ref().map(Counters::snapshot);
+    report.numerical = numerical;
+    Ok((output, report))
 }
 
 /// Execute checked HIR exactly once; emit effects through the supplied host

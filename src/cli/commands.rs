@@ -197,20 +197,35 @@ pub(super) fn cli() -> Result<u8, String> {
             let plan = loaded
                 .prepare_timed(SemanticMode::Script, &mut timing)
                 .map_err(diagnostic)?;
+            let detailed =
+                std::env::var_os("FLUX_TRANSITUS_PHASE_DETAIL").is_some_and(|value| value == "1");
             let start = Instant::now();
             let measured =
                 std::env::var_os("FLUX_MACHINA_METRICS").is_some_and(|value| value == "1");
             let execution_measured =
                 std::env::var_os("FLUX_EXECUTION_METRICS").is_some_and(|value| value == "1");
-            let (counters, execution) = if program.entry.is_none() {
+            let (counters, execution, phases) = if program.entry.is_none() {
                 (
                     measured.then(flux_lang::NumericalMetrics::default),
                     execution_measured.then(flux_lang::hir_eval::ExecutionMetrics::default),
+                    None,
                 )
             } else {
                 let options = runtime_options()?;
                 execution_scope(backend, "phases", || {
-                    if execution_measured {
+                    if detailed {
+                        let (_, report) = plan
+                            .run_with_host_phase_metrics(
+                                &mut flux_lang::FsInput,
+                                &mut io::stdin().lock(),
+                                &[],
+                                &mut io::stdout(),
+                                options,
+                                (execution_measured, measured),
+                            )
+                            .map_err(diagnostic)?;
+                        Ok((report.numerical, report.execution, Some(report)))
+                    } else if execution_measured {
                         let (_, execution, counters) = plan
                             .run_with_host_execution_metrics(
                                 &mut flux_lang::FsInput,
@@ -221,7 +236,7 @@ pub(super) fn cli() -> Result<u8, String> {
                                 measured,
                             )
                             .map_err(diagnostic)?;
-                        Ok((counters, Some(execution)))
+                        Ok((counters, Some(execution), None))
                     } else if measured {
                         let (_, counters) = plan
                             .run_with_host_numerical_metrics(
@@ -232,7 +247,7 @@ pub(super) fn cli() -> Result<u8, String> {
                                 options,
                             )
                             .map_err(diagnostic)?;
-                        Ok((Some(counters), None))
+                        Ok((Some(counters), None, None))
                     } else {
                         plan.run_with_host_options(
                             &mut flux_lang::FsInput,
@@ -242,7 +257,7 @@ pub(super) fn cli() -> Result<u8, String> {
                             options,
                         )
                         .map_err(diagnostic)?;
-                        Ok::<_, String>((None, None))
+                        Ok::<_, String>((None, None, None))
                     }
                 })??
             };
@@ -259,6 +274,14 @@ eval_ns\t{}",
                 timing.elaboration.as_nanos(),
                 run.as_nanos()
             );
+            if let Some(report) = phases {
+                eprintln!("runtime_phase_schema\t1");
+                if let Some(admission) = report.executable_admission {
+                    eprintln!("executable_admission_ns\t{}", admission.as_nanos());
+                }
+                eprintln!("runtime_startup_ns\t{}", report.runtime_startup.as_nanos());
+                eprintln!("root_execution_ns\t{}", report.root_execution.as_nanos());
+            }
             if let Some(execution) = execution {
                 eprint!("{}", execution.show());
             }

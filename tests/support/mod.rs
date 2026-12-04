@@ -16,6 +16,7 @@ pub fn flux() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_flux"));
     command.env_remove("FLUX_HISTORICAL_SYNTAX");
     command.env_remove("FLUX_EXECUTION_METRICS");
+    command.env_remove("FLUX_TRANSITUS_PHASE_DETAIL");
     command.env_remove("FLUX_BACKEND_AUDIT");
     command.env_remove("FLUX_BACKEND_AUDIT_REFERENCE");
     command.env_remove("FLUX_REGISTRUM");
