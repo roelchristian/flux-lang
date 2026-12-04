@@ -984,6 +984,8 @@ fn strict_scoped_stream_capture_preserves_fault_work_and_cancellation_order() {
 
 const RETURNED_FORMAL: &str =
     include_str!("../../../../../benchmarks/fluxus_b08/returned-formal.flx");
+const STORED_RETURN_FORMAL: &str =
+    include_str!("../../../../../benchmarks/fluxus_b08/stored-return-formal.flx");
 
 #[test]
 fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
@@ -1004,9 +1006,21 @@ fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
         "stream.map &advance (stream.map &advance (stream.range 1n k))",
     );
     let captured = RETURNED_FORMAL.replace("stream.map &advance", r"stream.map (\x -> + x k)");
-    let stored = RETURNED_FORMAL.replace(
-        "    ! print (drain (make 3n))",
-        "    saved := make 3n\n    ! print (drain saved)",
+    let inherited_alias = STORED_RETURN_FORMAL.replace(
+        "    ! print (drain saved)",
+        "    alias := saved\n    ! print (drain alias)",
+    );
+    let escaped_plan = STORED_RETURN_FORMAL.replace(
+        "    ! print (drain saved)",
+        "    exposed := .{plan := saved}\n    ! print (drain saved)",
+    );
+    let competing_plan = STORED_RETURN_FORMAL.replace(
+        "    ! print \"after\"",
+        "    other := stream.map &advance (stream.range 1n 2n)\n    ! print (drain other)\n    ! print \"after\"",
+    );
+    let stacked_stored = STORED_RETURN_FORMAL.replace(
+        "stream.map &advance (stream.range 1n k)",
+        "stream.map &advance (stream.map &advance (stream.range 1n k))",
     );
     for (source, expected, admitted) in [
         (
@@ -1035,8 +1049,28 @@ fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
             false,
         ),
         (
-            stored.as_str(),
-            b"before\n[2 3 4]\nafter\n".as_slice(),
+            STORED_RETURN_FORMAL,
+            b"before\nstored\n[2 3 4]\nafter\n".as_slice(),
+            true,
+        ),
+        (
+            inherited_alias.as_str(),
+            b"before\nstored\n[2 3 4]\nafter\n".as_slice(),
+            false,
+        ),
+        (
+            escaped_plan.as_str(),
+            b"before\nstored\n[2 3 4]\nafter\n".as_slice(),
+            false,
+        ),
+        (
+            competing_plan.as_str(),
+            b"before\nstored\n[2 3 4]\n[2 3]\nafter\n".as_slice(),
+            false,
+        ),
+        (
+            stacked_stored.as_str(),
+            b"before\nstored\n[3 4 5]\nafter\n".as_slice(),
             false,
         ),
     ] {
@@ -1105,53 +1139,62 @@ fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
 fn strict_stream_factory_return_keeps_first_callback_fault_and_work_order() {
     use crate::ExecutionBackend;
 
-    let source = RETURNED_FORMAL.replace("+ x 1n", "// 12n (- 3n x)");
-    let syntax = parser::parse(&source).unwrap();
-    let checked = prepare(&syntax, Mode::Script).unwrap();
-    for optimize in [false, true] {
-        let options = RuntimeOptions {
-            optimize,
-            ..RuntimeOptions::default()
-        };
-        let run = |backend: ExecutionBackend, max_work| {
-            let mut options = options;
-            options.resources.max_work = max_work;
-            backend.during(|| {
-                watch::during(|| {
-                    let mut output = Vec::new();
-                    let result = checked
-                        .run_with_host_options(
-                            &mut FsInput,
-                            &mut std::io::empty(),
-                            &[],
-                            &mut output,
-                            options,
-                        )
-                        .map(|value| value.status);
-                    (result, output)
+    for (fixture, callback, expected_stdout) in [
+        (RETURNED_FORMAL, "// 12n (- 3n x)", b"before\n".as_slice()),
+        (
+            STORED_RETURN_FORMAL,
+            "// 12n (- x 1n)",
+            b"before\nstored\n".as_slice(),
+        ),
+    ] {
+        let source = fixture.replace("+ x 1n", callback);
+        let syntax = parser::parse(&source).unwrap();
+        let checked = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, max_work| {
+                let mut options = options;
+                options.resources.max_work = max_work;
+                backend.during(|| {
+                    watch::during(|| {
+                        let mut output = Vec::new();
+                        let result = checked
+                            .run_with_host_options(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut output,
+                                options,
+                            )
+                            .map(|value| value.status);
+                        (result, output)
+                    })
                 })
-            })
-        };
-        let limit = options.resources.max_work;
-        let expected = run(ExecutionBackend::Hir, limit);
-        assert_eq!(expected.1, b"before\n");
-        let fault = expected.0.as_ref().unwrap_err();
-        assert_eq!(fault.start, source.find("// 12n").unwrap());
-        assert!(fault.message.contains("division by zero"));
-        assert_eq!(run(ExecutionBackend::Vm, limit), expected);
-        let mut reached = false;
-        for max_work in 1..=256 {
-            let reference = run(ExecutionBackend::Hir, max_work);
-            assert_eq!(
-                run(ExecutionBackend::Vm, max_work),
-                reference,
-                "work={max_work}"
-            );
-            if reference == expected {
-                reached = true;
-                break;
+            };
+            let limit = options.resources.max_work;
+            let expected = run(ExecutionBackend::Hir, limit);
+            assert_eq!(expected.1, expected_stdout);
+            let fault = expected.0.as_ref().unwrap_err();
+            assert_eq!(fault.start, source.find("// 12n").unwrap());
+            assert!(fault.message.contains("division by zero"));
+            assert_eq!(run(ExecutionBackend::Vm, limit), expected);
+            let mut reached = false;
+            for max_work in 1..=256 {
+                let reference = run(ExecutionBackend::Hir, max_work);
+                assert_eq!(
+                    run(ExecutionBackend::Vm, max_work),
+                    reference,
+                    "work={max_work}"
+                );
+                if reference == expected {
+                    reached = true;
+                    break;
+                }
             }
+            assert!(reached);
         }
-        assert!(reached);
     }
 }

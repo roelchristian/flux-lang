@@ -75,3 +75,19 @@ callback, a second factory or multiple deferred callbacks are outside this
 cohort. The result is not a general
 interprocedural query or stream provenance mechanism. Only explicit VM uses
 the additional proof; Preview and the default selection remain unchanged.
+
+## One local publication of a returned plan
+
+`stored-return-formal.flx` adds one immutable slot between that same closed
+factory and sealed collector. The independently admitted HIR identifies the
+exact earlier publication and sole same-frame read. The executable verifier
+checks the publication's slot and operand and the collector's lexical read.
+Neither a same-typed slot nor a second supplier with the same callback can
+substitute. Aliasing, escaping the stored value, and a second deferred
+callback remain outside this bounded proof.
+
+Construction and publication are inert: with a first-element callback
+failure, the print after publication still executes, and the error is
+observed only at collection. Tests compare authored diagnostics and logical
+work boundaries in both optimization modes. Preview and the production
+default are unchanged.

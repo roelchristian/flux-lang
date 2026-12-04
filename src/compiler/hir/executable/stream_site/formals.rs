@@ -1,13 +1,14 @@
 //! The first formal-supplied cohort: one unary named consumer
 //! whose whole body collects its stream. Types constrain, not identify,
 //! donors; one unknown call or callable escape seals no terminal. A direct
-//! supplier can be an immutable read or a checked return of one named factory.
+//! supplier can be an immutable plan read or a checked return of one named
+//! factory, directly or through one sealed same-frame publication.
 use super::super::startup::StreamStartup;
 use super::{PlanProof, StreamSite};
 use crate::{
     hir::{
         DirectSlot, EvidencePlan, ExecutionIr, ExprId, ExprKind, HirProgram, LayoutId, LiftMode,
-        Target,
+        Step, Target,
     },
     resolve::SymbolId,
     types::Type,
@@ -136,6 +137,7 @@ impl FormalSuppliers {
         let mut supplies = HashMap::new();
         let mut returned = HashMap::new();
         let mut factory = None;
+        let mut saved = None;
         let mut expected = None;
         let is_sealed = |symbol: SymbolId| symbol == def.symbol || symbol == formal;
         for (index, node) in source.arena.iter().enumerate() {
@@ -168,26 +170,36 @@ impl FormalSuppliers {
                     {
                         return None;
                     }
+                    let local = match source.node(*actual).kind {
+                        ExprKind::Load(symbol) => Some(symbol),
+                        _ => None,
+                    };
                     let callback = if let Some(published) = stream {
-                        if !matches!(source.node(*actual).kind, ExprKind::Load(_)) {
-                            return None;
-                        }
+                        local?;
                         Some(published.supplying_callback(source, *actual)?)
-                    } else if matches!(source.node(*actual).kind, ExprKind::Load(_)) {
-                        let PlanProof {
-                            stored: true,
-                            callback,
-                            ..
-                        } = StreamSite::owned_plan(source, *actual, captura, &Some, true)?
-                        else {
-                            return None;
-                        };
+                    } else if let Some(PlanProof {
+                        stored: true,
+                        callback,
+                        ..
+                    }) = local
+                        .and_then(|_| StreamSite::owned_plan(source, *actual, captura, &Some, true))
+                    {
                         callback
                     } else {
+                        let producer = if let Some(symbol) = local {
+                            if saved.is_some() {
+                                return None;
+                            }
+                            let producer = Self::stored_return(source, captura, symbol, *actual)?;
+                            saved = Some((symbol, *actual));
+                            producer
+                        } else {
+                            *actual
+                        };
                         let (symbol, owner, argument, callback) =
-                            Self::returned_supplier(source, captura, *actual)?;
+                            Self::returned_supplier(source, captura, producer)?;
                         if factory.is_some_and(|previous| previous != symbol)
-                            || returned.insert(*actual, (owner, argument)).is_some()
+                            || returned.insert(producer, (owner, argument)).is_some()
                         {
                             return None;
                         }
@@ -204,22 +216,31 @@ impl FormalSuppliers {
             }
         }
         if let Some(factory) = factory {
-            // The initial returned cohort is a closed caller-to-collector
-            // chain. A reference, an indirect call, or another consumer is
-            // not proved by the result type, even if it would return a stream.
+            // These are closed caller-to-collector chains. A stored return
+            // has one publication and one read, not merely one result type
+            // or the same deferred callback as a competing supply.
+            if saved.is_some() && supplies.len() != 1 {
+                return None;
+            }
+            let sealed =
+                |symbol| symbol == factory || saved.is_some_and(|(binding, _)| symbol == binding);
             for (index, node) in source.arena.iter().enumerate() {
+                let id = ExprId(index);
                 match &node.kind {
-                    ExprKind::Load(symbol)
-                    | ExprKind::Reference(
+                    ExprKind::Load(symbol) if sealed(*symbol) && saved != Some((*symbol, id)) => {
+                        return None;
+                    }
+                    ExprKind::Reference(
                         Target::Symbol(symbol) | Target::NominalContext(_, symbol),
                     )
                     | ExprKind::Call(Target::NominalContext(_, symbol), _)
-                        if *symbol == factory =>
+                        if sealed(*symbol) =>
                     {
                         return None;
                     }
                     ExprKind::Call(Target::Symbol(symbol), _)
-                        if *symbol == factory && !returned.contains_key(&ExprId(index)) =>
+                        if sealed(*symbol)
+                            && (*symbol != factory || !returned.contains_key(&id)) =>
                     {
                         return None;
                     }
@@ -237,6 +258,51 @@ impl FormalSuppliers {
             supplies,
             returned,
         })
+    }
+
+    /// Prove one exact authored publication and its later same-frame read.
+    /// The verifier also checks that the bytecode publishes that expression
+    /// into the binding's slot and reads that slot at this operand.
+    fn stored_return(
+        source: &HirProgram,
+        captura: &super::super::captura::CapturaBindings,
+        symbol: SymbolId,
+        read: ExprId,
+    ) -> Option<ExprId> {
+        let slots = source.lexical_slots()?;
+        let binding = slots.binding(symbol)?;
+        if binding.layout == LayoutId::ROOT
+            || slots.read(read) != Some(DirectSlot::Current(binding.index))
+        {
+            return None;
+        }
+        let producer = captura.immutable_value(symbol)?;
+        if source.node(producer).ty != source.node(read).ty || producer.0 >= read.0 {
+            return None;
+        }
+        // Independently admitted HIR contains contiguous postorder subtrees
+        // in authored evaluation order. A current-frame read after this
+        // direct step's subtree cannot be in an earlier step or its own RHS.
+        let (index, scope) = source
+            .arena
+            .iter()
+            .enumerate()
+            .find(|(index, _)| slots.block(ExprId(*index)) == Some(binding.layout))?;
+        if read.0 >= index {
+            return None;
+        }
+        let (ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. }) = &scope.kind else {
+            return None;
+        };
+        steps
+            .iter()
+            .any(|step| match step {
+                Step::Define(def) => {
+                    def.symbol == symbol && def.formals.is_empty() && def.body == producer
+                }
+                Step::Evaluate { binding, body } => *binding == Some(symbol) && *body == producer,
+            })
+            .then_some(producer)
     }
 
     fn returned_supplier(
@@ -492,6 +558,143 @@ mod tests {
         image.code[return_pc].op = Instruction::Return(range_register);
         assert!(verify::module_with_local_streams(ir, &image).is_err());
         image.code[return_pc].op = original;
+        verify::module_with_local_streams(ir, &image).unwrap();
+    }
+
+    const STORED_RETURN: &str =
+        include_str!("../../../../../benchmarks/fluxus_b08/stored-return-formal.flx");
+
+    #[test]
+    fn stored_factory_formal_rejects_same_typed_slot_and_publication_substitutions() {
+        use crate::hir::executable::{Construct, FunctionId};
+
+        let fixture = STORED_RETURN.replace(
+            "    saved := make 3n",
+            "    spare := stream.range 7n 8n\n    saved := make 3n",
+        );
+        let syntax = parser::parse(&fixture).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let bindings = crate::hir::executable::captura::CapturaBindings::new(source, true);
+        let proof = FormalSuppliers::derive(source, &bindings);
+        assert!(proof.terminal.is_some());
+        assert_eq!(proof.supplies.len(), 1);
+        assert_eq!(proof.returned.len(), 1);
+        let read = *proof.supplies.values().next().unwrap();
+        let producer = *proof.returned.keys().next().unwrap();
+        let ExprKind::Load(saved) = source.node(read).kind else {
+            panic!("expected an exact saved stream read");
+        };
+        let slots = source.lexical_slots().unwrap();
+        let binding = slots.binding(saved).unwrap();
+        let spare_start = fixture.find("stream.range 7n 8n").unwrap();
+        let (spare, spare_body) = source
+            .arena
+            .iter()
+            .enumerate()
+            .find_map(|(index, node)| {
+                let (ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. }) = &node.kind
+                else {
+                    return None;
+                };
+                if slots.block(ExprId(index)) != Some(binding.layout) {
+                    return None;
+                }
+                steps.iter().find_map(|step| {
+                    let (symbol, body) = match step {
+                        Step::Define(def) => (def.symbol, def.body),
+                        Step::Evaluate { binding, body } => ((*binding)?, *body),
+                    };
+                    (source.node(body).span.start == spare_start).then_some((symbol, body))
+                })
+            })
+            .unwrap();
+        assert_ne!(saved, spare);
+        assert_eq!(source.node(producer).ty, source.node(spare_body).ty);
+        assert_eq!(slots.binding(spare).unwrap().layout, binding.layout);
+
+        let mut image = lower::actions_with_imports(ir, vec![]).unwrap();
+        verify::module_with_local_streams(ir, &image).unwrap();
+        assert!(verify::module(ir, &image).is_err());
+
+        let result = |source| {
+            image
+                .code
+                .iter()
+                .find_map(|location| match location.op {
+                    Instruction::Call { dest, .. } if location.source == source => Some(dest),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let producer_result = result(producer);
+        let spare_result = result(spare_body);
+        assert_eq!(
+            image.register_whole(FunctionId(0), producer_result),
+            Some(&source.node(producer).ty)
+        );
+        assert_eq!(
+            image.register_whole(FunctionId(0), spare_result),
+            Some(&source.node(producer).ty)
+        );
+        let (read_pc, read_dest) = image
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, item)| match item.op {
+                Instruction::Read {
+                    dest,
+                    binding: Binding::Lexical(symbol),
+                } if item.source == read && symbol == saved => Some((pc, dest)),
+                _ => None,
+            })
+            .unwrap();
+        let (store_pc, slot, span) = image
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, item)| match item.op {
+                Instruction::Construct(Construct::PublishBinding {
+                    slot,
+                    operand,
+                    span,
+                }) if operand == producer_result && usize::from(slot) == binding.index => {
+                    Some((pc, slot, span))
+                }
+                _ => None,
+            })
+            .unwrap();
+        for (pc, replacement) in [
+            (
+                read_pc,
+                Instruction::Read {
+                    dest: read_dest,
+                    binding: Binding::Lexical(spare),
+                },
+            ),
+            (
+                store_pc,
+                Instruction::Construct(Construct::PublishBinding {
+                    slot: u16::try_from(slots.binding(spare).unwrap().index).unwrap(),
+                    operand: producer_result,
+                    span,
+                }),
+            ),
+            (
+                store_pc,
+                Instruction::Construct(Construct::PublishBinding {
+                    slot,
+                    operand: spare_result,
+                    span,
+                }),
+            ),
+        ] {
+            let original = std::mem::replace(&mut image.code[pc].op, replacement);
+            assert_ne!(image.code[pc].op, original);
+            assert!(verify::module_with_local_streams(ir, &image).is_err());
+            image.code[pc].op = original;
+        }
         verify::module_with_local_streams(ir, &image).unwrap();
     }
 
