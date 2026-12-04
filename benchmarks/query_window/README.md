@@ -1,11 +1,14 @@
-# T.B.09: direct whole-table Window reference witnesses
+# T.B.09: bounded whole-table Window witnesses
 
 These fixtures specify the bounded Window cohort, not general deferred-query
 execution. The implemented scope is one direct Window in a closed plan
 containing Source, Limit, and the already admitted Reshape. Use only monomorphic
 `#closed-record -> [primitive]` callbacks with a verified executable body, and
 return `#(closed-record, primitive)`. Retain the existing query stage budget.
-Opaque formals, returned plans and additional query callbacks are separate work.
+A separate strict-only donor cohort accepts one exact Window over Source of
+its donor's table formal, returned by a saturated call to a named declaration.
+General returned plans, opaque formals, and additional query callbacks remain
+out of scope.
 
 | Fixture | Reference result | Intended strict test |
 | --- | --- | --- |
@@ -14,13 +17,15 @@ Opaque formals, returned plans and additional query callbacks are separate work.
 | `empty-callback-fault.flx` | Division by zero at `// 1z gate` | Empty input must not bypass its callback |
 | `length-fault.flx` | Length mismatch at `query.window` | A downstream Limit of zero cannot suppress a Window failure |
 | `earlier-fault.flx` | Division by zero in the upstream Reshape | A later Window with mismatched score count cannot win |
-| `opaque-formal.flx`, `opaque-returned.flx` | Same rows as `direct.flx` | Valid HIR; VM entry refusal before any stdout until separately admitted |
+| `opaque-returned.flx` | Same rows as `direct.flx` | Exact named donor now qualifies for strict Window demand; historical fixture name retained |
+| `opaque-formal.flx`, `opaque-relay.flx` | Same rows as `direct.flx` | HIR succeeds but strict VM still refuses before any stdout |
 
 Successful runs print `before`, the reported table and `after`. Reference faults
 print only `before`. Reproduce with `FLUX_OPTIMIZE=0 flux --backend hir FILE`
 and then with `FLUX_OPTIMIZE=1`. Check preview with `FLUX_REGISTRUM=1 flux FILE`
 (no explicit backend selection). For the strict candidate, run the same inputs
-with `--backend vm`. The two opaque producers must still refuse before stdout.
+with `--backend vm`. The opaque formal and same-schema relay must still refuse
+before stdout; they do not establish where the returned Window came from.
 
 On the pinned comparison CLI (SHA-256
 `4b3e67ea997d733b211f6117e2841d40d024a50bb5462ad35b58e0d477f84b64`),
@@ -44,14 +49,20 @@ observations, not results from a fresh build of the source under review.
    exact positional result `Query<(before, score)>` (including the positional
    schema witness). Use existing lexical callback flow and independently
    reconstruct the specific arity-one owner, declared signature and lack of
-   extra shape obligations. Reject inputs whose provenance leaves the
-   admitted inline producer chain. Allow Limit over this exact positional
+   extra shape obligations. In the strict composed lane, a terminal may
+   follow bounded same-frame aliases to a saturated monomorphic unary
+   declaration whose sole local callback and returned Window are independently
+   verified. The Window consumes Source of that donor's own table formal;
+   authored code still executes the call, return, and loads. Reject opaque,
+   non-local or conditional donor bodies. Allow Limit over this exact positional
    query through a source-bound, callback-free site in the strict lane;
    the old generic native Limit rejects the positional row.
 3. In `scalar_vm/query_demand.rs`, validate that the live closure matches the
    verified Window site *before* constructing the plan with the existing
    kernel. During terminal preflight, admit the narrow Window signature as
-   well as Reshape. Keep the existing QueryDemand stack, callback lease and
+   well as Reshape. For an exact returned donor, check exactly one live
+   callback against the specific verified body on every materialization.
+   Keep the existing QueryDemand stack, callback lease and
    Pending return packet. `query/demand.rs` already preflights barriers
    upstream-first and verifies the input/score/result equation;
    `query/barriers.rs` already retains the originating table and schema,

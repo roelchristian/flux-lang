@@ -11,7 +11,10 @@ const NESTED: &str = include_str!("../../../../../benchmarks/query_aliases/store
 const EARLIER_FAULT: &str =
     include_str!("../../../../../benchmarks/query_aliases/stored-first-fault.flx");
 const OPAQUE: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-formal.flx");
-const ESCAPED: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-returned.flx");
+const RETURNED: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-returned.flx");
+const RELAY: &str = include_str!("../../../../../benchmarks/query_aliases/opaque-relay.flx");
+const ISOLATION: &str =
+    include_str!("../../../../../benchmarks/query_aliases/returned-capture-isolation.flx");
 
 #[test]
 fn query_materialization_owns_the_actual_table_callback_and_publication() {
@@ -33,7 +36,13 @@ fn query_materialization_owns_the_actual_table_callback_and_publication() {
         (NESTED.to_owned(), 2, false, "before\n[{id := 1}]\nafter\n"),
         (EARLIER_FAULT.to_owned(), 1, true, "before\n"),
         (OPAQUE.to_owned(), 0, false, "before\n[{id := 1}]\nafter\n"),
-        (ESCAPED.to_owned(), 0, false, "before\n[{id := 1}]\nafter\n"),
+        (
+            RETURNED.to_owned(),
+            0,
+            false,
+            "before\n[{id := 1}]\nafter\n",
+        ),
+        (RELAY.to_owned(), 0, false, "before\n[{id := 1}]\nafter\n"),
     ] {
         let owning = demanded != 0;
         let syntax = parser::parse(&source).unwrap();
@@ -119,7 +128,8 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
         ("nested", NESTED, Some(2)),
         ("first fault", EARLIER_FAULT, None),
         ("opaque formal", OPAQUE, None),
-        ("escaped value", ESCAPED, None),
+        ("exact returned Reshape", RETURNED, Some(1)),
+        ("opaque same-schema relay", RELAY, None),
     ] {
         let syntax = parser::parse(source).unwrap();
         let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -196,6 +206,139 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
 }
 
 #[test]
+fn query_distinct_preserves_first_rows_limit_order_and_repeated_demand() {
+    let source = include_str!("../../../../../benchmarks/query_aliases/owned-distinct.flx");
+    let syntax = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    let full = "[{id := 3; amount := 3.0} {id := 1; amount := 1.0} {id := 2; amount := 2.0}]";
+    let limited = "[{id := 3; amount := 3.0} {id := 1; amount := 1.0}]";
+    let expected = format!("before\n{full}\n{full}\n{full}\n{limited}\n[]\nafter\n");
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend, resources| {
+            backend.during(|| {
+                let execute = || {
+                    let mut stdout = Vec::new();
+                    let result = prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            resources,
+                        },
+                        true,
+                    );
+                    (result, stdout)
+                };
+                if backend == ExecutionBackend::Vm {
+                    watch::during(execute)
+                } else {
+                    execute()
+                }
+            })
+        };
+        let resources = ResourcePolicy::default();
+        let (reference, reference_stdout) = run(ExecutionBackend::Hir, resources);
+        let (actual, actual_stdout) = run(ExecutionBackend::Vm, resources);
+        let (preview, preview_stdout) = run(ExecutionBackend::Preview, resources);
+        assert_eq!(reference_stdout, expected.as_bytes());
+        assert_eq!(actual_stdout, reference_stdout);
+        assert_eq!(preview_stdout, reference_stdout);
+        let (_, counts, work) = actual.unwrap();
+        assert_eq!(counts.hir_dispatches, 0);
+        assert_eq!(counts.hir_fallback_dispatches, 0);
+        assert_eq!(counts.hir_root_action_entries, 0);
+        assert_eq!(counts.vm_owned_query_materialize, 5);
+        assert_eq!(counts.vm_query_publications, 5);
+        assert_eq!(counts.vm_query_callback_entries, 0);
+        assert_eq!(counts.vm_query_callback_returns, 0);
+        assert_eq!(preview.unwrap().1.vm_owned_query_materialize, 0);
+        let work = work.unwrap().work_units;
+        assert_eq!(work, reference.unwrap().2.unwrap().work_units);
+        for max_work in 1..work {
+            let limits = ResourcePolicy {
+                max_work,
+                ..resources
+            };
+            let (reference, reference_stdout) = run(ExecutionBackend::Hir, limits);
+            let (actual, actual_stdout) = run(ExecutionBackend::Vm, limits);
+            assert_eq!(actual_stdout, reference_stdout, "work={max_work}");
+            assert_eq!(
+                actual.unwrap_err(),
+                reference.unwrap_err(),
+                "work={max_work}"
+            );
+        }
+    }
+}
+
+#[test]
+fn query_returned_captures_stay_distinct_through_the_second_demand() {
+    let syntax = parser::parse(ISOLATION).unwrap();
+    let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            backend.during(|| {
+                watch::during(|| {
+                    let mut stdout = Vec::new();
+                    let result = prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        true,
+                    );
+                    (result, stdout)
+                })
+            })
+        };
+        let (expected, expected_prefix) = run(ExecutionBackend::Hir);
+        let (actual, actual_prefix) = run(ExecutionBackend::Vm);
+        assert_eq!(expected_prefix, b"before\n[{id := 1}]\nbetween\n");
+        assert_eq!(actual_prefix, expected_prefix, "optimize={optimize}");
+        let fault = expected.unwrap_err();
+        assert_eq!(fault.start, ISOLATION.find("// 1z gate").unwrap());
+        assert!(fault.message.contains("division by zero"));
+        assert_eq!(actual.unwrap_err(), fault, "optimize={optimize}");
+    }
+}
+
+#[test]
+fn query_preview_keeps_returned_reshape_terminal_unowned() {
+    for source in [RETURNED, RELAY] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            ExecutionBackend::Preview.during(|| {
+                let mut stdout = Vec::new();
+                let (_, metrics, _) = prepared
+                    .run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        true,
+                    )
+                    .unwrap();
+                assert_eq!(stdout, b"before\n[{id := 1}]\nafter\n");
+                assert!(metrics.hir_dispatches > 0);
+                assert_eq!(metrics.vm_owned_query_materialize, 0);
+                assert_eq!(metrics.vm_query_callback_entries, 0);
+            });
+        }
+    }
+}
+
+#[test]
 fn query_barrier_matches_every_controlled_cancellation_checkpoint() {
     let syntax = parser::parse(SOURCE).unwrap();
     let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -253,14 +396,33 @@ mod window {
     const EARLIER_FAULT: &str =
         include_str!("../../../../../benchmarks/query_window/earlier-fault.flx");
     const OPAQUE: &str = include_str!("../../../../../benchmarks/query_window/opaque-formal.flx");
-    const ESCAPED: &str =
+    const RETURNED: &str =
         include_str!("../../../../../benchmarks/query_window/opaque-returned.flx");
+    const RELAY: &str = include_str!("../../../../../benchmarks/query_window/opaque-relay.flx");
     const ROWS: &str = "before\n#[({id := 3}, 30) ({id := 1}, 10) ({id := 2}, 20)]\nafter\n";
 
     #[test]
     fn strict_window_matches_reference_and_publishes_once() {
+        // The Window callback runs after the donor's query has returned.
+        // Force an actual donor-frame lookup, in addition to the literal
+        // callback in the checked returned-plan fixture.
+        let captured = RETURNED.replace(
+            "scores(t:#.{ id: z }): [z] := [30z 10z 20z]",
+            "scores(t:#.{ id: z }): [z] :=\n        snapshot := input\n        [30z 10z 20z]",
+        );
+        let returned_fault = RETURNED.replace(
+            "scores(t:#.{ id: z }): [z] := [30z 10z 20z]",
+            "scores(t:#.{ id: z }): [z] :=\n        gate := 0z\n        score := // 1z gate\n        [score 10z 20z]",
+        );
         for (source, rendered, fault) in [
             (DIRECT, ROWS, None),
+            (RETURNED, ROWS, None),
+            (&captured, ROWS, None),
+            (
+                &returned_fault,
+                "before\n",
+                Some(("// 1z gate", "division by zero")),
+            ),
             (EMPTY, "before\n#[]\nafter\n", None),
             (
                 EMPTY_FAULT,
@@ -346,7 +508,17 @@ mod window {
 
     #[test]
     fn preview_does_not_adopt_window_and_strict_refuses_opaque_producers_before_effects() {
-        for (source, owns) in [(DIRECT, true), (OPAQUE, false), (ESCAPED, false)] {
+        let captured_scalar = RETURNED.replace(
+            "    scores(t:#.{ id: z }): [z] := [30z 10z 20z]",
+            "    score := 30z\n    scores(t:#.{ id: z }): [z] := [score 10z 20z]",
+        );
+        for (source, owns) in [
+            (DIRECT, true),
+            (RETURNED, true),
+            (OPAQUE, false),
+            (RELAY, false),
+            (&captured_scalar, false),
+        ] {
             let syntax = parser::parse(source).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
             for optimize in [false, true] {

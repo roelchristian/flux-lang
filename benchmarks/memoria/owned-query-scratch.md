@@ -2,10 +2,13 @@
 
 This early B.18 micro-tranche changes only the scratch reservation for a
 strict VM-owned query ticket. Preflight verifies the length of the immutable
-unary chain (Source, Limit, Reshape and Window) within the existing admission
-cap, and rejects inconsistent depth metadata. It still checks callbacks
-in source-to-terminal order. Only the VM caller with the captured strict
-backend selects the compact reservation, and this requires the proved ticket.
+unary chain within the existing admission cap and rejects inconsistent depth
+metadata. The existing Source, Limit, Reshape and Window cohort still checks
+callbacks in source-to-terminal order. The separate callback-free, named
+Source/Limit/Distinct cohort requires an actual Distinct stage and uses the
+same extent proof. Neither cohort admits new query operations. Only the VM
+caller with the strict backend selects the compact reservation, and this
+requires the proved ticket.
 Preview may still own a cursor with the same callback proof, but retains the
 original reservation. The reference cursor, including binary plans and
 optimized filter/project, also retains its original reservation.

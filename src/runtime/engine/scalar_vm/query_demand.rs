@@ -47,9 +47,9 @@ impl Machine<'_> {
                     eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
                 return self.put(dest, value, span);
             }
-            CoreOp::QueryLimit if self.image.code.query_window_lane() => {
-                // Only a checked inline Window proof can select this
-                // construction site. Limit still does not demand its input.
+            CoreOp::QueryLimit | CoreOp::QueryDistinct if self.image.code.query_window_lane() => {
+                // These exact positional Limit or named Distinct constructors
+                // retain their input plan without demanding it.
                 let value =
                     eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
                 return self.put(dest, value, span);
@@ -68,14 +68,35 @@ impl Machine<'_> {
         };
         let window = self.image.code.query_window_lane()
             && matches!(call.result(), Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_)));
-        let ticket = Ticket::prepare(
+        let mut expected = site.callback;
+        let ticket = if site.distinct_terminal {
+            let Type::Table(row) = call.result() else {
+                return Err(invariant(
+                    span,
+                    "verified Distinct terminal lost its row type",
+                ));
+            };
+            Ticket::prepare_distinct(&plan, row)
+        } else {
+            Ticket::prepare(
             &plan,
             Some(&mut |f, ty, span| {
-                (matches!(ty, Type::Fun(_, output) if matches!(output.as_ref(), Type::Table(_)))
-                    || window && query_window_signature(ty))
-                    && self.native_callback(f, ty, span).is_ok()
+                let reshape =
+                    matches!(ty, Type::Fun(_, output) if matches!(output.as_ref(), Type::Table(_)));
+                let positional = window && query_window_signature(ty);
+                if site.callback.is_some() {
+                    // A returned plan has exactly one required callback. Its
+                    // kind and owner are checked again at every demand.
+                    return (if window { positional } else { reshape })
+                        && self
+                            .native_callback(f, ty, span)
+                            .is_ok_and(|actual| expected.take() == Some(actual));
+                }
+                (reshape || positional) && self.native_callback(f, ty, span).is_ok()
             }),
         )
+            .filter(|_| expected.is_none())
+        }
         .ok_or_else(|| invariant(span, "verified query materialization lost its closed plan"))?;
         // Same terminal admission before stack reservation and first source.
         eval.tick(span)?;

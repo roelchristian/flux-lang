@@ -15,6 +15,7 @@ pub(in crate::hir_eval) type CallbackProof<'a> = dyn FnMut(&V, &Type, Span) -> b
 pub(in crate::hir_eval) struct Ticket {
     input: Child,
     owned_extent: Option<NonZeroUsize>,
+    distinct: bool,
 }
 
 impl Ticket {
@@ -26,12 +27,27 @@ impl Ticket {
         check_callback: Option<&mut CallbackProof<'_>>,
     ) -> Option<Self> {
         let owned_extent = match check_callback {
-            Some(check) => Some(admit(input, check)?),
+            Some(check) => Some(admit(input, check, false)?),
             None => None,
         };
         Some(Self {
             input: input.clone(),
             owned_extent,
+            distinct: false,
+        })
+    }
+
+    /// A closed Distinct terminal admits no callback stage at all. Its
+    /// exact unary extent is checked by the same compact-reservation proof.
+    pub(in crate::hir_eval) fn prepare_distinct(input: &Rc<Query>, row: &Type) -> Option<Self> {
+        if &input.row != row {
+            return None;
+        }
+        let extent = admit(input, &mut |_, _, _| false, true)?;
+        Some(Self {
+            input: input.clone(),
+            owned_extent: Some(extent),
+            distinct: true,
         })
     }
 
@@ -75,6 +91,7 @@ impl Ticket {
             tasks,
             values,
             owned: self.owned_extent.is_some(),
+            distinct: self.distinct,
             _tasks: tasks_memory,
             _values: values_memory,
         })
@@ -83,13 +100,14 @@ impl Ticket {
 
 /// All supported plans are unary and replayable. Keep proof discovery bounded,
 /// even when HIR or resource policy admits a deeper (reference-only) query.
-fn admit(mut node: &Query, check: &mut CallbackProof<'_>) -> Option<NonZeroUsize> {
+fn admit(mut node: &Query, check: &mut CallbackProof<'_>, distinct: bool) -> Option<NonZeroUsize> {
     let depth = usize::from(node.depth);
     if depth > OWNED_BARRIERS {
         return None;
     }
     let mut barriers = [None; OWNED_BARRIERS];
     let mut count = 0;
+    let mut need_distinct = distinct;
     let mut extent = 0;
     let extent = loop {
         // Re-derive the reservation bound from the exact immutable chain.
@@ -99,21 +117,36 @@ fn admit(mut node: &Query, check: &mut CallbackProof<'_>) -> Option<NonZeroUsize
         if remaining == 0
             || usize::from(node.depth) != remaining
             || node.row.find_map(Type::variable_id).is_some()
+            || distinct && !matches!(node.schema.as_ref(), TableSchema::Named(_))
         {
             return None;
         }
         let (mapper, child) = match &node.kind {
             Plan::Source(source) => {
-                if remaining != 1 || !Rc::ptr_eq(source.schema(), node.schema()) {
+                if need_distinct || remaining != 1 || !Rc::ptr_eq(source.schema(), node.schema()) {
                     return None;
                 }
                 break NonZeroUsize::new(extent)?;
             }
-            Plan::Limit(_, child) if child.row == node.row => {
+            Plan::Limit(_, child)
+                if child.row == node.row
+                    && (!distinct || Rc::ptr_eq(child.schema(), node.schema())) =>
+            {
                 node = child;
                 continue;
             }
-            Plan::Reshape(mapper, child) | Plan::Window(mapper, child) => (mapper, child),
+            Plan::Distinct(child)
+                if distinct
+                    && child.row == node.row
+                    && Rc::ptr_eq(child.schema(), node.schema()) =>
+            {
+                need_distinct = false;
+                node = child;
+                continue;
+            }
+            Plan::Reshape(mapper, child) | Plan::Window(mapper, child) if !distinct => {
+                (mapper, child)
+            }
             _ => return None,
         };
         let Type::Fun(input, output) = &mapper.ty else {
@@ -155,6 +188,7 @@ pub(in crate::hir_eval) struct Cursor {
     tasks: Vec<Visit>,
     values: Vec<V>,
     owned: bool,
+    distinct: bool,
     _tasks: resources::MemoryReservation,
     _values: resources::MemoryReservation,
 }
@@ -251,7 +285,10 @@ impl Cursor {
                             },
                         ));
                     }
-                    if self.owned && !matches!(node.kind, Plan::Limit(..)) {
+                    if self.owned
+                        && !(matches!(node.kind, Plan::Limit(..))
+                            || self.distinct && matches!(node.kind, Plan::Distinct(..)))
+                    {
                         return Err(invariant(
                             node.span,
                             "owned query reached an unadmitted stage",
