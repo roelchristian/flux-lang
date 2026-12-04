@@ -1939,7 +1939,7 @@ mod island_retention_tests {
     fn per_owner_capture_and_call_graphs_match_original_for_contextual_and_partial_images() {
         for source in [
             include_str!("../../../../tests/fixtures/captura-ii/injected.flx"),
-            include_str!("../../../../benchmarks/continuatio_ii/vm-staged.flx"),
+            include_str!("../../../../tests/fixtures/streams/seeded/vm-staged.flx"),
             "make(s:z):z->~m[z] | applicative ~m := \\x -> @1 (+ s x)\nplain(s:z):z->z := \\x -> + s x\nunrelated(x:z):z := + x 1z\n",
             "a(x:z):z := + x 1z\nb(x:z):z := a (+ x 2z)\nc(x:z):z := * x 3z\n",
         ] {

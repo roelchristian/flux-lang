@@ -1,18 +1,14 @@
-name: Ferrum measurement contracts
+name: Benchmark measurement contracts
 
 on:
+  # PR coverage is unconditional in ci.yml's quality lane.
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/performance.yml
-      - benchmarks/common.py
-      - benchmarks/ferrum/**
 
 permissions:
   contents: read
 
 concurrency:
-  group: ferrum-contract-${{ github.event.pull_request.number || github.ref }}
+  group: benchmark-contract-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,4 +24,6 @@ jobs:
       - name: Check measurement contracts
         run: |
           python3 --version
-          python3 -B -m unittest discover -s benchmarks/ferrum -p 'test_*.py' -v
+          python3 -B -m unittest discover -s benchmarks/harness -p 'test_*.py' -v
+          python3 -B -m unittest discover -s benchmarks/qualification -p '*_test.py' -v
+          python3 -B -m unittest discover -s benchmarks/qualification/transitus_c -p 'test_*.py' -v

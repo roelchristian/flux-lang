@@ -1,10 +1,12 @@
 //! Curried callbacks may temporarily capture their first argument, but a
 //! scalar result must not retain those intermediate frames across iterations.
-use super::{
-    script::Script,
-    specialised_arrays::{equivalent, Outcome},
+use crate::support::semantic::{equivalent, Outcome};
+use crate::support::with_semantic_stack;
+use flux_lang::{
+    parser::parse,
+    semantic::{prepare, Mode},
+    ExecutionBackend, FrameLimit, FsInput, RuntimeOptions,
 };
-use crate::support::configure_execution;
 
 fn scalar_source(operation: &str, n: usize, curried: bool) -> String {
     let (declaration, callback) = if curried {
@@ -21,43 +23,56 @@ fn scalar_source(operation: &str, n: usize, curried: bool) -> String {
     format!("{declaration}\n!^ =>\n    ! print ({expression})\n")
 }
 
-fn profile(operation: &str, n: usize, curried: bool, optimize: bool) -> (usize, usize, usize) {
+fn profiles(operation: &str, n: usize, curried: bool) -> [(usize, usize, usize); 2] {
     let source = scalar_source(operation, n, curried);
-    let fixture = Script::canonical("flux-callback-frames", "main.flx", &source);
-    let mut command = fixture.command(Some("profile"));
-    configure_execution(&mut command, !optimize, &[("FLUX_MAX_FRAMES", "16")]);
-    let output = command.output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{source}\n{stderr}");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        format!("{}\n", n * (n + 1) / 2)
-    );
-    let metric = |name: &str| {
-        stderr
-            .lines()
-            .find_map(|line| {
-                let (key, value) = line.split_once('\t')?;
-                (key == name).then(|| value.parse::<usize>().unwrap())
-            })
-            .unwrap_or_else(|| panic!("missing {name}: {stderr}"))
-    };
-    (
-        metric("work_units"),
-        metric("retained_frames"),
-        metric("peak_frames"),
-    )
+    with_semantic_stack(|| {
+        let program = parse(&source).unwrap();
+        let prepared = prepare(&program, Mode::Script).unwrap();
+        [false, true].map(|optimize| {
+            let mut stdout = Vec::new();
+            let (output, metrics) = FrameLimit::new(16)
+                .unwrap()
+                .during(|| {
+                    ExecutionBackend::Default.during(|| {
+                        prepared.run_with_host_resource_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut stdout,
+                            RuntimeOptions {
+                                optimize,
+                                ..Default::default()
+                            },
+                        )
+                    })
+                })
+                .unwrap_or_else(|error| panic!("{source}\n{error}"));
+            assert_eq!(output.status, 0, "{source}");
+            assert_eq!(
+                stdout,
+                format!("{}\n", n * (n + 1) / 2).as_bytes(),
+                "{source}"
+            );
+            (
+                metrics.work_units,
+                metrics.retained_frames,
+                metrics.peak_frames,
+            )
+        })
+    })
 }
 
 #[test]
 fn curried_scalar_collection_callbacks_keep_bounded_frames_and_preserve_work() {
     let (small, large) = (10, 1_000);
     for operation in ["fold", "scan", "reduce"] {
-        for optimize in [false, true] {
-            let curried_small = profile(operation, small, true, optimize);
-            let curried_large = profile(operation, large, true, optimize);
-            let nary_small = profile(operation, small, false, optimize);
-            let nary_large = profile(operation, large, false, optimize);
+        let curried_small = profiles(operation, small, true);
+        let curried_large = profiles(operation, large, true);
+        let nary_small = profiles(operation, small, false);
+        let nary_large = profiles(operation, large, false);
+        for policy in 0..2 {
+            let (curried_small, curried_large) = (curried_small[policy], curried_large[policy]);
+            let (nary_small, nary_large) = (nary_small[policy], nary_large[policy]);
             // Reclaiming physical frames must preserve the logical application
             // work. A curried lambda has one extra expression per input.
             assert_eq!(curried_large.0 - curried_small.0, (large - small) * 8);
@@ -72,12 +87,13 @@ fn curried_scalar_collection_callbacks_keep_bounded_frames_and_preserve_work() {
                 "{operation}: {curried_large:?} versus {nary_large:?}"
             );
             assert!(curried_large.2 <= 5, "{operation}: {curried_large:?}");
-            assert_eq!(curried_large, profile(operation, large, true, !optimize));
         }
+        assert_eq!(curried_large[0], curried_large[1], "{operation}");
     }
 }
 
 #[test]
+#[ignore = "scale qualification: Tier II and release validation"]
 fn a_hundred_thousand_curried_fold_steps_fit_the_default_work_budget() {
     equivalent(
         &scalar_source("fold", 100_000, true),

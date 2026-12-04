@@ -4,8 +4,8 @@ use crate::support::{configure_execution, flux, TempDir};
 use std::process::{Command, Output};
 
 const QUERY: &str = include_str!("../../benchmarks/nucleus_ii/ready-in-query.flx");
-const TRAVERSAL: &str = include_str!("../../benchmarks/traversatio_v/owned-contextual.flx");
-const STORED_STREAM: &str = include_str!("../../benchmarks/probatio_v/opaque.flx");
+const TRAVERSAL: &str = include_str!("../../tests/fixtures/traversal/owned-contextual.flx");
+const STORED_STREAM: &str = include_str!("../../tests/fixtures/streams/opaque.flx");
 const ROWS: &str = include_str!("../fixtures/compositio/rows-closed.flx");
 const EMPTY_ROWS: &str = include_str!("../fixtures/compositio/rows-empty.flx");
 

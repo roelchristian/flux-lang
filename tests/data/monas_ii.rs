@@ -1,4 +1,5 @@
 //! End-to-end contracts shared by the separately reviewed Monas II passes.
+use crate::support::semantic::{equivalent, Outcome};
 use crate::support::{canonical_flux, configure_execution, TempDir};
 use std::process::Output;
 
@@ -13,35 +14,18 @@ fn run(fixture: &TempDir, mode: Option<&str>, generic: bool, limits: &[(&str, &s
 }
 
 fn accepted(source: &str, expected: &str) {
-    let fixture = TempDir::with_script("monas-ii", "main.flx", source);
-    for mode in [Some("check"), Some("hir"), None, Some("run-hir")] {
-        for generic in [false, true] {
-            let out = run(&fixture, mode, generic, &[]);
-            let err = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                out.status.success() && err.is_empty(),
-                "{mode:?}, generic={generic}: {err}"
-            );
-            match mode {
-                Some("check") => assert!(out.stdout.is_empty()),
-                Some("hir") => assert!(String::from_utf8_lossy(&out.stdout).contains("HirProgram")),
-                _ => assert_eq!(out.stdout, expected.as_bytes()),
-            }
-        }
-    }
+    equivalent(source, Outcome::Ok(expected), &[]);
 }
 
 fn fatal(source: &str, before: &str, diagnostic: &str, limits: &[(&str, &str)]) {
-    let fixture = TempDir::with_script("monas-ii-fatal", "main.flx", source);
-    for mode in [None, Some("run-hir")] {
-        for generic in [false, true] {
-            let out = run(&fixture, mode, generic, limits);
-            let err = String::from_utf8_lossy(&out.stderr);
-            assert_eq!(out.status.code(), Some(1), "{mode:?}: {err}");
-            assert_eq!(out.stdout, before.as_bytes(), "{mode:?}: {err}");
-            assert!(err.contains(diagnostic), "{mode:?}: {err}");
-        }
-    }
+    equivalent(
+        source,
+        Outcome::Fault {
+            stdout: before,
+            diagnostic: &[diagnostic],
+        },
+        limits,
+    );
 }
 
 #[test]

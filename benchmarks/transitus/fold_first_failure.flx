@@ -1,7 +1,0 @@
-step(a: z): z -> z :=
-    checked := // 1z a
-    \ x -> // (* checked x) 0z
-
-!^ =>
-    ! print "before"
-    ! print (/: step 0z [1z 2z])

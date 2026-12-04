@@ -20,8 +20,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "benchmarks" / "qualification"))
 sys.path.insert(0, str(ROOT / "benchmarks"))
-from ferrum.protocol import (LIMITS, RESOURCE_KEYS, read_build_receipt, read_profile,  # noqa: E402
+from harness.protocol import (LIMITS, RESOURCE_KEYS, read_build_receipt, read_profile,  # noqa: E402
                              runtime_environment)
 from transitus import (MAX_AUDIT_BYTES, ORACLE, REFERENCE_BOUNDARY, REFERENCE_MODE,  # noqa: E402
                        REFERENCE_REFUSALS, read_audit, unsupported_breakdown, validate_reference_trace)

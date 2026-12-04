@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn complexa_ii_matches_an_authored_hermitian_fold_and_matrix_composition() {
@@ -145,7 +145,7 @@ fn complexa_ii_packed_outputs_use_less_tracked_payload_at_equal_work() {
     let fixture = Script::canonical(
         "flux-complexa-ii",
         "test.flx",
-        include_str!("../../benchmarks/complexa_ii.flx"),
+        include_str!("../../tests/fixtures/numerical/complex-empty-matmul.flx"),
     );
     let profile = |generic| {
         let mut command = fixture.command(Some("profile"));

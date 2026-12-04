@@ -12,7 +12,7 @@ use std::{cell::RefCell, io, rc::Rc};
 
 const READLINE: &str =
     include_str!("../../../../tests/fixtures/consummatio/native-host-readline.flx");
-const ORDERED: &str = include_str!("../../../../benchmarks/transitus/ordered.flx");
+const ORDERED: &str = include_str!("../../../../benchmarks/qualification/transitus/ordered.flx");
 const FILES: &str = "<< io\n<< clock\n<< sys\nkeep(value:~a):~a := value\nread := keep (io.read \"injected.txt\")\nexists := keep (io.exists \"Cargo.toml\")\nwall := keep clock.now\ntick := keep clock.monotonic\narguments := keep sys.args\n!^ =>\n    ! print \"constructed\"\n    present := ^? ! exists\n    first := ^? ! read\n    again := ^? ! read\n    a := ^? ! wall\n    b := ^? ! tick\n    c := ^? ! wall\n    args := ! arguments\n    ! print (present,first,again,a,b,c,args)\n";
 const INERT: &str = "<< io\n<< clock\n<< sys\nkeep(value:~a):~a := value\nread := keep (io.read \"must-not-open\")\nexists := keep (io.exists \"must-not-check\")\nline := keep io.readln\nwall := keep clock.now\ntick := keep clock.monotonic\narguments := keep sys.args\n! =>\n    ()\n";
 

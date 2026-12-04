@@ -1,7 +1,7 @@
 use super::super::{constructio::watch, with_registrum};
 use crate::{parser::parse, semantic, FsInput, ResourcePolicy, RuntimeOptions};
 
-const SOURCE: &str = include_str!("../../../../../benchmarks/continuatio_ii/vm-staged.flx");
+const SOURCE: &str = include_str!("../../../../../tests/fixtures/streams/seeded/vm-staged.flx");
 
 #[test]
 fn seeded_callbacks_and_operands_are_owned_by_one_verified_vm() {
@@ -185,7 +185,7 @@ fold(n:z):z := /: plus n [1z 3z]
 
 #[test]
 fn seeded_shape_return_settles_before_element_acceptance() {
-    const SHAPED: &str = include_str!("../../../../../benchmarks/continuatio_ii/shaped.flx");
+    const SHAPED: &str = include_str!("../../../../../tests/fixtures/streams/seeded/shaped.flx");
     let cases = [
         (SHAPED.to_owned(), None),
         (
@@ -193,7 +193,7 @@ fn seeded_shape_return_settles_before_element_acceptance() {
             Some("argument"),
         ),
         (
-            include_str!("../../../../../benchmarks/continuatio_ii/shape-return-fault.flx")
+            include_str!("../../../../../tests/fixtures/streams/seeded/shape-return-fault.flx")
                 .to_owned(),
             Some("result"),
         ),
@@ -263,9 +263,10 @@ fn seeded_shape_return_settles_before_element_acceptance() {
 
 #[test]
 fn seeded_open_evidence_and_transitive_deferred_demand_decline_before_ownership() {
-    const OPEN: &str = include_str!("../../../../../benchmarks/continuatio_ii/open-contract.flx");
+    const OPEN: &str =
+        include_str!("../../../../../tests/fixtures/streams/seeded/open-contract.flx");
     const DEMAND: &str =
-        include_str!("../../../../../benchmarks/continuatio_ii/deferred-demand.flx");
+        include_str!("../../../../../tests/fixtures/streams/seeded/deferred-demand.flx");
     for (source, expected) in [(OPEN, "?1 7\n[?1 7 ?1 7 ?1 7]\n"), (DEMAND, "12\n")] {
         let syntax = parse(source).unwrap();
         let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -306,7 +307,8 @@ fn seeded_open_evidence_and_transitive_deferred_demand_decline_before_ownership(
 
 #[test]
 fn nested_seeded_callbacks_share_ordered_return_custody() {
-    const NESTED: &str = include_str!("../../../../../benchmarks/continuatio_ii/nested-seeded.flx");
+    const NESTED: &str =
+        include_str!("../../../../../tests/fixtures/streams/seeded/nested-seeded.flx");
     let syntax = parse(NESTED).unwrap();
     let planned = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
     for optimize in [false, true] {
@@ -342,7 +344,7 @@ fn nested_seeded_callbacks_share_ordered_return_custody() {
     }
 }
 
-const DYNAMIC: &str = include_str!("../../../../../benchmarks/traversatio_vi/dynamic-seeded.flx");
+const DYNAMIC: &str = include_str!("../../../../../tests/fixtures/traversal/dynamic-seeded.flx");
 
 #[test]
 fn explicit_vm_owns_both_dynamic_seeded_paths_without_preview_changes() {

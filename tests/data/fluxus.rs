@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, equivalent_canonical, Outcome};
+use crate::support::semantic::{equivalent, equivalent_canonical, Outcome};
 use flux_lang::{
     hir::{CoreOp, ExprKind, Target},
     hir_eval, parser,
@@ -367,7 +367,7 @@ bad := {call}
 
 #[test]
 fn fluens_sources_replay_and_only_advance_on_demand() {
-    super::specialised_arrays::equivalent_canonical(
+    crate::support::semantic::equivalent_canonical(
         r#"
 << "stream" : s
 << "act"
@@ -398,7 +398,7 @@ inert := s.repeat (act.pure 42n)
 
 #[test]
 fn fluens_scan_yields_the_seed_before_upstream_and_respects_stage_cutoffs() {
-    super::specialised_arrays::equivalent_canonical(
+    crate::support::semantic::equivalent_canonical(
         r#"
 << "stream"
 
@@ -424,7 +424,7 @@ outer := stream.scan &+ 100n (stream.scan &+ 10n (stream.range 1n 2n))
 
 #[test]
 fn fluens_takewhile_stops_at_false_and_flushes_only_downstream_buffers() {
-    super::specialised_arrays::equivalent_canonical(
+    crate::support::semantic::equivalent_canonical(
         r#"
 << "stream"
 
@@ -447,7 +447,7 @@ scanned := stream.scan &+ 9n selected
 
 #[test]
 fn fluens_discards_lazily_but_keeps_first_fault_and_honors_work_limits() {
-    use super::specialised_arrays::equivalent_canonical;
+    use crate::support::semantic::equivalent_canonical;
     equivalent_canonical(
         r#"
 << "stream"
@@ -481,7 +481,7 @@ xs := stream.drop 100000n (stream.repeat 1n)
 
 #[test]
 fn fluens_bounded_consumption_reclaims_scalar_scan_callback_frames() {
-    super::specialised_arrays::equivalent_canonical(
+    crate::support::semantic::equivalent_canonical(
         r#"
 << "stream"
 advance(a: n, x: n): n :=
@@ -557,7 +557,7 @@ scan_ref : (n -> n -> n) -> n -> stream[n] -> stream[n] := &stream.scan
 
 #[test]
 fn stream_windows_replay_full_immutable_snapshots_and_respect_composition() {
-    super::specialised_arrays::equivalent_canonical(
+    crate::support::semantic::equivalent_canonical(
         r#"
 << "stream" : s
 
@@ -583,7 +583,7 @@ windows := @ width_two base
 
 #[test]
 fn stream_windows_do_not_pull_past_their_last_demanded_item() {
-    use super::specialised_arrays::equivalent_canonical;
+    use crate::support::semantic::equivalent_canonical;
     let source = r#"
 << "stream"
 
@@ -610,7 +610,7 @@ unrequested := stream.map &fatal (stream.repeat 1n)
 
 #[test]
 fn stream_windows_enforce_width_memory_and_snapshot_work_limits() {
-    use super::specialised_arrays::equivalent_canonical;
+    use crate::support::semantic::equivalent_canonical;
     for width in ["0n", "17n"] {
         let source = format!(
             r#"

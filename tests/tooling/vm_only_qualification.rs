@@ -3,8 +3,10 @@
 use crate::support::{configure_execution, flux, TempDir};
 use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 
+// Programme C's manifest pins this documented layout exception.
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
-const SUSPENSION: &str = include_str!("../../benchmarks/transitus/ordinary-suspension.flx");
+const SUSPENSION: &str =
+    include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNOWNED: &str = r#"!^ =>
     ! print "before"
     ! print (# (=: &| [1z -2z]))
@@ -32,7 +34,7 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "(?0, ?1 7, (?0, ?1 7, 16))\n20\n20\n(21, 21)\n",
             ),
             (
-                include_str!("../../benchmarks/transitus/closures.flx"),
+                include_str!("../../benchmarks/qualification/transitus/closures.flx"),
                 0,
                 "[8 11 16]\n",
             ),
@@ -228,7 +230,7 @@ pending := read ()
             3,
         ),
         (
-            include_str!("../../benchmarks/transitus/ordered.flx"),
+            include_str!("../../benchmarks/qualification/transitus/ordered.flx"),
             "alpha\r\nbeta\n",
             "(alpha, ?1 beta)\n(empty, exact, false prefix, two true, other)\n",
             4,

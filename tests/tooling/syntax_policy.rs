@@ -115,9 +115,14 @@ fn canonical_cli_embedding_and_repl_agree_on_source() {
         check.status.success() && check.stdout.is_empty() && check.stderr.is_empty(),
         "{check:?}"
     );
-    let run = cli(Some("run-hir"));
-    assert!(run.status.success() && run.stderr.is_empty(), "{run:?}");
-    assert_eq!(run.stdout, b"42\n");
+    for mode in [None, Some("run-hir")] {
+        let run = cli(mode);
+        assert!(
+            run.status.success() && run.stderr.is_empty(),
+            "{mode:?}: {run:?}"
+        );
+        assert_eq!(run.stdout, b"42\n", "{mode:?}");
+    }
     let dump = cli(Some("hir"));
     assert!(dump.status.success() && dump.stderr.is_empty(), "{dump:?}");
     // HIR debug prints unordered constructor maps; compare the complete line
@@ -153,6 +158,72 @@ fn canonical_cli_embedding_and_repl_agree_on_source() {
     );
 }
 
+/// Ordinary language fixtures execute once in process. Keep route agreement
+/// here for ordered input effects and independent HIR admission.
+#[test]
+fn source_hir_and_cli_preserve_ordered_input_effects() {
+    const SOURCE: &str = r#"<< "io"
+!^ =>
+    ! print "before"
+    left := ^? ! io.readln
+    right := ^? ! io.readln
+    ! print (left, right)
+    ! print "after"
+"#;
+    const INPUT: &[u8] = b"alpha\nbeta\n";
+    const EXPECTED: &[u8] = b"before\n(?1 alpha, ?1 beta)\nafter\n";
+    let parsed = parser::parse(SOURCE).unwrap();
+    let prepared = flux_lang::semantic::prepare(&parsed, Mode::Script).unwrap();
+    let mut embedded = Vec::new();
+    let result = prepared
+        .run_with_host(
+            &mut flux_lang::FsInput,
+            &mut std::io::Cursor::new(INPUT),
+            &[],
+            &mut embedded,
+        )
+        .unwrap();
+    assert_eq!(result.status, 0);
+    assert_eq!(embedded, EXPECTED);
+    let mut independent = Vec::new();
+    let result = flux_lang::hir_eval::run_with_host(
+        prepared.hir(),
+        &mut flux_lang::FsInput,
+        &mut std::io::Cursor::new(INPUT),
+        &[],
+        &mut independent,
+    )
+    .unwrap();
+    assert_eq!(result.status, 0);
+    assert_eq!(independent, EXPECTED);
+
+    let fixture = TempDir::with_script("flux-route-input", "main.flx", SOURCE);
+    let checked = canonical_flux()
+        .current_dir(fixture.path())
+        .args(["check", "main.flx"])
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success() && checked.stderr.is_empty(),
+        "{checked:?}"
+    );
+    assert!(checked.stdout.is_empty(), "admission executed effects");
+    for mode in [None, Some("run-hir")] {
+        let output = piped_output(
+            canonical_flux()
+                .current_dir(fixture.path())
+                .args(mode)
+                .arg("main.flx"),
+            INPUT,
+        );
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{mode:?}: {output:?}"
+        );
+        assert_eq!(output.stdout, EXPECTED, "{mode:?}");
+    }
+}
+
 #[test]
 fn redundant_canonical_cli_flag_has_been_removed() {
     let fixture = TempDir::with_script("flux-retired-canonical-flag", "main.flx", CANONICAL);
@@ -185,8 +256,18 @@ fn canonical_type_errors_keep_the_same_span_in_cli_embedding_and_repl() {
     assert!(error.message.contains("cannot unify z with s"), "{error}");
 
     let path_diagnostic = check_path(&root).unwrap_err().diagnostic();
+    // File admission qualifies this root binding as main.bad. Source admission
+    // has no owning module; every other span, category and detail must agree.
+    let source_diagnostic = error.diagnostic(&root.display().to_string(), BAD);
+    assert!(error.message.starts_with("E0200: bad: "), "{error:?}");
+    let qualified_diagnostic = source_diagnostic.replacen("E0200: bad: ", "E0200: main.bad: ", 1);
+    assert_eq!(path_diagnostic, qualified_diagnostic);
     let checked = canonical_flux().arg("check").arg(&root).output().unwrap();
-    assert!(!checked.status.success());
+    assert_eq!(checked.status.code(), Some(1));
+    assert!(
+        checked.stdout.is_empty(),
+        "admission executed effects: {checked:?}"
+    );
     assert_eq!(
         String::from_utf8(checked.stderr).unwrap().trim_end(),
         path_diagnostic
@@ -198,6 +279,37 @@ fn canonical_type_errors_keep_the_same_span_in_cli_embedding_and_repl() {
     for expected in [":1:8:", "E0200", "cannot unify z with s", BAD.trim_end()] {
         assert!(path_diagnostic.contains(expected), "{path_diagnostic}");
         assert!(diagnostic.contains(expected), "{diagnostic}");
+    }
+}
+
+#[test]
+fn syntax_and_type_rejections_match_source_diagnostics_without_prior_effects() {
+    for (source, hint) in [
+        (
+            "!^ =>\n    ! print \"must not execute\"\n    broken := + 1z\n",
+            "missing operand",
+        ),
+        (
+            "!^ =>\n    ! print \"must not execute\"\n    broken := + 1z \"text\"\n",
+            "cannot unify",
+        ),
+    ] {
+        let error = check_source(source).unwrap_err();
+        assert!(error.message.contains(hint), "{error:?}");
+        let fixture = TempDir::with_script("flux-source-rejection", "main.flx", source);
+        let root = fixture.join("main.flx");
+        let expected = error.diagnostic(&root.display().to_string(), source);
+        assert_eq!(check_path(&root).unwrap_err().diagnostic(), expected);
+        let checked = canonical_flux().arg("check").arg(&root).output().unwrap();
+        assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+        assert!(
+            checked.stdout.is_empty(),
+            "admission executed effects: {checked:?}"
+        );
+        assert_eq!(
+            String::from_utf8(checked.stderr).unwrap().trim_end(),
+            expected
+        );
     }
 }
 

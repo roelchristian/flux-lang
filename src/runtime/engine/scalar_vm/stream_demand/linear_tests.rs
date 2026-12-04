@@ -5,8 +5,7 @@ use crate::{
     ExecutionBackend, FsInput, RuntimeOptions,
 };
 
-const COMPOSED: &str =
-    include_str!("../../../../../benchmarks/oeconomia/composite-stream/canonical.flx");
+const COMPOSED: &str = include_str!("../../../../../benchmarks/workloads/composite/streaming.flx");
 const CALLBACKS: &str = r#"<< stream
 with_offset(delta:n, values:[n]):n := + delta (+/ values)
 make(delta:n):([n] -> n) := \values -> + delta (+/ values)

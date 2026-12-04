@@ -2898,7 +2898,7 @@ Hamiltonian has 784 unknowns: even selecting six eigenvalues from its
 dense 784 × 784 matrix requires explicitly raised element and work limits
 (the default limits are 100,000 elements and 1,000,000 work units).
 The spectrum of the discretized matrix is distinct from the continuum
-model's spectrum. The [Spectrum oracle](../benchmarks/spectrum_oracle.py) runs
+model's spectrum. The [Spectrum oracle](../tests/oracles/spectrum_oracle.py) runs
 a smaller coupled Hamiltonian by default; its `--full` mode uses the
 28 × 28 grid with larger limits.
 
@@ -2994,8 +2994,9 @@ and resource exhaustion remain fatal at the factory or application that
 encounters them. The existing one-shot solvers and inspectable
 `lin.lu`, `lin.qr`, and `lin.cholesky` operations are unchanged.
 
-Run the [Factorisatio benchmark](../benchmarks/factorisatio.py) for a checked
-comparison of repeated LU, QR, and Cholesky solves.
+The [retained-factor regressions](../tests/data/factorisatio.rs) check
+repeated LU, QR, and Cholesky solves. Use the [benchmark suite](../benchmarks/README.md)
+for repeated-solve performance measurements.
 
 #### Complex arithmetic
 

@@ -18,7 +18,8 @@ const CALLABLES: &str =
     include_str!("../../../../tests/fixtures/consummatio/map-callable-forms.flx");
 const RECORD_ORDER: &str =
     include_str!("../../../../tests/fixtures/consummatio/map-record-order.flx");
-const POLYMORPHIC: &str = include_str!("../../../../benchmarks/transitus/closures.flx");
+const POLYMORPHIC: &str =
+    include_str!("../../../../benchmarks/qualification/transitus/closures.flx");
 
 fn compare_every_poll(source: &str) {
     let parsed = parser::parse(source).unwrap();

@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn exact_zero_volume_rank_does_not_scan_the_empty_axis() {
@@ -290,7 +290,7 @@ fn diagonalis_packed_constructor_reduces_payload_without_changing_work() {
     let fixture = Script::canonical(
         "flux-diagonalis",
         "test.flx",
-        include_str!("../../benchmarks/diagonalis.flx"),
+        include_str!("../../tests/fixtures/numerical/diagonal-matrix.flx"),
     );
     let profile = |generic| {
         let mut command = fixture.command(Some("profile"));

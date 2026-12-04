@@ -1,0 +1,124 @@
+name: Release and extended validation
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  qualification:
+    name: Release build, oracles and scale qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      EXAMPLE_TEST: corpus::every_public_example_preserves_its_contract_across_execution_routes
+      TYPE_ADMISSION_TEST: type_admission::many_independent_generic_definitions_do_not_share_a_cumulative_type_quota
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-environment
+        with:
+          cache-key: qualification
+      - name: Record evidence identity
+        run: |
+          mkdir -p "$RUNNER_TEMP/probatio-extended"
+          git rev-parse HEAD > "$RUNNER_TEMP/probatio-extended/revision.txt"
+          rustc +1.85.0 -vV > "$RUNNER_TEMP/probatio-extended/rustc.txt"
+      - name: Release build
+        run: cargo +1.85.0 build --locked --release
+      - name: Record release build identity
+        run: |
+          cargo +1.85.0 --version > "$RUNNER_TEMP/probatio-extended/cargo.txt"
+          sha256sum Cargo.toml Cargo.lock target/release/flux > "$RUNNER_TEMP/probatio-extended/release-inputs.sha256"
+      - name: Numerical execution equivalence smoke
+        run: python3 tests/oracles/numerical_equivalence.py target/release/flux target/release/flux --cases 2
+      - name: Transitus preview and fail-closed gate
+        run: |
+          flux=target/release/flux
+          preview="$RUNNER_TEMP/probatio-extended/transitus-preview.json"
+          blocked="$RUNNER_TEMP/probatio-extended/transitus-blocked.log"
+          # Compare the same build with and without the opt-in VM. This is
+          # calibration, not the independent release cutover.
+          python3 -B benchmarks/qualification/transitus.py "$flux" "$flux" --registrum-preview --skip-perf > "$preview" || {
+            cat "$preview"
+            exit 1
+          }
+          python3 - "$preview" <<'PYTHON'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as source:
+              report = json.load(source)
+          if (report.get("mode") != "calibration" or report.get("cutover_eligible") is not False
+                  or not report.get("comparisons") or report.get("blockers") != []):
+              raise SystemExit("Expected successful non-certifying Transitus calibration")
+          print(f"Transitus calibration: {len(report['comparisons'])} comparisons")
+          PYTHON
+
+          status=0
+          python3 -B benchmarks/qualification/transitus.py "$flux" "$flux" --cutover > "$blocked" 2>&1 || status=$?
+          if [ "$status" -ne 2 ] || ! grep -Fq "cutover needs a receipt" "$blocked"; then
+            cat "$blocked"
+            echo "Expected the cutover request without a release receipt to be rejected"
+            exit 1
+          fi
+      - name: Exact systems and decomposition residuals
+        run: |
+          python3 tests/oracles/algebra_oracle.py target/release/flux
+          python3 -B tests/oracles/spectrum_oracle.py target/release/flux
+          python3 -B tests/oracles/exactitudo.py target/release/flux --rows 32
+      - name: Typed relational and interchange smoke
+        run: python3 -B tests/oracles/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
+      - name: Mensura calibration oracle
+        run: python3 -B tests/oracles/calibration.py target/release/flux
+      - name: Linux process quota contract
+        run: |
+          test "$(python3 -B tools/flux_quota.py --flux target/release/flux examples/basics/hello.flx)" = "Salve, munde."
+      - name: Complete examples execution matrix
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +1.85.0 test --locked --release --test examples "$EXAMPLE_TEST" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-extended/examples-list.txt"
+          grep -Fx "$EXAMPLE_TEST: test" "$RUNNER_TEMP/probatio-extended/examples-list.txt"
+          cargo +1.85.0 test --locked --release --test examples "$EXAMPLE_TEST" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-extended/examples.log"
+      - name: Independent generic-definition scale qualification
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +1.85.0 test --locked --release --test compiler "$TYPE_ADMISSION_TEST" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-extended/type-admission-list.txt"
+          grep -Fx "$TYPE_ADMISSION_TEST: test" "$RUNNER_TEMP/probatio-extended/type-admission-list.txt"
+          cargo +1.85.0 test --locked --release --test compiler "$TYPE_ADMISSION_TEST" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-extended/type-admission.log"
+      - name: Tail and callback scale qualification
+        shell: bash
+        run: |
+          set -o pipefail
+          scale_tests=(
+            urgent_callback_frames::a_hundred_thousand_curried_fold_steps_fit_the_default_work_budget
+            tail_execution::checked_tail_calls_reuse_scalar_activations_through_lexical_closures_and_tuple_apply
+            tail_execution::synchronous_callbacks_do_not_pin_locally_promoted_call_frames
+            tail_execution::synchronous_callback_frames_stay_bounded_without_reducing_logical_work
+          )
+          for scale_test in "${scale_tests[@]}"; do
+            log_name="${scale_test//::/-}"
+            cargo +1.85.0 test --locked --release --test data "$scale_test" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-extended/$log_name-list.txt"
+            grep -Fx "$scale_test: test" "$RUNNER_TEMP/probatio-extended/$log_name-list.txt"
+            cargo +1.85.0 test --locked --release --test data "$scale_test" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-extended/$log_name.log"
+          done
+      - name: Expanded numerical and relational oracles
+        run: |
+          python3 -B tests/oracles/numerical_equivalence.py target/release/flux target/release/flux --cases 32 --report "$RUNNER_TEMP/probatio-extended/numerical.json"
+          python3 -B tests/oracles/tabula_ii_oracle.py target/release/flux --cases 32 --exchange --report "$RUNNER_TEMP/probatio-extended/relational.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probatio-extended-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/probatio-extended/
+          if-no-files-found: error
+          retention-days: 45

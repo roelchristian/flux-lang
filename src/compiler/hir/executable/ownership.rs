@@ -934,7 +934,7 @@ last := step 5n
     fn unitas_accepts_the_distinct_general_action_root() {
         let loaded = crate::modules::load(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/benchmarks/actio_iii/owned-cleanup.flx"
+            "/tests/fixtures/effects/control/owned-cleanup.flx"
         ))
         .unwrap();
         let prepared = loaded.prepare(Mode::Script).unwrap();

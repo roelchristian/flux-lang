@@ -32,9 +32,9 @@
     ]
   },
   "mandatory_corpus": {
-    "historical_and_ingress": "benchmarks/transitus.py:corpus_cases and embedding_case",
-    "whole_workloads": "benchmarks/transitus_perf.py:corpus plus transitus_c/manifest.json; all cases, both policies",
-    "existing_strict_ownership": "benchmarks/transitus_ownership.py, transitus_closure.py and transitus_routes.py",
+    "historical_and_ingress": "benchmarks/qualification/transitus.py:corpus_cases and embedding_case",
+    "whole_workloads": "benchmarks/qualification/transitus_perf.py:corpus plus transitus_c/manifest.json; all cases, both policies",
+    "existing_strict_ownership": "benchmarks/qualification/transitus_ownership.py, transitus_closure.py and transitus_routes.py",
     "differential": "tools/consummatio_semantics.py plus historical-oracle and cancellation/resource regressions; generated smoke alone is insufficient",
     "cross_platform": "docs/concordia-v.md"
   },

@@ -1,0 +1,1126 @@
+{
+  "schema_version": 1,
+  "repository": "roelchristian/flux-lang",
+  "retrieved_at": "2026-12-04 12:47:14 UTC",
+  "baseline_main": "a209da91b18bda34bfc113461764e2a810b84aee",
+  "scope": "Historical GitHub Actions evidence before the next CI changes; no workflow mutation or new run was requested.",
+  "definitions": {
+    "job_runner_seconds": "GitHub job completed_at - started_at; wall time on its runner, not CPU time or billing.",
+    "step_seconds": "GitHub step completed_at - started_at, timestamps have one-second precision.",
+    "job_dispatch_seconds": "job started_at - created_at; not a comprehensive queue metric.",
+    "run_elapsed_seconds": "run/timing run_duration_ms divided by 1000; includes dispatch/finalization outside job runner timestamps.",
+    "cargo_reported_build_elapsed_seconds": "Cargo Finished profile wall-duration text from logs; includes build orchestration/dependencies/code generation/linking and may round seconds; not CPU compiler time.",
+    "post_build_tests_tail_seconds": "First default Cargo Finished test-profile log timestamp to next Clippy step Run group timestamp; includes test processes/startup/output after building.",
+    "billable_ms": "Raw API billable UBUNTU total_ms; zero here is a billing field and does not imply no runner use."
+  },
+  "observations": [
+    {
+      "pr": 351,
+      "jobs": [
+        {
+          "kind": "rust",
+          "run_id": 47319796793,
+          "job_id": 144996042318,
+          "url": "https://github.com/roelchristian/flux-lang/actions/runs/47319796793/job/144996042318",
+          "run_url": "https://github.com/roelchristian/flux-lang/actions/runs/47319796793",
+          "head_sha": "a796d8e2826e24fe73f0d5c4db1c5f83c4d20b2a",
+          "workflow": "Rust CI",
+          "job_name": "Rust 1.85 / ubuntu-latest",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "runner_name": "GitHub Actions 1000003451",
+          "runner_image": "ubuntu-26.04",
+          "created_at": "2026-12-04T10:51:19Z",
+          "started_at": "2026-12-04T10:51:21Z",
+          "completed_at": "2026-12-04T10:58:41Z",
+          "job_runner_seconds": 440,
+          "job_dispatch_seconds": 2,
+          "run_created_at": "2026-12-04T10:51:19Z",
+          "run_updated_at": "2026-12-04T10:58:42Z",
+          "run_elapsed_seconds": 443,
+          "raw_timing": {
+            "billable": {
+              "UBUNTU": {
+                "total_ms": 0,
+                "jobs": 1,
+                "job_runs": [
+                  {
+                    "job_id": 144996042318,
+                    "duration_ms": 0
+                  }
+                ]
+              }
+            },
+            "run_duration_ms": 443000
+          },
+          "steps": [
+            {
+              "number": 1,
+              "name": "Set up job",
+              "started_at": "2026-12-04T10:51:21Z",
+              "completed_at": "2026-12-04T10:51:22Z",
+              "seconds": 1,
+              "conclusion": "success"
+            },
+            {
+              "number": 2,
+              "name": "Run actions/checkout@v4",
+              "started_at": "2026-12-04T10:51:22Z",
+              "completed_at": "2026-12-04T10:51:24Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 3,
+              "name": "Check execution ownership census",
+              "started_at": "2026-12-04T10:51:24Z",
+              "completed_at": "2026-12-04T10:51:28Z",
+              "seconds": 4,
+              "conclusion": "success"
+            },
+            {
+              "number": 4,
+              "name": "Check test census tooling",
+              "started_at": "2026-12-04T10:51:28Z",
+              "completed_at": "2026-12-04T10:51:28Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 5,
+              "name": "Install pinned Rust",
+              "started_at": "2026-12-04T10:51:28Z",
+              "completed_at": "2026-12-04T10:51:35Z",
+              "seconds": 7,
+              "conclusion": "success"
+            },
+            {
+              "number": 6,
+              "name": "Formatting",
+              "started_at": "2026-12-04T10:51:35Z",
+              "completed_at": "2026-12-04T10:51:38Z",
+              "seconds": 3,
+              "conclusion": "success"
+            },
+            {
+              "number": 7,
+              "name": "Tests",
+              "started_at": "2026-12-04T10:51:38Z",
+              "completed_at": "2026-12-04T10:54:15Z",
+              "seconds": 157,
+              "conclusion": "success"
+            },
+            {
+              "number": 8,
+              "name": "Clippy",
+              "started_at": "2026-12-04T10:54:15Z",
+              "completed_at": "2026-12-04T10:54:55Z",
+              "seconds": 40,
+              "conclusion": "success"
+            },
+            {
+              "number": 9,
+              "name": "Developer backend audit",
+              "started_at": "2026-12-04T10:54:55Z",
+              "completed_at": "2026-12-04T10:56:42Z",
+              "seconds": 107,
+              "conclusion": "success"
+            },
+            {
+              "number": 10,
+              "name": "Release build",
+              "started_at": "2026-12-04T10:56:42Z",
+              "completed_at": "2026-12-04T10:58:34Z",
+              "seconds": 112,
+              "conclusion": "success"
+            },
+            {
+              "number": 11,
+              "name": "Numerical execution equivalence smoke",
+              "started_at": "2026-12-04T10:58:34Z",
+              "completed_at": "2026-12-04T10:58:34Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 12,
+              "name": "Transitus preview and fail-closed gate",
+              "started_at": "2026-12-04T10:58:34Z",
+              "completed_at": "2026-12-04T10:58:36Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 13,
+              "name": "Exact systems and decomposition residuals",
+              "started_at": "2026-12-04T10:58:36Z",
+              "completed_at": "2026-12-04T10:58:36Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 14,
+              "name": "Typed relational and interchange smoke",
+              "started_at": "2026-12-04T10:58:36Z",
+              "completed_at": "2026-12-04T10:58:37Z",
+              "seconds": 1,
+              "conclusion": "success"
+            },
+            {
+              "number": 15,
+              "name": "Mensura calibration oracle",
+              "started_at": "2026-12-04T10:58:37Z",
+              "completed_at": "2026-12-04T10:58:37Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 16,
+              "name": "Linux process quota contract",
+              "started_at": "2026-12-04T10:58:37Z",
+              "completed_at": "2026-12-04T10:58:40Z",
+              "seconds": 3,
+              "conclusion": "success"
+            },
+            {
+              "number": 32,
+              "name": "Post Run actions/checkout@v4",
+              "started_at": "2026-12-04T10:58:40Z",
+              "completed_at": "2026-12-04T10:58:40Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 33,
+              "name": "Complete job",
+              "started_at": "2026-12-04T10:58:40Z",
+              "completed_at": "2026-12-04T10:58:40Z",
+              "seconds": 0,
+              "conclusion": "success"
+            }
+          ],
+          "cargo_finished": [
+            {
+              "timestamp": "2026-12-04T10:53:06.6538981Z",
+              "profile": "test",
+              "reported_duration": "1m 28s",
+              "reported_elapsed_seconds": 88
+            },
+            {
+              "timestamp": "2026-12-04T10:54:55.7840888Z",
+              "profile": "dev",
+              "reported_duration": "40.08s",
+              "reported_elapsed_seconds": 40.08
+            },
+            {
+              "timestamp": "2026-12-04T10:55:23.8360597Z",
+              "profile": "dev",
+              "reported_duration": "28.00s",
+              "reported_elapsed_seconds": 28
+            },
+            {
+              "timestamp": "2026-12-04T10:55:58.3934935Z",
+              "profile": "test",
+              "reported_duration": "34.53s",
+              "reported_elapsed_seconds": 34.53
+            },
+            {
+              "timestamp": "2026-12-04T10:56:42.8206834Z",
+              "profile": "test",
+              "reported_duration": "41.12s",
+              "reported_elapsed_seconds": 41.12
+            },
+            {
+              "timestamp": "2026-12-04T10:58:34.1913750Z",
+              "profile": "release",
+              "reported_duration": "1m 51s",
+              "reported_elapsed_seconds": 111
+            }
+          ],
+          "root_package_build_messages": [
+            "2026-12-04T10:51:48.7535633Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T10:54:21.1764153Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T10:54:55.8840956Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T10:55:23.9288744Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T10:56:01.7418795Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T10:57:09.0845325Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)"
+          ],
+          "sources": {
+            "jobs": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47319796793/jobs?per_page=100",
+            "run": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47319796793",
+            "timing": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47319796793/timing",
+            "logs": "https://api.github.com/repos/roelchristian/flux-lang/actions/jobs/144996042318/logs"
+          },
+          "sum_step_seconds": 439,
+          "cargo_reported_build_elapsed_seconds": 342.73,
+          "post_build_tests_tail_seconds": 69.016
+        },
+        {
+          "kind": "extended",
+          "run_id": 47319796832,
+          "job_id": 144996043538,
+          "url": "https://github.com/roelchristian/flux-lang/actions/runs/47319796832/job/144996043538",
+          "run_url": "https://github.com/roelchristian/flux-lang/actions/runs/47319796832",
+          "head_sha": "a796d8e2826e24fe73f0d5c4db1c5f83c4d20b2a",
+          "workflow": "Probatio extended validation",
+          "job_name": "Tier II / examples and expanded independent oracles",
+          "labels": [
+            "ubuntu-24.04"
+          ],
+          "runner_name": "GitHub Actions 1000003452",
+          "runner_image": "ubuntu-24.04",
+          "created_at": "2026-12-04T10:51:19Z",
+          "started_at": "2026-12-04T10:51:21Z",
+          "completed_at": "2026-12-04T10:54:04Z",
+          "job_runner_seconds": 163,
+          "job_dispatch_seconds": 2,
+          "run_created_at": "2026-12-04T10:51:19Z",
+          "run_updated_at": "2026-12-04T10:54:04Z",
+          "run_elapsed_seconds": 165,
+          "raw_timing": {
+            "billable": {
+              "UBUNTU": {
+                "total_ms": 0,
+                "jobs": 1,
+                "job_runs": [
+                  {
+                    "job_id": 144996043538,
+                    "duration_ms": 0
+                  }
+                ]
+              }
+            },
+            "run_duration_ms": 165000
+          },
+          "steps": [
+            {
+              "number": 1,
+              "name": "Set up job",
+              "started_at": "2026-12-04T10:51:22Z",
+              "completed_at": "2026-12-04T10:51:23Z",
+              "seconds": 1,
+              "conclusion": "success"
+            },
+            {
+              "number": 2,
+              "name": "Run actions/checkout@v4",
+              "started_at": "2026-12-04T10:51:23Z",
+              "completed_at": "2026-12-04T10:51:25Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 3,
+              "name": "Install pinned Rust",
+              "started_at": "2026-12-04T10:51:25Z",
+              "completed_at": "2026-12-04T10:51:32Z",
+              "seconds": 7,
+              "conclusion": "success"
+            },
+            {
+              "number": 4,
+              "name": "Record evidence identity",
+              "started_at": "2026-12-04T10:51:32Z",
+              "completed_at": "2026-12-04T10:51:32Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 5,
+              "name": "Complete examples execution matrix",
+              "started_at": "2026-12-04T10:51:32Z",
+              "completed_at": "2026-12-04T10:53:54Z",
+              "seconds": 142,
+              "conclusion": "success"
+            },
+            {
+              "number": 6,
+              "name": "Expanded numerical and relational oracles",
+              "started_at": "2026-12-04T10:53:54Z",
+              "completed_at": "2026-12-04T10:54:00Z",
+              "seconds": 6,
+              "conclusion": "success"
+            },
+            {
+              "number": 7,
+              "name": "Run actions/upload-artifact@v4",
+              "started_at": "2026-12-04T10:54:00Z",
+              "completed_at": "2026-12-04T10:54:02Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 14,
+              "name": "Post Run actions/checkout@v4",
+              "started_at": "2026-12-04T10:54:02Z",
+              "completed_at": "2026-12-04T10:54:02Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 15,
+              "name": "Complete job",
+              "started_at": "2026-12-04T10:54:02Z",
+              "completed_at": "2026-12-04T10:54:02Z",
+              "seconds": 0,
+              "conclusion": "success"
+            }
+          ],
+          "cargo_finished": [
+            {
+              "timestamp": "2026-12-04T10:53:50.1570772Z",
+              "profile": "release",
+              "reported_duration": "2m 17s",
+              "reported_elapsed_seconds": 137
+            },
+            {
+              "timestamp": "2026-12-04T10:53:50.2478580Z",
+              "profile": "release",
+              "reported_duration": "0.05s",
+              "reported_elapsed_seconds": 0.05
+            },
+            {
+              "timestamp": "2026-12-04T10:53:54.9605399Z",
+              "profile": "release",
+              "reported_duration": "0.05s",
+              "reported_elapsed_seconds": 0.05
+            }
+          ],
+          "root_package_build_messages": [
+            "2026-12-04T10:52:05.6960636Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)"
+          ],
+          "sources": {
+            "jobs": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47319796832/jobs?per_page=100",
+            "run": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47319796832",
+            "timing": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47319796832/timing",
+            "logs": "https://api.github.com/repos/roelchristian/flux-lang/actions/jobs/144996043538/logs"
+          },
+          "sum_step_seconds": 160,
+          "cargo_reported_build_elapsed_seconds": 137.10000000000002
+        }
+      ],
+      "critical_job": "rust",
+      "pr_gate_runner_span_seconds": 440,
+      "sum_job_runner_seconds": 603,
+      "extended_finished_before_rust_seconds": 277
+    },
+    {
+      "pr": 352,
+      "jobs": [
+        {
+          "kind": "rust",
+          "run_id": 47332848534,
+          "job_id": 145040630781,
+          "url": "https://github.com/roelchristian/flux-lang/actions/runs/47332848534/job/145040630781",
+          "run_url": "https://github.com/roelchristian/flux-lang/actions/runs/47332848534",
+          "head_sha": "3388531576a6bf1012566b43eede3c9d5112ca6f",
+          "workflow": "Rust CI",
+          "job_name": "Rust 1.85 / ubuntu-latest",
+          "labels": [
+            "ubuntu-latest"
+          ],
+          "runner_name": "GitHub Actions 1000003454",
+          "runner_image": "ubuntu-26.04",
+          "created_at": "2026-12-04T12:17:21Z",
+          "started_at": "2026-12-04T12:17:22Z",
+          "completed_at": "2026-12-04T12:26:02Z",
+          "job_runner_seconds": 520,
+          "job_dispatch_seconds": 1,
+          "run_created_at": "2026-12-04T12:17:20Z",
+          "run_updated_at": "2026-12-04T12:26:02Z",
+          "run_elapsed_seconds": 522,
+          "raw_timing": {
+            "billable": {
+              "UBUNTU": {
+                "total_ms": 0,
+                "jobs": 1,
+                "job_runs": [
+                  {
+                    "job_id": 145040630781,
+                    "duration_ms": 0
+                  }
+                ]
+              }
+            },
+            "run_duration_ms": 522000
+          },
+          "steps": [
+            {
+              "number": 1,
+              "name": "Set up job",
+              "started_at": "2026-12-04T12:17:23Z",
+              "completed_at": "2026-12-04T12:17:23Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 2,
+              "name": "Run actions/checkout@v4",
+              "started_at": "2026-12-04T12:17:23Z",
+              "completed_at": "2026-12-04T12:17:25Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 3,
+              "name": "Check execution ownership census",
+              "started_at": "2026-12-04T12:17:25Z",
+              "completed_at": "2026-12-04T12:17:30Z",
+              "seconds": 5,
+              "conclusion": "success"
+            },
+            {
+              "number": 4,
+              "name": "Check test census tooling",
+              "started_at": "2026-12-04T12:17:30Z",
+              "completed_at": "2026-12-04T12:17:31Z",
+              "seconds": 1,
+              "conclusion": "success"
+            },
+            {
+              "number": 5,
+              "name": "Install pinned Rust",
+              "started_at": "2026-12-04T12:17:31Z",
+              "completed_at": "2026-12-04T12:17:40Z",
+              "seconds": 9,
+              "conclusion": "success"
+            },
+            {
+              "number": 6,
+              "name": "Formatting",
+              "started_at": "2026-12-04T12:17:40Z",
+              "completed_at": "2026-12-04T12:17:42Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 7,
+              "name": "Tests",
+              "started_at": "2026-12-04T12:17:42Z",
+              "completed_at": "2026-12-04T12:20:32Z",
+              "seconds": 170,
+              "conclusion": "success"
+            },
+            {
+              "number": 8,
+              "name": "Clippy",
+              "started_at": "2026-12-04T12:20:32Z",
+              "completed_at": "2026-12-04T12:21:16Z",
+              "seconds": 44,
+              "conclusion": "success"
+            },
+            {
+              "number": 9,
+              "name": "Developer backend audit",
+              "started_at": "2026-12-04T12:21:16Z",
+              "completed_at": "2026-12-04T12:23:33Z",
+              "seconds": 137,
+              "conclusion": "success"
+            },
+            {
+              "number": 10,
+              "name": "Release build",
+              "started_at": "2026-12-04T12:23:33Z",
+              "completed_at": "2026-12-04T12:25:55Z",
+              "seconds": 142,
+              "conclusion": "success"
+            },
+            {
+              "number": 11,
+              "name": "Numerical execution equivalence smoke",
+              "started_at": "2026-12-04T12:25:55Z",
+              "completed_at": "2026-12-04T12:25:55Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 12,
+              "name": "Transitus preview and fail-closed gate",
+              "started_at": "2026-12-04T12:25:55Z",
+              "completed_at": "2026-12-04T12:25:57Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 13,
+              "name": "Exact systems and decomposition residuals",
+              "started_at": "2026-12-04T12:25:57Z",
+              "completed_at": "2026-12-04T12:25:57Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 14,
+              "name": "Typed relational and interchange smoke",
+              "started_at": "2026-12-04T12:25:57Z",
+              "completed_at": "2026-12-04T12:25:58Z",
+              "seconds": 1,
+              "conclusion": "success"
+            },
+            {
+              "number": 15,
+              "name": "Mensura calibration oracle",
+              "started_at": "2026-12-04T12:25:58Z",
+              "completed_at": "2026-12-04T12:25:58Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 16,
+              "name": "Linux process quota contract",
+              "started_at": "2026-12-04T12:25:58Z",
+              "completed_at": "2026-12-04T12:26:00Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 32,
+              "name": "Post Run actions/checkout@v4",
+              "started_at": "2026-12-04T12:26:00Z",
+              "completed_at": "2026-12-04T12:26:01Z",
+              "seconds": 1,
+              "conclusion": "success"
+            },
+            {
+              "number": 33,
+              "name": "Complete job",
+              "started_at": "2026-12-04T12:26:01Z",
+              "completed_at": "2026-12-04T12:26:01Z",
+              "seconds": 0,
+              "conclusion": "success"
+            }
+          ],
+          "cargo_finished": [
+            {
+              "timestamp": "2026-12-04T12:19:54.5248481Z",
+              "profile": "test",
+              "reported_duration": "2m 11s",
+              "reported_elapsed_seconds": 131
+            },
+            {
+              "timestamp": "2026-12-04T12:21:16.7008737Z",
+              "profile": "dev",
+              "reported_duration": "43.75s",
+              "reported_elapsed_seconds": 43.75
+            },
+            {
+              "timestamp": "2026-12-04T12:21:48.6244116Z",
+              "profile": "dev",
+              "reported_duration": "31.86s",
+              "reported_elapsed_seconds": 31.86
+            },
+            {
+              "timestamp": "2026-12-04T12:22:41.7596618Z",
+              "profile": "test",
+              "reported_duration": "53.11s",
+              "reported_elapsed_seconds": 53.11
+            },
+            {
+              "timestamp": "2026-12-04T12:23:33.1796121Z",
+              "profile": "test",
+              "reported_duration": "48.78s",
+              "reported_elapsed_seconds": 48.78
+            },
+            {
+              "timestamp": "2026-12-04T12:25:55.1665744Z",
+              "profile": "release",
+              "reported_duration": "2m 21s",
+              "reported_elapsed_seconds": 141
+            }
+          ],
+          "root_package_build_messages": [
+            "2026-12-04T12:17:56.3976089Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T12:20:38.8886080Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T12:21:16.8089738Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T12:21:48.7250348Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T12:22:44.4492631Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T12:23:59.5065804Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)"
+          ],
+          "sources": {
+            "jobs": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47332848534/jobs?per_page=100",
+            "run": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47332848534",
+            "timing": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47332848534/timing",
+            "logs": "https://api.github.com/repos/roelchristian/flux-lang/actions/jobs/145040630781/logs"
+          },
+          "sum_step_seconds": 518,
+          "cargo_reported_build_elapsed_seconds": 449.5,
+          "post_build_tests_tail_seconds": 38.393
+        },
+        {
+          "kind": "extended",
+          "run_id": 47332848565,
+          "job_id": 145040631705,
+          "url": "https://github.com/roelchristian/flux-lang/actions/runs/47332848565/job/145040631705",
+          "run_url": "https://github.com/roelchristian/flux-lang/actions/runs/47332848565",
+          "head_sha": "3388531576a6bf1012566b43eede3c9d5112ca6f",
+          "workflow": "Probatio extended validation",
+          "job_name": "Tier II / compiler scale, examples and independent oracles",
+          "labels": [
+            "ubuntu-24.04"
+          ],
+          "runner_name": "GitHub Actions 1000003455",
+          "runner_image": "ubuntu-24.04",
+          "created_at": "2026-12-04T12:17:21Z",
+          "started_at": "2026-12-04T12:17:23Z",
+          "completed_at": "2026-12-04T12:19:53Z",
+          "job_runner_seconds": 150,
+          "job_dispatch_seconds": 2,
+          "run_created_at": "2026-12-04T12:17:20Z",
+          "run_updated_at": "2026-12-04T12:19:53Z",
+          "run_elapsed_seconds": 153,
+          "raw_timing": {
+            "billable": {
+              "UBUNTU": {
+                "total_ms": 0,
+                "jobs": 1,
+                "job_runs": [
+                  {
+                    "job_id": 145040631705,
+                    "duration_ms": 0
+                  }
+                ]
+              }
+            },
+            "run_duration_ms": 153000
+          },
+          "steps": [
+            {
+              "number": 1,
+              "name": "Set up job",
+              "started_at": "2026-12-04T12:17:24Z",
+              "completed_at": "2026-12-04T12:17:26Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 2,
+              "name": "Run actions/checkout@v4",
+              "started_at": "2026-12-04T12:17:26Z",
+              "completed_at": "2026-12-04T12:17:31Z",
+              "seconds": 5,
+              "conclusion": "success"
+            },
+            {
+              "number": 3,
+              "name": "Install pinned Rust",
+              "started_at": "2026-12-04T12:17:31Z",
+              "completed_at": "2026-12-04T12:17:40Z",
+              "seconds": 9,
+              "conclusion": "success"
+            },
+            {
+              "number": 4,
+              "name": "Record evidence identity",
+              "started_at": "2026-12-04T12:17:40Z",
+              "completed_at": "2026-12-04T12:17:40Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 5,
+              "name": "Complete examples execution matrix",
+              "started_at": "2026-12-04T12:17:40Z",
+              "completed_at": "2026-12-04T12:19:28Z",
+              "seconds": 108,
+              "conclusion": "success"
+            },
+            {
+              "number": 6,
+              "name": "Independent generic-definition scale qualification",
+              "started_at": "2026-12-04T12:19:28Z",
+              "completed_at": "2026-12-04T12:19:35Z",
+              "seconds": 7,
+              "conclusion": "success"
+            },
+            {
+              "number": 7,
+              "name": "Tail and callback scale qualification",
+              "started_at": "2026-12-04T12:19:35Z",
+              "completed_at": "2026-12-04T12:19:44Z",
+              "seconds": 9,
+              "conclusion": "success"
+            },
+            {
+              "number": 8,
+              "name": "Expanded numerical and relational oracles",
+              "started_at": "2026-12-04T12:19:44Z",
+              "completed_at": "2026-12-04T12:19:48Z",
+              "seconds": 4,
+              "conclusion": "success"
+            },
+            {
+              "number": 9,
+              "name": "Run actions/upload-artifact@v4",
+              "started_at": "2026-12-04T12:19:48Z",
+              "completed_at": "2026-12-04T12:19:50Z",
+              "seconds": 2,
+              "conclusion": "success"
+            },
+            {
+              "number": 18,
+              "name": "Post Run actions/checkout@v4",
+              "started_at": "2026-12-04T12:19:50Z",
+              "completed_at": "2026-12-04T12:19:50Z",
+              "seconds": 0,
+              "conclusion": "success"
+            },
+            {
+              "number": 19,
+              "name": "Complete job",
+              "started_at": "2026-12-04T12:19:50Z",
+              "completed_at": "2026-12-04T12:19:50Z",
+              "seconds": 0,
+              "conclusion": "success"
+            }
+          ],
+          "cargo_finished": [
+            {
+              "timestamp": "2026-12-04T12:19:26.1677774Z",
+              "profile": "release",
+              "reported_duration": "1m 45s",
+              "reported_elapsed_seconds": 105
+            },
+            {
+              "timestamp": "2026-12-04T12:19:26.2337379Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:34.1163947Z",
+              "profile": "release",
+              "reported_duration": "5.13s",
+              "reported_elapsed_seconds": 5.13
+            },
+            {
+              "timestamp": "2026-12-04T12:19:34.1662306Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:43.1044225Z",
+              "profile": "release",
+              "reported_duration": "8.05s",
+              "reported_elapsed_seconds": 8.05
+            },
+            {
+              "timestamp": "2026-12-04T12:19:43.1560280Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:43.4160947Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:43.4629024Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:43.8519222Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:43.9008446Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:44.3187617Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:44.3678375Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            },
+            {
+              "timestamp": "2026-12-04T12:19:44.7957791Z",
+              "profile": "release",
+              "reported_duration": "0.03s",
+              "reported_elapsed_seconds": 0.03
+            }
+          ],
+          "root_package_build_messages": [
+            "2026-12-04T12:18:07.4426252Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T12:19:29.0153711Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+            "2026-12-04T12:19:35.0811594Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)"
+          ],
+          "sources": {
+            "jobs": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47332848565/jobs?per_page=100",
+            "run": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47332848565",
+            "timing": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47332848565/timing",
+            "logs": "https://api.github.com/repos/roelchristian/flux-lang/actions/jobs/145040631705/logs"
+          },
+          "sum_step_seconds": 146,
+          "cargo_reported_build_elapsed_seconds": 118.48
+        }
+      ],
+      "critical_job": "rust",
+      "pr_gate_runner_span_seconds": 520,
+      "sum_job_runner_seconds": 670,
+      "extended_finished_before_rust_seconds": 369
+    }
+  ],
+  "limitations": [
+    "Three revisions on separate hosted runners, not repeated controlled measurements of one revision.",
+    "All five jobs succeeded; each jobs collection had total_count=1. The latest main observation covers the Rust workflow only; no paired extended run was inspected for that push.",
+    "No Cargo cache restore/save action exists in baseline workflows.",
+    "Cargo Compiling package messages identify build work per invocation, not the exact number of rustc processes or proof that every package target was rebuilt.",
+    "No billing costs or invoices were fetched."
+  ],
+  "latest_main": {
+    "kind": "rust",
+    "run_id": 47334645335,
+    "job_id": 145046810513,
+    "url": "https://github.com/roelchristian/flux-lang/actions/runs/47334645335/job/145046810513",
+    "run_url": "https://github.com/roelchristian/flux-lang/actions/runs/47334645335",
+    "head_sha": "a209da91b18bda34bfc113461764e2a810b84aee",
+    "head_branch": "main",
+    "event": "push",
+    "workflow": "Rust CI",
+    "job_name": "Rust 1.85 / ubuntu-latest",
+    "labels": [
+      "ubuntu-latest"
+    ],
+    "runner_name": "GitHub Actions 1000003456",
+    "runner_image": "ubuntu-26.04",
+    "created_at": "2026-12-04T12:29:02Z",
+    "started_at": "2026-12-04T12:29:03Z",
+    "completed_at": "2026-12-04T12:35:24Z",
+    "job_runner_seconds": 381,
+    "job_dispatch_seconds": 1,
+    "run_created_at": "2026-12-04T12:29:01Z",
+    "run_updated_at": "2026-12-04T12:35:24Z",
+    "run_elapsed_seconds": 383,
+    "raw_timing": {
+      "billable": {
+        "UBUNTU": {
+          "total_ms": 0,
+          "jobs": 1,
+          "job_runs": [
+            {
+              "job_id": 145046810513,
+              "duration_ms": 0
+            }
+          ]
+        }
+      },
+      "run_duration_ms": 383000
+    },
+    "steps": [
+      {
+        "number": 1,
+        "name": "Set up job",
+        "started_at": "2026-12-04T12:29:04Z",
+        "completed_at": "2026-12-04T12:29:06Z",
+        "seconds": 2,
+        "conclusion": "success"
+      },
+      {
+        "number": 2,
+        "name": "Run actions/checkout@v4",
+        "started_at": "2026-12-04T12:29:06Z",
+        "completed_at": "2026-12-04T12:29:08Z",
+        "seconds": 2,
+        "conclusion": "success"
+      },
+      {
+        "number": 3,
+        "name": "Check execution ownership census",
+        "started_at": "2026-12-04T12:29:08Z",
+        "completed_at": "2026-12-04T12:29:12Z",
+        "seconds": 4,
+        "conclusion": "success"
+      },
+      {
+        "number": 4,
+        "name": "Check test census tooling",
+        "started_at": "2026-12-04T12:29:12Z",
+        "completed_at": "2026-12-04T12:29:13Z",
+        "seconds": 1,
+        "conclusion": "success"
+      },
+      {
+        "number": 5,
+        "name": "Install pinned Rust",
+        "started_at": "2026-12-04T12:29:13Z",
+        "completed_at": "2026-12-04T12:29:21Z",
+        "seconds": 8,
+        "conclusion": "success"
+      },
+      {
+        "number": 6,
+        "name": "Formatting",
+        "started_at": "2026-12-04T12:29:21Z",
+        "completed_at": "2026-12-04T12:29:23Z",
+        "seconds": 2,
+        "conclusion": "success"
+      },
+      {
+        "number": 7,
+        "name": "Tests",
+        "started_at": "2026-12-04T12:29:23Z",
+        "completed_at": "2026-12-04T12:31:24Z",
+        "seconds": 121,
+        "conclusion": "success"
+      },
+      {
+        "number": 8,
+        "name": "Clippy",
+        "started_at": "2026-12-04T12:31:24Z",
+        "completed_at": "2026-12-04T12:31:56Z",
+        "seconds": 32,
+        "conclusion": "success"
+      },
+      {
+        "number": 9,
+        "name": "Developer backend audit",
+        "started_at": "2026-12-04T12:31:56Z",
+        "completed_at": "2026-12-04T12:33:36Z",
+        "seconds": 100,
+        "conclusion": "success"
+      },
+      {
+        "number": 10,
+        "name": "Release build",
+        "started_at": "2026-12-04T12:33:36Z",
+        "completed_at": "2026-12-04T12:35:18Z",
+        "seconds": 102,
+        "conclusion": "success"
+      },
+      {
+        "number": 11,
+        "name": "Numerical execution equivalence smoke",
+        "started_at": "2026-12-04T12:35:18Z",
+        "completed_at": "2026-12-04T12:35:18Z",
+        "seconds": 0,
+        "conclusion": "success"
+      },
+      {
+        "number": 12,
+        "name": "Transitus preview and fail-closed gate",
+        "started_at": "2026-12-04T12:35:18Z",
+        "completed_at": "2026-12-04T12:35:19Z",
+        "seconds": 1,
+        "conclusion": "success"
+      },
+      {
+        "number": 13,
+        "name": "Exact systems and decomposition residuals",
+        "started_at": "2026-12-04T12:35:19Z",
+        "completed_at": "2026-12-04T12:35:20Z",
+        "seconds": 1,
+        "conclusion": "success"
+      },
+      {
+        "number": 14,
+        "name": "Typed relational and interchange smoke",
+        "started_at": "2026-12-04T12:35:20Z",
+        "completed_at": "2026-12-04T12:35:20Z",
+        "seconds": 0,
+        "conclusion": "success"
+      },
+      {
+        "number": 15,
+        "name": "Mensura calibration oracle",
+        "started_at": "2026-12-04T12:35:20Z",
+        "completed_at": "2026-12-04T12:35:20Z",
+        "seconds": 0,
+        "conclusion": "success"
+      },
+      {
+        "number": 16,
+        "name": "Linux process quota contract",
+        "started_at": "2026-12-04T12:35:20Z",
+        "completed_at": "2026-12-04T12:35:23Z",
+        "seconds": 3,
+        "conclusion": "success"
+      },
+      {
+        "number": 32,
+        "name": "Post Run actions/checkout@v4",
+        "started_at": "2026-12-04T12:35:23Z",
+        "completed_at": "2026-12-04T12:35:23Z",
+        "seconds": 0,
+        "conclusion": "success"
+      },
+      {
+        "number": 33,
+        "name": "Complete job",
+        "started_at": "2026-12-04T12:35:23Z",
+        "completed_at": "2026-12-04T12:35:23Z",
+        "seconds": 0,
+        "conclusion": "success"
+      }
+    ],
+    "cargo_finished": [
+      {
+        "timestamp": "2026-12-04T12:30:58.2529498Z",
+        "profile": "test",
+        "reported_duration": "1m 35s",
+        "reported_elapsed_seconds": 95
+      },
+      {
+        "timestamp": "2026-12-04T12:31:56.6624342Z",
+        "profile": "dev",
+        "reported_duration": "32.16s",
+        "reported_elapsed_seconds": 32.16
+      },
+      {
+        "timestamp": "2026-12-04T12:32:20.3646154Z",
+        "profile": "dev",
+        "reported_duration": "23.66s",
+        "reported_elapsed_seconds": 23.66
+      },
+      {
+        "timestamp": "2026-12-04T12:32:59.7573987Z",
+        "profile": "test",
+        "reported_duration": "39.37s",
+        "reported_elapsed_seconds": 39.37
+      },
+      {
+        "timestamp": "2026-12-04T12:33:36.4027518Z",
+        "profile": "test",
+        "reported_duration": "34.99s",
+        "reported_elapsed_seconds": 34.99
+      },
+      {
+        "timestamp": "2026-12-04T12:35:18.2976505Z",
+        "profile": "release",
+        "reported_duration": "1m 41s",
+        "reported_elapsed_seconds": 101
+      }
+    ],
+    "root_package_build_messages": [
+      "2026-12-04T12:29:32.6599292Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+      "2026-12-04T12:31:28.5129000Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+      "2026-12-04T12:31:56.7431117Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+      "2026-12-04T12:32:20.4410722Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+      "2026-12-04T12:33:01.4395236Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)",
+      "2026-12-04T12:33:54.0939236Z    Compiling flux-lang v0.1.0-alpha.1 (/home/runner/work/flux-lang/flux-lang)"
+    ],
+    "sources": {
+      "jobs": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47334645335/jobs?per_page=100",
+      "run": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47334645335",
+      "timing": "https://api.github.com/repos/roelchristian/flux-lang/actions/runs/47334645335/timing",
+      "logs": "https://api.github.com/repos/roelchristian/flux-lang/actions/jobs/145046810513/logs"
+    },
+    "sum_step_seconds": 379,
+    "cargo_reported_build_elapsed_seconds": 326.18,
+    "post_build_tests_tail_seconds": 26.225
+  }
+}

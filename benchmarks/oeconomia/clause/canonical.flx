@@ -1,8 +1,0 @@
-tree ::
-    | leaf z
-    | node tree tree
-size =>
-    (leaf _) : 1n
-    (node left right) : + (size left) (size right)
-!^ =>
-    ! print (size (node (leaf 1z) (node (leaf 2z) (leaf 3z))))

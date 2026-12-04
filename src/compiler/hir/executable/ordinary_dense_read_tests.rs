@@ -5,7 +5,7 @@ use crate::{
     semantic::{prepare, Mode},
 };
 
-const SOURCE: &str = include_str!("../../../../benchmarks/nucleus_iii/action-dense-read.flx");
+const SOURCE: &str = include_str!("../../../../tests/fixtures/embedding/action-dense-read.flx");
 
 #[test]
 fn action_dense_reads_verify_exact_origin_operation_and_register_window() {
@@ -145,7 +145,7 @@ fn action_real_sum_verifies_its_ordinary_owner_and_exact_operand_window() {
 }
 
 const EXACT_ROOT_READ: &str =
-    include_str!("../../../../benchmarks/nucleus_iii/action-exact-root-read.flx");
+    include_str!("../../../../tests/fixtures/embedding/action-exact-root-read.flx");
 
 #[test]
 fn exact_root_reads_verify_owner_overload_and_authored_operands() {

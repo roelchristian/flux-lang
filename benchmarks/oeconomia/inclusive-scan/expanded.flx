@@ -1,4 +1,0 @@
-amounts := [5z -2z 7z]
-balances := :] 1n (\: &+ 0z amounts)
-!^ =>
-    ! print balances

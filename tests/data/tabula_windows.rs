@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 #[test]
 fn partitioned_windows_scatter_to_input_order_and_rank_ties_stably() {

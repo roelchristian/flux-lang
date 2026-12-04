@@ -6,7 +6,7 @@ use crate::{
     FsInput, RuntimeOptions,
 };
 
-const SOURCE: &str = include_str!("../../../../../benchmarks/traversatio_v/owned-linear.flx");
+const SOURCE: &str = include_str!("../../../../../tests/fixtures/traversal/owned-linear.flx");
 
 #[test]
 fn owned_linear_stream_shares_one_machine_with_fold_and_never_reenters_hir() {
@@ -166,21 +166,21 @@ saved := stream.map &add (stream.range 1n 2n)
 fn owned_sources_captured_mapper_and_nested_native_returns_retain_lifo_order() {
     for (source, status, publications, callbacks, folds) in [
         (
-            include_str!("../../../../../benchmarks/traversatio_v/owned-capture.flx"),
+            include_str!("../../../../../tests/fixtures/traversal/owned-capture.flx"),
             56,
             1,
             2,
             1,
         ),
         (
-            include_str!("../../../../../benchmarks/traversatio_v/owned-repeat.flx"),
+            include_str!("../../../../../tests/fixtures/traversal/owned-repeat.flx"),
             22,
             1,
             4,
             1,
         ),
         (
-            include_str!("../../../../../benchmarks/traversatio_v/owned-nested.flx"),
+            include_str!("../../../../../tests/fixtures/traversal/owned-nested.flx"),
             23,
             3,
             4,
@@ -600,8 +600,8 @@ fn strict_stream_formal_controls_cancellation_before_and_after_root_output() {
     }
 }
 
-const FROZEN_EAGER: &str = include_str!("../../../../../benchmarks/probatio_v/opaque.flx");
-const FROZEN_EAGER_MIN: &str = include_str!("../../../../../benchmarks/probatio_v/opaque-min.flx");
+const FROZEN_EAGER: &str = include_str!("../../../../../tests/fixtures/streams/opaque.flx");
+const FROZEN_EAGER_MIN: &str = include_str!("../../../../../tests/fixtures/streams/opaque-min.flx");
 
 #[test]
 fn strict_stream_eager_startup_publishes_a_deferred_plan_before_the_frozen_collects() {
@@ -1300,12 +1300,12 @@ fn stream_tickets_bind_once_per_stage_per_execution_and_never_on_preview() {
 
     for (source, callbacks, work) in [
         (
-            include_str!("../../../../../benchmarks/transitus_c/callback-tickets/8000.local.flx"),
+            include_str!("../../../../../benchmarks/qualification/transitus_c/callback-tickets/8000.local.flx"),
             16_000,
             112_023,
         ),
         (
-            include_str!("../../../../../benchmarks/transitus_c/callback-tickets/64000.local.flx"),
+            include_str!("../../../../../benchmarks/qualification/transitus_c/callback-tickets/64000.local.flx"),
             128_000,
             896_023,
         ),

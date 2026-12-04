@@ -19,7 +19,8 @@ const UNOWNED_ROOT: &str = r#"!^ =>
     ! print "before"
     ! print (# (=: &| [1z -2z]))
 "#;
-const GUARDED: &str = include_str!("../../benchmarks/transitus/actio-ii/guarded-pid.flx");
+const GUARDED: &str =
+    include_str!("../../benchmarks/qualification/transitus/actio-ii/guarded-pid.flx");
 
 fn stderr(output: &Output) -> &str {
     std::str::from_utf8(&output.stderr).unwrap()
@@ -404,8 +405,10 @@ fn nested_host_runs_do_not_change_an_already_running_machine() {
         }
     }
 
-    let parsed =
-        parser::parse(include_str!("../../benchmarks/actio_iii/owned-cleanup.flx")).unwrap();
+    let parsed = parser::parse(include_str!(
+        "../../tests/fixtures/effects/control/owned-cleanup.flx"
+    ))
+    .unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {
         let mut files = Files::default();

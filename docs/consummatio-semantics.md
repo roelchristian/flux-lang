@@ -3,7 +3,7 @@
 `tools/consummatio_semantics.py` generates a deterministic typed corpus and
 compares the **same candidate binary** with explicit independent HIR and
 strict VM selection. It adds semantic counterexample collection to the
-existing [Concordia](concordia-v.md) and [Transitus](../benchmarks/TRANSITUS.md)
+existing [Concordia](concordia-v.md) and [Transitus](../benchmarks/qualification/TRANSITUS.md)
 gates. Its success does not establish full language coverage or authorize
 T.13. The historical pinned HIR comparison remains a separate requirement;
 same-revision HIR cannot replace that independent oracle.

@@ -1,3 +1,0 @@
-fact(x:z):z := ? (= x 0z) 1z (* x (fact (- x 1z)))
-!^ =>
-    ! print (fact 0z, fact 6z)

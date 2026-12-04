@@ -8,7 +8,7 @@ use flux_lang::{
 };
 use std::io::{self, Write};
 
-const TRAVERSAL: &str = include_str!("../../benchmarks/traversatio_v/owned-contextual.flx");
+const TRAVERSAL: &str = include_str!("../../tests/fixtures/traversal/owned-contextual.flx");
 const MIN_TRAVERSAL: &str = r#"pick(x:n):?n := ? (= x 9n) ?0 (?1 (// 32n x))
 check(x:n):n^n := ^ =>
     ? (= x 9n) (^: 44n) (// 32n x)

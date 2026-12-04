@@ -414,7 +414,8 @@ mod tests {
         semantic::{prepare, Mode},
     };
 
-    const SOURCE: &str = include_str!("../../../../benchmarks/actio_iii/local-factory-force.flx");
+    const SOURCE: &str =
+        include_str!("../../../../tests/fixtures/effects/control/local-factory-force.flx");
 
     #[test]
     fn generic_force_metadata_requires_complete_action_coverage_and_exact_dynamic_claim() {

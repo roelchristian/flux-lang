@@ -2,6 +2,7 @@
 mod support;
 
 mod builtin_coverage;
+mod builtin_witnesses;
 mod execution_ir;
 mod forma;
 mod generic_records;
@@ -31,4 +32,4 @@ fn run_script(dir: &TempDir, args: &[&str]) -> Output {
 
 mod dictionary_hir;
 mod record_optics_hir;
-mod urgent_type_complexity;
+mod type_admission;

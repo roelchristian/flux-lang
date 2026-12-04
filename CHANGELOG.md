@@ -72,7 +72,7 @@ or root/effect force ownership change.
 - **Mathematica II (0.100.07 Mathesis II):** Fuse verified ready real
   transcendental arrays without materializing intermediate stages. Keep
   reference diagnostic order on speculative failure, signed-zero behavior
-  and exact-wide rounding. See the [Gaussian gate](benchmarks/mathesis_ii/).
+  and exact-wide rounding. See the [Gaussian gate](https://github.com/roelchristian/flux-lang/blob/b174e44e76b60b4f2216bdaf46ddd76be99978f7/benchmarks/mathesis_ii/).
 - **Mathematica II (0.100.08 Polynomium II):** Evaluate scalar, sequence,
   or dense point batches by ordered Horner and preserve their shape.
   Use rank-one dense coefficients with the existing polynomial operations;
@@ -125,7 +125,7 @@ or root/effect force ownership change.
 - **Machina VII (0.91.07):** Dispatch selected dense, deferred-query and stream
   operations from verified VM islands over checked whole-value registers.
   Share native invocation and preserve the pre-operand numerical and
-  relational optimisation schedules. See the [Nucleus gate](benchmarks/NUCLEUS.md).
+  relational optimisation schedules. See the [Nucleus gate](https://github.com/roelchristian/flux-lang/blob/b174e44e76b60b4f2216bdaf46ddd76be99978f7/benchmarks/NUCLEUS.md).
 
 - **Machina VII (0.91.06):** Resume the checked strict sequence fold from
   scalar VM callback returns and dispatch verified scalar bodies of selected
@@ -157,7 +157,7 @@ or root/effect force ownership change.
 - **Memoria II (0.92.03):** Skip closed callable instance fitting and encode
   primitive and simple contextual witnesses in activation-local evidence IDs.
 - **Machina VII (0.91.01):** Add opt-in HIR execution counters and a verified
-  [baseline suite](benchmarks/MACHINA_VII.md) without changing the backend.
+  [baseline suite](https://github.com/roelchristian/flux-lang/blob/b174e44e76b60b4f2216bdaf46ddd76be99978f7/benchmarks/MACHINA_VII.md) without changing the backend.
 - **Expurgatio:** Remove the obsolete canonical-mode flag, Rust syntax
   selectors and no-op preparation policy. Successful preparation exposes
   checked HIR directly.
@@ -201,7 +201,7 @@ or root/effect force ownership change.
   Cartesian mapping (`@*:N`). Counted combinators, rank qualifiers,
   argument permutations, and attached derivatives extend the same family.
 - Compare aligned application with explicit tuple pairing in the
-  [Oeconomia control](benchmarks/oeconomia/applicatio/README.md).
+  [Oeconomia control](https://github.com/roelchristian/flux-lang/blob/b174e44e76b60b4f2216bdaf46ddd76be99978f7/benchmarks/oeconomia/applicatio/README.md).
 ## Draft 0.87 Concordia IV
 
 - Bundle terminal syntax highlighting and startup guidance in the installed
@@ -248,7 +248,7 @@ or root/effect force ownership change.
 
 ## Draft 0.85 Oeconomia
 
-- Add [12 executable workload pairs](benchmarks/oeconomia/report.md) comparing canonical and expanded syntax, with token, nesting, binding, and construct counts. Outputs agree in both execution modes. No new syntax.
+- Add [12 executable workload pairs](https://github.com/roelchristian/flux-lang/blob/b174e44e76b60b4f2216bdaf46ddd76be99978f7/benchmarks/oeconomia/report.md) comparing canonical and expanded syntax, with token, nesting, binding, and construct counts. Outputs agree in both execution modes. No new syntax.
 
 ## Draft 0.84 Notatio
 

@@ -11,7 +11,7 @@ The baseline checkout was clean at
 `b174e44e76b60b4f2216bdaf46ddd76be99978f7`. The
 historical reference oracle remains
 `a507ce80dda58cb3b24b459bd1ca180fdb25e5f6`, as specified by
-[`TRANSITUS.md`](../benchmarks/TRANSITUS.md).
+[`TRANSITUS.md`](../benchmarks/qualification/TRANSITUS.md).
 Historical T.C.01 timings are not observations of the modified candidate.
 No controlled performance qualification was run for this development
 review.
@@ -150,11 +150,14 @@ incomplete policy/workload matrices, duplicate or malformed receipt data,
 and attempts to substitute a declaration for measured execution.
 
 The existing Python gate regressions were independently run during this
-review: `benchmarks/transitus_test.py` (20 tests),
+review at their original pre-reorganization paths:
+`benchmarks/transitus_test.py` (20 tests),
 `benchmarks/transitus_routes_test.py` (9),
 `benchmarks/transitus_closure_test.py` (10), and
 `python3 -B -m unittest discover -s tools -p test_transitus_census.py`
-(4). They passed. These runs did not execute Flux or qualify its timing.
+(4). They passed. The three benchmark modules now live under
+`benchmarks/qualification/`; these historical counts are not a validation
+claim for the relocated source. These runs did not execute Flux or qualify its timing.
 
 An exit-zero tooling test is evidence that the tooling test passed. It is
 not evidence that the production VM meets any release gate unless the
@@ -608,7 +611,7 @@ and 11,264 with optimization on. These are real storage-overhead increases,
 not accepted physical parity. These observations precede the additional
 retained-witness payload accounting described below. The existing contract distinguishes logical
 work and wire-byte charges from physical allocation cutoffs
-([`TRANSITUS.md`](../benchmarks/TRANSITUS.md), resource qualification), so a
+([`TRANSITUS.md`](../benchmarks/qualification/TRANSITUS.md), resource qualification), so a
 truthful additional live cursor/frame reservation can change which backend
 fits a tight `max_memory` cap. This does not excuse arbitrary domain errors
 or changed logical failure precedence. Closure still requires exact

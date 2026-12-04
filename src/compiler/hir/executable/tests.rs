@@ -999,7 +999,7 @@ fn closed_root_locals_decline_forward_uses_and_unsupported_blocks() {
 
 #[test]
 fn closed_root_local_tail_checks_both_edges_and_join_register() {
-    let source = include_str!("../../../../benchmarks/transitus/root-branch.flx");
+    let source = include_str!("../../../../benchmarks/qualification/transitus/root-branch.flx");
     with_image(source, |ir, image| {
         assert!(image.has_root_locals());
         assert!(image.closed_root_action().is_some());
@@ -1044,7 +1044,8 @@ fn closed_root_local_tail_declines_nested_and_multi_predicate_control() {
 
 #[test]
 fn ordinary_suspension_verifies_owned_body_and_force_operand() {
-    let text = include_str!("../../../../benchmarks/transitus/ordinary-suspension.flx");
+    let text =
+        include_str!("../../../../benchmarks/qualification/transitus/ordinary-suspension.flx");
     with_image(text, |ir, image| {
         let (outer_scope, root) = image.closed_root_action().unwrap();
         let body = image.action_block(FunctionId(1)).unwrap();
@@ -1092,7 +1093,7 @@ fn ordinary_suspension_verifies_owned_body_and_force_operand() {
 
 #[test]
 fn direct_scalar_recovery_verifies_owner_registers_and_success_edge() {
-    let source = include_str!("../../../../benchmarks/transitus/root-recovery.flx");
+    let source = include_str!("../../../../benchmarks/qualification/transitus/root-recovery.flx");
     with_image(source, |ir, mut image| {
         let (index, original) = image
             .code
@@ -1325,7 +1326,8 @@ answer := + (add 1n 2n) (@ partial 3n)
 
 #[test]
 fn native_scalar_site_cannot_claim_an_ordinary_return_handoff() {
-    let source = include_str!("../../../../benchmarks/transitus/ordinary-suspension.flx");
+    let source =
+        include_str!("../../../../benchmarks/qualification/transitus/ordinary-suspension.flx");
     with_image(source, |ir, mut image| {
         assert!(image.closed_root_action().is_some());
         assert!(image

@@ -76,7 +76,7 @@ impl RuntimeInput for Clock {
 fn transitus_b14_injected_reference_bridge_refuses_once_without_executing_hir() {
     // Known positive checked fixture: prefix write, controlled clock call,
     // suffix write of its deterministic result.
-    let source = include_str!("../../../../benchmarks/actio_iii/host-clock-now.flx");
+    let source = include_str!("../../../../tests/fixtures/effects/control/host-clock-now.flx");
     let syntax = parser::parse(source).unwrap();
     let checked = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
     let ir = ExecutionIr::admit(checked.hir()).unwrap();

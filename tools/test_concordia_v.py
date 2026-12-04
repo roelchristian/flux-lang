@@ -1,4 +1,4 @@
-"""No Rust builds: synthetic raw artifacts exercise the standalone receipt gate."""
+"""No Rust builds: real probe paths and synthetic artifacts check the receipt gate."""
 from hashlib import sha256
 import json
 import os
@@ -85,7 +85,7 @@ def synthetic(root, platform):
                 for backend in ("hir", "vm"):
                     name = probe_id(feature, optimize, probe, backend)
                     steps[name]["source_sha256"] = (
-                        INPUTS[f"benchmarks/{probe.source}"] if probe.source else None
+                        INPUTS[probe.source] if probe.source else None
                     )
                     steps[name]["stdin_sha256"] = sha256(probe.stdin).hexdigest()
                     log(name, "stdout", probe.output)
@@ -116,6 +116,22 @@ def synthetic(root, platform):
 
 
 class ConcordiaTests(unittest.TestCase):
+    def test_configured_probe_inputs_are_real_tracked_checkout_files(self):
+        # Synthetic receipts create whatever paths the collector declares. They
+        # cannot catch an orphaned path after a repository fixture migration.
+        # Check the actual inputs too, before a manual platform run needs them.
+        for relative in INPUT_FILES:
+            with self.subTest(path=relative):
+                path = concordia_v.ROOT / relative
+                self.assertFalse(path.is_symlink(), relative)
+                self.assertTrue(path.is_file(), f"missing collector input: {relative}")
+                tracked = subprocess.run(
+                    ["git", "ls-files", "--error-unmatch", "--", relative],
+                    cwd=concordia_v.ROOT, capture_output=True, text=True,
+                    check=False, timeout=30,
+                )
+                self.assertEqual(tracked.returncode, 0, tracked.stderr)
+
     def test_supported_architecture_normalization_and_exact_inputs(self):
         for alias in ("AMD64", "x86_64"):
             self.assertEqual(host_arch(alias), "x64")

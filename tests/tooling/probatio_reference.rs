@@ -193,7 +193,7 @@ fn guarded_context_cleanup_qualifies_but_composed_native_region_is_not_full_ingr
     let cases = [
         (
             "cleanup.flx",
-            include_str!("../../benchmarks/actio_iii/owned-cleanup.flx"),
+            include_str!("../../tests/fixtures/effects/control/owned-cleanup.flx"),
             19,
             b"primary failure\n".as_slice(),
         ),
@@ -205,7 +205,7 @@ fn guarded_context_cleanup_qualifies_but_composed_native_region_is_not_full_ingr
         ),
         (
             "traversal.flx",
-            include_str!("../../benchmarks/traversatio_v/owned-contextual.flx"),
+            include_str!("../../tests/fixtures/traversal/owned-contextual.flx"),
             0,
             b"?1 []\n?1 [2 4]\n?0\nok []\nok [2 4]\nerr 44\n".as_slice(),
         ),
@@ -524,7 +524,7 @@ after
         ),
         (
             "traversal.flx",
-            include_str!("../../benchmarks/traversatio_v/owned-contextual.flx"),
+            include_str!("../../tests/fixtures/traversal/owned-contextual.flx"),
             [42, 42],
             b"?1 []
 ?1 [2 4]

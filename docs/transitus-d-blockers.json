@@ -109,7 +109,7 @@
       ],
       "status": "open",
       "problem": "Whole-workload strict ownership is incomplete. The Filter engineering snapshot owns 18 of 19 mandatory families at both policies; reconciliation now first refuses when its unseeded Scan initializer is added. All later source changes require a fresh integrated replay.",
-      "reproduction": "With an ordinary backend-audit build: python3 -B tools/consummatio_semantics.py --binary target/debug/flux --seed 130013 --cases 8 --depth 3 --shrink-steps 0 --out /tmp/consummatio-ownership-repro (fresh directory). Also run benchmarks/transitus_perf.py with --check-only, an exact build receipt and no --case filter.",
+      "reproduction": "With an ordinary backend-audit build: python3 -B tools/consummatio_semantics.py --binary target/debug/flux --seed 130013 --cases 8 --depth 3 --shrink-steps 0 --out /tmp/consummatio-ownership-repro (fresh directory). Also run benchmarks/qualification/transitus_perf.py with --check-only, an exact build receipt and no --case filter.",
       "closure_criterion": "Every mandatory whole workload and existing ownership/closure probe passes at both optimizer policies with exact output/work and zero legacy/refusal counters.",
       "remediation": {
         "state": "implemented-pending-integrated-review",
@@ -156,7 +156,7 @@
       ],
       "status": "open",
       "problem": "Current performance parity has no controlled whole-corpus passing receipt; historical optimized costs exceed limits.",
-      "reproduction": "Run benchmarks/transitus_perf.py with full workload selection, paired schema-2 detail, >=2 sessions, >=100 pairs and >=5 warmups.",
+      "reproduction": "Run benchmarks/qualification/transitus_perf.py with full workload selection, paired schema-2 detail, >=2 sessions, >=100 pairs and >=5 warmups.",
       "closure_criterion": "Every mandatory workload passes exact median/tail/short/RSS limits with costs decomposed into measured phases and unresolved costs explicitly identified.",
       "remediation": {
         "state": "implemented-in-working-tree",
@@ -172,7 +172,7 @@
       ],
       "status": "open",
       "problem": "No accepted evidence yet qualifies every ingress against the explicit production-candidate VM. The phase-3 canonical embedding client executes with clean base ownership, but lacks its required source/prepared/admitted API, authority and cancellation audit witnesses. Ordinary builds appropriately retain HIR default until T.13.",
-      "reproduction": "Run benchmarks/transitus.py --qualify-candidate with matched historical/candidate release binaries, both embedding probes, a build receipt, and candidate probe compiled with --cfg transitus_candidate. See docs/transitus-d.md. Strict collection precedes independent review; --cutover repeats with actual default after T.13.",
+      "reproduction": "Run benchmarks/qualification/transitus.py --qualify-candidate with matched historical/candidate release binaries, both embedding probes, a build receipt, and candidate probe compiled with --cfg transitus_candidate. See docs/transitus-d.md. Strict collection precedes independent review; --cutover repeats with actual default after T.13.",
       "closure_criterion": "The same explicit candidate VM owns every ingress, including prepared/readmitted embedding and REPL evaluation; frontend-only commands do not execute. Repeat all gates with the actual VM default in T.13.",
       "remediation": {
         "state": "implemented-in-working-tree",
@@ -202,7 +202,7 @@
       ],
       "status": "open",
       "problem": "No independent unconditional GO exists for a single integrated release candidate.",
-      "reproduction": "python3 -B benchmarks/consummatio.py --candidate FULL_SHA; independently review the strict --qualify-candidate historical report and all mandatory D evidence. Replay transitus.py --cutover with accepted D evidence after the T.13 default switch.",
+      "reproduction": "python3 -B benchmarks/qualification/consummatio.py --candidate FULL_SHA; independently review the strict --qualify-candidate historical report and all mandatory D evidence. Replay transitus.py --cutover with accepted D evidence after the T.13 default switch.",
       "closure_criterion": "Independent reviewer distinct from implementation authors accepts all 12 gates and closes every blocker at the same exact candidate; all existing gates rerun successfully."
     },
     {
@@ -268,7 +268,7 @@
       ],
       "status": "open",
       "problem": "Broadened ordinary startup can claim a partial image whose transitive Native StreamCollect bridge requests recursive HIR. Optional Preview then fails valid dependent-stream programs at the VM startup boundary, while clean b174e44 and explicit HIR succeed.",
-      "reproduction": "Run benchmarks/nucleus.py workload stream-demand with FLUX_REGISTRUM=1 and both optimizer policies, or benchmarks/transitus.py with --registrum-preview --skip-perf. Phase-2 dbacc6c9 and phase-3 ec4de83c fail with R0002 reference evaluator entered during VM startup at choose x. Clean b174e44 HIR/Preview controls pass. Exact source and raw controls: /tmp/consummatio-phase3-stream-demand-regression; calibration: /tmp/consummatio-phase3-calibration.json.",
+      "reproduction": "Run benchmarks/qualification/numerical.py workload stream-demand with FLUX_REGISTRUM=1 and both optimizer policies, or benchmarks/qualification/transitus.py with --registrum-preview --skip-perf. Phase-2 dbacc6c9 and phase-3 ec4de83c fail with R0002 reference evaluator entered during VM startup at choose x. Clean b174e44 HIR/Preview controls pass. Exact source and raw controls: /tmp/consummatio-phase3-stream-demand-regression; calibration: /tmp/consummatio-phase3-calibration.json.",
       "closure_criterion": "Independently reconstruct transitive startup execution closure and reject partial startup claims reaching legacy demand, including unresolved dynamic edges without a complete target universe. Preserve partial bodies for HIR-owned Preview startup, complete generic VM-owned demand, source/order/work/fault semantics and unchanged reference guards. Pass bounded positive/fault/work controls, malformed-image negatives, both-policy historical Preview calibration and strict no-HIR controls on the final integrated artifact.",
       "remediation": {
         "state": "implemented-pending-integrated-review",

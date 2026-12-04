@@ -1,0 +1,83 @@
+[
+  {
+    "name": "work-budget-debit",
+    "path": "src/runtime/resources.rs",
+    "old": "self.remaining().checked_sub(units).ok_or(WORK_LIMIT)?",
+    "new": "self.remaining().checked_sub(0).ok_or(WORK_LIMIT)?",
+    "test": "resource_limits::memory_and_work_limits_fault_before_executing_later_statements",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--test",
+      "data",
+      "resource_limits::memory_and_work_limits_fault_before_executing_later_statements",
+      "--",
+      "--exact"
+    ],
+    "exit_code": 101,
+    "detected_by_runtime_assertion": true,
+    "log": "/tmp/flux-phase2-mutant-work-budget-debit.log",
+    "log_sha256": "e2da81312bb963327d265b18628cd100b4e53c6ad672aef58df6c793603c88a4",
+    "assertion_excerpt": "---- resource_limits::memory_and_work_limits_fault_before_executing_later_statements stdout ----\n\nthread 'flux-semantic-fixture' panicked at tests/data/../support/semantic.rs:167:13:\nassertion `left != right` failed: independent=false, optimize=true, limits=[(\"FLUX_MAX_WORK\", \"400\")]\n\n<< \"arr\"\nm := form [8n 8n] (.. 1z 64z)\n!^ =>\n    ! print \"before\"\n    ! print # (arr.mul m m)\n: expected a failure\n  left: 0\n right: 0\n"
+  },
+  {
+    "name": "lost-element-policy",
+    "path": "tests/support/semantic.rs",
+    "old": "\"FLUX_MAX_ELEMENTS\" => resources.max_elements = number(name, value)?,",
+    "new": "\"FLUX_MAX_ELEMENTS\" => { let _: usize = number(name, value)?; },",
+    "test": "monas_ii::ordered_sequence_collection_and_traversal_agree_and_stop_at_empty",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--test",
+      "data",
+      "monas_ii::ordered_sequence_collection_and_traversal_agree_and_stop_at_empty",
+      "--",
+      "--exact"
+    ],
+    "exit_code": 101,
+    "detected_by_runtime_assertion": true,
+    "log": "/tmp/flux-phase2-mutant-lost-element-policy.log",
+    "log_sha256": "1347823a0bffc313ff613670a4d8d72e7b2768f6fb8579aca50eb2b1673348e1",
+    "assertion_excerpt": "---- monas_ii::ordered_sequence_collection_and_traversal_agree_and_stop_at_empty stdout ----\n\nthread 'flux-semantic-fixture' panicked at tests/data/../support/semantic.rs:167:13:\nassertion `left != right` failed: independent=false, optimize=true, limits=[(\"FLUX_MAX_ELEMENTS\", \"5\")]\n\nbranch(x: z): [z] := [x (+ x 1z)]\n!^ =>\n    ! print \"before traversal\"\n    result : [[z]] := @>/ &branch [1z 2z 3z]\n    ! print result\n: expected a failure\n  left: 0\n right: 0\n"
+  },
+  {
+    "name": "cumulative-type-quota",
+    "path": "src/compiler/types/context/complexity.rs",
+    "changes": [
+      [
+        "AtomicU8, Ordering",
+        "AtomicU8, AtomicUsize, Ordering"
+      ],
+      [
+        "failure: AtomicU8,",
+        "failure: AtomicU8,\n    mutation_nodes: AtomicUsize,"
+      ],
+      [
+        "if self.nodes == MAX_TYPE_NODES {",
+        "if self.cx.complexity.mutation_nodes.fetch_add(1, Ordering::Relaxed) >= MAX_TYPE_NODES {"
+      ]
+    ],
+    "test": "type_admission::independent_polymorphic_types_do_not_share_an_admission_budget",
+    "command": [
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--test",
+      "compiler",
+      "type_admission::independent_polymorphic_types_do_not_share_an_admission_budget",
+      "--",
+      "--exact"
+    ],
+    "exit_code": 101,
+    "detected_by_runtime_assertion": true,
+    "log": "/tmp/flux-phase2-mutant-cumulative-type-quota.log",
+    "log_sha256": "150161c65ade563ba50007f6b0a59d3fc71fd0f083637c03d2d03298ead6d8b0",
+    "assertion_excerpt": "---- type_admission::independent_polymorphic_types_do_not_share_an_admission_budget stdout ----\n\nthread 'type_admission::independent_polymorphic_types_do_not_share_an_admission_budget' panicked at tests/compiler/type_admission.rs:380:38:\neach independent type has its own admission budget: Error { start: 3160, message: \"E0200: compiler type complexity limit exceeded: a type may expand to at most 16384 nodes\", detail: Some(Detail { structured: Some(Diagnostic { category: Type, severity: Error, primary: Span { start: 3160, end: 3160 }, related: [], message: \"compiler type complexity limit exceeded: a type may expand to at most 16384 nodes\", expected: None, actual: None, constraint: None, suggestion: None }), interactive: None }) }\n"
+  }
+]

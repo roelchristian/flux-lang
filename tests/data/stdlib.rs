@@ -316,7 +316,7 @@ ligature := "\u{fb03}"
 
 #[test]
 fn unicode_grapheme_and_normalization_work_is_bounded() {
-    use super::specialised_arrays::{equivalent_canonical, Outcome};
+    use crate::support::semantic::{equivalent_canonical, Outcome};
     let graphemes = r#"
 << "str"
 !^ =>

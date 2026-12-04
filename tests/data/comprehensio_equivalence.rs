@@ -1,5 +1,5 @@
 //! Guard observable staging before considering comprehension fusion.
-use super::specialised_arrays::{equivalent_canonical, Outcome};
+use crate::support::semantic::{equivalent_canonical, Outcome};
 
 #[test]
 fn eager_stages_match_combinators_in_generic_and_optimized_execution() {

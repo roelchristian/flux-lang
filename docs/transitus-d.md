@@ -74,10 +74,10 @@ this special artifact.
 
 ## Reuse the existing qualification suites
 
-The existing [Transitus cutover runner](../benchmarks/TRANSITUS.md),
-[performance protocol](../benchmarks/TRANSITUS-PERFORMANCE.md),
-[ownership](../benchmarks/TRANSITUS-OWNERSHIP.md),
-[closure](../benchmarks/TRANSITUS-CLOSURE.md), routes, source census and
+The existing [Transitus cutover runner](../benchmarks/qualification/TRANSITUS.md),
+[performance protocol](../benchmarks/qualification/TRANSITUS-PERFORMANCE.md),
+[ownership](../benchmarks/qualification/TRANSITUS-OWNERSHIP.md),
+[closure](../benchmarks/qualification/TRANSITUS-CLOSURE.md), routes, source census and
 [Concordia](concordia-v.md) remain the sources of execution evidence.
 The [typed differential generator](consummatio-semantics.md) supplements
 them. It does not replace the pinned historical HIR oracle or controlled
@@ -105,7 +105,7 @@ is not an invented kernel clock.
 Show current obligations without fabricating a receipt:
 
 ```sh
-python3 -B benchmarks/consummatio.py --candidate "$(git rev-parse HEAD)"
+python3 -B benchmarks/qualification/consummatio.py --candidate "$(git rev-parse HEAD)"
 ```
 
 Exit 1 and twelve unqualified gates are expected without accepted
@@ -160,7 +160,7 @@ authorship, signatures or build provenance.
 The final existing gate requires both receipts:
 
 ```sh
-python3 -B benchmarks/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
+python3 -B benchmarks/qualification/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
   --reference-probe "$REFERENCE/transitus-probe" \
   --candidate-probe "$CANDIDATE/transitus-probe" \
   --cutover --receipt /archive/build-and-review.json \
@@ -169,14 +169,14 @@ python3 -B benchmarks/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release
 
 Collect historical and ingress evidence **before** independent D review
 without changing the production default. Compile the candidate embedding
-probe from the same `benchmarks/transitus/probe.rs` source with the
+probe from the same `benchmarks/qualification/transitus/probe.rs` source with the
 additional rustc flag `--cfg transitus_candidate` (the historical build
 omits that flag). The candidate probe accepts `--candidate-vm` and wraps
 all its execution in explicit VM selection. Unknown arguments are rejected.
 Then run:
 
 ```sh
-python3 -B benchmarks/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
+python3 -B benchmarks/qualification/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
   --reference-probe "$REFERENCE/transitus-probe" \
   --candidate-probe "$CANDIDATE/transitus-candidate-probe" \
   --qualify-candidate --receipt /archive/matched-builds.json

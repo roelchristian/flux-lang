@@ -1,9 +1,9 @@
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn matrix_power_agrees_with_written_ascending_order_contractions() {
     equivalent(
-        include_str!("../../benchmarks/contractio_v/ordered-power.flx"),
+        include_str!("../../tests/fixtures/numerical/ordered-power.flx"),
         Outcome::Ok("ok ((1b, [2.00 0.000 1.0 1], 1b), (1b, 0), (1b, 1b, 1b))\n"),
         &[],
     );

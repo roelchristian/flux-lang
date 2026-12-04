@@ -1,11 +1,26 @@
-use crate::support::{configure_execution, piped_output, script_command, TempDir};
-use std::{path::Path, process::Output};
+use crate::support::{
+    configure_execution, piped_output, script_command, semantic_options, with_semantic_stack,
+    TempDir,
+};
+use flux_lang::{
+    parser,
+    semantic::{prepare, Mode},
+    ExecutionBackend, FsInput,
+};
+use std::{cell::OnceCell, io::Cursor, path::Path, process::Output};
 
-pub(super) struct Fixture(TempDir);
+/// Source fixtures stay in memory unless their test needs files or a CLI route.
+pub(super) struct Fixture {
+    source: String,
+    directory: OnceCell<TempDir>,
+}
 
 impl Fixture {
     pub(super) fn new(source: &str) -> Self {
-        Self(TempDir::with_script("flux-language", "main.flx", source))
+        Self {
+            source: source.to_owned(),
+            directory: OnceCell::new(),
+        }
     }
 
     pub(super) fn canonical(source: &str) -> Self {
@@ -13,11 +28,14 @@ impl Fixture {
     }
 
     pub(super) fn path(&self) -> &Path {
-        self.0.path()
+        self.directory
+            .get_or_init(|| TempDir::with_script("flux-language", "main.flx", &self.source))
+            .path()
     }
 
     pub(super) fn write(&self, filename: &str, source: &str) {
-        self.0.write(filename, source);
+        self.path();
+        self.directory.get().unwrap().write(filename, source);
     }
 
     pub(super) fn cli(&self, mode: &str, input: &str) -> Output {
@@ -32,7 +50,57 @@ impl Fixture {
     }
 
     pub(super) fn accepts(&self, input: &str, expected: &str) {
-        self.accepts_in_modes(input, expected, &["check", "hir", "run-hir", ""]);
+        // Tests that materialise files retain admission/introspection/CLI route
+        // coverage: they may depend on module loading, cwd or host behaviour.
+        if self.directory.get().is_some() {
+            self.accepts_in_modes(input, expected, &["check", "hir", "run-hir", ""]);
+            return;
+        }
+        self.accepts_source(input, expected);
+    }
+
+    pub(super) fn accepts_with_policies(&self, expected: &str) {
+        if self.directory.get().is_some() {
+            canonical_execution_matrix(self, &[], |output| {
+                assert!(
+                    output.status.success() && output.stderr.is_empty(),
+                    "{output:?}"
+                );
+                assert_eq!(output.stdout, expected.as_bytes());
+            });
+        } else {
+            accepts_with_policies(&self.source, expected);
+        }
+    }
+
+    fn accepts_source(&self, input: &str, expected: &str) {
+        // Borrow only source and console data: Fixture's lazy directory is not
+        // shared with the worker, and all runtime policy is selected inside it.
+        let source = self.source.as_str();
+        with_semantic_stack(move || {
+            let diagnostic = |error: flux_lang::Error| error.diagnostic("main.flx", source);
+            let program =
+                parser::parse(source).unwrap_or_else(|error| panic!("{}", diagnostic(error)));
+            let prepared = prepare(&program, Mode::Script)
+                .unwrap_or_else(|error| panic!("{}", diagnostic(error)));
+            let mut stdout = Vec::new();
+            let result = ExecutionBackend::Default.during(|| {
+                prepared.run_with_host_options(
+                    &mut FsInput,
+                    &mut Cursor::new(input.as_bytes()),
+                    &[],
+                    &mut stdout,
+                    semantic_options(),
+                )
+            });
+            let result = result.unwrap_or_else(|error| panic!("{}", diagnostic(error)));
+            assert_eq!(result.status, 0, "script returned nonzero status");
+            assert_eq!(
+                String::from_utf8(stdout).expect("Flux output is UTF-8"),
+                expected,
+                "source fixture:\n{source}",
+            );
+        });
     }
 
     fn accepts_in_modes(&self, input: &str, expected: &str, modes: &[&str]) {
@@ -60,9 +128,9 @@ impl Fixture {
     }
 }
 
-/// Check and execute a canonical standalone script through both CLI runners.
+/// Compile and execute ordinary standalone semantics once in process.
 pub(super) fn accepts_canonical_script(source: &str, expected: &str) {
-    Fixture::canonical(source).accepts_in_modes("", expected, &["check", "run-hir", ""]);
+    Fixture::canonical(source).accepts("", expected);
 }
 
 /// Execute in both CLI runners with the optimized and generic runtime policies.
@@ -134,11 +202,30 @@ pub(super) fn rejects_canonical(source: &str, words: &[&str]) {
 }
 
 fn rejects_case(fixture: Fixture, source: &str, words: &[&str]) {
-    let out = fixture.cli("check", "");
-    let error = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && out.stdout.is_empty(), "{source}");
+    let source_error = fixture
+        .directory
+        .get()
+        .is_none()
+        .then(|| crate::support::semantic::source_rejection(source));
+    let diagnostic = match source_error.flatten() {
+        Some(error) => error.diagnostic("main.flx", source),
+        None => {
+            let out = fixture.cli("check", "");
+            assert!(!out.status.success() && out.stdout.is_empty(), "{source}");
+            String::from_utf8(out.stderr).expect("UTF-8 CLI diagnostic")
+        }
+    };
     assert!(
-        words.iter().all(|word| error.contains(word)),
-        "expected {words:?}: {error}"
+        words.iter().all(|word| diagnostic.contains(word)),
+        "expected {words:?}: {diagnostic}\nsource fixture:\n{source}"
+    );
+}
+
+/// Ordinary semantic equivalence retains both optimizer policies in process.
+pub(super) fn accepts_with_policies(source: &str, expected: &str) {
+    crate::support::semantic::equivalent(
+        source,
+        crate::support::semantic::Outcome::Ok(expected),
+        &[],
     );
 }

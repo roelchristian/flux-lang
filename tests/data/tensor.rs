@@ -1,7 +1,7 @@
 use crate::support::flux;
 
 use super::script::{self, Script};
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 fn run(source: &str, result: Outcome<'_>, limits: &[(&str, &str)]) {
     equivalent(&format!("<< \"arr\"\n{source}"), result, limits);

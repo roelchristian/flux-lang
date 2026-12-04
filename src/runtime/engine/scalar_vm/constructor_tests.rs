@@ -6,7 +6,7 @@ use crate::{
     CancellationToken, FsInput, RuntimeOptions,
 };
 
-const MANDATORY: &str = include_str!("../../../../benchmarks/transitus/evidence.flx");
+const MANDATORY: &str = include_str!("../../../../benchmarks/qualification/transitus/evidence.flx");
 const COMPOSED: &str = include_str!("../../../../tests/fixtures/consummatio/constructor-map.flx");
 
 #[test]

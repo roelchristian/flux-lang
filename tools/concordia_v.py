@@ -57,29 +57,29 @@ class Probe:
     vm_paths: tuple = ()
 
 
-CLOSED = "transitus/closed-root.flx"
+CLOSED = "benchmarks/transitus/closed-root.flx"
 PROBES = (
     Probe("cli", (), 42, b"", "cli", CLOSED),
     Probe("checked-alias", ("run-hir",), 42, b"", "cli", CLOSED),
     Probe("phases", ("phases",), 0, b"", "phases", CLOSED),
     Probe("profile", ("profile",), 42, b"", "profile", CLOSED),
     Probe("repl", ("repl",), 0, b"42 : n\n", "repl", stdin=b"+ 40n 2n\n:quit\n"),
-    Probe("host-cleanup", (), 19, b"primary failure\n", "cli", "actio_iii/owned-cleanup.flx"),
+    Probe("host-cleanup", (), 19, b"primary failure\n", "cli", "tests/fixtures/effects/control/owned-cleanup.flx"),
     Probe("traversal", (), 0, b"?1 []\n?1 [2 4]\n?0\nok []\nok [2 4]\nerr 44\n",
-          "cli", "traversatio_v/owned-contextual.flx",
+          "cli", "tests/fixtures/traversal/owned-contextual.flx",
           vm_paths=(("traversal_published", 6), ("traversal_callback_returned", 8))),
     Probe("query-stream-fold", (), 0, b"before\n[{id := 1}]\nafter\n",
-          "cli", "nucleus_ii/ready-in-query.flx",
+          "cli", "benchmarks/nucleus_ii/ready-in-query.flx",
           vm_paths=(("query_published", 1), ("stream_callback_returned", 2),
                     ("seeded_fold_published", 1))),
     Probe("staged-once", (), 0, b"staged input\narray [3 2] [0 -0 -1 -3 2 4]\n",
-          "cli", "nucleus_ii/staged-once.flx"),
+          "cli", "benchmarks/nucleus_ii/staged-once.flx"),
 )
 
 
 INPUT_FILES = (
     "Cargo.toml", "Cargo.lock",
-    *sorted({f"benchmarks/{probe.source}" for probe in PROBES if probe.source}),
+    *sorted({probe.source for probe in PROBES if probe.source}),
 )
 
 
@@ -481,7 +481,7 @@ def verify_platform(directory, platform_id, candidate, run, inputs):
                         if type(step) is not dict:
                             raise ValueError("probe input evidence is missing")
                         expected_input = (
-                            trusted_inputs.get(f"benchmarks/{probe.source}") if probe.source else None
+                            trusted_inputs.get(probe.source) if probe.source else None
                         )
                         if (step.get("source_sha256") != expected_input
                                 or step.get("stdin_sha256") != hashlib.sha256(probe.stdin).hexdigest()):
@@ -628,7 +628,7 @@ def collect(args):
                             cmd = [binary, "--backend", backend, *probe.argv]
                             source_sha = None
                             if probe.source:
-                                path = f"benchmarks/{probe.source}"
+                                path = probe.source
                                 source = work / "probe.flx"
                                 shutil.copyfile(ROOT / path, source)
                                 source_sha = file_digest(source)

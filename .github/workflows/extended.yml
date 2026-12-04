@@ -1,0 +1,14 @@
+name: Probatio extended validation
+
+on:
+  schedule:
+    - cron: '17 3 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualification:
+    name: Scheduled or manual release and extended qualification
+    uses: ./.github/workflows/qualification.yml

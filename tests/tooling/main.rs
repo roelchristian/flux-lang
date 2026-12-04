@@ -11,9 +11,8 @@ mod compositio;
 mod constantia;
 #[cfg(not(feature = "vm-only-qualification"))]
 mod consummatio_semantics;
-mod derivatio;
 mod electio;
-mod elevatio;
+mod formatter_round_trip;
 mod instrumenta;
 mod layout;
 mod mathematica;

@@ -59,7 +59,7 @@ Build using locked Rust 1.85, `backend-audit`, a dedicated target directory
 and one job. Run the feature-enabled library, data and tooling suites,
 strict all-target Clippy, the census and its negative drift tests. Use the
 resulting audited CLI and its exact digest with the
-[per-case gate](../benchmarks/TRANSITUS-OWNERSHIP.md). Run Transitus preview
+[per-case gate](../benchmarks/qualification/TRANSITUS-OWNERSHIP.md). Run Transitus preview
 only as non-certifying calibration; the strict cutover still requires
 a separate receipt and independently verified ownership across all
 executing ingress and continuation paths.

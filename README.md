@@ -14,9 +14,8 @@ The [Transitus D — Consummatio contract](docs/transitus-d.md) bounds the
 remaining VM cutover work with twelve mandatory gates and a finite blocker
 register. Production cutover remains **NO-GO** pending qualification.
 
-The [Oeconomia corpus](benchmarks/oeconomia/README.md) checks that compact
-programs have the same observable results as their expanded equivalents
-and records how much source notation each uses.
+The [benchmark suite](benchmarks/README.md) measures runtime performance.
+Semantic regressions and independent numerical oracles live in `tests/`.
 
 ## Quickstart
 
@@ -98,5 +97,7 @@ and [layout rules](docs/specification.md#restricted-offside-syntax).
 - [Type and evidence judgments](docs/type-evidence.md): how checking composes type, shape, contextual, and effect evidence.
 - [Implementation guide](docs/implementation.md): contributor checks, benchmarks,
   and [host limits](docs/implementation.md#runtime-policy).
+- [Testing policy](TESTING.md): semantic ownership, regression admission and CI tiers;
+  [Probatio VI evidence](docs/testing/README.md) records consolidation mappings and measurements.
 - [Migration guide](docs/migration.md): convert older source or replay a pinned tool.
 - [Changelog](CHANGELOG.md): release highlights.

@@ -1,0 +1,13 @@
+<< "../../../../examples/modules/effects/finalization.flx" : fin
+
+work : !(z ^ s) := ! =>
+    mark := ! print "work"
+    ^1 (// 1z 0z)
+
+cleanup : !(() ^ z) := ! =>
+    mark := ! print "cleanup"
+    ^1 ()
+
+!^ =>
+    ! print "before"
+    ! print (! (fin.ensure work cleanup))

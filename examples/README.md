@@ -195,8 +195,8 @@ This changes limits, not the fixture size. Consult the
 in ordinary and strict HIR modes with optimization on and off. Source
 libraries are checked through their consumers. See the
 [language reference](../docs/specification.md) for the rules behind the examples.
-The [Oeconomia corpus](../benchmarks/oeconomia/README.md) gives the
-reproduction command for equivalent canonical and expanded workloads.
+The [benchmark suite](../benchmarks/README.md) documents runtime
+measurements; canonical-versus-expanded regressions belong to the test suite.
 
 [Textus literals](library/text-literals.flx) combine raw and multiline text,
 typed formatting, interpolation, and explicit Unicode normalization.

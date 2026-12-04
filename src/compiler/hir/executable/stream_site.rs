@@ -478,7 +478,7 @@ load(k:n):[n] := stream.collect (stream.range k 2n)
 
     #[test]
     fn owning_the_stream_terminal_requires_the_authored_callback_and_finish() {
-        let source = include_str!("../../../../benchmarks/traversatio_v/owned-linear.flx");
+        let source = include_str!("../../../../tests/fixtures/traversal/owned-linear.flx");
         let syntax = crate::parser::parse(source).unwrap();
         let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = checked.execution_ir();
