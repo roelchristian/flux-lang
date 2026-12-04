@@ -10,6 +10,8 @@ use std::{cell::Cell, fs::OpenOptions, io::Write, path::PathBuf};
 
 thread_local! {
     static ROUTE: Cell<&'static str> = const { Cell::new("embedding") };
+    #[cfg(test)]
+    static STRICT_TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Label a CLI ingress for developer audits; the label never selects code.
@@ -131,7 +133,28 @@ pub(super) struct Request {
 }
 
 impl Request {
+    #[cfg(test)]
+    pub(super) fn during_strict_test<T>(path: PathBuf, run: impl FnOnce() -> T) -> T {
+        struct Restore(Option<PathBuf>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = STRICT_TEST_PATH.replace(self.0.take());
+            }
+        }
+        let _restore = Restore(STRICT_TEST_PATH.replace(Some(path)));
+        run()
+    }
+
     pub(super) fn current() -> Result<Option<Self>, &'static str> {
+        #[cfg(test)]
+        if let Some(path) = STRICT_TEST_PATH.with(|current| current.borrow().clone()) {
+            return Ok(Some(Self {
+                route: ROUTE.get(),
+                path,
+                reference: Some(ReferenceMode::Strict),
+                trace_limit: Some(4),
+            }));
+        }
         let Some(path) = std::env::var_os("FLUX_BACKEND_AUDIT").filter(|path| !path.is_empty())
         else {
             return Ok(None);

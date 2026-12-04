@@ -67,6 +67,8 @@ mod opcode_pairs;
 mod ready_packed_tests;
 #[cfg(test)]
 mod reditus;
+#[cfg(all(test, feature = "backend-audit"))]
+mod reference_bridge_test;
 
 /// Compatibility toggle for developer-only mixed execution. Explicit
 /// [ExecutionBackend] scopes take precedence.
@@ -1543,6 +1545,12 @@ impl<'a> Machine<'a> {
                     self.put(dest, action, span)?;
                 }
                 Instruction::ForceHostLeaf { dest, action, site } => {
+                    #[cfg(all(test, feature = "backend-audit"))]
+                    if reference_bridge_test::take_at(span.start) {
+                        // Intentionally attempt the actual, forbidden bridge
+                        // while the normal VM audit owner is still active.
+                        eval.eval(instruction.source, self.active.env)?;
+                    }
                     let value = self.take(action, span)?;
                     self.scopes
                         .last_mut()
