@@ -253,14 +253,33 @@ mod window {
     const EARLIER_FAULT: &str =
         include_str!("../../../../../benchmarks/query_window/earlier-fault.flx");
     const OPAQUE: &str = include_str!("../../../../../benchmarks/query_window/opaque-formal.flx");
-    const ESCAPED: &str =
+    const RETURNED: &str =
         include_str!("../../../../../benchmarks/query_window/opaque-returned.flx");
+    const RELAY: &str = include_str!("../../../../../benchmarks/query_window/opaque-relay.flx");
     const ROWS: &str = "before\n#[({id := 3}, 30) ({id := 1}, 10) ({id := 2}, 20)]\nafter\n";
 
     #[test]
     fn strict_window_matches_reference_and_publishes_once() {
+        // The Window callback runs after the donor's query has returned.
+        // Force an actual donor-frame lookup, in addition to the literal
+        // callback in the checked returned-plan fixture.
+        let captured = RETURNED.replace(
+            "scores(t:#.{ id: z }): [z] := [30z 10z 20z]",
+            "scores(t:#.{ id: z }): [z] :=\n        snapshot := input\n        [30z 10z 20z]",
+        );
+        let returned_fault = RETURNED.replace(
+            "scores(t:#.{ id: z }): [z] := [30z 10z 20z]",
+            "scores(t:#.{ id: z }): [z] :=\n        gate := 0z\n        score := // 1z gate\n        [score 10z 20z]",
+        );
         for (source, rendered, fault) in [
             (DIRECT, ROWS, None),
+            (RETURNED, ROWS, None),
+            (&captured, ROWS, None),
+            (
+                &returned_fault,
+                "before\n",
+                Some(("// 1z gate", "division by zero")),
+            ),
             (EMPTY, "before\n#[]\nafter\n", None),
             (
                 EMPTY_FAULT,
@@ -346,7 +365,17 @@ mod window {
 
     #[test]
     fn preview_does_not_adopt_window_and_strict_refuses_opaque_producers_before_effects() {
-        for (source, owns) in [(DIRECT, true), (OPAQUE, false), (ESCAPED, false)] {
+        let captured_scalar = RETURNED.replace(
+            "    scores(t:#.{ id: z }): [z] := [30z 10z 20z]",
+            "    score := 30z\n    scores(t:#.{ id: z }): [z] := [score 10z 20z]",
+        );
+        for (source, owns) in [
+            (DIRECT, true),
+            (RETURNED, true),
+            (OPAQUE, false),
+            (RELAY, false),
+            (&captured_scalar, false),
+        ] {
             let syntax = parser::parse(source).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
             for optimize in [false, true] {

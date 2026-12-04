@@ -156,7 +156,7 @@ impl CallClaim {
             Callee::Stream(site) if site.operation == CoreOp::StreamCollect => VerifiedDemand(None),
             Callee::Stream(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Query(site) if site.operation == CoreOp::QueryMaterialize => {
-                VerifiedDemand(None)
+                VerifiedDemand(site.callback.map(qualify))
             }
             Callee::Query(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Traversal(site) => VerifiedDemand(Some(qualify(site.callback))),

@@ -84,6 +84,10 @@ impl CapturaBindings {
         }
     }
 
+    pub(super) fn callable_body(&self, symbol: SymbolId) -> Option<ExprId> {
+        self.definitions.get(&symbol).copied()
+    }
+
     /// The checked value initializer, not the body of a declared callable,
     /// bound formal, or pattern. Callers must separately prove lexical access.
     pub(super) fn immutable_value(&self, symbol: SymbolId) -> Option<ExprId> {

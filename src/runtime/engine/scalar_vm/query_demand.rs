@@ -68,14 +68,25 @@ impl Machine<'_> {
         };
         let window = self.image.code.query_window_lane()
             && matches!(call.result(), Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_)));
+        let mut expected = site.callback;
         let ticket = Ticket::prepare(
             &plan,
             Some(&mut |f, ty, span| {
+                if site.callback.is_some() {
+                    // Exactly one Window callback must be the verifier's
+                    // owner. Check each materialization, not just creation.
+                    return window
+                        && query_window_signature(ty)
+                        && self
+                            .native_callback(f, ty, span)
+                            .is_ok_and(|actual| expected.take() == Some(actual));
+                }
                 (matches!(ty, Type::Fun(_, output) if matches!(output.as_ref(), Type::Table(_)))
                     || window && query_window_signature(ty))
                     && self.native_callback(f, ty, span).is_ok()
             }),
         )
+        .filter(|_| expected.is_none())
         .ok_or_else(|| invariant(span, "verified query materialization lost its closed plan"))?;
         // Same terminal admission before stack reservation and first source.
         eval.tick(span)?;
