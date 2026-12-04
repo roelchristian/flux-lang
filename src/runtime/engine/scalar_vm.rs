@@ -49,6 +49,8 @@ mod exceptio;
 mod exceptio_tests;
 mod native_demand;
 mod query_demand;
+mod ready_entries;
+use ready_entries::{OwnedReadyEntry, ReadyEntries, ReadyEntry};
 mod seeded;
 mod spectral_demand;
 mod staged_packed;
@@ -85,6 +87,7 @@ pub fn with_registrum<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
 pub(super) struct Image {
     code: ExecutableModule,
     owners: RegionOwnership,
+    ready_entries: ReadyEntries,
     /// Only functions with a callback-free lexical site are stored here.
     contextual_captures: std::collections::HashMap<FunctionId, Box<[u32]>>,
 }
@@ -335,7 +338,7 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
     let scalar = physical.map(|code| {
         let region = owners.next().expect("three independently verified regions");
         code.zip(region)
-            .map(|(code, region)| Image::new(code, region))
+            .map(|(code, region)| Image::new(ir, code, region))
     });
     let reference_folds = (0..program.arena.len())
         .filter_map(|index| FoldSite::admit(ir, ExprId(index)))
@@ -375,8 +378,9 @@ impl Image {
         }
     }
 
-    fn new(code: ExecutableModule, owners: RegionOwnership) -> Self {
+    fn new(ir: ExecutionIr<'_>, code: ExecutableModule, owners: RegionOwnership) -> Self {
         let mut contextual_captures = std::collections::HashMap::new();
+        let mut ready_entries = Vec::new();
         for index in 0..code.functions.len() {
             let id = FunctionId(index as u32);
             let mut heads = code.capture_heads(id).collect::<Vec<_>>();
@@ -385,10 +389,14 @@ impl Image {
                 heads.dedup();
                 contextual_captures.insert(id, heads.into_boxed_slice());
             }
+            if let Some(site) = OwnedReadyEntry::checked(ir, &code, id) {
+                ready_entries.push(site);
+            }
         }
         Self {
             code,
             owners,
+            ready_entries: ReadyEntries::from_ordered(ready_entries),
             contextual_captures,
         }
     }
@@ -1296,26 +1304,19 @@ impl<'a> Machine<'a> {
     #[inline(never)]
     fn attempt_ready_packed(&mut self, eval: &mut Eval<'_>, at: Pc, span: Span) -> R<()> {
         use crate::hir_eval::numerical_plan::{self, Attempt};
-        let code = &self.image.code;
-        let owner = self.active.function;
-        let (site, startup_compare) = if let Some(site) = code.ready_packed_entry(eval.p, owner, at)
-        {
-            (site, false)
-        } else if eval.vm_startup_active
-            && eval.backend == ExecutionBackend::Vm
-            && self.active.env == 0
-            && !eval.controlled
-            && crate::hir_eval::resources::optimized()
-        {
-            let Some(site) =
-                code.startup_ready_comparison(ExecutionIr::from_prepared(eval.p), owner, at)
-            else {
-                return Ok(());
-            };
-            eval.record(Event::VmStartupReadyCompareAttempt);
-            (site, true)
-        } else {
-            return Ok(());
+        let (site, startup_compare) = match self.image.ready_entries.get(self.active.function, at) {
+            Some(ReadyEntry::Body(site)) => (site, false),
+            Some(ReadyEntry::StartupComparison(site))
+                if eval.vm_startup_active
+                    && eval.backend == ExecutionBackend::Vm
+                    && self.active.env == 0
+                    && !eval.controlled
+                    && crate::hir_eval::resources::optimized() =>
+            {
+                eval.record(Event::VmStartupReadyCompareAttempt);
+                (site, true)
+            }
+            _ => return Ok(()),
         };
         match numerical_plan::try_vm_ready(eval, site.origin, self.active.env) {
             Attempt::Done(value) => {
