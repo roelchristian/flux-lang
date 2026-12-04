@@ -66,16 +66,26 @@ fn vocatio_formals_preserve_partial_escape_and_ordered_fault() {
 }
 
 #[test]
-fn vocatio_formals_opaque_and_reified_recipient_refuse_before_effects() {
+fn vocatio_formals_generic_invocation_owns_projected_reified_and_captured_donors() {
     for generic in [false, true] {
-        for name in ["opaque", "reified-recipient", "inherited-donor"] {
+        for (name, expected) in [
+            ("opaque", b"before\n23\n".as_slice()),
+            ("reified-recipient", b"before\n43\n".as_slice()),
+            ("inherited-donor", b"before\n6\n".as_slice()),
+        ] {
             let hir = run(name, "hir", generic, &[]).output().unwrap();
             assert!(hir.status.success());
             assert!(hir.stdout.starts_with(b"before\n"));
             let vm = run(name, "vm", generic, &[]).output().unwrap();
-            assert!(!vm.status.success());
-            assert!(vm.stdout.is_empty());
-            assert!(String::from_utf8_lossy(&vm.stderr).contains("VM backend cannot own"));
+            same(&hir, &vm);
+            assert_eq!(vm.stdout, expected);
+            for cap in ["1", "8", "19", "29", "41", "57", "100"] {
+                let limits = [("FLUX_MAX_WORK", cap)];
+                same(
+                    &run(name, "hir", generic, &limits).output().unwrap(),
+                    &run(name, "vm", generic, &limits).output().unwrap(),
+                );
+            }
         }
     }
 }
@@ -140,7 +150,7 @@ fn vocatio_formals_use_strict_vm_without_changing_preview() {
 }
 
 #[test]
-fn vocatio_formals_startup_aliases_and_unowned_factory() {
+fn vocatio_formals_startup_aliases_and_generic_factory_results_are_owned() {
     for generic in [false, true] {
         let hir = run("startup-formal", "hir", generic, &[]).output().unwrap();
         let vm = run("startup-formal", "vm", generic, &[]).output().unwrap();
@@ -158,25 +168,22 @@ fn vocatio_formals_startup_aliases_and_unowned_factory() {
                     .unwrap(),
             );
         }
-        for (name, output, diagnostic) in [
-            (
-                "startup-computed",
-                b"before\n22\n".as_slice(),
-                "cannot own an eager initializer",
-            ),
-            (
-                "startup-opaque",
-                b"before\n8\n".as_slice(),
-                "cannot own this program entry",
-            ),
+        for (name, output) in [
+            ("startup-computed", b"before\n22\n".as_slice()),
+            ("startup-opaque", b"before\n8\n".as_slice()),
         ] {
             let hir = run(name, "hir", generic, &[]).output().unwrap();
             assert!(hir.status.success());
             assert_eq!(hir.stdout, output);
-            let refused = run(name, "vm", generic, &[]).output().unwrap();
-            assert!(!refused.status.success());
-            assert!(refused.stdout.is_empty());
-            assert!(String::from_utf8_lossy(&refused.stderr).contains(diagnostic));
+            let vm = run(name, "vm", generic, &[]).output().unwrap();
+            same(&hir, &vm);
+            for cap in ["1", "8", "19", "29", "41", "57", "100"] {
+                let limits = [("FLUX_MAX_WORK", cap)];
+                same(
+                    &run(name, "hir", generic, &limits).output().unwrap(),
+                    &run(name, "vm", generic, &limits).output().unwrap(),
+                );
+            }
         }
     }
 }

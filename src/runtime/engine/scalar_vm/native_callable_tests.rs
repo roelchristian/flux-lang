@@ -1,0 +1,370 @@
+//! Immediate native values and eager collection carriers share the checked
+//! VM callback scheduler. Host action construction must remain inert.
+use crate::{
+    hir_eval::cancellation::during_poll_countdown,
+    parser,
+    semantic::{prepare, Mode},
+    CancellationToken, ExecutionBackend, FsInput, HostCapabilities, HostEnvironment, OpenedInput,
+    RuntimeInput, RuntimeOptions,
+};
+
+const NATIVE: &str =
+    include_str!("../../../../tests/fixtures/consummatio/native-callable-forms.flx");
+const COLLECTIONS: &str =
+    include_str!("../../../../tests/fixtures/consummatio/map-collections.flx");
+const NATIVE_OUTPUT: &[u8] =
+    b"begin\n-3\n9\n-4\n(6, 8)\nconstructed\n1\n1\n2\nprepared\ndynamic\nend\n";
+const COLLECTION_OUTPUT: &[u8] = b"[?1 2 ?1 1 ?1 2]\n#{b : ?1 3; a : ?1 2; c : ?1 4}\n[10 20 30]\n";
+
+#[test]
+fn native_callable_rejects_forged_retained_prefix_and_residual_instances() {
+    use super::{captura::checked_native_core_callable, *};
+    use crate::{
+        hir_eval::{
+            resources,
+            value::{BoundArgs, Fun},
+            Domain, Exact,
+        },
+        types::Prim,
+    };
+    let z = Type::Prim(Prim::Z);
+    let b = Type::Prim(Prim::B);
+    let arrow = |input: Type, output: Type| Type::Fun(Box::new(input), Box::new(output));
+    let residual = arrow(z.clone(), z.clone());
+    let declared = arrow(z.clone(), residual.clone());
+    let callable = |types, count, instance| {
+        V::Fun(Rc::new(Fun {
+            code: Function::Core(CoreOp::Add, declared.clone(), None),
+            bound: Some(Rc::new(BoundArgs {
+                values: (0..count)
+                    .map(|_| V::Exact(Exact::integer(7, Domain::Integer)))
+                    .collect(),
+                types,
+                _memory: resources::reserve(0).unwrap(),
+            })),
+            instance: Some(instance),
+        }))
+    };
+    assert!(!checked_native_core_callable(
+        &callable(vec![z.clone()], 1, residual.clone()),
+        &residual,
+        Span::default()
+    )
+    .map_err(crate::hir_eval::engine::control::Control::into_error)
+    .unwrap());
+    for value in [
+        callable(vec![b.clone()], 1, residual.clone()),
+        callable(vec![], 1, residual.clone()),
+        callable(vec![z.clone(), z.clone()], 2, residual.clone()),
+        callable(vec![z.clone()], 1, arrow(b.clone(), z.clone())),
+    ] {
+        assert!(checked_native_core_callable(&value, &residual, Span::default()).is_err());
+    }
+    assert!(checked_native_core_callable(
+        &callable(vec![z.clone()], 1, residual),
+        &arrow(b, z),
+        Span::default()
+    )
+    .is_err());
+}
+
+#[test]
+fn passive_result_reference_cannot_change_its_checked_error_instance() {
+    use super::{captura::checked_native_core_callable, *};
+    use crate::types::Prim;
+    let input = Type::Result(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::S)));
+    let output = Type::Optional(Box::new(Type::Prim(Prim::Z)));
+    let declared = Type::Fun(Box::new(input), Box::new(output.clone()));
+    let callable =
+        crate::hir_eval::function(Function::Core(CoreOp::ResOptional, declared.clone(), None));
+    assert!(checked_native_core_callable(&callable, &declared, Span::default()).is_ok());
+    let wrong = Type::Fun(
+        Box::new(Type::Result(
+            Box::new(Type::Prim(Prim::Z)),
+            Box::new(Type::Prim(Prim::B)),
+        )),
+        Box::new(output),
+    );
+    assert!(checked_native_core_callable(&callable, &wrong, Span::default()).is_err());
+}
+
+#[test]
+fn native_values_and_collection_map_preserve_output_work_and_vm_ownership() {
+    for (source, expected) in [(NATIVE, NATIVE_OUTPUT), (COLLECTIONS, COLLECTION_OUTPUT)] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend, max_work| {
+                let mut output = Vec::new();
+                let result = backend.during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            resources: crate::ResourcePolicy {
+                                max_work,
+                                ..crate::ResourcePolicy::default()
+                            },
+                        },
+                        true,
+                    )
+                });
+                (result, output)
+            };
+            let (hir, output) = run(ExecutionBackend::Hir, usize::MAX);
+            let (reference, _, logical) = hir.unwrap();
+            assert_eq!(reference.status, 0);
+            assert_eq!(output, expected, "{source}");
+            let work = logical.unwrap().work_units;
+            let (vm, actual) = run(ExecutionBackend::Vm, usize::MAX);
+            let (candidate, metrics, logical) =
+                vm.unwrap_or_else(|error| panic!("{error}: {source}"));
+            assert_eq!(candidate.status, 0);
+            assert_eq!(actual, expected);
+            assert_eq!(logical.unwrap().work_units, work);
+            assert!(metrics.scalar_vm_instructions > 0);
+            assert!(metrics.vm_map_owned > 0);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            for cutoff in 1..=work + 1 {
+                let view = |backend| {
+                    let (result, output) = run(backend, cutoff);
+                    (result.map(|value| value.0.status), output)
+                };
+                assert_eq!(
+                    view(ExecutionBackend::Vm),
+                    view(ExecutionBackend::Hir),
+                    "optimize={optimize}, work={cutoff}: {source}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn native_values_and_collection_map_preserve_every_cancellation_poll() {
+    for source in [NATIVE, COLLECTIONS] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend, cutoff| {
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let mut execute = || {
+                    backend.during(|| {
+                        prepared
+                            .run_with_host_cancellation(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut output,
+                                RuntimeOptions {
+                                    optimize,
+                                    ..RuntimeOptions::default()
+                                },
+                                &token,
+                            )
+                            .map(|result| result.status)
+                    })
+                };
+                let result = match cutoff {
+                    Some(cutoff) => during_poll_countdown(cutoff, execute),
+                    None => execute(),
+                };
+                (result, output)
+            };
+            let full = run(ExecutionBackend::Hir, None);
+            assert!(full.0.is_ok());
+            assert_eq!(run(ExecutionBackend::Vm, None), full);
+            let mut finished = false;
+            for cutoff in 0..1024 {
+                let reference = run(ExecutionBackend::Hir, Some(cutoff));
+                assert_eq!(
+                    run(ExecutionBackend::Vm, Some(cutoff)),
+                    reference,
+                    "optimize={optimize}, poll={cutoff}: {source}"
+                );
+                if reference == full {
+                    finished = true;
+                    break;
+                }
+                assert_eq!(
+                    reference.0.unwrap_err().message,
+                    "R0001: execution cancelled"
+                );
+            }
+            assert!(finished);
+        }
+    }
+}
+
+#[test]
+fn inert_native_host_construction_does_not_require_force_time_grants() {
+    let source = "<< io\n!^ =>\n    prints := @: &print [1z 2z]\n    reads := @: &io.read [\"never-opened.flx\"]\n";
+    let syntax = parser::parse(source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        for (backend, capabilities) in [
+            (ExecutionBackend::Hir, HostCapabilities::NONE),
+            (ExecutionBackend::Vm, HostCapabilities::NONE),
+            (ExecutionBackend::Hir, HostCapabilities::ALL),
+            (ExecutionBackend::Vm, HostCapabilities::ALL),
+        ] {
+            let mut output = Vec::new();
+            let result = backend.during(|| {
+                prepared.run_in_host(
+                    HostEnvironment {
+                        files: &mut UnopenedInput,
+                        stdin: &mut std::io::empty(),
+                        arguments: &[],
+                        stdout: &mut output,
+                        capabilities,
+                    },
+                    RuntimeOptions {
+                        optimize,
+                        ..RuntimeOptions::default()
+                    },
+                )
+            });
+            assert_eq!(result.unwrap().status, 0);
+            assert!(output.is_empty());
+        }
+    }
+}
+
+struct UnopenedInput;
+
+impl RuntimeInput for UnopenedInput {
+    fn open(&mut self, _path: &str) -> std::io::Result<OpenedInput> {
+        panic!("constructing an inert action must not open its input")
+    }
+}
+
+#[test]
+fn native_value_transport_keeps_absence_and_first_callback_fault_attribution() {
+    let sources = [
+        "!^ =>\n    pending := @: &print [1z]\n    ! print \"begin\"\n    missing := ?! (.: 2n pending)\n    done := ^? ! missing\n",
+        "fail(row:.{value:z}):z := // 1z (.value row)\nrows := #[.{value := 0z} .{value := 1z}]\n!^ =>\n    ! print \"begin\"\n    ! print (@: &fail rows)\n",
+        "fail(value:z):z := // 1z value\nentries := #{\"first\" : 0z,\"later\" : 1z}\n!^ =>\n    ! print \"begin\"\n    ! print (@: &fail entries)\n",
+    ];
+    for source in sources {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend, max_work, poll| {
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let mut execute = || {
+                    backend
+                        .during(|| {
+                            prepared.run_with_host_cancellation(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut output,
+                                RuntimeOptions {
+                                    optimize,
+                                    resources: crate::ResourcePolicy {
+                                        max_work,
+                                        ..crate::ResourcePolicy::default()
+                                    },
+                                },
+                                &token,
+                            )
+                        })
+                        .map(|result| result.status)
+                };
+                let result = match poll {
+                    Some(cutoff) => during_poll_countdown(cutoff, execute),
+                    None => execute(),
+                };
+                (result, output)
+            };
+            let full = run(ExecutionBackend::Hir, usize::MAX, None);
+            assert!(full.0.is_err());
+            assert_eq!(full.1, b"begin\n");
+            assert_eq!(run(ExecutionBackend::Vm, usize::MAX, None), full);
+            let mut completed = false;
+            for work in 1..256 {
+                let reference = run(ExecutionBackend::Hir, work, None);
+                assert_eq!(
+                    run(ExecutionBackend::Vm, work, None),
+                    reference,
+                    "work={work}: {source}"
+                );
+                if reference == full {
+                    completed = true;
+                    break;
+                }
+            }
+            assert!(completed);
+            completed = false;
+            for cutoff in 0..1024 {
+                let reference = run(ExecutionBackend::Hir, usize::MAX, Some(cutoff));
+                assert_eq!(
+                    run(ExecutionBackend::Vm, usize::MAX, Some(cutoff)),
+                    reference,
+                    "poll={cutoff}: {source}"
+                );
+                if reference == full {
+                    completed = true;
+                    break;
+                }
+            }
+            assert!(completed);
+        }
+    }
+}
+
+#[test]
+fn transported_native_actions_recheck_current_grants_at_each_force() {
+    let source = "!^ =>\n    pending := @: &print [1z]\n    done := ^? ! (?! (.: 1n pending))\n";
+    let syntax = parser::parse(source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        for capabilities in [
+            HostCapabilities::NONE,
+            HostCapabilities::ALL,
+            HostCapabilities::NONE,
+        ] {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let result = backend
+                    .during(|| {
+                        prepared.run_in_host(
+                            HostEnvironment {
+                                files: &mut UnopenedInput,
+                                stdin: &mut std::io::empty(),
+                                arguments: &[],
+                                stdout: &mut output,
+                                capabilities,
+                            },
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                        )
+                    })
+                    .map(|result| result.status);
+                (result, output)
+            };
+            let reference = run(ExecutionBackend::Hir);
+            if capabilities == HostCapabilities::ALL {
+                assert_eq!(reference, (Ok(0), b"1\n".to_vec()));
+            } else {
+                assert!(reference
+                    .0
+                    .as_ref()
+                    .unwrap_err()
+                    .message
+                    .contains("denied stdout"));
+                assert!(reference.1.is_empty());
+            }
+            assert_eq!(run(ExecutionBackend::Vm), reference);
+        }
+    }
+}

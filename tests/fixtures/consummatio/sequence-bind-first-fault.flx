@@ -1,0 +1,5 @@
+expand(x:z):[z] := [(// 1z x)]
+!^ =>
+    ! print "before"
+    ! print (@>> &expand [0z 1z])
+    ! print "never"

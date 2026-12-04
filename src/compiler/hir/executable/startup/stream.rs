@@ -227,9 +227,13 @@ mod tests {
         let other_syntax = parser::parse(&foreign).unwrap();
         let other = semantic::prepare(&other_syntax, semantic::Mode::Script).unwrap();
         assert!(lease.view(other.execution_ir()).is_err());
-        assert!(ExecutableModule::admit_islands(ir)
-            .unwrap()
-            .is_some_and(|island| { VerifiedStartup::claim(ir, &island).unwrap().is_none() }));
+        // Ordinary source-certified constructors can now publish the same
+        // inert stream without the specialized startup recipe. This does not
+        // grant ownership of a terminal or any retained callback.
+        let ordinary = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        verify::module(ir, &ordinary).unwrap();
+        let ordinary_startup = VerifiedStartup::claim(ir, &ordinary).unwrap().unwrap();
+        ordinary_startup.verify_attachment(ir, &ordinary).unwrap();
     }
 
     #[test]

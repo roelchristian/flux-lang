@@ -49,6 +49,7 @@ def record(backend):
                   hir_eval_entries=0 if vm else 1)
     return {
         **counts, "schema": 2, "route": "profile", "backend": backend,
+        "static_unsupported_entries": 0, "runtime_unsupported_entries": 0,
         "paths": {"scalar": counts["vm_instructions"]},
         REFERENCE_MODE: "strict" if vm else "observe", REFERENCE_BOUNDARY: int(not vm),
         REFERENCE_REFUSALS: 0, "reference_trace": trace([] if vm else [entry(1)]),

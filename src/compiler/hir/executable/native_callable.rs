@@ -1,0 +1,291 @@
+//! Reference-independent contracts for immediate native value invocation.
+//! Constructing an inert host action and executing that action are separate
+//! obligations. This module never grants authority or owns a force.
+use super::*;
+use crate::{
+    builtins::{Availability, Effect},
+    core::semantics::CallbackBehavior,
+};
+mod host_constructor;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NativeCallableContract {
+    Leaf,
+    InertHostAction,
+    ValueTransport,
+}
+
+impl NativeCallableContract {
+    /// Check the entire native callable, including arguments retained by a
+    /// later partial application. Templates are admitted only at source;
+    /// invocation must supply a closed checked instance.
+    pub(crate) fn admit(operation: CoreOp, signature: &Type, template: bool) -> Option<Self> {
+        let spec = crate::builtins::for_operation(operation)?;
+        if spec.availability != Availability::Runtime || spec.arity == 0 {
+            return None;
+        }
+        let mut output = signature;
+        let mut inputs = Vec::with_capacity(spec.arity);
+        for _ in 0..spec.arity {
+            let Type::Fun(input, next) = output else {
+                return None;
+            };
+            inputs.push(input.as_ref());
+            output = next;
+        }
+        let contract = spec.execution_contract(&inputs, output, None);
+        if contract.callbacks != CallbackBehavior::NoCallbacks {
+            return None;
+        }
+        if Self::value_transport(operation, &inputs, output, template) {
+            return Some(Self::ValueTransport);
+        }
+        if contract.effect == Effect::Pure
+            && crate::hir::NativeKernelSite::leaf_type_domain(output, template)
+            && inputs
+                .iter()
+                .all(|input| crate::hir::NativeKernelSite::leaf_type_domain(input, template))
+        {
+            return Some(Self::Leaf);
+        }
+        Self::host_constructor(operation, &inputs, output, template)
+            .then_some(Self::InertHostAction)
+    }
+
+    /// Retrieve an existing checked value without changing its nominal,
+    /// callable, action or deferred-plan identity. No arithmetic/contextual
+    /// dispatch is performed on the transported payload.
+    pub(crate) fn value_transport(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        template: bool,
+    ) -> bool {
+        let Some(spec) = crate::builtins::for_operation(operation) else {
+            return false;
+        };
+        let contract = spec.execution_contract(inputs, output, None);
+        if spec.availability != Availability::Runtime
+            || spec.arity != inputs.len()
+            || contract.effect != Effect::Pure
+            || contract.callbacks != CallbackBehavior::NoCallbacks
+            || !passive_input(output, template)
+            || !inputs.iter().all(|input| passive_input(input, template))
+        {
+            return false;
+        }
+        match (operation, inputs, output) {
+            (CoreOp::Unwrap, [Type::Optional(input)], output) => equivalent_type(input, output),
+            (CoreOp::ResOptional, [Type::Result(input, _)], Type::Optional(output)) => {
+                equivalent_type(input, output)
+            }
+            (
+                CoreOp::Lookup,
+                [index, Type::Seq(input) | Type::Table(input)],
+                Type::Optional(output),
+            ) => **index == Type::Prim(Prim::N) && equivalent_type(input, output),
+            (CoreOp::Lookup, [key, Type::Dict(expected_key, input)], Type::Optional(output)) => {
+                equivalent_type(key, expected_key) && equivalent_type(input, output)
+            }
+            _ => false,
+        }
+    }
+}
+
+fn passive_input(ty: &Type, template: bool) -> bool {
+    // The constructor only retains this value. In particular, a nominal
+    // input is never sent through numeric or contextual method dispatch.
+    if !template && ty.find_map(Type::variable_id).is_some() {
+        return false;
+    }
+    vm_whole_type(ty, true) || template && generic_value_template(ty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::NominalId;
+
+    fn print_signature() -> Type {
+        Type::Fun(
+            Box::new(Type::Prim(Prim::Z)),
+            Box::new(Type::Action(Box::new(Type::Result(
+                Box::new(Type::Prim(Prim::Unit)),
+                Box::new(Type::Nominal(NominalId {
+                    id: crate::standard_errors::owner_id("ioerr").unwrap(),
+                    name: "ioerr".into(),
+                })),
+            )))),
+        )
+    }
+
+    #[test]
+    fn inert_host_constructor_keeps_exact_nominal_identity_and_result_carrier() {
+        let signature = print_signature();
+        assert_eq!(
+            NativeCallableContract::admit(CoreOp::IoPrint, &signature, false),
+            Some(NativeCallableContract::InertHostAction)
+        );
+        for mutation in 0..4 {
+            let mut forged = signature.clone();
+            let Type::Fun(_, output) = &mut forged else {
+                unreachable!()
+            };
+            let Type::Action(result) = output.as_mut() else {
+                unreachable!()
+            };
+            let Type::Result(ok, error) = result.as_mut() else {
+                unreachable!()
+            };
+            match mutation {
+                0 => {
+                    let Type::Nominal(owner) = error.as_mut() else {
+                        unreachable!()
+                    };
+                    owner.id = 0;
+                }
+                1 => {
+                    let Type::Nominal(owner) = error.as_mut() else {
+                        unreachable!()
+                    };
+                    owner.name = "lookalike".into();
+                }
+                2 => **ok = Type::Prim(Prim::Z),
+                3 => *output = Box::new(Type::Prim(Prim::Unit)),
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                NativeCallableContract::admit(CoreOp::IoPrint, &forged, false),
+                None,
+                "forged constructor relation {mutation}"
+            );
+        }
+        // An ordinary numeric leaf never gains nominal method dispatch.
+        assert!(!crate::hir::NativeKernelSite::leaf_type_domain(
+            &signature, false
+        ));
+        assert_eq!(
+            NativeCallableContract::admit(CoreOp::IoExists, &signature, false),
+            None
+        );
+        assert_eq!(
+            NativeCallableContract::admit(CoreOp::Execute, &signature, false),
+            None
+        );
+        assert_eq!(
+            NativeCallableContract::admit(CoreOp::Map, &signature, false),
+            None
+        );
+    }
+
+    #[test]
+    fn value_transport_preserves_payload_carrier_key_and_nominal_identity() {
+        let nominal = |id| {
+            Type::Nominal(NominalId {
+                id,
+                name: "item".into(),
+            })
+        };
+        let payload = nominal(7);
+        let index = Type::Prim(Prim::N);
+        let source = Type::Seq(Box::new(payload.clone()));
+        let output = Type::Optional(Box::new(payload.clone()));
+        assert!(NativeCallableContract::value_transport(
+            CoreOp::Lookup,
+            &[&index, &source],
+            &output,
+            false
+        ));
+        for different in [nominal(8), Type::Prim(Prim::Z)] {
+            assert!(!NativeCallableContract::value_transport(
+                CoreOp::Lookup,
+                &[&index, &source],
+                &Type::Optional(Box::new(different)),
+                false
+            ));
+        }
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::Lookup,
+            &[&index, &output],
+            &output,
+            false
+        ));
+        let key = Type::Prim(Prim::S);
+        let dictionary = Type::Dict(Box::new(key.clone()), Box::new(payload.clone()));
+        assert!(NativeCallableContract::value_transport(
+            CoreOp::Lookup,
+            &[&key, &dictionary],
+            &output,
+            false
+        ));
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::Lookup,
+            &[&index, &dictionary],
+            &output,
+            false
+        ));
+        assert!(NativeCallableContract::value_transport(
+            CoreOp::Unwrap,
+            &[&output],
+            &payload,
+            false
+        ));
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::Unwrap,
+            &[&output],
+            &nominal(8),
+            false
+        ));
+        let result = Type::Result(Box::new(payload.clone()), Box::new(Type::Prim(Prim::S)));
+        assert!(NativeCallableContract::value_transport(
+            CoreOp::ResOptional,
+            &[&result],
+            &output,
+            false
+        ));
+        for wrong in [
+            Type::Optional(Box::new(nominal(8))),
+            result.clone(),
+            Type::Prim(Prim::B),
+        ] {
+            assert!(!NativeCallableContract::value_transport(
+                CoreOp::ResOptional,
+                &[&result],
+                &wrong,
+                false
+            ));
+        }
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::ResOptional,
+            &[&output],
+            &output,
+            false
+        ));
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::ResOk,
+            &[&result],
+            &output,
+            false
+        ));
+        let variable = Type::Var(7);
+        let optional = Type::Optional(Box::new(variable.clone()));
+        assert!(NativeCallableContract::value_transport(
+            CoreOp::Unwrap,
+            &[&optional],
+            &variable,
+            true
+        ));
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::Unwrap,
+            &[&optional],
+            &Type::Var(8),
+            true
+        ));
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::Unwrap,
+            &[&optional],
+            &variable,
+            false
+        ));
+    }
+}

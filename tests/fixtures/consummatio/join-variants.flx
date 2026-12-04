@@ -1,0 +1,12 @@
+<< df
+leftkey(row:.{key:?z, label:s}):?z := .key row
+rightkey(row:.{key:?z, label:s}):?z := .key row
+left := #[.{key := ?1 1z, label := "L1"} .{key := ?0, label := "LN"} .{key := ?1 1z, label := "L2"} .{key := ?1 3z, label := "L3"}]
+right := #[.{key := ?1 1z, label := "R1"} .{key := ?0, label := "RN"} .{key := ?1 1z, label := "R2"} .{key := ?1 2z, label := "R3"}]
+!^ =>
+    ! print (*= &leftkey &rightkey left right)
+    ! print (*? &leftkey &rightkey left right)
+    ! print (df.right &leftkey &rightkey left right)
+    ! print (df.full &leftkey &rightkey left right)
+    ! print (df.semi &leftkey &rightkey left right)
+    ! print (df.anti &leftkey &rightkey left right)

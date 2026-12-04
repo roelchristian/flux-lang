@@ -11,6 +11,181 @@ const SCRIPT: &str = r#"pack(x:z): (z -> z, z -> z) := =>
 "#;
 
 #[test]
+fn generic_user_calls_schedule_arbitrary_producers_captures_and_bound_prefixes() {
+    use crate::ExecutionBackend;
+    let sources = [
+        (
+            r#"choose(which:n, bias:z):z -> z := ? (= which 0n) (\x -> + bias x) (? (= which 1n) (\x -> - bias x) (\x -> * bias x))
+relay(f:z -> z):z -> z := f
+!^ =>
+    a := relay (choose 0n 10z)
+    b := relay (choose 1n 10z)
+    c := relay (choose 2n 10z)
+    ! print (@ a 2z, @ b 3z, @ c 4z)
+"#,
+            b"(12, 7, 40)\n".as_slice(),
+        ),
+        (
+            r#"add(a:z,b:z):z := + a b
+sub(a:z,b:z):z := - a b
+mul(a:z,b:z):z := * a b
+choose(which:n):z -> z -> z := ? (= which 0n) &add (? (= which 1n) &sub &mul)
+!^ =>
+    a := @ (choose 0n) 10z
+    b := @ (choose 1n) 10z
+    c := @ (choose 2n) 10z
+    ! print (@ a 2z, @ b 3z, @ c 4z)
+"#,
+            b"(12, 7, 40)\n".as_slice(),
+        ),
+    ];
+    for (source, expected) in sources {
+        let syntax = parse(source).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let images = super::admit(prepared.hir(), ExecutionBackend::Vm)
+            .map_err(crate::hir_eval::engine::control::Control::into_error)
+            .unwrap()
+            .unwrap();
+        assert!(images
+            .scalar
+            .iter()
+            .flatten()
+            .any(|image| image.code.general_actions()
+                && image
+                    .code
+                    .sites
+                    .iter()
+                    .any(|site| site.callee == crate::hir::executable::Callee::Indirect)));
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend, max_work| {
+                let mut output = Vec::new();
+                let result = backend.during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            resources: crate::ResourcePolicy {
+                                max_work,
+                                ..crate::ResourcePolicy::default()
+                            },
+                        },
+                        true,
+                    )
+                });
+                (result, output)
+            };
+            let (reference, output) = run(ExecutionBackend::Hir, usize::MAX);
+            let (_, _, logical) = reference.unwrap();
+            assert_eq!(output, expected);
+            let work = logical.unwrap().work_units;
+            let (candidate, actual) = run(ExecutionBackend::Vm, usize::MAX);
+            let (_, metrics, logical) = candidate.unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(logical.unwrap().work_units, work);
+            assert!(metrics.vm_indirect_calls > 0);
+            assert_eq!(metrics.hir_dispatches + metrics.hir_fallback_dispatches, 0);
+            for limit in 1..=work {
+                let view = |backend| {
+                    let (result, out) = run(backend, limit);
+                    (result.map(|v| v.0.status), out)
+                };
+                assert_eq!(
+                    view(ExecutionBackend::Vm),
+                    view(ExecutionBackend::Hir),
+                    "work={limit}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn generic_user_callback_identity_rejects_equal_typed_foreign_epochs_and_signatures() {
+    use super::{captura::checked_user_callable, *};
+    let source = "id(x:z):z := x\nwrong(x:b):z := 0z\n!^ =>\n    ! print (id 7z)\n";
+    let syntax = parse(source).unwrap();
+    let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    let foreign_syntax = parse(source).unwrap();
+    let foreign = semantic::prepare(&foreign_syntax, semantic::Mode::Script).unwrap();
+    let images = admit(prepared.hir(), ExecutionBackend::Vm)
+        .map_err(crate::hir_eval::engine::control::Control::into_error)
+        .unwrap()
+        .unwrap();
+    let descriptors = prepared.hir().callable_descriptors().unwrap();
+    let descriptor = descriptors
+        .values()
+        .find(|descriptor| {
+            descriptor.declared
+                == Type::Fun(
+                    Box::new(Type::Prim(crate::types::Prim::Z)),
+                    Box::new(Type::Prim(crate::types::Prim::Z)),
+                )
+        })
+        .unwrap();
+    let image = images
+        .scalar
+        .iter()
+        .flatten()
+        .find(|image| image.body(descriptor.body).is_some())
+        .unwrap();
+    let callable = |descriptor| {
+        crate::hir_eval::function(Function::User {
+            descriptor,
+            env: LexicalEnv::Linked(0),
+        })
+    };
+    let own = callable(Rc::clone(descriptor));
+    checked_user_callable(
+        image,
+        Some(&descriptors),
+        &own,
+        &descriptor.declared,
+        Span::default(),
+    )
+    .map_err(crate::hir_eval::engine::control::Control::into_error)
+    .unwrap();
+    let alien = callable(foreign.hir().callable_descriptor(descriptor.body).unwrap());
+    assert!(checked_user_callable(
+        image,
+        Some(&descriptors),
+        &alien,
+        &descriptor.declared,
+        Span::default()
+    )
+    .is_err());
+    let wrong = Type::Fun(
+        Box::new(Type::Prim(crate::types::Prim::N)),
+        Box::new(Type::Prim(crate::types::Prim::N)),
+    );
+    assert!(
+        checked_user_callable(image, Some(&descriptors), &own, &wrong, Span::default()).is_err()
+    );
+    // A current, owned descriptor cannot forge a different declared input
+    // merely by carrying the exact instance the caller expects. Closed user
+    // bodies skip fitting in prepare_apply, so this must fail before entry.
+    let other = descriptors
+        .values()
+        .find(|candidate| candidate.body != descriptor.body)
+        .unwrap();
+    let mut forged = callable(Rc::clone(other));
+    let V::Fun(fun) = &mut forged else {
+        unreachable!()
+    };
+    Rc::make_mut(fun).instance = Some(descriptor.declared.clone());
+    assert!(checked_user_callable(
+        image,
+        Some(&descriptors),
+        &forged,
+        &descriptor.declared,
+        Span::default()
+    )
+    .is_err());
+}
+
+#[test]
 fn vm_captures_construct_and_reify_distinct_environments_without_reentry() {
     let syntax = parse(SCRIPT).unwrap();
     let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -713,11 +888,15 @@ fn vocatio_formals_imported_shape_guards_preserve_exact_argument_and_return_fail
 }
 
 #[test]
-fn vocatio_formals_imported_shape_guards_reject_uncontracted_sibling_before_startup() {
+fn vocatio_formals_generic_invocation_preserves_uncontracted_sibling_semantics() {
     let source = include_str!(
         "../../../../tests/fixtures/transitus/vocatio-formals/shaped-uncontracted.flx"
+    )
+    .replace(
+        "form [2n 2n] [1z 2z 3z 4z]",
+        "form [2n 3n] [1z 2z 3z 4z 5z 6z]",
     );
-    let syntax = parse(source).unwrap();
+    let syntax = parse(&source).unwrap();
     let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
     for optimize in [false, true] {
         let run = |backend: crate::ExecutionBackend| {
@@ -739,13 +918,19 @@ fn vocatio_formals_imported_shape_guards_reject_uncontracted_sibling_before_star
         };
         let (hir, output) = run(crate::ExecutionBackend::Hir);
         assert!(hir.is_ok(), "{hir:?}");
-        assert_eq!(output, b"before\narray [2 2] [1 3 2 4]\n");
-        let (vm, output) = run(crate::ExecutionBackend::Vm);
-        assert!(output.is_empty());
-        let error = vm.unwrap_err();
-        assert!(
-            error.message.contains("cannot own this program entry"),
-            "{error:?}"
+        assert_eq!(output, b"before\narray [3 2] [1 4 2 5 3 6]\n");
+        let (vm, actual) = run(crate::ExecutionBackend::Vm);
+        let (vm, metrics, logical) = vm.unwrap();
+        let (hir, _, reference) = hir.unwrap();
+        assert_eq!(vm.status, hir.status);
+        assert_eq!(actual, output);
+        assert_eq!(logical.unwrap().work_units, reference.unwrap().work_units);
+        assert!(metrics.vm_indirect_calls > 0);
+        assert_eq!(
+            metrics.hir_dispatches
+                + metrics.hir_fallback_dispatches
+                + metrics.hir_root_action_entries,
+            0
         );
     }
 }

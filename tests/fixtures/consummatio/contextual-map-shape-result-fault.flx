@@ -1,0 +1,9 @@
+<< arr
+map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x
+broken(a:array[z | ~f...]):array[z | ~f...] := arr.axes [2n 1n] a
+matrix := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+!^ =>
+    good:?array[z] := ?1 matrix
+    ! print "begin"
+    ! print (map &broken good)
+    ! print "end"

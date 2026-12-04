@@ -128,6 +128,11 @@ impl CallClaim {
         let qualify = |function| OwnedFunction { region, function };
         match callee {
             Callee::Scalar(_) => NativeLeaf,
+            Callee::Native(site)
+                if site.family == crate::hir::KernelFamily::DeferredConstructor =>
+            {
+                DeferredConstruction(None)
+            }
             Callee::Native(site) => match site.operation {
                 CoreOp::StreamCollect | CoreOp::QueryMaterialize => LegacyDemand,
                 CoreOp::StreamRange
@@ -171,6 +176,11 @@ impl CallClaim {
             }
             Callee::Query(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Traversal(site) => VerifiedDemand(Some(qualify(site.callback))),
+            Callee::Map(_)
+            | Callee::Sort(_)
+            | Callee::SeqBind(_)
+            | Callee::Join(_)
+            | Callee::Filter(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),
         }
     }
@@ -764,32 +774,19 @@ fn verify_ingress(
         .iter()
         .flatten()
         .find(|d| d.formals.is_empty());
-    // The physical verifier separately checked each eager owner. Neither
-    // demotion nor a switch to a sibling with overlapping numeric IDs
-    // changes the qualified initializer plan.
-    let eager_count = ir
-        .program()
-        .groups
-        .iter()
-        .flatten()
-        .filter(|def| def.formals.is_empty())
-        .count();
-    let expected_startup = if full.is_some_and(|image| image.closed_scalar_startup()) {
-        Some(Region::Full)
-    } else if eager_count != 0
-        && images[Region::Island.slot()].is_some_and(|image| {
-            image
-                .functions
-                .iter()
-                .filter(|f| matches!(f.origin, Origin::Initializer { .. }))
-                .count()
-                == eager_count
-        })
-    {
-        Some(Region::Island)
-    } else {
-        None
-    };
+    // Initializer presence does not establish execution closure. Recheck the
+    // whole startup obligation, including transitive legacy demand, before
+    // requiring the corresponding owner. A genuinely qualified plan still
+    // cannot be demoted or switched to overlapping sibling coordinates.
+    let mut expected_startup = None;
+    for region in [Region::Full, Region::Island] {
+        if let Some(image) = images[region.slot()] {
+            if VerifiedStartup::claim(ir, image)?.is_some() {
+                expected_startup = Some(region);
+                break;
+            }
+        }
+    }
     let claimed_startup = match ingress.startup {
         StartupOwner::Verified(region) => Some(region),
         _ => None,
@@ -831,6 +828,27 @@ fn invalid(ir: ExecutionIr<'_>, source: ExprId, message: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_constructor_family_never_claims_leaf_or_demand_ownership() {
+        for operation in [
+            CoreOp::StreamWindowMap,
+            CoreOp::StreamUnfold,
+            CoreOp::QuerySortAsc,
+            CoreOp::QueryAggregate,
+            CoreOp::QueryReshape,
+        ] {
+            let site = super::super::super::NativeKernelSite {
+                origin: ExprId(0),
+                operation,
+                family: crate::hir::KernelFamily::DeferredConstructor,
+            };
+            assert_eq!(
+                CallClaim::classify(Region::Island, Callee::Native(site)),
+                CallOwnership::DeferredConstruction(None)
+            );
+        }
+    }
     use crate::semantic::{prepare, Mode};
 
     const SCALAR: &str = "

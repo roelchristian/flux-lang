@@ -3,6 +3,7 @@ mod complexity;
 mod constraints;
 mod rows;
 mod schemes;
+pub(crate) use complexity::admissible_owned_type;
 
 use super::{Constraint, ConstructorHead, ConstructorHeadRef, Row, Type};
 use schemes::{free, map_type};

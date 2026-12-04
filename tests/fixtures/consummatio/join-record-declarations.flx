@@ -1,0 +1,6 @@
+leftkey(row:.{id:z, label:s}):.{first:z, second:?s} := .{second := ?1 "same", first := .id row}
+rightkey(row:.{id:z, label:s}):.{second:?s, first:z} := .{first := .id row, second := ?1 "same"}
+left := #[.{id := 1z, label := "L1"} .{id := 2z, label := "L2"}]
+right := #[.{label := "R2", id := 2z} .{label := "R1", id := 1z}]
+!^ =>
+    ! print (*= &leftkey &rightkey left right)

@@ -10,6 +10,61 @@ use std::sync::atomic::{AtomicU8, Ordering};
 const MAX_TYPE_NODES: usize = 16_384;
 const MAX_TYPE_DEPTH: usize = 128;
 
+fn step(nodes: &mut usize, depth: usize) -> Result<(), u8> {
+    if depth > MAX_TYPE_DEPTH {
+        return Err(2);
+    }
+    if *nodes == MAX_TYPE_NODES {
+        return Err(1);
+    }
+    *nodes += 1;
+    Ok(())
+}
+
+/// Check an already owned tree using the compiler's expansion budget,
+/// without an inference context, substitutions, allocation or cloning.
+/// The budget is charged before descending, including on raw HIR input.
+pub(crate) fn admissible_owned_type(ty: &Type) -> bool {
+    fn head(head: &ConstructorHead, depth: usize, nodes: &mut usize) -> Result<(), u8> {
+        step(nodes, depth)?;
+        for argument in head.fixed_arguments() {
+            tree(argument, depth + 1, nodes)?;
+        }
+        Ok(())
+    }
+    fn tree(ty: &Type, depth: usize, nodes: &mut usize) -> Result<(), u8> {
+        step(nodes, depth)?;
+        match ty {
+            Type::Seq(item) | Type::Optional(item) | Type::Action(item) | Type::Table(item) => {
+                tree(item, depth + 1, nodes)?;
+            }
+            Type::ApplyCtor(_, item) => {
+                // An abstract application has a distinct implicit head node.
+                step(nodes, depth + 1)?;
+                tree(item, depth + 1, nodes)?;
+            }
+            Type::Dict(a, b) | Type::Result(a, b) | Type::Fun(a, b) => {
+                tree(a, depth + 1, nodes)?;
+                tree(b, depth + 1, nodes)?;
+            }
+            Type::Tuple(items) | Type::Applied(_, items) => {
+                for item in items {
+                    tree(item, depth + 1, nodes)?;
+                }
+            }
+            Type::Record(row) => {
+                for (_, item) in &row.fields {
+                    tree(item, depth + 1, nodes)?;
+                }
+            }
+            Type::Constructor(constructor) => head(constructor, depth + 1, nodes)?,
+            Type::Var(_) | Type::Prim(_) | Type::Nominal(_) | Type::Never => {}
+        }
+        Ok(())
+    }
+    tree(ty, 0, &mut 0).is_ok()
+}
+
 #[derive(Debug, Default)]
 pub(super) struct TypeComplexity {
     failure: AtomicU8,
@@ -42,14 +97,7 @@ struct Admission<'a> {
 
 impl Admission<'_> {
     fn step(&mut self, depth: usize) -> R<()> {
-        if depth > MAX_TYPE_DEPTH {
-            return Err(self.cx.complexity.fail(2));
-        }
-        if self.nodes == MAX_TYPE_NODES {
-            return Err(self.cx.complexity.fail(1));
-        }
-        self.nodes += 1;
-        Ok(())
+        step(&mut self.nodes, depth).map_err(|code| self.cx.complexity.fail(code))
     }
 
     fn ty(&mut self, ty: &Type, depth: usize) -> R<()> {
@@ -296,5 +344,38 @@ impl InferCtx {
         admission.step(0)?;
         admission.row(row, 0)?;
         Ok(self.resolve_row(row))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Prim;
+
+    #[test]
+    fn owned_type_admission_matches_the_compiler_budget_and_head_counting() {
+        let unit = Type::Prim(Prim::Unit);
+        let nested = |depth| (0..depth).fold(unit.clone(), |item, _| Type::Seq(Box::new(item)));
+        let applied = Type::ApplyCtor(7, Box::new(unit.clone()));
+        let cases = [
+            unit.clone(),
+            nested(MAX_TYPE_DEPTH),
+            nested(MAX_TYPE_DEPTH + 1),
+            Type::Tuple(vec![unit.clone(); MAX_TYPE_NODES - 1]),
+            Type::Tuple(vec![unit.clone(); MAX_TYPE_NODES]),
+            Type::Tuple(vec![applied.clone(); (MAX_TYPE_NODES - 1) / 3]),
+            Type::Tuple(vec![applied; (MAX_TYPE_NODES - 1) / 3 + 1]),
+            Type::Constructor(Box::new(ConstructorHead::Result(Box::new(nested(
+                MAX_TYPE_DEPTH - 2,
+            ))))),
+            Type::Constructor(Box::new(ConstructorHead::Result(Box::new(nested(
+                MAX_TYPE_DEPTH - 1,
+            ))))),
+        ];
+        let expected = [true, true, false, true, false, true, false, true, false];
+        for (ty, expected) in cases.into_iter().zip(expected) {
+            assert_eq!(admissible_owned_type(&ty), expected);
+            assert_eq!(InferCtx::new().admit_type(&ty).is_ok(), expected);
+        }
     }
 }

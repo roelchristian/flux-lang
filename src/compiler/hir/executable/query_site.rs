@@ -100,9 +100,37 @@ pub(crate) struct QuerySite {
     /// demand from the plan without adding such a single-callback constraint.
     pub(crate) callback: Option<FunctionId>,
     pub(crate) distinct_terminal: bool,
+    /// Complete authored-callable coverage is separate from the live native
+    /// plan proof required before opening a generic materialization cursor.
+    pub(crate) generic: bool,
 }
 
 impl QuerySite {
+    pub(super) fn admit_generic(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
+        let [input] = call.operands() else {
+            return None;
+        };
+        let Type::Table(row) = call.result() else {
+            return None;
+        };
+        (call.operation() == CoreOp::QueryMaterialize
+            && call.lift().is_none()
+            && source.node(origin).callee_type.is_none()
+            && source
+                .node(*input)
+                .ty
+                .query_row()
+                .is_some_and(|input| equivalent_type(input, row)))
+        .then_some(Self {
+            origin,
+            operation: CoreOp::QueryMaterialize,
+            callback: None,
+            distinct_terminal: false,
+            generic: true,
+        })
+    }
+
     pub(super) fn can_stage(op: CoreOp, window_lane: bool) -> bool {
         matches!(op, CoreOp::QueryReshape | CoreOp::QueryMaterialize)
             || window_lane
@@ -454,6 +482,7 @@ impl QuerySite {
             operation: call.operation(),
             callback,
             distinct_terminal,
+            generic: false,
         })
     }
 }
@@ -463,6 +492,72 @@ mod tests {
     use super::*;
 
     const OWNED: &str = include_str!("../../../../tests/fixtures/traversal/query-owned.flx");
+
+    #[test]
+    fn generic_query_materialization_requires_complete_callables_and_exact_return_custody() {
+        let syntax = crate::parser::parse("<< query\nrows := #: .{key := [1z 0z], slot := [1z 2z]}\nplan := query.sort .key 0b (query.from rows)\nfirst := query.run plan\nsecond := query.run plan\n! =>\n    0n\n").unwrap();
+        let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = ready.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        let terminals: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, call)| match call.callee {
+                Callee::Query(site) if site.generic => Some((slot, site)),
+                _ => None,
+            })
+            .collect();
+        let &[(slot, original), (_, foreign)] = terminals.as_slice() else {
+            panic!("two independent generic query terminals");
+        };
+        image.complete_callables = false;
+        assert!(verify::module(ir, &image).is_err());
+        image.complete_callables = true;
+        for forged in [
+            foreign,
+            QuerySite {
+                generic: false,
+                ..original
+            },
+            QuerySite {
+                operation: CoreOp::QuerySort,
+                ..original
+            },
+        ] {
+            image.sites[slot].callee = Callee::Query(forged);
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[slot].callee = Callee::Native(crate::hir::NativeKernelSite {
+            origin: original.origin,
+            operation: original.operation,
+            family: crate::hir::KernelFamily::Query,
+        });
+        assert!(
+            verify::module(ir, &image).is_err(),
+            "a generic terminal cannot inherit a recursive native bridge"
+        );
+        image.sites[slot].callee = Callee::Query(original);
+        let window = image.sites[slot].operands;
+        image.sites[slot].operands.first.0 += 1;
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[slot].operands = window;
+        let at = image
+            .code
+            .iter()
+            .position(
+                |loc| matches!(loc.op, Instruction::Call { site, .. } if site.0 as usize == slot),
+            )
+            .unwrap();
+        let finish = image.code[at + 1].clone();
+        image.code[at + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(verify::module(ir, &image).is_err());
+        image.code[at + 1] = finish;
+        verify::module(ir, &image).unwrap();
+    }
 
     #[test]
     fn query_terminal_is_bound_to_the_inline_plan_and_exact_callback() {

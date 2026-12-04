@@ -435,6 +435,41 @@ impl Eval<'_> {
         if let Some(result) = json::apply(op, &args, ty, span, self.p) {
             return result;
         }
+        // A force may synchronously invoke another authored action. Do not
+        // retain the large value-operation match frame across that invocation;
+        // its unrelated collection/numeric temporaries consume native bridge
+        // headroom even when this operation only needs one action operand.
+        // All shared validation, charges and pre-dispatches above still occur
+        // in their original order.
+        if op == Execute {
+            if self.effects == 0 {
+                return Err(error(
+                    span,
+                    "execution is only permitted inside an effect block",
+                ));
+            }
+            let action = match args.into_iter().next().expect("arity checked") {
+                V::ComposedAction(_, action) => V::Action(action),
+                action => action,
+            };
+            return self.execute(action, span);
+        }
+        self.core_value(op, args, ty, schema, mode, span)
+    }
+
+    /// Keep value-operation temporaries off the synchronous action-force path.
+    /// This is a native operation dispatch boundary, not a backend selection.
+    #[inline(never)]
+    fn core_value(
+        &mut self,
+        op: CoreOp,
+        args: Vec<V>,
+        ty: &Type,
+        schema: Option<&Rc<TableSchema>>,
+        mode: Option<LiftMode>,
+        span: Span,
+    ) -> R<V> {
+        use CoreOp::*;
         let mut args = args.into_iter();
         let mut a = || args.next().expect("arity checked");
         let fail = |message| error(span, message);
@@ -1077,17 +1112,7 @@ impl Eval<'_> {
                 return Err(invariant(span, "unresolved composed action conversion"));
             }
             Execute => {
-                if self.effects == 0 {
-                    return Err(error(
-                        span,
-                        "execution is only permitted inside an effect block",
-                    ));
-                }
-                let action = match a() {
-                    V::ComposedAction(_, action) => V::Action(action),
-                    action => action,
-                };
-                return self.execute(action, span);
+                return Err(invariant(span, "action force bypassed native dispatch"));
             }
             Absent => Ok(V::Optional(None)),
             Has => {

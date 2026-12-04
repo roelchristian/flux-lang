@@ -69,7 +69,8 @@ fn action_dense_reads_verify_exact_origin_operation_and_register_window() {
 }
 
 #[test]
-fn action_dense_reads_do_not_admit_sequence_flatten_or_non_action_owners() {
+fn action_dense_read_certificates_do_not_claim_generic_leaf_overloads() {
+    let mut generic_overloads = 0;
     for source in [
         "!^ =>\n    ! print (,. [[1z 2z] [3z]])\n",
         "!^ =>\n    ! print (+/ [1r 2r])\n",
@@ -79,10 +80,33 @@ fn action_dense_reads_do_not_admit_sequence_flatten_or_non_action_owners() {
     ] {
         let syntax = parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
-        assert!(ExecutableModule::admit_actions(prepared.execution_ir())
-            .unwrap()
-            .is_none());
+        let ir = prepared.execution_ir();
+        if let Some(mut image) = ExecutableModule::admit_actions(ir).unwrap() {
+            verify::module(ir, &image).unwrap();
+            // A generic leaf can own a pure overload without acquiring the
+            // narrower dense-unary certificate. Forging its family must fail.
+            for slot in 0..image.sites.len() {
+                let Callee::Native(leaf) = image.sites[slot].callee else {
+                    continue;
+                };
+                assert_ne!(leaf.family, KernelFamily::OrdinaryDenseUnary, "{source}");
+                if leaf.family == KernelFamily::Leaf {
+                    generic_overloads += 1;
+                    image.sites[slot].callee = Callee::Native(NativeKernelSite {
+                        family: KernelFamily::OrdinaryDenseUnary,
+                        ..leaf
+                    });
+                    assert!(verify::module(ir, &image).is_err(), "{source}");
+                    image.sites[slot].callee = Callee::Native(leaf);
+                }
+            }
+            verify::module(ir, &image).unwrap();
+        }
     }
+    assert!(
+        generic_overloads > 0,
+        "generic leaves must own the newly supported overloads"
+    );
 }
 
 #[test]
@@ -104,7 +128,10 @@ fn action_real_sum_verifies_its_ordinary_owner_and_exact_operand_window() {
         unreachable!();
     };
     assert!(NativeKernelSite::admit(ir, sum.origin).is_none());
-    assert!(NativeKernelSite::admit_initializer(ir, sum.origin).is_none());
+    assert!(NativeKernelSite::admit_initializer(ir, sum.origin)
+        .is_some_and(|site| site.origin == sum.origin
+            && site.operation == sum.operation
+            && site.family == KernelFamily::Leaf));
     image.sites[at].callee = Callee::Native(NativeKernelSite {
         operation: CoreOp::ArraySumAxis,
         ..sum
@@ -168,10 +195,18 @@ fn exact_root_reads_verify_owner_overload_and_authored_operands() {
         Some(original)
     );
     assert!(NativeKernelSite::admit(ir, original.origin).is_none());
-    assert!(NativeKernelSite::admit_initializer(ir, original.origin).is_none());
+    assert!(
+        NativeKernelSite::admit_initializer(ir, original.origin)
+            .is_some_and(|site| site.origin == original.origin
+                && site.operation == original.operation
+                && site.family == KernelFamily::Leaf)
+    );
+    // A generic kernel certificate owns its source and operands, independently
+    // of a caller. The instruction verifier separately validates that caller's
+    // origin, lexical environment and exact operand window below.
     assert!(image
         .post_operand_site(ir, Origin::Anonymous(original.origin), original.origin)
-        .is_none());
+        .is_some_and(|site| site.origin == original.origin && site.family == KernelFamily::Leaf));
 
     let authored = image.sites[slot].clone();
     for substituted in [
@@ -211,7 +246,8 @@ fn exact_root_reads_verify_owner_overload_and_authored_operands() {
 }
 
 #[test]
-fn exact_root_reads_do_not_admit_other_collections_or_nonformal_shape_bodies() {
+fn exact_root_read_certificates_do_not_claim_generic_leaf_overloads() {
+    let mut generic_overloads = 0;
     for source in [
         "!^ =>\n    ! print (== [1z] [1z])\n",
         "!^ =>\n    ! print (.: 1n [4r])\n",
@@ -221,11 +257,32 @@ fn exact_root_reads_do_not_admit_other_collections_or_nonformal_shape_bodies() {
     ] {
         let syntax = parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
-        assert!(
-            ExecutableModule::admit_actions(prepared.execution_ir())
-                .unwrap()
-                .is_none(),
-            "{source}"
-        );
+        let ir = prepared.execution_ir();
+        if let Some(mut image) = ExecutableModule::admit_actions(ir).unwrap() {
+            verify::module(ir, &image).unwrap();
+            for slot in 0..image.sites.len() {
+                let Callee::Native(leaf) = image.sites[slot].callee else {
+                    continue;
+                };
+                assert_ne!(leaf.family, KernelFamily::ExactRootRead, "{source}");
+                if leaf.family == KernelFamily::Leaf {
+                    generic_overloads += 1;
+                    // The kernel signature can satisfy both certificates;
+                    // the owner-specific instruction proof still determines
+                    // which one is legal at this site.
+                    image.sites[slot].callee = Callee::Native(NativeKernelSite {
+                        family: KernelFamily::ExactRootRead,
+                        ..leaf
+                    });
+                    assert!(verify::module(ir, &image).is_err(), "{source}");
+                    image.sites[slot].callee = Callee::Native(leaf);
+                }
+            }
+            verify::module(ir, &image).unwrap();
+        }
     }
+    assert!(
+        generic_overloads > 0,
+        "generic structural equality must remain executable"
+    );
 }

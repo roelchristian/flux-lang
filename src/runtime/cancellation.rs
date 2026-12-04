@@ -96,6 +96,8 @@ pub(super) fn poll() -> NumericResult<()> {
         });
         token.is_cancelled()
     }) {
+        #[cfg(feature = "backend-audit")]
+        super::record_cancellation_observed();
         Err(CANCELLED)
     } else {
         Ok(())

@@ -1,10 +1,25 @@
 # 0.91.08 Transitus: production cutover gate
 
 **Blocked: do not switch the default or delete the HIR evaluator.**
-The checked HIR evaluator remains the production default while Programme C
-and controlled release performance qualification are outstanding. A nonzero
+The versioned [Transitus D acceptance contract](../../docs/transitus-d.md)
+now governs final qualification. `--cutover` requires its independently
+accepted twelve-gate evidence archive as well as the existing build/review
+receipt and all executable checks below. Earlier partial receipts cannot
+bypass that contract.
+The checked HIR evaluator remains the production default while execution
+closure and controlled release performance qualification are outstanding. A nonzero
 VM instruction or kernel count proves only the measured route; production
 cutover requires the complete ownership census and release evidence below.
+
+For strict pre-switch evidence collection, use `--qualify-candidate`
+instead of `--cutover`. Compile the candidate copy of the independent
+embedding probe with the additional rustc flag `--cfg transitus_candidate`;
+the historical build uses the source without that flag. This mode selects
+explicit VM on every candidate ingress, requires matched build identities,
+and does not require a completed census or D review merely to reproduce
+open blockers. Its strict reports remain non-certifying and
+`cutover_eligible` stays false. See [Consummatio](../../docs/transitus-d.md) for
+the evidence/review/default-switch sequence.
 
 ## Build the two implementations and replay the gate
 
@@ -34,7 +49,8 @@ python3 -B benchmarks/qualification/transitus_test.py
 python3 -B benchmarks/qualification/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
   --reference-probe "$REFERENCE/transitus-probe" \
   --candidate-probe "$CANDIDATE/transitus-probe" \
-  --cutover --receipt /absolute/path/to/build-and-review.json
+  --cutover --receipt /absolute/path/to/build-and-review.json \
+  --consummatio-receipt /absolute/path/to/consummatio-review.json
 ```
 
 Without `--cutover`, stdout/stderr, exit, exact source spans and profile

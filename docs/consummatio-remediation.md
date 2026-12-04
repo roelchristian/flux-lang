@@ -1,0 +1,359 @@
+# Consummatio execution remediation
+
+This records implementation and independently reproduced engineering
+evidence after the initial qualification foundation. Release verdict remains
+**NO-GO**. All observations refer to the named working-tree binaries or
+immutable engineering snapshots, not an accepted release candidate. The
+production default and acceptance thresholds are unchanged.
+
+## Native force stack footprint — D-B03
+
+Two existing tests failed on both the initial working tree and clean
+`b174e44`: `plain_action_cohort_owns_nested_forces_and_action_valued_returns`
+and `nested_forces_preserve_first_logical_depth_and_work_faults`.
+The monolithic `primitives::core` retained approximately 19 KiB of debug
+stack per force, including unrelated collection/numeric temporaries.
+
+`core` now performs its original validation, work charge and native
+pre-dispatches in their original order, then dispatches Execute before
+entering the separate non-inlined value-operation match. Its measured
+pinned-Rust debug frame is approximately 1.8 KiB. The 384 KiB native safety
+guard remains unchanged. Both exact failing tests now pass, including the
+depth/work sweep; independent tail-execution and callback-frame suites also
+pass. General continuation closure remains open.
+
+```sh
+cargo +1.85.0 test --locked --features backend-audit --lib \
+  plain_action_cohort_owns_nested_forces_and_action_valued_returns
+cargo +1.85.0 test --locked --features backend-audit --test data \
+  nested_forces_preserve_first_logical_depth_and_work_faults
+```
+
+## Ordinary startup, invocation and force — D-B02, D-B03, D-B06, D-B08
+
+Startup no longer imposes a second source-construct whitelist on otherwise
+verified ordinary instructions. It still independently checks publication
+order, lexical reads, operands, types and returns. Native leaf admission
+uses the existing execution contract: runtime availability, exact arity,
+closed checked types, scalar lift policy, purity and NoCallbacks.
+Callback-taking operations do not qualify merely because they are pure;
+source-sensitive constructor rewrites keep their existing certificates.
+
+Complete action images independently enumerate their named, scoped,
+anonymous and suspended authored bodies. Dynamic user invocation resolves
+the live descriptor to an independently verified same-image body and uses
+the existing VM call/return stack. Exact producer-flow certificates remain
+optimizations. Generic authored suspension forcing uses the same checked
+body lookup and force-return stack; it does not enter recursive HIR.
+Ordinary generic and constructor-headed calls now retain source-owned
+lexical evidence, including variables absent from an escaping closure's
+signature. Native and higher-kinded methods remain explicit obligations
+where their continuation contracts are not covered.
+
+The permanent fixtures in `tests/fixtures/consummatio` cover Optional eager
+values, global captured closures, aggregates, computed action factories and
+repeated forcing. Tests compare every logical-work cutoff, controlled
+cancellation after host effects, exact failures/source spans, host grants,
+raw readmission and complete empty strict reference traces.
+
+The canonical standalone embedding probe now completes under explicit VM
+at both optimizer policies with all five expected audit records and zero
+HIR, fallback, unsupported or refused-reference entries. This includes
+source, prepared, readmitted, authority-denied, repeated-force and controlled
+cancellation scenarios. It is engineering ingress evidence, not a release
+receipt or whole-language closure.
+These are base ownership observations. Later phase-3 replay of the full
+existing `embedding_case` contract exposes missing source/prepared/admitted
+API, authority-guard and cancellation witnesses. Client assertions and five
+clean rows alone do not discharge D-B08; the complete ingress contract
+remains unqualified until actual event provenance is measured.
+
+## Historical oracle and generated compositions — D-B06
+
+The existing typed generator optionally evaluates the independent pinned
+HIR oracle, with an exact clean locked build receipt, revision and binary
+digest. It does not send modern backend/audit flags to that historical
+binary. Historical frontend rejection is an unqualified subset row; equal
+frontend failures cannot pass semantic qualification. Comparisons retain
+raw representations, ordered output, diagnostics, logical work and I/O.
+
+A clean pinned Rust 1.85 release build of
+`a507ce80dda58cb3b24b459bd1ca180fdb25e5f6` was independently built. All 48
+default generated sources were admitted by it; both optimizer policies
+produced no historical/current-HIR discrepancy. Three permanent composed
+startup regressions also matched historical HIR, current HIR and strict VM
+under ordinary and 8/32-work limits. These are bounded corpus observations;
+the tool retains its other unqualified dimensions.
+
+Before generic native Map scheduling, 282 of 288 generated observations
+passed; six failed solely on one empty-sequence closure-map program.
+The immutable phase-2 engineering release, SHA-256
+`dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04`,
+subsequently passed all 288 three-arm observations: historical HIR,
+same-revision HIR and strict VM, both optimizer policies, with ordinary
+and 8/32-work limits. Its mandatory inventory owned 17 of 19 workload
+families under both policies; reconciliation and deferred ordering remained
+refused. Its embedding probe had five clean strict records per policy.
+These are archived engineering observations, not results for later source
+or an accepted release candidate. Full records are in
+`/tmp/consummatio-phase2-evidence-summary.json`.
+
+## Repeated executable lowering — D-B07
+
+An entirely accepted startup image now retains the body emission used to
+discover its call graph. It still runs dependency/capture checks and
+independent verification. Partial images preserve rejection and relocation;
+only the first missed body can be retried after clearing tentative pools.
+Current-owner code and site ranges keep call/capture attribution separate.
+Tests compare the entire resulting image to the original two-pass lowering,
+including provenance, constants, sites and signatures, and prove one body
+emission per retained function instead of two.
+
+Immutable before/after release snapshots differing only in this lowering
+method produced identical accepted-workload output, work and audits. Direct
+lowering distributions decreased, but end-to-end observations varied in
+both directions, including unaffected controls. Pinned same-binary A/A
+noise floors exceeded the frozen 3% ceiling. No latency improvement,
+performance parity or release qualification follows from these timings.
+Cold CLI admission still includes multiple lowering and verification
+attempts and remains a material cost obligation.
+
+## Descriptor-pool bound — D-B11
+
+Independent adversarial review found that constants and call sites were
+bounded by the number of unique HIR nodes. Complete function bodies and
+independently owned match arms legitimately duplicate those operations,
+so a three-level Boolean match could print `1` under HIR while VM admission
+failed with `E0300: unsupported module dimensions or startup`. The clean
+baseline reproduced the same defect. A minimal source is:
+
+```flux
+choose(x:b):z := ?= x =>
+    0b : ?= x =>
+        0b : ?= x =>
+            0b : 1z
+            1b : 1z
+        1b : ?= x =>
+            0b : 1z
+            1b : 1z
+    1b : ?= x =>
+        0b : ?= x =>
+            0b : 1z
+            1b : 1z
+        1b : ?= x =>
+            0b : 1z
+            1b : 1z
+!^ =>
+    ! print (choose 0b)
+```
+
+Pool dimensions now follow emitted instruction count and the existing
+MAX_CODE bound. Every entry must still be consumed by a source-checked
+instruction. Nested-match regressions and oversized/unused/forged-pool
+negative tests are required before accepting this remediation. Its named
+register entry remains open pending integrated qualification.
+
+## General callback scheduling and inert values — D-B02–06
+
+The shared native demand protocol now returns authored computations to
+VM-owned call frames instead of invoking recursive HIR. Implemented
+consumers include ordinary Seq/Table/Dict Map, Optional/Result Map,
+SeqBind, eager Filter and Sort, the six equijoins, linear stream stages and deferred
+query ordering. Callback preparation, argument/result guards and native
+continuation custody are checked separately. An empty collection does not
+prepare or invoke its callback; a failing callback factory still fails
+before the consumer is entered. Immediate native results and partial
+applications use the same scheduler handoff.
+
+Linear stream demand supports sequence/range/repeat sources and composed
+Map, Filter, TakeWhile, Take, Drop, Batch, Window and Scan stages. Generic
+query demand supports Source, Limit, Distinct, Sort, Reshape and Window.
+Neither list establishes closure: stream generators, merge and flat-map,
+plus query Project, Filter, Join and Aggregate still lack generic owned
+demand. Typed preflight rejects these plans before cursor allocation or
+pull; it does not delegate them to HIR.
+
+Table row transport and structural projection preserve physical schema
+and render order while permitting closed tuples, records, nominal values
+and inert actions as payloads. Transporting an action or callback grants
+no authority to force or invoke it. Host-action construction and host
+forcing have distinct proofs; live forcing retains current effect grants,
+the pre-force guard and the post-I/O cancellation poll.
+
+The complete startup pass enumerates every authored callable and
+initializer once and independently verifies exact body-key coverage,
+lexical parents, source operands, order and return types. Legacy bridge
+checks apply even when no specialized site was selected. Preview excludes
+the new complete-image capabilities. A specialized decline is still a
+real language-coverage blocker wherever generic execution is absent.
+
+The later Filter engineering executable, SHA-256
+`cf1bcd23293ceee12353cb8945561da949b187d87cb8868d16df2d6913c4f386`,
+owns 18 of 19 mandatory families under both optimizer policies across
+ordinary CLI, profile and phase routes. Reconciliation remains refused.
+Reduced startup prefixes pass through its Filter initializer; adding
+`balances := +\ variances` first reintroduces refusal. The unseeded Scan
+route remains an obligation, and later record-update/output additions
+must still be qualified. Raw results:
+`/tmp/consummatio-filter-latest-ownership/summary.json` and
+`/tmp/consummatio-filter-prefixes/summary.json`. This untimed dirty-source
+debug snapshot is not release or performance qualification.
+
+## Lexical evidence and closed data — D-B02, D-B03
+
+Own and inherited generic variables have distinct source provenance.
+Activation resolves the nearest actual retained lexical owner and checks
+captured and prepared instances; arbitrary variables are not harvested
+from runtime values. Constructor-headed Map additionally proves the
+class, head, fixed arguments and supported lexical method. Sequence,
+Optional and Result methods are implemented. Action and authored nominal
+Functor methods remain outside that route and are blocking coverage gaps.
+
+Closed data and callable signatures use the compiler's unchanged
+16,384-node/depth-128 type authority, including implicit constructor heads
+and fixed arguments. Independent VM-only field-width, label-length,
+depth-12 and 64-formal eligibility limits were removed. Projection offset
+255 is an absent hint and uses authored-label lookup; tuple counts and
+formal counts use checked representation widths. Eighteen focused tests
+and shared compiler-budget parity passed, including 300-field records and
+tuples, depth-100 values, long labels, 70-formal full/partial forwarding,
+work/cancellation sweeps and malformed-source mutations. Runtime and
+native safety limits were not increased.
+
+This does not remove aggregate image limits: 1,025 distinct one-field
+record globals remain a reproduced valid-HIR startup refusal at the
+separate whole-type pool bound. See the finite register for current
+counterexamples rather than the now-remediated early generic examples.
+Independent probes also reproduce open-row projection, a numeric-class
+constrained function and eager dense-array Map refusals. Ordinary closed
+polymorphism does not qualify these row, class or traversal contracts.
+Sources and raw both-policy observations are retained in
+`/tmp/qualification-remaining-contract/summary.json`.
+
+## Rigid record-type equivalence — D-B12
+
+Checked closed record types compare rigidly by label, without binding
+variables. Raw Rust row-vector equality had incorrectly rejected reordered
+generic return slots and Map types. The same error was independently found
+and corrected in query row/callback guards and equijoin declared keys.
+Actual field/schema identity and rendered order remain unchanged. Tests
+cover direct, dynamic, bound, returned and mapped calls, query barriers,
+work/fault/cancellation boundaries and forged source/evidence guards.
+
+The join replay archive contains 2,688 work-cutoff observations against
+historical HIR, pre-join same-revision HIR, new HIR and strict VM. The eight
+unchanged fixtures have no unexplained differences. One reordered-key
+fixture exposes the pre-existing HIR equality bug: the old engines fail,
+whereas the corrected HIR and VM produce the declared result. Its raw
+historical discrepancy is retained and explained, not silently counted as
+historical agreement. See
+`/tmp/consummatio-join-independent-replay/summary.json` and independent
+`/tmp/qualification-join-oracle/archived_revalidation.json`.
+
+## Retained storage and performance obligations — D-B03, D-B07
+
+New generic Map, Sort, SeqBind and join continuations explicitly reserve
+their retained signature backing once, lazily at their first real native
+request. Completion before any callback request, including empty,
+None/Err and projected-Sort completion, does not incur that lease. A real
+request returning an immediate native value or partial still retains its
+lease; cursor completion and abandonment release it. Six direct ledger tests
+and 28 related work, cancellation, fault and ownership tests passed.
+The historical NativeReturn envelope and safety caps remain unchanged.
+
+Tracked physical storage is not an abstract logical-work charge.
+The existing resource contract permits physical allocation cutoffs to
+change with representation; it does not waive work, admission order,
+failure precedence or wire-byte semantics. The join refactor preserves
+all 738 sampled old-HIR/new-HIR physical cutoffs. The VM's tracked generic
+continuation needs 4,224 additional bytes at the first-success cutoff in
+the measured join fixture. This is an unresolved physical cost, not memory
+or RSS parity, and remains subject to D-B07 and controlled qualification.
+
+## Runtime refusal evidence — D-B13
+
+The phase-2 executable can print an owned prefix and then refuse a bounded
+`stream.iterate` collect while reporting `unsupported_entries: 0`.
+That field previously counted static ingress declines only. Typed
+unsupported stream/query plan classifications now emit a runtime event
+before allocation, pull or owned/publication receipts. Semantic failures,
+work exhaustion, cancellation and forged proof failures do not emit it.
+
+Schema-2 audit records now include `static_unsupported_entries` and
+`runtime_unsupported_entries`; their integer sum must equal the total.
+Static declines still forbid image execution. Observation mode retains a
+reliable runtime refusal after an owned prefix; strict qualification
+rejects any decline. Missing or inconsistent breakdowns are unqualified.
+Real CLI prefix regressions, synthetic exporter tests and Python negative
+receipts cover this evidence boundary. Repairing the counters does not
+implement the unsupported protocols or close their coverage blockers.
+
+## Frozen phase-3 checkpoint and Preview regression — D-B14
+
+The immutable release at `/tmp/consummatio-phase3-release` has executable
+SHA-256 `ec4de83ccfdf4d4034e21ca9645c791047f497a620a2f783775c4f8c634b1931`.
+Independent review verified the source archive, all 1,423 indexed files,
+14 artifact hashes/sizes and 463 production build inputs. The sole
+workspace divergence at that review was the disclosed later
+`tests/tooling/compositio.rs` negative-fixture update. This remains a dirty
+engineering snapshot rather than a clean integrated release candidate.
+
+Workspace verification against those production inputs, with the disclosed
+negative-fixture correction, passed 2,587 ordinary all-target tests and both
+strict Clippy profiles. Audited suites passed 2,638 tests including the
+corrected 230-test tooling replay and one compile-fail doctest; each
+library configuration retains its pre-existing ignored test. Five no-HIR
+tooling tests and the exact injected-reference-bridge test passed. Python
+tooling/receipt suites passed 195 tests. The original stale-negative
+failure remains in its raw log; the replacement tests a genuinely unowned
+bounded Iterate plan, including runtime/static refusal accounting.
+
+Frozen release replay passed all 288 generated three-arm observations and
+owned 18 of 19 mandatory families under both optimizer policies.
+Of 56 fixed-corpus rows, 38 passed full strict witnesses, 14 had exact raw
+agreement but lacked mandatory positive witnesses, and four were reliable
+ownership failures for finalization and reconciliation. The canonical
+embedding client completed, but its full ingress witness contract failed
+as described above. Numerical smoke matched 108 process outcomes; typed
+relational smoke matched 136 CLI and 40 portable exchange outcomes.
+None of these observations qualifies timing or physical RSS.
+
+The required Preview calibration then failed four dependent-stream rows.
+The same source succeeds in explicit HIR and in clean `b174e44` HIR/Preview
+controls, but phase-2 and phase-3 Preview enter an old synchronous native
+StreamCollect bridge during claimed VM startup. The existing
+`vm_startup_active` boundary correctly refuses its recursive callback.
+Broad representation eligibility therefore needs a separate, independently
+reconstructed transitive execution-closure check before a startup claim.
+Partial bodies may remain available to HIR-owned mixed Preview execution;
+complete generic VM-owned demand must remain distinct. The remedy must
+retain the guard, account conservatively for unresolved dynamic targets,
+and add malformed-image and bounded semantic/fault/work regressions.
+
+The original calibration and baseline controls remain at
+`/tmp/consummatio-phase3-calibration.json` and
+`/tmp/consummatio-phase3-stream-demand-regression`. New source changes
+cannot be certified by the frozen phase-3 results. D-B14 and all other
+release obligations remain open pending the integrated candidate.
+
+The subsequent D-B14 fix independently reconstructs instruction call edges
+and transitive legacy demand before granting startup, including conservative
+unknown-call reachability. Ingress verification independently rederives
+the eligible startup owner rather than trusting physical initializer
+counts. Four focused tests pass exact output/errors, logical work, every
+work/poll cutoff in bounded cases, malformed-source metadata and unchanged
+strict refusal. A separate 48-observation replay matches clean baseline
+HIR/Preview results and logical/wire counters. The unsupported graph
+protocol remains unsupported; reference guards are unchanged.
+
+The D-B08 evidence fix records actual outer public ingress once for each
+evaluation, consumes provenance before delegated wrappers or host reentry
+can reuse it, and masks independent nested observations. Actual capability
+decisions and cancelled polls record their own events without additional
+checks, polls or work. Seven focused tests pass canonical five-row identity,
+frontend/admission/pre-cancel cleanup, sequential/reentrant isolation,
+static-refusal API zeroes, real pre-Eval cancelled polls and resource/effect
+equivalence. An unchanged canonical client passes the complete existing
+strict embedding witness contract under both optimizer policies against
+its matching development library. The updated release must repeat these
+results; phase-3 artifacts do not certify either later fix.

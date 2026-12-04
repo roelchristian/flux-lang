@@ -1,0 +1,10 @@
+rows := #[
+    .{ key := 2z, id := 1z }
+    .{ key := 1z, id := 2z }
+    .{ key := 2z, id := 3z }
+    .{ key := 1z, id := 4z }
+]
+key(row:.{key:z,id:z}):z := .key row
+!^ =>
+    ! print (@: .id (>: &key rows))
+    ! print (@: .id (<: .key rows))

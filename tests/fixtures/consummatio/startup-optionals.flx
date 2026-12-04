@@ -1,0 +1,4 @@
+absent:?z := ?0
+present:?z := ?1 7z
+!^ =>
+    ! print (absent, present)

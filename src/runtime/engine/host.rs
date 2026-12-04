@@ -189,6 +189,8 @@ fn evaluate_observed(
     observed: RunObservation<'_>,
     complete: impl FnOnce(&Eval<'_>),
 ) -> R<V> {
+    #[cfg(feature = "backend-audit")]
+    let execution_api = super::audit::take_execution_api();
     let RunObservation {
         mut options,
         track_peak,
@@ -205,6 +207,13 @@ fn evaluate_observed(
     let entry_span = program
         .entry
         .map_or_else(Span::default, |id| program.node(id).span);
+    #[cfg(feature = "vm-only-qualification")]
+    if backend != ExecutionBackend::Vm {
+        return Err(error(
+            entry_span,
+            "VM-only qualification build requires the VM backend; HIR and Preview are unavailable",
+        ));
+    }
     let detailed = phases
         .as_ref()
         .is_some_and(|report| report.detail.is_some());
@@ -278,6 +287,12 @@ fn evaluate_observed(
     #[cfg(feature = "backend-audit")]
     let execution = execution.or(audit_counters.as_ref());
     #[cfg(feature = "backend-audit")]
+    let evidence = request
+        .as_ref()
+        .map(|_| super::audit::ExecutionEvidence::new(execution_api));
+    #[cfg(feature = "backend-audit")]
+    let _execution_scope = super::audit::ExecutionScope::enter(evidence.as_ref());
+    #[cfg(feature = "backend-audit")]
     let _audit = request.map(|request| {
         request.observe(
             execution.expect("audit counters when requested"),
@@ -287,6 +302,7 @@ fn evaluate_observed(
                 backend.requests_vm() && executable.is_none()
             },
             reference_audit.as_ref(),
+            evidence.as_ref(),
         )
     });
     if let Some((span, reason)) = unsupported {
@@ -350,6 +366,10 @@ fn evaluate_observed(
             peak_expression_depth: 0,
         }),
     };
+    #[cfg(feature = "backend-audit")]
+    if let Some(evidence) = &evidence {
+        evidence.begin();
+    }
     {
         #[cfg(feature = "backend-audit")]
         let _stage = eval.trace_stage(
@@ -511,6 +531,8 @@ pub fn run_with_io(
     input: &mut dyn RuntimeInput,
     sink: &mut dyn Write,
 ) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     run_with_host(program, input, &mut std::io::empty(), &[], sink)
 }
 
@@ -522,6 +544,8 @@ pub fn run_with_host(
     args: &[String],
     sink: &mut dyn Write,
 ) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     run_with_host_options(program, input, stdin, args, sink, RuntimeOptions::default())
 }
 
@@ -534,6 +558,8 @@ pub fn run_with_host_options(
     sink: &mut dyn Write,
     options: RuntimeOptions,
 ) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     crate::hir::validate(program)?;
     run_with_host_options_prevalidated(program, input, stdin, args, sink, options)
 }
@@ -552,6 +578,8 @@ pub fn run_with_host_cancellation(
     options: RuntimeOptions,
     token: &CancellationToken,
 ) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     crate::hir::validate(program)?;
     run_with_host_cancellation_prevalidated(program, input, stdin, args, sink, options, token)
 }
@@ -588,6 +616,8 @@ pub fn run_in_host(
     host: HostEnvironment<'_>,
     options: RuntimeOptions,
 ) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     run_admitted_in_host(
         crate::hir::ExecutionIr::admit(program)?,
         host,
@@ -603,6 +633,8 @@ pub fn run_in_host_cancellation(
     options: RuntimeOptions,
     token: &CancellationToken,
 ) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     run_admitted_in_host(
         crate::hir::ExecutionIr::admit(program)?,
         host,
@@ -619,6 +651,8 @@ pub fn run_admitted_in_host(
     options: RuntimeOptions,
     token: Option<&CancellationToken>,
 ) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Admitted);
     run_in_host_prevalidated(program.program(), host, options, token)
 }
 
@@ -771,6 +805,8 @@ pub fn run_admitted_in_host_phase_detail(
     options: RuntimeOptions,
     token: Option<&CancellationToken>,
 ) -> Result<(Output, RuntimePhaseReport), Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Admitted);
     run_host_phases(
         program.program(),
         host,
@@ -831,6 +867,8 @@ pub fn run_with_host_resource_metrics(
     sink: &mut dyn Write,
     options: RuntimeOptions,
 ) -> Result<(Output, ResourceMetrics), Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     crate::hir::validate(program)?;
     run_profiled_prevalidated(program, input, stdin, args, sink, options)
 }
@@ -892,15 +930,21 @@ fn finish(program: &HirProgram, mut value: V) -> Result<Output, Error> {
     })
 }
 pub fn run_with_output(program: &HirProgram, sink: &mut dyn Write) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     run_with_io(program, &mut FsInput, sink)
 }
 
 pub fn run(program: &HirProgram) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     run_with_options(program, RuntimeOptions::default())
 }
 
 /// Execute with captured stdout and explicit runtime options.
 pub fn run_with_options(program: &HirProgram, options: RuntimeOptions) -> Result<Output, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     crate::hir::validate(program)?;
     run_options_prevalidated(program, options)
 }
@@ -929,6 +973,8 @@ pub fn view_with_io(
     input: &mut dyn RuntimeInput,
     sink: &mut dyn Write,
 ) -> Result<crate::eval::ReplOutput, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     view_with_host(program, input, &mut std::io::empty(), &[], sink)
 }
 
@@ -940,6 +986,8 @@ pub fn view_with_host(
     args: &[String],
     sink: &mut dyn Write,
 ) -> Result<crate::eval::ReplOutput, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     view_with_host_options(program, input, stdin, args, sink, RuntimeOptions::default())
 }
 
@@ -952,6 +1000,8 @@ pub fn view_with_host_options(
     sink: &mut dyn Write,
     options: RuntimeOptions,
 ) -> Result<crate::eval::ReplOutput, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     crate::hir::validate(program)?;
     view_with_host_options_prevalidated(program, input, stdin, args, sink, options)
 }
@@ -1062,10 +1112,14 @@ pub fn view_with_output(
     program: &HirProgram,
     sink: &mut dyn Write,
 ) -> Result<crate::eval::ReplOutput, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     view_with_io(program, &mut FsInput, sink)
 }
 
 pub fn view_entry(program: &HirProgram) -> Result<crate::eval::ReplOutput, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     view_with_options(program, RuntimeOptions::default())
 }
 
@@ -1074,6 +1128,8 @@ pub fn view_with_options(
     program: &HirProgram,
     options: RuntimeOptions,
 ) -> Result<crate::eval::ReplOutput, Error> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Hir);
     crate::hir::validate(program)?;
     view_options_prevalidated(program, options)
 }

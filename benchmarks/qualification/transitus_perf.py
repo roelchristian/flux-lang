@@ -3,6 +3,7 @@
 
 import argparse
 from dataclasses import dataclass, replace
+from contextlib import contextmanager
 from hashlib import sha256 as hash_bytes
 import json
 import math
@@ -18,14 +19,15 @@ from time import perf_counter_ns, time_ns
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from harness.common import paired_samples, run_cli, sha256
-from harness.protocol import (LIMITS, host_snapshot, profile_mismatches, read_build_receipt,
+from harness.protocol import (LIMITS, RESOURCE_KEYS, host_snapshot, profile_mismatches, read_build_receipt,
                              read_profile, runtime_environment, tool_output)
 from numerical import workloads
 from transitus import (BENCH, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE,
-                       REFERENCE_REFUSALS, Case, Witness, corpus_cases, golden, read_audit)
+                       REFERENCE_REFUSALS, Case, Witness, corpus_cases, golden, read_audit,
+                       validate_audit_row)
 from transitus_capture import (
     FERRUM_NOISE_BUDGET_PCT, MIN_QUALIFICATION_PAIRS, MIN_QUALIFICATION_SESSIONS, MIN_QUALIFICATION_WARMUPS,
-    aa_gate, cpu_affinity, linux_child_rss, median_ratio_gate, rss_provider,
+    GNU_RSS, LINUX_RSS, aa_gate, cpu_affinity, linux_child_rss, median_ratio_gate, pair_columns, rss_provider,
 )
 
 SCHEMA = "flux-transitus-performance-v3"
@@ -397,6 +399,12 @@ def ownership(path, route, backend, contract, *, startup=None):
         witnesses=(contract,) if strict else (), include_records=True,
     )
     row, = proof["records"]
+    return ownership_record(row, route, backend, contract, startup=startup)
+
+
+def ownership_record(row, route, backend, contract, *, startup=None):
+    strict = backend == "vm"
+    validate_audit_row(row, route, contract, strict)
     if not strict:
         # A requested HIR run is a valid oracle only if it actually used HIR.
         if row["backend"] != "hir" or row.get(REFERENCE_MODE) != "observe":
@@ -507,6 +515,28 @@ class Performance:
     sessions: int
     phase_detail_v2: bool = False
     noise_budget_pct: float = FERRUM_NOISE_BUDGET_PCT
+    cpu: int | None = None
+    host_baseline: dict | None = None
+
+
+@contextmanager
+def session_host_controls(session, cpu, baseline=None):
+    """Keep controls for a failed or interrupted session as well as a complete one."""
+    session["host_before"] = host_snapshot(cpu)
+    try:
+        yield
+    finally:
+        session["host_after"] = host_snapshot(cpu)
+        changed = [key for key in HOST_CONTROLS
+                   if session["host_before"].get(key) != session["host_after"].get(key)
+                   or baseline is not None and (
+                       session["host_before"].get(key) != baseline.get(key)
+                       or session["host_after"].get(key) != baseline.get(key))]
+        session["gates"]["host_controls"] = {
+            "status": "fail" if changed else "pass", "changed_controls": changed,
+            "complete": True,
+            "scope": "this workload, optimizer policy and session only",
+        }
 
 
 def capture_series(route, run_first, run_second, count, warmup, start_second, *, arms=("hir", "vm")):
@@ -555,64 +585,65 @@ def capture_performance(binary, case, policy, count, warmup, timeout, env, rule,
     for index in range(settings.sessions):
         row = {"index": index + 1, "warmup_pairs_per_series": warmup, "series": {}, "gates": {}}
         sessions.append(row)
-        captures = row["series"]
-        gates = row["gates"]
-        start = bool(policy) ^ bool(index % 2)
-        def call(arm, route):
-            return lambda: invoke(binary, case, arm, route, env, timeout)
-        def capture(name, route, a, b, *, arms=("hir", "vm")):
-            data = capture_series(route, a, b, count, warmup, start, arms=arms)
-            captures[name] = data
-            row["cancelled"] = bool(data.get("cancelled"))
-            return data
-        route = rule["route"]
-        actual = capture("latency", route, call("hir", route), call("vm", route))
-        gates["latency"] = evaluate_latency(rule, actual["pairs"], count, reason=actual.get("reason"))
-        if row["cancelled"]:
-            break
-        actual = actual if route == "phases" else capture(
-            "execution", "phases", call("hir", "phases"), call("vm", "phases"))
-        row["execution_series"] = "latency" if route == "phases" else "execution"
-        gates["execution_median"] = median_ratio_gate(
-            "eval_ns", actual["pairs"], count, reason=actual.get("reason"))
-        if row["cancelled"]:
-            break
-        if rss_provider():
-            actual = capture("rss", "ordinary-cli-wait4",
-                             lambda: rss_observation(binary, case, "hir", env, timeout),
-                             lambda: rss_observation(binary, case, "vm", env, timeout))
-            actual["provider"] = rss_provider()["method"]
-            reason = actual.get("reason")
-            if reason is None and any(
-                    pair[arm].get("rss_above_launch_floor") is not True
-                    for pair in actual["pairs"] for arm in BACKENDS):
-                reason = "RSS at or below the observed native launch floor"
-            gates["process_rss"] = median_ratio_gate(
-                "process_peak_rss_bytes", actual["pairs"], count, reason=reason)
-        else:
-            gates["process_rss"] = median_ratio_gate(
-                "process_peak_rss_bytes", [], count, reason="no qualified per-child RSS provider")
-        if row["cancelled"]:
-            break
-        aa_routes = [("aa_execution", "phases", "eval_ns")]
-        if route == "cli":
-            aa_routes.append(("aa_short_cli", "cli", "cli_wall_ns"))
-        for name, aa_route, metric in aa_routes:
-            actual = capture(name, aa_route, call("hir", aa_route), call("hir", aa_route), arms=("a", "b"))
-            ab = captures[row["execution_series"]] if aa_route == "phases" else captures["latency"]
-            gates[name] = aa_gate(actual["pairs"], metric, count, reason=actual.get("reason"),
-                                  ab_pairs=ab["pairs"], noise_budget_pct=settings.noise_budget_pct)
+        with session_host_controls(row, settings.cpu, settings.host_baseline):
+            captures = row["series"]
+            gates = row["gates"]
+            start = bool(policy) ^ bool(index % 2)
+            def call(arm, route):
+                return lambda: invoke(binary, case, arm, route, env, timeout)
+            def capture(name, route, a, b, *, arms=("hir", "vm")):
+                data = capture_series(route, a, b, count, warmup, start, arms=arms)
+                captures[name] = data
+                row["cancelled"] = bool(data.get("cancelled"))
+                return data
+            route = rule["route"]
+            actual = capture("latency", route, call("hir", route), call("vm", route))
+            gates["latency"] = evaluate_latency(rule, actual["pairs"], count, reason=actual.get("reason"))
             if row["cancelled"]:
                 break
-        if row["cancelled"]:
-            break
-        if settings.phase_detail_v2:
-            detail = lambda arm: lambda: profile_attribution(binary, case, arm, env, timeout, 2)
-            actual = capture("phase_detail_v2", "phases-with-opt-in-schema-2", detail("hir"), detail("vm"))
-            actual["detail_schema"] = 2
-            actual["distribution"] = summarize_attribution(actual)
-        if row["cancelled"]:
-            break
+            actual = actual if route == "phases" else capture(
+                "execution", "phases", call("hir", "phases"), call("vm", "phases"))
+            row["execution_series"] = "latency" if route == "phases" else "execution"
+            gates["execution_median"] = median_ratio_gate(
+                "eval_ns", actual["pairs"], count, reason=actual.get("reason"))
+            if row["cancelled"]:
+                break
+            if rss_provider():
+                actual = capture("rss", "ordinary-cli-wait4",
+                                 lambda: rss_observation(binary, case, "hir", env, timeout),
+                                 lambda: rss_observation(binary, case, "vm", env, timeout))
+                actual["provider"] = rss_provider()["method"]
+                reason = actual.get("reason")
+                if reason is None and any(
+                        pair[arm].get("rss_above_launch_floor") is not True
+                        for pair in actual["pairs"] for arm in BACKENDS):
+                    reason = "RSS at or below the observed native launch floor"
+                gates["process_rss"] = median_ratio_gate(
+                    "process_peak_rss_bytes", actual["pairs"], count, reason=reason)
+            else:
+                gates["process_rss"] = median_ratio_gate(
+                    "process_peak_rss_bytes", [], count, reason="no qualified per-child RSS provider")
+            if row["cancelled"]:
+                break
+            aa_routes = [("aa_execution", "phases", "eval_ns")]
+            if route == "cli":
+                aa_routes.append(("aa_short_cli", "cli", "cli_wall_ns"))
+            for name, aa_route, metric in aa_routes:
+                actual = capture(name, aa_route, call("hir", aa_route), call("hir", aa_route), arms=("a", "b"))
+                ab = captures[row["execution_series"]] if aa_route == "phases" else captures["latency"]
+                gates[name] = aa_gate(actual["pairs"], metric, count, reason=actual.get("reason"),
+                                      ab_pairs=ab["pairs"], noise_budget_pct=settings.noise_budget_pct)
+                if row["cancelled"]:
+                    break
+            if row["cancelled"]:
+                break
+            if settings.phase_detail_v2:
+                detail = lambda arm: lambda: profile_attribution(binary, case, arm, env, timeout, 2)
+                actual = capture("phase_detail_v2", "phases-with-opt-in-schema-2", detail("hir"), detail("vm"))
+                actual["detail_schema"] = 2
+                actual["distribution"] = summarize_attribution(actual)
+            if row["cancelled"]:
+                break
     return sessions
 
 
@@ -682,7 +713,7 @@ def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only, 
                     if all(type(pair[arm].get(key)) is int and pair[arm][key] > 0
                            for pair in observations for arm in BACKENDS)
                 }
-        for name in ("latency", "execution_median", "process_rss", "aa_execution", "aa_short_cli"):
+        for name in ("latency", "execution_median", "process_rss", "aa_execution", "aa_short_cli", "host_controls"):
             if name == "aa_short_cli" and rule["route"] != "cli":
                 continue
             row[f"{name}_gate"] = gate_across_sessions(sessions, name, performance.sessions)
@@ -814,6 +845,59 @@ def availability(phase_v2):
     return unavailable
 
 
+# These are cost questions, not extra clocks. In particular the root interval
+# cannot be renamed kernel time or divided among callbacks without observation.
+COST_BOUNDARIES = {
+    "lowering": ("executable_lowering_ns", "independently timed executable lowering"),
+    "verification": ("executable_verification_ns", "independently timed executable verification"),
+    "startup": ("runtime_startup_ns", "inclusive runtime startup, callable installation and eager initialization"),
+    "frame_construction": (None, "included in startup/root execution; no independent frame clock"),
+    "operand_representation": (None, "included in root execution; no independent conversion/allocation clock"),
+    "native_callback_preparation": (None, "included in startup/root execution; no independent callback preparation clock"),
+    "kernel_execution": (None, "included in root execution; effects and rendering are not isolated kernel execution"),
+    "result_publication": (None, "included in startup/root execution; rendering does not measure publication"),
+}
+
+
+def cost_decomposition(row):
+    """Expose direct detail observations and explicit gaps, without subtraction."""
+    sessions = row.get("sessions", ())
+    breakdown = {}
+    for name, (clock, scope) in COST_BOUNDARIES.items():
+        if clock is None:
+            breakdown[name] = {"status": "unavailable", "scope": scope}
+            continue
+        observations = []
+        for index, session in enumerate(sessions, 1):
+            detail = session.get("series", {}).get("phase_detail_v2", {})
+            distribution = detail.get("distribution") or {}
+            # An interrupted series may contain genuine earlier observations,
+            # but does not supply a complete attribution distribution.
+            if detail.get("status") == "complete" and all(
+                    clock in distribution.get(arm, {}) for arm in BACKENDS):
+                observations.append({"session": index, **{
+                    arm: distribution[arm][clock] for arm in BACKENDS}})
+        breakdown[name] = {
+            "status": "measured" if sessions and len(observations) == len(sessions) else "unqualified",
+            "clock": clock, "scope": scope, "sessions": observations,
+            "clock_source": "separate opt-in schema-2 phase observations; not ordinary timing samples",
+        }
+    return breakdown
+
+
+def reproduction(binary, case, policy):
+    """Retain generated input bytes even when a refused path has no timing row."""
+    return {
+        **fixture_identity(case), "source_utf8": Path(case.args[0]).read_text(encoding="utf-8"),
+        "stdin_hex": case.stdin.hex(), "limits": {**LIMITS, **case.env},
+        "optimization_policy": policy,
+        "argv_by_route": {backend: {route: list(map(os.fspath, command(binary, backend, route, case.args)))
+                                     for route in UNTIMED} for backend in BACKENDS},
+        "reference_audit_modes": {"hir": "observe", "vm": "strict"},
+        "audit_capture": "set FLUX_BACKEND_AUDIT to a fresh sidecar for each untimed route",
+    }
+
+
 def selected_gate(rows, unrun, key):
     values = [row.get(key, {}).get("status") for row in rows]
     if "fail" in values:
@@ -868,11 +952,13 @@ def qualification_result(report, args):
         blockers.append("declared build branch does not agree with verified checkout branch")
     complete = bool(report["rows"]) and not report["unrun_series"]
     noise = True
+    session_controls = True
     for row in report["rows"]:
         complete &= row["status"] == "attributable" and not row.get("cancelled", False)
         for item in ("latency_gate", "execution_median_gate", "process_rss_gate", "aa_execution_gate"):
             complete &= row.get(item, {}).get("complete", False)
         noise &= row.get("aa_execution_gate", {}).get("status") == "pass"
+        session_controls &= row.get("host_controls_gate", {}).get("status") == "pass"
         if report["latency_class_by_case"][row["case"]] == "short":
             complete &= row.get("aa_short_cli_gate", {}).get("complete", False)
             noise &= row.get("aa_short_cli_gate", {}).get("status") == "pass"
@@ -884,6 +970,8 @@ def qualification_result(report, args):
         blockers.append("missing, invalid, interrupted or unaudited measurement series")
     if not noise:
         blockers.append("missing or noisy mirrored A/A controls")
+    if not session_controls:
+        blockers.append("missing or changed workload/session host controls")
     design_ready = (args.sessions >= MIN_QUALIFICATION_SESSIONS
                     and args.warmup_pairs >= MIN_QUALIFICATION_WARMUPS
                     and args.pairs >= MIN_QUALIFICATION_PAIRS)
@@ -896,6 +984,226 @@ def qualification_result(report, args):
         return {"status": "incomplete", "blockers": ["missing verdict for a required measurement gate"]}
     return {"status": "red" if any(report[k] == "fail" for k in measures) else "pass",
             "blockers": []}
+
+
+def validate_qualification_report(report, candidate_revision, candidate_binary_sha256):
+    """Recompute the full controlled matrix from an archived v3 collector receipt.
+
+    Summary verdicts, declared rules and selected-case filters are not authority.
+    This validates supplied evidence; it does not independently execute or sign it.
+    """
+    def require(condition, reason):
+        if not condition:
+            raise ValueError(reason)
+
+    def uint(value):
+        return type(value) is int and value >= 0
+
+    def digest(value, length=64):
+        return isinstance(value, str) and re.fullmatch(f"[0-9a-f]{{{length}}}", value)
+
+    try:
+        require(digest(candidate_revision, 40) and digest(candidate_binary_sha256),
+                "performance validation needs full candidate revision and binary SHA-256")
+        require(type(report) is dict and report.get("schema") == SCHEMA,
+                "expected flux-transitus-performance-v3 evidence")
+        require(report.get("binary_sha256") == candidate_binary_sha256,
+                "performance evidence uses a different candidate binary")
+        source, build = report["source"], report["build"]
+        require(source["revision"] == build["revision"] == candidate_revision,
+                "performance source/build do not bind the exact candidate revision")
+        require(build["schema"] == "flux-ferrum-build-v1"
+                and build["binary_sha256"] == candidate_binary_sha256
+                and build["profile"] == "release" and build["locked"] is True and build["clean"] is True
+                and re.search(r"(?m)^release: 1\.85\.0$", build["rustc_vv"])
+                and re.match(r"^cargo 1\.85\.0(?:\s|$)", build["cargo_version"])
+                and isinstance(build["target"], str) and build["target"]
+                and type(build["rustflags"]) is list and all(type(x) is str for x in build["rustflags"]),
+                "performance build does not attest the pinned clean locked release")
+        features = build["cargo_features"]
+        require(type(features) is list and all(type(x) is str for x in features)
+                and len(set(features)) == len(features) and "backend-audit" in features,
+                "performance build is missing its exact audited Cargo feature set")
+        require(source["tracked_source_clean"] is True and digest(source["tree"], 40)
+                and source["cargo_lock_sha256"] == build["cargo_lock_sha256"]
+                and build["cargo_lock_sha256"] == sha256(BENCH.parent / "Cargo.lock")
+                and source["prerequisite_relationship"] in ("first-parent", "verified-ancestor"),
+                "performance source, lockfile or prerequisite provenance is incomplete")
+        git = ["git", "--no-replace-objects", "rev-parse", "--verify"]
+        actual_tree = tool_output([*git, f"{candidate_revision}^{{tree}}"], cwd=BENCH.parent)
+        actual_parent = tool_output([*git, f"{candidate_revision}^"], cwd=BENCH.parent)
+        require(actual_tree == source["tree"] and source["first_parent"] == actual_parent
+                and digest(actual_parent, 40),
+                "performance candidate tree/parent does not match available Git objects")
+        require(prerequisite_relation(BENCH.parent, candidate_revision, actual_parent, source["prerequisite"])
+                == source["prerequisite_relationship"],
+                "performance prerequisite ancestry does not match available Git objects")
+        require(report["runner_sha256"] == sha256(Path(__file__))
+                and report["runner_support_sha256"] == sha256(Path(__file__).with_name("transitus_capture.py"))
+                and digest(report["build_receipt_sha256"]),
+                "performance collector identity does not match this candidate's protocol")
+        if "branch" in build:
+            require(build_branch_provenance(source, build)["relationship"] == "matches",
+                    "performance build branch does not match source provenance")
+
+        count, warmup, sessions = (report[key] for key in
+                                  ("pairs_per_series", "discarded_warmup_pairs", "sessions_per_series"))
+        require(type(count) is int and MIN_QUALIFICATION_PAIRS <= count <= 1000 and count % 2 == 0
+                and type(warmup) is int and MIN_QUALIFICATION_WARMUPS <= warmup <= 100
+                and type(sessions) is int and MIN_QUALIFICATION_SESSIONS <= sessions <= 10,
+                "performance session/pair/warmup floors are not satisfied")
+        settings = report["capture_settings"]
+        budget = settings["noise_budget_pct"]
+        require(type(budget) in (int, float) and math.isfinite(budget)
+                and 0 < budget <= FERRUM_NOISE_BUDGET_PCT,
+                "performance noise budget exceeds the frozen 3% ceiling")
+        require(list(settings["backends"]) == list(BACKENDS)
+                and list(settings["optimization_policies"]) == list(POLICIES)
+                and report["timing_requested"] is True and report["controlled_host_attested"] is True
+                and report["paired_phase_detail_schema"] == 2 and report["bounds"] == LIMITS,
+                "performance evidence is not a controlled paired dual-policy CLI measurement")
+        baseline = report["host_before"]
+        cpu = baseline["requested_cpu"]
+        require(uint(cpu), "performance evidence is not pinned to one CPU")
+
+        def host(snapshot):
+            require(type(snapshot) is dict and set(HOST_CONTROLS) <= snapshot.keys()
+                    and snapshot["runner_allowed_cpus"] == [cpu] and snapshot["requested_cpu"] == cpu
+                    and all(snapshot[key] == baseline[key] for key in HOST_CONTROLS),
+                    "host controls or CPU affinity differ from the run baseline")
+
+        host(baseline)
+        host(report["host_after"])
+        provider = report["rss_provider"]
+        require(type(provider) is dict and provider["method"] in (LINUX_RSS, GNU_RSS)
+                and digest(provider["sha256"]) and digest(provider["sentinel_sha256"])
+                and uint(provider["floor_bytes"])
+                and type(provider["floor_samples_bytes"]) is list
+                and len(provider["floor_samples_bytes"]) == 3
+                and all(uint(x) for x in provider["floor_samples_bytes"])
+                and provider["floor_bytes"] == max(provider["floor_samples_bytes"]),
+                "missing validated independent per-child physical RSS provider")
+
+        with TemporaryDirectory(prefix="flux-transitus-revalidate-") as directory:
+            fixtures = {case.name: case for case in corpus(Path(directory))}
+            fixtures, manifest = merge_manifest_cases(Path(directory), fixtures)
+            require(report["fixture_manifest"] == manifest and manifest is not None
+                    and manifest["prerequisite_revision"] == source["prerequisite"],
+                    "performance fixture manifest/prerequisite does not match the frozen corpus")
+            classes = {name: latency_rule(case)["workload_class"] for name, case in fixtures.items()}
+            require(report["latency_class_by_case"] == classes
+                    and report["omitted_cases"] == [] and report["unrun_series"] == [],
+                    "performance evidence omits or reclassifies mandatory workloads")
+            rows = report["rows"]
+            require(type(rows) is list and len(rows) == len(fixtures) * len(POLICIES),
+                    "performance evidence does not cover the complete workload/policy matrix")
+            observed = set()
+            previous_series_end = 0
+            for row in rows:
+                name, policy = row["case"], row["optimize"]
+                require(name in fixtures and type(policy) is int and policy in POLICIES
+                        and (name, policy) not in observed,
+                        "performance evidence contains unknown, duplicate or invalid workload policies")
+                observed.add((name, policy))
+                case = fixtures[name]
+                label = f"{name}/optimize={policy}"
+                require(row["status"] == "attributable" and not row.get("cancelled")
+                        and all(row.get(key) == value for key, value in fixture_identity(case).items())
+                        and row["bounds"] == {**LIMITS, **case.env},
+                        f"{label}: missing ownership, golden input/output identity or fixed limits")
+                contract = witness(case, policy)
+                for backend in BACKENDS:
+                    require(set(row["audits"][backend]) == set(UNTIMED),
+                            f"{label}: missing untimed ingress ownership proofs")
+                    for route in UNTIMED:
+                        ownership_record(row["audits"][backend][route], route, backend, contract,
+                                         startup=startup_witness(name, policy))
+                    profile = row["resource_profiles"][backend]
+                    require(all(uint(profile[key]) for key in (*RESOURCE_KEYS, "tracked_peak_bytes")),
+                            f"{label}: missing logical resource observations")
+                require(not profile_mismatches(row["resource_profiles"]["hir"],
+                                               row["resource_profiles"]["vm"], compare_work=True),
+                        f"{label}: logical work or ordered I/O charges differ")
+                if name in REQUIRED_WORK_UNITS:
+                    require(row["resource_profiles"]["hir"]["work_units"] == REQUIRED_WORK_UNITS[name],
+                            f"{label}: known authored logical work does not match")
+                require(type(row["sessions"]) is list and len(row["sessions"]) == sessions,
+                        f"{label}: missing independently warmed sessions")
+                rule = latency_rule(case)
+                for index, session in enumerate(row["sessions"], 1):
+                    session_label = f"{label}/session={index}"
+                    require(session["index"] == index and session["warmup_pairs_per_series"] == warmup
+                            and not session.get("cancelled"), f"{session_label}: incomplete session")
+                    host(session["host_before"])
+                    host(session["host_after"])
+                    data = session["series"]
+                    start_second = bool(policy) ^ bool((index - 1) % 2)
+
+                    def raw(series_name, route, key, *, arms=BACKENDS):
+                        nonlocal previous_series_end
+                        series_data = data[series_name]
+                        require(series_data["route"] == route and series_data["status"] == "complete"
+                                and not series_data.get("partial_pair") and not series_data.get("reason")
+                                and not series_data.get("cancelled"),
+                                f"{session_label}/{series_name}: incomplete or invalid raw samples")
+                        begin, end = series_data["begin_utc_unix_ns"], series_data["end_utc_unix_ns"]
+                        require(uint(begin) and uint(end) and previous_series_end <= begin < end,
+                                f"{session_label}/{series_name}: overlapping or invalid observation intervals")
+                        previous_series_end = end
+                        pairs = series_data["pairs"]
+                        require(type(pairs) is list, f"{session_label}: missing raw paired samples")
+                        pair_columns(pairs, key, count, MIN_QUALIFICATION_PAIRS, arms=arms)
+                        expected_first = list(reversed(arms)) if start_second else list(arms)
+                        require(pairs[0]["order"] == expected_first,
+                                f"{session_label}/{series_name}: incorrect policy/session starting order")
+                        return pairs
+
+                    latency = raw("latency", rule["route"], rule["clock"])
+                    require(evaluate_latency(rule, latency, count)["status"] == "pass",
+                            f"{session_label}: latency threshold failed")
+                    execution_name = "latency" if rule["route"] == "phases" else "execution"
+                    require(session["execution_series"] == execution_name,
+                            f"{session_label}: execution clock uses the wrong ingress")
+                    execution = latency if execution_name == "latency" else raw("execution", "phases", "eval_ns")
+                    for pair in execution:
+                        require(all(type(pair[arm][clock]) is int and pair[arm][clock] > 0
+                                    for arm in BACKENDS for clock in ("wall_ns", *PHASES)),
+                                f"{session_label}: missing uninstrumented phase clocks")
+                    require(median_ratio_gate("eval_ns", execution, count)["status"] == "pass",
+                            f"{session_label}: execution median exceeds 1.10x")
+                    rss = raw("rss", "ordinary-cli-wait4", "process_peak_rss_bytes")
+                    require(data["rss"]["provider"] == provider["method"]
+                            and all(pair[arm]["process_peak_rss_bytes"] > provider["floor_bytes"]
+                                    for pair in rss for arm in BACKENDS),
+                            f"{session_label}: RSS samples do not exceed the independent launch floor")
+                    require(median_ratio_gate("process_peak_rss_bytes", rss, count)["status"] == "pass",
+                            f"{session_label}: physical peak RSS exceeds 1.10x")
+                    controls = [("aa_execution", "phases", "eval_ns", execution)]
+                    if rule["route"] == "cli":
+                        controls.append(("aa_short_cli", "cli", "cli_wall_ns", latency))
+                    for control_name, route, clock, comparison in controls:
+                        control = raw(control_name, route, clock, arms=("a", "b"))
+                        require(aa_gate(control, clock, count, ab_pairs=comparison,
+                                        noise_budget_pct=budget)["status"] == "pass",
+                                f"{session_label}/{control_name}: A/A control is missing or exceeds 3% noise")
+                    detail = raw("phase_detail_v2", "phases-with-opt-in-schema-2", "eval_ns")
+                    require(data["phase_detail_v2"]["detail_schema"] == 2,
+                            f"{session_label}: missing versioned cost attribution")
+                    for pair in detail:
+                        for arm in BACKENDS:
+                            fields = pair[arm]
+                            require(type(fields) is dict and all(uint(x) for x in fields.values()),
+                                    f"{session_label}: malformed direct cost observations")
+                            encoded = "".join(f"{key}\t{value}\n" for key, value in fields.items()).encode("ascii")
+                            parse_attribution(encoded, arm, 2)
+            require(observed == {(name, policy) for name in fixtures for policy in POLICIES},
+                    "performance workload/policy coverage is incomplete")
+        return {"status": "pass", "cases": len(fixtures), "policies": list(POLICIES),
+                "sessions_per_series": sessions, "pairs_per_series": count,
+                "candidate_revision": candidate_revision, "binary_sha256": candidate_binary_sha256,
+                "scope": "complete frozen CLI corpus; supplied observations revalidated"}
+    except (KeyError, TypeError, IndexError, AttributeError, OverflowError, ZeroDivisionError) as error:
+        raise ValueError(f"malformed performance qualification evidence: {error}") from error
 
 
 def collect(args, parser):
@@ -931,7 +1239,8 @@ def collect(args, parser):
         "discarded_warmup_pairs": args.warmup_pairs if not args.check_only else 0,
         "sessions_per_series": args.sessions if not args.check_only else 0, "rows": [],
     }
-    settings = Performance(args.sessions, args.phase_detail_v2, args.noise_budget_pct)
+    settings = Performance(args.sessions, args.phase_detail_v2, args.noise_budget_pct, args.cpu,
+                           report["host_before"])
     with TemporaryDirectory(prefix="flux-transitus-performance-") as temporary:
         scratch = Path(temporary)
         fixtures = {case.name: case for case in corpus(scratch)}
@@ -953,6 +1262,7 @@ def collect(args, parser):
         for i, (case, policy) in enumerate(requested):
             proof_dir = scratch / f"audit-{i}-{policy}"
             proof_dir.mkdir()
+            case_reproduction = reproduction(binary, case, policy)
             try:
                 row = series(binary, case, policy, proof_dir, args.pairs, args.warmup_pairs,
                              args.timeout_s, args.check_only, phase_detail=args.phase_detail,
@@ -971,6 +1281,8 @@ def collect(args, parser):
                     row["cancelled"] = True
             else:
                 row["status"] = "attributable"
+            row["reproduction"] = case_reproduction
+            row["cost_decomposition"] = cost_decomposition(row)
             report["rows"].append(row)
             if row.get("cancelled"):
                 break

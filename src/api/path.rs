@@ -71,6 +71,8 @@ pub fn interface_path(
 
 /// Load, check and execute one canonical file using typed HIR.
 pub fn run_path(path: impl AsRef<std::path::Path>) -> Result<eval::Output, PathError> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Path);
     run_path_with_options(path, RuntimeOptions::default())
 }
 
@@ -79,6 +81,8 @@ pub fn run_path_with_options(
     path: impl AsRef<std::path::Path>,
     options: RuntimeOptions,
 ) -> Result<eval::Output, PathError> {
+    #[cfg(feature = "backend-audit")]
+    let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Path);
     let loaded = modules::load(path)?;
     prepare_path(&loaded)?
         .run_with_options(options)

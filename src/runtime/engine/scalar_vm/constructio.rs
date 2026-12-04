@@ -355,7 +355,7 @@ impl Machine<'_> {
                 eval.record(Event::VmVariantConstruction);
             }
             Construct::SuspendInert(dest) => {
-                if !eval.vm_startup_active
+                if self.image.code.general_actions()
                     || !matches!(
                         eval.p.node(owner).kind,
                         ExprKind::Block {
@@ -366,7 +366,7 @@ impl Machine<'_> {
                 {
                     return Err(invariant(
                         span,
-                        "inert suspension left its verified startup owner",
+                        "inert suspension left its verified value owner",
                     ));
                 }
                 let env = eval.capture_environment(owner, self.active.env);

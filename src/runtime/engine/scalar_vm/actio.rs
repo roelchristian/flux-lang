@@ -144,7 +144,7 @@ impl Machine<'_> {
         } else if closed_target.is_none() {
             match hold.as_ref() {
                 Action::Context(_) => return self.start_context_force(eval, at, hold, span),
-                Action::IoRead(_) | Action::IoPrint(_) => {
+                action if super::super::host_leaf::operation(action).is_some() => {
                     let site = self
                         .image
                         .code
@@ -176,11 +176,17 @@ impl Machine<'_> {
         }
         .filter(|block| factory.is_none_or(|(_, expected)| *block == expected))
         .ok_or_else(|| invariant(span, "missing verified nested action body"))?;
+        // A suspended body introduces no new type substitution. Its fresh
+        // lexical frame inherits exactly this retained capture environment.
+        let inherited = parent.linked_frame().unwrap_or(0);
+        self.check_inherited_evidence(eval, block.function, inherited, span)?;
+        self.check_constructor_evidence(eval, block.function, inherited, false, span)?;
+        self.prepare_return_instance(eval, at, block.function, span)?;
         let ReturnSite {
             caller,
             dest,
             resume,
-        } = self.return_site(at, block.function, span)?;
+        } = self.checked_call_return_site(eval, block.function, inherited, at, span)?;
         debug_assert_eq!(caller, self.active.function);
         self.returns.prepare_force(span)?;
         self.scopes

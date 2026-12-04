@@ -183,3 +183,285 @@ fn query_distinct_ticket_owns_only_callback_free_named_chains() {
     );
     assert!(Ticket::prepare_distinct(&changed_schema, &row).is_none());
 }
+
+#[test]
+fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let input = source();
+    let table = Type::Table(Box::new(row()));
+    let reshaped = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Reshape(mapper(table.clone(), table.clone()), input.clone()),
+        10,
+    );
+    let sorted = node(
+        &row(),
+        reshaped.schema.clone(),
+        Plan::Sort(mapper(row(), Type::Prim(Prim::Z)), false, reshaped),
+        20,
+    );
+    let output_row = Type::Tuple(vec![row(), Type::Prim(Prim::Z)]);
+    let window = node(
+        &output_row,
+        Rc::new(TableSchema::Positional(vec![row(), Type::Prim(Prim::Z)])),
+        Plan::Window(
+            mapper(table, Type::Seq(Box::new(Type::Prim(Prim::Z)))),
+            sorted,
+        ),
+        30,
+    );
+    let limited = node(
+        &output_row,
+        window.schema.clone(),
+        Plan::Limit(exact_i128(0, Domain::Natural), window),
+        40,
+    );
+    let mut visited = Vec::new();
+    assert!(
+        Ticket::prepare_generic(&limited, &output_row, program, &mut |_, _, at| {
+            visited.push(at.start);
+            true
+        })
+        .is_some()
+    );
+    assert_eq!(visited, [10, 20, 30]);
+    visited.clear();
+    assert!(
+        Ticket::prepare_generic(&limited, &output_row, program, &mut |_, _, at| {
+            visited.push(at.start);
+            false
+        })
+        .is_none()
+    );
+    assert_eq!(
+        visited,
+        [10],
+        "Limit0 must not hide the first retained callback"
+    );
+    assert!(
+        Ticket::prepare_generic(&limited, &row(), program, &mut |_, _, _| panic!(
+            "wrong terminal row"
+        ))
+        .is_none()
+    );
+
+    let make_sort = || {
+        node(
+            &row(),
+            input.schema.clone(),
+            Plan::Sort(mapper(row(), Type::Prim(Prim::Z)), false, input.clone()),
+            50,
+        )
+    };
+    let mut forged = make_sort();
+    Rc::get_mut(&mut forged).unwrap().schema = Rc::new(forged.schema.as_ref().clone());
+    assert!(
+        Ticket::prepare_generic(&forged, &row(), program, &mut |_, _, _| panic!(
+            "foreign schema identity"
+        ))
+        .is_none()
+    );
+    let mut forged = make_sort();
+    Rc::get_mut(&mut forged).unwrap().depth = 1;
+    assert!(
+        Ticket::prepare_generic(&forged, &row(), program, &mut |_, _, _| panic!(
+            "forged depth"
+        ))
+        .is_none()
+    );
+    let wrong_input = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Sort(
+            mapper(Type::Prim(Prim::Z), Type::Prim(Prim::Z)),
+            false,
+            input.clone(),
+        ),
+        60,
+    );
+    assert!(
+        Ticket::prepare_generic(&wrong_input, &row(), program, &mut |_, _, _| panic!(
+            "wrong key input"
+        ))
+        .is_none()
+    );
+    let open_key = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Sort(mapper(row(), Type::Var(1)), false, input.clone()),
+        60,
+    );
+    assert!(
+        Ticket::prepare_generic(&open_key, &row(), program, &mut |_, _, _| panic!(
+            "unresolved key witness"
+        ))
+        .is_none()
+    );
+
+    for kind in [
+        Plan::Project(mapper(row(), row()), input.clone()),
+        Plan::Filter(mapper(row(), Type::Prim(Prim::B)), input.clone()),
+    ] {
+        let unowned = node(&row(), input.schema.clone(), kind, 70);
+        let limit = node(
+            &row(),
+            input.schema.clone(),
+            Plan::Limit(exact_i128(0, Domain::Natural), unowned),
+            80,
+        );
+        assert!(Ticket::unsupported_stage(&limit).is_some());
+        assert!(
+            Ticket::prepare_generic(&limit, &row(), program, &mut |_, _, _| panic!(
+                "no partial callback admission"
+            ))
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn generic_query_reservation_uses_the_existing_language_depth_bound() {
+    let scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let mut plan = source();
+    for at in 0..40 {
+        plan = node(
+            &row(),
+            plan.schema.clone(),
+            Plan::Limit(exact_i128(1, Domain::Natural), plan),
+            at,
+        );
+    }
+    assert!(Ticket::prepare(&plan, Some(&mut |_, _, _| true)).is_none());
+    let baseline = scope.tracked_live_bytes();
+    let ticket = Ticket::prepare_generic(&plan, &row(), program, &mut |_, _, _| true).unwrap();
+    assert_eq!(ticket.owned_extent, NonZeroUsize::new(41));
+    let cursor = ticket.open_compact_owned(plan.span).ok().unwrap();
+    assert_eq!(
+        scope.tracked_live_bytes() - baseline,
+        41 * std::mem::size_of::<Visit>() + std::mem::size_of::<V>()
+    );
+    drop(cursor);
+    assert_eq!(scope.tracked_live_bytes(), baseline);
+}
+
+#[test]
+fn generic_query_ordering_return_rejects_foreign_owner_schema_and_stack() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let input = source();
+    let owner = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Sort(mapper(row(), Type::Prim(Prim::Z)), false, input.clone()),
+        10,
+    );
+    let parent = node(
+        &row(),
+        owner.schema.clone(),
+        Plan::Limit(exact_i128(1, Domain::Natural), owner.clone()),
+        20,
+    );
+    let output = match &input.kind {
+        Plan::Source(table) => V::Table(table.clone()),
+        _ => unreachable!(),
+    };
+    let resume = || {
+        let mut cursor = Ticket::prepare_generic(&parent, &row(), program, &mut |_, _, _| true)
+            .unwrap()
+            .open_compact_owned(parent.span)
+            .ok()
+            .unwrap();
+        cursor.tasks.clear();
+        cursor.tasks.push(Visit::Execute(parent.clone()));
+        OrderingResume {
+            owner: owner.clone(),
+            cursor,
+            schema: input.schema.clone(),
+        }
+    };
+    assert!(resume().validate_output(&output).is_ok());
+    let mut forged = resume();
+    forged.owner = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Sort(mapper(row(), Type::Prim(Prim::Z)), false, input.clone()),
+        30,
+    );
+    assert!(forged.validate_output(&output).is_err());
+    let mut forged = resume();
+    forged.cursor.values.push(V::Unit);
+    assert!(forged.validate_output(&output).is_err());
+    let mut forged = resume();
+    forged.cursor.protocol = Protocol::Barriers;
+    assert!(forged.validate_output(&output).is_err());
+    let wrong_schema = Table::from_rows(
+        SharedValues::from([]),
+        Rc::new(TableSchema::Named(vec![("x".into(), Type::Prim(Prim::Z))])),
+    );
+    assert!(resume().validate_output(&wrong_schema).is_err());
+}
+
+#[test]
+fn generic_query_schema_relates_labels_rigidly_without_changing_actual_order() {
+    use crate::types::{NominalId, Row};
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let z = Type::Prim(Prim::Z);
+    let n = Type::Prim(Prim::N);
+    let row = Type::Record(Row {
+        fields: vec![("first".into(), z.clone()), ("second".into(), n.clone())],
+        tail: None,
+    });
+    let actual = TableSchema::Named(vec![
+        ("second".into(), n.clone()),
+        ("first".into(), z.clone()),
+    ]);
+    assert!(schema_matches_row(program, &row, &actual));
+    assert_eq!(
+        actual,
+        TableSchema::Named(vec![
+            ("second".into(), n.clone()),
+            ("first".into(), z.clone())
+        ])
+    );
+    for wrong in [
+        TableSchema::Named(vec![
+            ("second".into(), n.clone()),
+            ("other".into(), z.clone()),
+        ]),
+        TableSchema::Named(vec![
+            ("second".into(), z.clone()),
+            ("first".into(), z.clone()),
+        ]),
+        TableSchema::Positional(vec![z, n]),
+    ] {
+        assert!(!schema_matches_row(program, &row, &wrong));
+    }
+    let first = Type::Nominal(NominalId {
+        id: 301,
+        name: "same spelling".into(),
+    });
+    let second = Type::Nominal(NominalId {
+        id: 302,
+        name: "same spelling".into(),
+    });
+    let nominal_row = Type::Record(Row {
+        fields: vec![("value".into(), first)],
+        tail: None,
+    });
+    assert!(!schema_matches_row(
+        program,
+        &nominal_row,
+        &TableSchema::Named(vec![("value".into(), second)])
+    ));
+}

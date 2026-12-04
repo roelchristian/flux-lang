@@ -1,25 +1,28 @@
 //! Strict expression, block, pattern and suspended-action execution.
+#[cfg(not(feature = "vm-only-qualification"))]
 use super::{
     application::scalar_dyadic_prefix,
     array_builder,
     call_args::CallArgs,
-    control::{succeeded, Control, Failure},
-    evidence::{fun_arg, result_type},
+    control::{succeeded, Control},
+    evidence::{fun_arg, result_type, ContextualMethod},
+    measure::Event,
     primitives::witnessed_op,
-    Eval, LexicalEnv,
 };
-use super::{evidence::ContextualMethod, measure::Event};
+use super::{control::Failure, Eval, LexicalEnv};
 use crate::{
-    hir::{
-        executable::Origin, CoreOp, ExecutionIr, ExprId, ExprKind, Literal, MatchArm, Pattern,
-        RecoveryArm, Span, Step, Target,
-    },
+    hir::{executable::Origin, ExprId, Literal, MatchArm, Pattern, RecoveryArm, Span},
     hir_eval::{
-        as_bool, decimal, domain, effects, error, finite, function, invariant, native,
-        numerical_plan, parse_exact, resources, wide, Action, Domain, Exact, Function, R, V,
+        decimal, domain, error, finite, invariant, parse_exact, resources, Action, Domain, Exact,
+        R, V,
     },
     resolve::SymbolId,
     types::{Prim, Type},
+};
+#[cfg(not(feature = "vm-only-qualification"))]
+use crate::{
+    hir::{CoreOp, ExecutionIr, ExprKind, Step, Target},
+    hir_eval::{as_bool, effects, function, native, numerical_plan, wide, Function},
 };
 use std::rc::Rc;
 
@@ -49,6 +52,30 @@ enum MatchBinding<'a> {
 }
 
 impl Eval<'_> {
+    /// The reference dispatcher is absent from VM-only qualification builds.
+    /// Shared native helpers can still request a legacy bridge; that request
+    /// stops here before interpreting an expression and remains a failed gate.
+    #[cfg(feature = "vm-only-qualification")]
+    pub(in crate::hir_eval) fn eval(&mut self, id: ExprId, _env: usize) -> R<V> {
+        #[cfg(feature = "backend-audit")]
+        let (refused, _trace_entry) = self
+            .reference_audit
+            .map(|audit| audit.enter_reference(|| (id, self.p.node(id))))
+            .unwrap_or((false, None));
+        #[cfg(feature = "backend-audit")]
+        if refused {
+            return Err(invariant(
+                self.p.node(id).span,
+                "strict backend audit refused reference evaluator re-entry within an admitted VM region",
+            ));
+        }
+        Err(invariant(
+            self.p.node(id).span,
+            "recursive HIR evaluation is unavailable in the VM-only qualification build",
+        ))
+    }
+
+    #[cfg(not(feature = "vm-only-qualification"))]
     pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize) -> R<V> {
         #[cfg(feature = "backend-audit")]
         let (refused, _trace_entry) = self
@@ -193,6 +220,7 @@ impl Eval<'_> {
         }
     }
 
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn eval_kind(&mut self, id: ExprId, env: usize, mark: &mut usize) -> R<Evaluation> {
         #[cfg(feature = "backend-audit")]
         if let Some(trace) = self
@@ -294,6 +322,7 @@ impl Eval<'_> {
     /// The inline packet only serves routes which consume it, and must not
     /// enlarge every recursively reentered native evaluator activation.
     #[inline(never)]
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn eval_native_call(&mut self, origin: ExprId, env: usize) -> R<Evaluation> {
         let call = ExecutionIr::from_prepared(self.p)
             .kernel_call(origin)
@@ -311,6 +340,7 @@ impl Eval<'_> {
     /// outer collection sources once, in this thin dispatch path, and keep
     /// only the small per-cell operands inline.
     #[inline(never)]
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn eval_scalar_lift(
         &mut self,
         id: ExprId,
@@ -361,6 +391,7 @@ impl Eval<'_> {
     }
 
     #[inline(never)]
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn eval_owned_operands(&mut self, ids: &[ExprId], env: usize) -> R<Vec<V>> {
         #[cfg(feature = "backend-audit")]
         let _phase = self.trace_phase(
@@ -376,6 +407,7 @@ impl Eval<'_> {
     }
 
     #[inline(never)]
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn eval_application_call(
         &mut self,
         id: ExprId,
@@ -420,6 +452,7 @@ impl Eval<'_> {
         self.dispatch_call(id, env, f, args, mark)
     }
 
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn dispatch_call(
         &mut self,
         id: ExprId,
@@ -629,6 +662,7 @@ impl Eval<'_> {
         })
     }
 
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn eval_noncall(&mut self, id: ExprId, env: usize) -> R<Evaluation> {
         let p = self.p;
         let n = p.node(id);
@@ -1024,6 +1058,7 @@ impl Eval<'_> {
         });
         resources::SharedValues::try_collect(tail.len(), span, inputs).map(V::Sequence)
     }
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn block(
         &mut self,
         expr: ExprId,
@@ -1035,6 +1070,7 @@ impl Eval<'_> {
         self.block_in(expr, steps, tail, LexicalEnv::Linked(parent), span)
     }
 
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn block_in(
         &mut self,
         expr: ExprId,
@@ -1065,6 +1101,7 @@ impl Eval<'_> {
         Ok(value)
     }
 
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn prepare_block(
         &mut self,
         expr: ExprId,
@@ -1159,19 +1196,7 @@ impl Eval<'_> {
     /// today's host grants and the same adapter as the reference evaluator.
     /// The caller owns the authored Execute charge, if any.
     pub(super) fn execute_context_leaf(&mut self, action: &Action, span: Span) -> R<V> {
-        if !matches!(action, Action::IoRead(_) | Action::IoPrint(_)) {
-            return Err(invariant(
-                span,
-                "context force lost its guarded leaf operation",
-            ));
-        }
-        self.before_force(span)?;
-        self.record(Event::VmHostLeafEntered);
-        let value = effects::apply_action(action, self, span)
-            .ok_or_else(|| invariant(span, "missing admitted context leaf adapter"))??;
-        super::super::cancellation::checkpoint(span)?;
-        self.record(Event::VmHostLeafReturned);
-        Ok(value)
+        super::host_leaf::execute(self, action, span)
     }
 
     fn require_action(value: V, span: Span) -> R<Rc<Action>> {
@@ -1190,6 +1215,15 @@ impl Eval<'_> {
         ))
     }
 
+    #[cfg(feature = "vm-only-qualification")]
+    fn execute_action(&mut self, _v: V, span: Span) -> R<V> {
+        Err(invariant(
+            span,
+            "recursive HIR action execution is unavailable in the VM-only qualification build",
+        ))
+    }
+
+    #[cfg(not(feature = "vm-only-qualification"))]
     fn execute_action(&mut self, v: V, span: Span) -> R<V> {
         let action = Self::require_action(v, span)?;
         // Verified VM host leaves use execute_context_leaf, not this

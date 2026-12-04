@@ -110,7 +110,11 @@ fn transitus_b14_injected_reference_bridge_refuses_once_without_executing_hir() 
         };
         // This exact source executes under both explicit backends when the
         // test hook is absent. It cannot test admission denial by accident.
-        for backend in [ExecutionBackend::Hir, ExecutionBackend::Vm] {
+        #[cfg(not(feature = "vm-only-qualification"))]
+        let positive_backends = [ExecutionBackend::Hir, ExecutionBackend::Vm];
+        #[cfg(feature = "vm-only-qualification")]
+        let positive_backends = [ExecutionBackend::Default, ExecutionBackend::Vm];
+        for backend in positive_backends {
             let (result, out, clock_calls) = run(backend);
             assert_eq!(result, Ok(0));
             assert_eq!(out, b"before\nok -10001\n");

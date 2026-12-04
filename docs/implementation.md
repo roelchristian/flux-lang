@@ -469,13 +469,63 @@ closed-root cohort retains the contiguous register fast path.
 For a scalar signature with compact type evidence, the same body image can
 be used for distinct primitive instances. The body entry verifies the
 existing declaration-local witness before charging any of that body's work.
-A nonprimitive or unproved instance uses HIR from the start of the body.
+In those partial body islands, a nonprimitive or unproved instance uses HIR
+from the start of the body.
 No instance cache, alternate capture store, or runtime type discovery is
 introduced. The island cohort does not execute closure construction,
 arbitrary indirect calls, contextual evidence, shape-bearing signatures or
 effects. Those operations and pending result checks still use the reference
 contracts. A prebound prefix retains its existing tracked allocation policy.
 See the [call and evidence regressions](../tests/tooling/backend_audit.rs).
+
+Images with independently verified complete callable coverage additionally
+verify ordinary source-quantified type variables throughout closed aggregate,
+callable and action signatures. The shared structural evidence fitter supplies each
+lexical instance; repeated template variables must agree across inputs and
+result. Before entering a body, the VM preserves the caller's resolved
+destination type and compares it with the callee's result resolved in its
+new frame. Returning a closure or suspension retains its original capture
+and evidence lifetime. This does not admit open rows, arbitrary constructor
+heads, nominal or contextual callback bridges, or an otherwise unsupported
+operation. Existing constructor-witness and source-call preflight checks
+remain separate requirements.
+
+Closed aggregate value slots share the compiler's owned-type admission budget
+of 16,384 nodes and depth 128. The VM adds no field-count or field-label
+restriction. A projection's compact offset is optional: wide rows use the
+authored name through the shared checked accessor, preserving materialized
+field order. Tuple construction records its exact checked count in `u16`
+and retains canonical allocation and publication. Open rows, constructor
+evidence and native kernel contracts retain their separate admission rules.
+Callable arity uses its checked `u16` representation and the same whole-type
+budget; compact evidence and small-call optimizations retain their own
+eligibility without restricting the ordinary call path.
+
+An authored body may also retain ordinary type evidence absent from its
+signature. A separately verified list names each inherited variable and its
+exact enclosing source binder. Closure creation keeps the existing linked
+environment whenever type evidence is present; suspended blocks inherit the
+same scope on force. Before entering a body, the VM finds each witness only
+along that retained parent chain and compares it with the prepared frame's
+instance. A variable also appearing in the callable signature remains tied
+to its captured binder, so a changed callable instance cannot shadow it.
+Own signature variables and inherited evidence have separate metadata;
+closed callback preparation and constructor/context exclusions keep their
+existing meaning.
+
+Constructor-polymorphic Map has a separate source-scoped Functor proof.
+Own and inherited constructor grants name the exact checked binder and
+capability; symbolic register types alone confer no method authority.
+Signature matching shares one payload substitution and one constructor
+substitution across all operands and result, including Result's fixed error
+type. At runtime, checked lexical `FrameEvidence` selects native Sequence,
+Optional or Result Map. Captured witnesses must agree with the prepared
+frame, including when a head appears in a returned callable signature.
+Optional/Result use the shared zero-or-one payload protocol and preserve
+the original failure identity and span. Callbacks resume through the same
+VM return stack. `vm_contextual_map_selections` records actual successful
+lexical method selections. The existing Applicative injection proof stays
+separate; Action and authored nominal head methods remain unqualified.
 
 Capture counters distinguish `vm_owned_capture_reads` and
 `vm_linked_capture_reads`. `vm_compact_body_entries` and

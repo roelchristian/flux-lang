@@ -106,14 +106,20 @@ impl Prepared<'_> {
     }
 
     pub fn run(&self) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         self.run_with_options(crate::RuntimeOptions::default())
     }
 
     pub fn run_with_options(&self, options: crate::RuntimeOptions) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_options_prevalidated(&self.hir, options)
     }
 
     pub fn run_with_output(&self, sink: &mut dyn std::io::Write) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         self.run_with_io(&mut crate::FsInput, sink)
     }
 
@@ -122,6 +128,8 @@ impl Prepared<'_> {
         input: &mut dyn crate::RuntimeInput,
         output: &mut dyn std::io::Write,
     ) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         self.run_with_host(input, &mut std::io::empty(), &[], output)
     }
 
@@ -132,6 +140,8 @@ impl Prepared<'_> {
         arguments: &[String],
         output: &mut dyn std::io::Write,
     ) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         self.run_with_host_options(
             input,
             stdin,
@@ -147,6 +157,8 @@ impl Prepared<'_> {
         host: crate::HostEnvironment<'_>,
         options: crate::RuntimeOptions,
     ) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_admitted_in_host(self.execution_ir(), host, options, None)
     }
 
@@ -157,6 +169,8 @@ impl Prepared<'_> {
         options: crate::RuntimeOptions,
         token: &crate::CancellationToken,
     ) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_admitted_in_host(self.execution_ir(), host, options, Some(token))
     }
 
@@ -168,6 +182,8 @@ impl Prepared<'_> {
         output: &mut dyn std::io::Write,
         options: crate::RuntimeOptions,
     ) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_with_host_options_prevalidated(
             &self.hir, input, stdin, arguments, output, options,
         )
@@ -185,6 +201,8 @@ impl Prepared<'_> {
         options: crate::RuntimeOptions,
         token: &crate::CancellationToken,
     ) -> Result<eval::Output, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_with_host_cancellation_prevalidated(
             &self.hir, input, stdin, arguments, output, options, token,
         )
@@ -210,6 +228,8 @@ impl Prepared<'_> {
         output: &mut dyn std::io::Write,
         options: crate::RuntimeOptions,
     ) -> Result<(eval::Output, crate::NumericalMetrics), Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_measured_prevalidated(&self.hir, input, stdin, arguments, output, options)
     }
 
@@ -231,6 +251,8 @@ impl Prepared<'_> {
         ),
         Error,
     > {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_execution_measured_prevalidated(
             &self.hir,
             input,
@@ -255,6 +277,8 @@ impl Prepared<'_> {
         options: crate::RuntimeOptions,
         metrics: (bool, bool),
     ) -> Result<(eval::Output, hir_eval::RuntimePhaseReport), Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_phase_measured_prevalidated(
             &self.hir, input, stdin, arguments, output, options, metrics,
         )
@@ -271,6 +295,8 @@ impl Prepared<'_> {
         options: crate::RuntimeOptions,
         metrics: (bool, bool),
     ) -> Result<(eval::Output, hir_eval::RuntimePhaseReport), Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_phase_detail_prevalidated(
             &self.hir, input, stdin, arguments, output, options, metrics,
         )
@@ -285,6 +311,8 @@ impl Prepared<'_> {
         output: &mut dyn std::io::Write,
         options: crate::RuntimeOptions,
     ) -> Result<(eval::Output, crate::ResourceMetrics), Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::run_profiled_prevalidated(&self.hir, input, stdin, arguments, output, options)
     }
 
@@ -295,6 +323,8 @@ impl Prepared<'_> {
         arguments: &[String],
         output: &mut dyn std::io::Write,
     ) -> Result<eval::ReplOutput, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         self.view_with_host_options(
             input,
             stdin,
@@ -312,6 +342,8 @@ impl Prepared<'_> {
         output: &mut dyn std::io::Write,
         options: crate::RuntimeOptions,
     ) -> Result<eval::ReplOutput, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::view_with_host_options_prevalidated(
             &self.hir, input, stdin, arguments, output, options,
         )
@@ -321,6 +353,8 @@ impl Prepared<'_> {
         &self,
         sink: &mut dyn std::io::Write,
     ) -> Result<eval::ReplOutput, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         self.view_with_host(&mut crate::FsInput, &mut std::io::empty(), &[], sink)
     }
 
@@ -334,6 +368,8 @@ impl Prepared<'_> {
         options: crate::RuntimeOptions,
         presentation: hir_eval::PresentationOptions,
     ) -> Result<hir_eval::PresentedOutput, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::view_presented_with_host_options_prevalidated(
             &self.hir,
             input,
@@ -355,12 +391,16 @@ impl Prepared<'_> {
         output: &mut dyn std::io::Write,
         options: crate::RuntimeOptions,
     ) -> Result<hir_eval::PresentedOutput, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::view_timed_with_host_options_prevalidated(
             &self.hir, input, stdin, arguments, output, options,
         )
     }
 
     pub fn view(&self) -> Result<eval::ReplOutput, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         self.view_with_options(crate::RuntimeOptions::default())
     }
 
@@ -368,6 +408,8 @@ impl Prepared<'_> {
         &self,
         options: crate::RuntimeOptions,
     ) -> Result<eval::ReplOutput, Error> {
+        #[cfg(feature = "backend-audit")]
+        let _api = crate::hir_eval::execution_api_scope(crate::hir_eval::ExecutionApi::Prepared);
         hir_eval::view_options_prevalidated(&self.hir, options)
     }
 }

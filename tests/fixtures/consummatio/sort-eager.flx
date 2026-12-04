@@ -1,0 +1,4 @@
+capture(bias:z):z -> z := \x -> + bias (% x 3z)
+ordered := >: (capture 10z) [4z 1z 3z 2z 6z]
+!^ =>
+    ! print ordered

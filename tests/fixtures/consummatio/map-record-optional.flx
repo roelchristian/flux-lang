@@ -1,0 +1,4 @@
+project(row:.{value:z}):?z := ?1 .value row
+rows := [.{value := 1z} .{value := 2z}]
+!^ =>
+    ! print (@: &project rows)

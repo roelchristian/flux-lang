@@ -10,7 +10,7 @@ const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
 const REPL_UNOWNED_EAGER: &[u8] =
-    b"base := 20z\ncollection := .. base (+ base 1z)\n# collection\n:quit\n";
+    b"base := 20z\ncollection := # (=: &| [base 22z])\ncollection\n:quit\n";
 const STREAM: &str = r#"<< stream
 drain(xs: stream[z]): [z] := stream.collect xs
 addone(x:z):z := + x 1z
@@ -639,11 +639,11 @@ after
         }
         let record = row(&path);
         if limit == "3" {
-            assert_eq!(record["reference_eval_entries"], 18);
+            assert_eq!(record["reference_eval_entries"], 12);
             assert_eq!(record["reference_reentries_refused"], 1);
             assert_eq!(record["reference_trace"]["complete"], false);
             assert_eq!(record["reference_trace"]["recorded"], 3);
-            assert_eq!(record["reference_trace"]["dropped"], 15);
+            assert_eq!(record["reference_trace"]["dropped"], 9);
             assert_eq!(record["reference_trace"]["allocation_failed"], false);
             let entries = record["reference_trace"]["entries"].as_array().unwrap();
             assert_eq!(entries.len(), 3);
@@ -654,7 +654,7 @@ after
             let callbacks: Vec<_> = entries.iter().filter(|e| e["owner"] == "vm").collect();
             assert!(!callbacks.is_empty());
             if mode == "strict" {
-                assert_eq!(total, 18);
+                assert_eq!(total, 12);
                 assert_eq!(callbacks.len(), 1);
             }
             for callback in callbacks {

@@ -12,6 +12,7 @@ pub use constructors::{ConstructorHead, FixedNominalHead};
 mod display;
 mod lens;
 
+pub(crate) use context::admissible_owned_type;
 pub use context::InferCtx;
 
 use std::collections::{BTreeMap, BTreeSet};

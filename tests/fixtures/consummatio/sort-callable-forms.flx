@@ -1,0 +1,8 @@
+key(bias:z,x:z):z := + bias (% x 3z)
+capture(bias:z):z -> z := \x -> + bias (% x 3z)
+saved := @ &key 10z
+!^ =>
+    ! print (>: saved [4z 1z 3z 2z 6z])
+    ! print (<: (capture 10z) [4z 1z 3z 2z 6z])
+    ! print (>: &-: [1z -2z 1z])
+    ! print ([: 3n (>: saved [4z 1z 3z 2z 6z]))

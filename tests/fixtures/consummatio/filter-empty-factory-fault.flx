@@ -1,0 +1,8 @@
+factory(seed:z):z -> b := =>
+    bad := // seed 0z
+    \value -> > value bad
+empty:[z] := []
+!^ =>
+    ! print "before"
+    ! print (?: (factory 1z) empty)
+    ! print "never"

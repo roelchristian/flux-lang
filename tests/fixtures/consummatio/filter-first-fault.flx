@@ -1,0 +1,5 @@
+choose(value:z):b := = (// 1z value) 0z
+!^ =>
+    ! print "before"
+    ! print (?: &choose [0z 2z -1z])
+    ! print "never"

@@ -1,12 +1,13 @@
 //! VM-owned dispatch of an independently verified, callback-free host leaf.
 use super::{error, invariant, measure::Event, Eval, R};
 use crate::{
-    hir::{executable::HostLeafSite, Span},
-    hir_eval::{native, Action, V},
+    hir::{executable::HostLeafSite, CoreOp, Span},
+    hir_eval::{data_exchange::Format, effects, native, Action, V},
 };
 
 pub(super) fn construct(eval: &mut Eval<'_>, site: HostLeafSite, span: Span) -> R<V> {
     let program = eval.p;
+    eval.record(Event::VmNativeHostConstructorCall);
     eval.core(
         site.operation,
         Vec::new(),
@@ -37,13 +38,61 @@ pub(super) fn force(eval: &mut Eval<'_>, site: HostLeafSite, value: V, span: Spa
             "verified host leaf lost its checked operation",
         ));
     }
+    execute_with_probe(eval, &action, span, || {
+        #[cfg(test)]
+        tests::ATTEMPTS.set(tests::ATTEMPTS.get() + 1);
+    })
+}
+
+/// Exhaustive native force kinds. Retaining an authored callable, context
+/// cursor or data-fold callback never makes that action a host leaf.
+pub(super) fn operation(action: &Action) -> Option<CoreOp> {
+    use CoreOp::*;
+    let operation = match action {
+        Action::IoRead(_) => IoRead,
+        Action::IoWrite(..) => IoWrite,
+        Action::IoExists(_) => IoExists,
+        Action::IoPrint(_) => IoPrint,
+        Action::CsvRead(..) => CsvRead,
+        Action::CsvWrite(..) => CsvWrite,
+        Action::DataRead(Format::Arrow, ..) => ArrowRead,
+        Action::DataRead(Format::Parquet, ..) => ParquetRead,
+        Action::DataWrite(Format::Arrow, ..) => ArrowWrite,
+        Action::DataWrite(Format::Parquet, ..) => ParquetWrite,
+        Action::Library(operation, args) => match (operation, args.as_slice()) {
+            (ReadLine | SysArgs | SysPid | ClockNow | ClockMonotonic, [])
+            | (FsList | FsMkdir | SysEnv, [V::String(_)]) => *operation,
+            _ => return None,
+        },
+        Action::Context(_) | Action::Block { .. } | Action::DataFold(_) => return None,
+    };
+    operation
+        .native_host_effect()
+        .filter(|effect| effect.complete)
+        .map(|_| operation)
+}
+
+/// The caller owns Execute's work/effect/destination checks. All force
+/// routes share the original pre-check, live grants and post-I/O poll once.
+pub(super) fn execute(eval: &mut Eval<'_>, action: &Action, span: Span) -> R<V> {
+    execute_with_probe(eval, action, span, || {})
+}
+
+fn execute_with_probe(
+    eval: &mut Eval<'_>,
+    action: &Action,
+    span: Span,
+    entered: impl FnOnce(),
+) -> R<V> {
+    operation(action)
+        .ok_or_else(|| invariant(span, "action has no callback-free native host protocol"))?;
     eval.before_force(span)?;
     eval.record(Event::VmHostLeafEntered);
-    #[cfg(test)]
-    tests::ATTEMPTS.set(tests::ATTEMPTS.get() + 1);
+    entered();
     // The shared guarded adapter checks actual grants for this run. A
     // denied or cancelled operation returns here; there is no fallback.
-    let result = native::apply_action(&action, eval, span)
+    let result = effects::apply_action(action, eval, span)
+        .or_else(|| native::apply_action(action, eval, span))
         .ok_or_else(|| invariant(span, "verified host leaf has no runtime adapter"))??;
     crate::hir_eval::cancellation::checkpoint(span)?;
     eval.record(Event::VmHostLeafReturned);

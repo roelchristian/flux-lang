@@ -1,0 +1,9 @@
+duplicate(x:~a):[~a] := [x x]
+expand(bias:z,x:z):[z] := [(+ bias x) (- x bias)]
+capture(bias:z):z -> [z] := \x -> [(+ bias x)]
+rows := @>> &duplicate [.{value := ?1 1z} .{value := ?0}]
+flat := @>> (@ &expand 10z) [1z 2z]
+!^ =>
+    ! print rows
+    ! print flat
+    ! print (@>> (capture 7z) [1z 2z])

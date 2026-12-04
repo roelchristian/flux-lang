@@ -316,6 +316,10 @@ impl ExecutableModule {
         !self.factory_forces.is_empty()
     }
 
+    pub(crate) fn has_dynamic_forces(&self) -> bool {
+        self.dynamic_forces
+    }
+
     pub(crate) fn factory_force_target(&self, pc: Pc) -> Option<(FunctionId, ActionBlock)> {
         self.factory_forces
             .binary_search_by_key(&pc.0, |site| site.pc.0)
@@ -329,22 +333,21 @@ pub(super) fn action_force_ownership(
     source: &HirProgram,
     image: &ExecutableModule,
     bindings: &super::captura::CapturaBindings,
-) -> Result<Vec<FactoryForce>, Span> {
+) -> Result<(Vec<FactoryForce>, bool), Span> {
     // A guarded host leaf is a genuine action producer in its own right.
     // Do not require an unrelated contextual site merely to permit one.
-    // Images with native/contextual action producers must prove what each
-    // actual Force can consume. Construction alone, including an unforced
-    // REPL result, is inert. Keep the exact-force check even if closed
-    // Optional absence is the only contextual instruction: it isn't an
-    // action producer and cannot admit previously unsupported dynamic force.
+    // Retain exact local-factory provenance where available. Other forces
+    // consume a live independently verified action owner through the VM's
+    // ordinary dynamic force protocol. Construction alone remains inert.
     let guarded = image
         .sites
         .iter()
         .any(|call| matches!(call.callee, Callee::Context(_)));
     if !guarded {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let mut factories = Vec::new();
+    let mut dynamic = false;
     let mut index = None;
     for (owner, function) in image.functions.iter().enumerate() {
         for at in function.start.0..function.end.0 {
@@ -366,27 +369,32 @@ pub(super) fn action_force_ownership(
                 continue;
             }
             if !image.action_imports.is_empty() {
-                return Err(node.span);
+                dynamic = true;
+                continue;
             }
             if index.is_none() {
                 index = Some(FactoryIndex::new(source, image).ok_or(node.span)?);
             }
             let index = index.as_ref().expect("checked factory index");
-            factories.push(
-                factory_force(
-                    source,
-                    image,
-                    bindings,
-                    index,
-                    FunctionId(owner as u32),
-                    Pc(at),
-                    *operand,
-                )
-                .ok_or(node.span)?,
-            );
+            match factory_force(
+                source,
+                image,
+                bindings,
+                index,
+                FunctionId(owner as u32),
+                Pc(at),
+                *operand,
+            ) {
+                Some(proof) => factories.push(proof),
+                // Every source action body is independently enumerated by
+                // verify_action_coverage. The ordinary dynamic force checks
+                // its live block against that map and its exact return site;
+                // source producer shape is not an execution obligation.
+                None => dynamic = true,
+            }
         }
     }
-    Ok(factories)
+    Ok((factories, dynamic))
 }
 
 /// The lexical owner is checked separately by the instruction walk.
@@ -408,6 +416,92 @@ mod tests {
 
     const SOURCE: &str =
         include_str!("../../../../tests/fixtures/effects/control/local-factory-force.flx");
+
+    #[test]
+    fn generic_force_metadata_requires_complete_action_coverage_and_exact_dynamic_claim() {
+        let source = "make(x:n):!n := ! =>\n    seen := ! print x\n    + x 1n\npending := make 20n\n!^ =>\n    result := ! pending\n    ! print result\n";
+        let syntax = parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let island = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        let startup = VerifiedStartup::claim(ir, &island).unwrap().unwrap();
+        let mut image = ExecutableModule::admit_composed_actions(ir, &startup)
+            .unwrap()
+            .unwrap();
+        let check =
+            |image: &ExecutableModule| verify::module_with_startup(ir, image, Some(&startup));
+        check(&image).unwrap();
+        assert!(image.has_dynamic_forces());
+        image.dynamic_forces = false;
+        assert!(
+            check(&image).is_err(),
+            "cannot disguise a dynamic force as legacy eligibility"
+        );
+        image.dynamic_forces = true;
+        let target = image.functions.iter().position(|function|
+            matches!(function.origin, Origin::ActionBody { scope } if Some(scope) != ir.program().entry)).unwrap();
+        image.functions.remove(target);
+        assert!(
+            check(&image).is_err(),
+            "dynamic force cannot authorize an omitted action body"
+        );
+    }
+
+    #[test]
+    fn generic_startup_constructs_inert_native_actions_and_rechecks_force_grants() {
+        let missing = std::env::temp_dir().join(format!(
+            "flux-inert-native-host-{}-{}.missing",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        assert!(!missing.exists());
+        let path = missing.to_string_lossy();
+        let source = format!("<< io\npending := io.exists \"{path}\"\n!^ =>\n    ! print \"before\"\n    value := ^? ! pending\n    ! print value\n");
+        let syntax = parse(&source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        assert!(image.sites.iter().any(|site| matches!(site.callee,
+            Callee::Native(site) if site.family == crate::hir::KernelFamily::HostConstructor)));
+        VerifiedStartup::claim(ir, &image).unwrap().unwrap();
+        let console = crate::HostCapabilities::NONE.with(crate::HostCapability::ConsoleOutput);
+        let allowed = console.with(crate::HostCapability::FileRead);
+        for optimize in [false, true] {
+            for capabilities in [console, allowed, console] {
+                let mut output = Vec::new();
+                let result = crate::ExecutionBackend::Vm.during(|| {
+                    prepared.run_in_host(
+                        crate::HostEnvironment {
+                            files: &mut crate::FsInput,
+                            stdin: &mut std::io::empty(),
+                            arguments: &[],
+                            stdout: &mut output,
+                            capabilities,
+                        },
+                        crate::RuntimeOptions {
+                            optimize,
+                            ..crate::RuntimeOptions::default()
+                        },
+                    )
+                });
+                if capabilities == allowed {
+                    assert_eq!(result.unwrap().status, 0);
+                    assert_eq!(output, b"before\n0b\n");
+                } else {
+                    let error = result.unwrap_err();
+                    assert!(error.message.contains("denied"));
+                    assert_eq!(error.start, source.find("! pending").unwrap());
+                    assert_eq!(output, b"before\n");
+                }
+            }
+        }
+    }
 
     #[test]
     fn factory_force_rejects_equal_typed_sibling_owner_and_forged_edges() {
@@ -463,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn passing_an_action_through_a_formal_does_not_acquire_factory_ownership() {
+    fn passing_an_action_through_a_formal_uses_verified_dynamic_force() {
         let source = SOURCE
             .replace(
                 "!^ =>\n    unused",
@@ -475,6 +569,14 @@ mod tests {
             );
         let parsed = parse(&source).unwrap();
         let ready = prepare(&parsed, Mode::Script).unwrap();
-        assert!(lower::actions(ready.execution_ir()).is_none());
+        let mut image = lower::actions(ready.execution_ir()).unwrap();
+        verify::module(ready.execution_ir(), &image).unwrap();
+        assert!(image.has_dynamic_forces());
+        // A dynamic return never fabricates the old exact local-factory
+        // certificate. Both kinds of metadata are independently checked.
+        let before = image.factory_forces.len();
+        image.dynamic_forces = false;
+        assert!(verify::module(ready.execution_ir(), &image).is_err());
+        assert_eq!(image.factory_forces.len(), before);
     }
 }

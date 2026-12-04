@@ -287,7 +287,7 @@ struct PullInput {
 }
 
 struct StageDemand {
-    argument: V,
+    arguments: CollectArguments,
     resume: StageReturn,
 }
 
@@ -318,6 +318,10 @@ impl<Delivered> StageReturn<Delivered> {
                     },
                 ..
             } => Ok((callback, signature)),
+            Kind::Then {
+                step: Step::Scan(scan),
+                ..
+            } => Ok((&scan.callback, &scan.signature)),
             _ => Err(invariant(node.span, "invalid stream callback owner")),
         }
     }
@@ -346,6 +350,28 @@ impl StageReturn {
             ));
         }
         let kind = &self.owner.node().kind;
+        if matches!(
+            kind,
+            Kind::Then {
+                step: Step::Scan(_),
+                ..
+            }
+        ) {
+            let State::Scan(accumulator) = &mut cursor.stages[self.index].state else {
+                return Err(invariant(span, "stream scan returns to a non-scan state"));
+            };
+            if accumulator.is_some() || self.kept.is_some() {
+                return Err(invariant(
+                    span,
+                    "stream scan returns before its element application",
+                ));
+            }
+            *accumulator = Some(result.clone());
+            return Ok(PullInput {
+                delivered: self.delivered,
+                item: Some((result, self.index + 1)),
+            });
+        }
         let closes = matches!(
             kind,
             Kind::Then {
@@ -562,15 +588,27 @@ impl Cursor {
         loop {
             match self.drive(eval, input)? {
                 PullStep::Ready(ready) => return Ok(ready),
-                PullStep::Callback(StageDemand { argument, resume }) => {
+                PullStep::Callback(StageDemand { arguments, resume }) => {
                     let (callback, signature) = resume.callback()?;
-                    let value = unary(
-                        eval,
-                        callback,
-                        signature,
-                        argument,
-                        resume.owner.node().span,
-                    )?;
+                    let span = resume.owner.node().span;
+                    let value = match arguments {
+                        CollectArguments::Unary(argument) => {
+                            unary(eval, callback, signature, argument, span)?
+                        }
+                        CollectArguments::Dyadic([accumulator, item]) => {
+                            let Kind::Then {
+                                step: Step::Scan(scan),
+                                ..
+                            } = &resume.owner.node().kind
+                            else {
+                                return Err(invariant(
+                                    span,
+                                    "dyadic stream request has no scan owner",
+                                ));
+                            };
+                            scan.advance(eval, accumulator, item, span)?
+                        }
+                    };
                     input = resume.accept(self, value)?;
                 }
             }
@@ -629,7 +667,7 @@ impl Cursor {
                 match (step, &mut stage.state) {
                     (Step::Map { .. }, State::Pass) => {
                         return Ok(PullStep::Callback(StageDemand {
-                            argument: item,
+                            arguments: CollectArguments::Unary(item),
                             resume: StageReturn {
                                 owner: stage.plan.clone(),
                                 index: begin + offset,
@@ -640,7 +678,7 @@ impl Cursor {
                     }
                     (Step::Filter { .. } | Step::TakeWhile { .. }, State::Pass) => {
                         return Ok(PullStep::Callback(StageDemand {
-                            argument: item.clone(),
+                            arguments: CollectArguments::Unary(item.clone()),
                             resume: StageReturn {
                                 owner: stage.plan.clone(),
                                 index: begin + offset,
@@ -662,11 +700,17 @@ impl Cursor {
                             continue 'pull;
                         }
                     }
-                    (Step::Scan(scan), State::Scan(accumulator)) => {
+                    (Step::Scan(_), State::Scan(accumulator)) => {
                         let previous = accumulator.take().expect("scan seed emitted first");
-                        let next = scan.advance(eval, previous, item, span)?;
-                        *accumulator = Some(next.clone());
-                        item = next;
+                        return Ok(PullStep::Callback(StageDemand {
+                            arguments: CollectArguments::Dyadic([previous, item]),
+                            resume: StageReturn {
+                                owner: stage.plan.clone(),
+                                index: begin + offset,
+                                kept: None,
+                                delivered: input.delivered,
+                            },
+                        }));
                     }
                     (Step::Batch(size), State::Buffer(values)) => {
                         values.try_push(item).map_err(|why| error(span, why))?;
@@ -704,9 +748,24 @@ pub(in crate::hir_eval) struct CollectCursor {
 pub(in crate::hir_eval) enum CollectStep {
     Done(V),
     Call {
-        argument: V,
+        arguments: CollectArguments,
         pending: PendingCollect,
     },
+}
+
+/// Arguments to one immutable stage. A scan's two curried applications are
+/// kept distinct by the VM adapter, including a prefix which executes code.
+pub(in crate::hir_eval) enum CollectArguments {
+    Unary(V),
+    Dyadic([V; 2]),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::hir_eval) enum UnsupportedStreamSource {
+    Unfold,
+    Iterate,
+    Merge,
+    FlatMap,
 }
 
 pub(in crate::hir_eval) struct PendingCollect<Delivered = ()> {
@@ -718,6 +777,30 @@ pub(in crate::hir_eval) struct PendingCollect<Delivered = ()> {
 pub(in crate::hir_eval) type OriginalCollectLayout = PendingCollect<Option<Option<V>>>;
 
 impl CollectCursor {
+    /// Identify only a missing native source continuation. Malformed extent,
+    /// callback evidence, cancellation and resource failures are not routes.
+    pub(in crate::hir_eval) fn unsupported_source(
+        plan: &Rc<Plan>,
+    ) -> Option<(UnsupportedStreamSource, Span)> {
+        let mut node = plan;
+        for _ in 0..=STAGES {
+            let current = node.node();
+            let protocol = match &current.kind {
+                Kind::Sequence(_) | Kind::Range { .. } | Kind::Repeat(_) => return None,
+                Kind::Then { from, .. } => {
+                    node = from;
+                    continue;
+                }
+                Kind::Unfold { .. } => UnsupportedStreamSource::Unfold,
+                Kind::Iterate { .. } => UnsupportedStreamSource::Iterate,
+                Kind::Merge(_) => UnsupportedStreamSource::Merge,
+                Kind::FlatMap { .. } => UnsupportedStreamSource::FlatMap,
+            };
+            return Some((protocol, current.span));
+        }
+        None
+    }
+
     /// Validate the entire immutable plan, including undemanded stages,
     /// before creating a reader or consuming any input. The source image
     /// proves this plan is owned; a mismatch is fatal, never a fallback.
@@ -725,7 +808,8 @@ impl CollectCursor {
         plan: &Rc<Plan>,
         eval: &mut Eval<'_>,
         span: Span,
-        mut admit: impl FnMut(Option<(usize, &V, &Type, Span)>) -> R<()>,
+        generic: bool,
+        mut admit: impl FnMut(Option<(usize, &V, &Type, Span)>, &Eval<'_>) -> R<()>,
     ) -> R<Self> {
         let mut current = plan;
         for ordinal in 0..=STAGES {
@@ -734,7 +818,7 @@ impl CollectCursor {
                 Kind::Sequence(_) | Kind::Range { .. } | Kind::Repeat(_) => {
                     // The terminal knows it saw the complete live extent
                     // before the cursor allocates or pulls its first item.
-                    admit(None)?;
+                    admit(None, eval)?;
                     return Ok(Self {
                         reader: Cursor::open(plan, eval, span)?,
                         values: TrackedVec::new(),
@@ -754,13 +838,31 @@ impl CollectCursor {
                         | Step::TakeWhile {
                             callback,
                             signature,
-                        } => admit(Some((ordinal, callback, signature, node.span)))?,
+                        } => admit(Some((ordinal, callback, signature, node.span)), eval)?,
                         Step::Take(_) | Step::Drop(_) => {}
-                        _ => return Err(invariant(node.span, "non-owned stream stage")),
+                        Step::Scan(scan) if generic => admit(
+                            Some((ordinal, &scan.callback, &scan.signature, node.span)),
+                            eval,
+                        )?,
+                        Step::Batch(_) | Step::Window(_) if generic => {}
+                        Step::Scan(_) | Step::Batch(_) | Step::Window(_) => {
+                            return Err(invariant(node.span, "non-owned stream stage"))
+                        }
                     }
                     current = from;
                 }
-                _ => return Err(invariant(node.span, "non-owned stream source")),
+                // These source protocols still contain synchronous authored
+                // calls or require graph-return custody. Refuse explicitly
+                // before cursor allocation/pulls; earlier effects may exist.
+                Kind::Unfold { .. }
+                | Kind::Iterate { .. }
+                | Kind::Merge(_)
+                | Kind::FlatMap { .. } => {
+                    return Err(invariant(
+                        node.span,
+                        "stream source continuation is not VM-owned",
+                    ))
+                }
             }
         }
         Err(invariant(
@@ -791,7 +893,7 @@ impl CollectCursor {
                         "owned stream requested a graph source",
                     ))
                 }
-                PullStep::Callback(StageDemand { argument, resume }) => {
+                PullStep::Callback(StageDemand { arguments, resume }) => {
                     // Owned collect excludes general source delivery before
                     // opening its cursor. Reuse this unreachable payload's
                     // space in the native envelope for closed stage tickets.
@@ -802,7 +904,7 @@ impl CollectCursor {
                         ));
                     }
                     return Ok(CollectStep::Call {
-                        argument,
+                        arguments,
                         pending: PendingCollect {
                             cursor: self,
                             resume: resume.with_delivery(()),
@@ -815,6 +917,36 @@ impl CollectCursor {
 }
 
 impl PendingCollect {
+    /// Reuse the scan return token's otherwise empty retained-item slot.
+    /// This preserves the original tracked return-envelope size and charge.
+    pub(in crate::hir_eval) fn hold_scan_item(&mut self, item: V) -> R<()> {
+        let node = self.resume.owner.node();
+        if !matches!(
+            node.kind,
+            Kind::Then {
+                step: Step::Scan(_),
+                ..
+            }
+        ) || self.resume.kept.is_some()
+        {
+            return Err(invariant(node.span, "invalid stream scan prefix custody"));
+        }
+        self.resume.kept = Some(item);
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn take_scan_item(&mut self) -> Option<V> {
+        matches!(
+            self.resume.owner.node().kind,
+            Kind::Then {
+                step: Step::Scan(_),
+                ..
+            }
+        )
+        .then(|| self.resume.kept.take())
+        .flatten()
+    }
+
     /// Same outer-to-inner ordinal as preflight; prove the pending stage
     /// still belongs to this exact, unmodified cursor before using a ticket.
     pub(in crate::hir_eval) fn verified_stage(&self) -> R<(usize, Span)> {

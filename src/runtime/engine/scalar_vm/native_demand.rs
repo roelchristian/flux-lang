@@ -13,6 +13,11 @@ pub(super) enum NativeFamily {
     Query,
     Traversal,
     Spectral,
+    Map,
+    Sort,
+    SeqBind,
+    Join,
+    Filter,
 }
 
 impl NativeFamily {
@@ -22,6 +27,11 @@ impl NativeFamily {
             Self::Query => Event::VmQueryCallbackEnter,
             Self::Traversal => Event::VmTraversalCallbackEnter,
             Self::Spectral => Event::VmSpectralCallbackEnter,
+            Self::Map => Event::VmMapCallbackEnter,
+            Self::Sort => Event::VmSortCallbackEnter,
+            Self::SeqBind => Event::VmSequenceBindCallbackEnter,
+            Self::Join => Event::VmJoinCallbackEnter,
+            Self::Filter => Event::VmFilterCallbackEnter,
         }
     }
     fn returned(self) -> Event {
@@ -30,6 +40,11 @@ impl NativeFamily {
             Self::Query => Event::VmQueryCallbackReturn,
             Self::Traversal => Event::VmTraversalCallbackReturn,
             Self::Spectral => Event::VmSpectralCallbackReturn,
+            Self::Map => Event::VmMapCallbackReturn,
+            Self::Sort => Event::VmSortCallbackReturn,
+            Self::SeqBind => Event::VmSequenceBindCallbackReturn,
+            Self::Join => Event::VmJoinCallbackReturn,
+            Self::Filter => Event::VmFilterCallbackReturn,
         }
     }
     fn publication(self) -> Event {
@@ -38,6 +53,11 @@ impl NativeFamily {
             Self::Query => Event::VmQueryPublication,
             Self::Traversal => Event::VmTraversalPublication,
             Self::Spectral => Event::VmSpectralPublication,
+            Self::Map => Event::VmMapPublication,
+            Self::Sort => Event::VmSortPublication,
+            Self::SeqBind => Event::VmSequenceBindPublication,
+            Self::Join => Event::VmJoinPublication,
+            Self::Filter => Event::VmFilterPublication,
         }
     }
 }
@@ -46,21 +66,34 @@ impl NativeFamily {
 #[allow(clippy::large_enum_variant)]
 pub(super) enum NativePending {
     Stream(super::stream_demand::StreamPending),
+    LinearStream(super::stream_demand::LinearStreamPending),
     Query(PendingQuery),
+    QueryOrdering(super::query_demand::QueryOrderingPending),
     Traversal(TraversalPending),
     Spectral(SpectralPending),
+    Map(super::map_demand::MapPending),
+    Sort(super::sort_demand::SortPending),
+    SeqBind(super::seq_bind_demand::SeqBindPending),
+    Join(super::join_demand::JoinPending),
+    Filter(super::filter_demand::FilterPending),
 }
 
 impl NativePending {
     fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
-        let backend = eval.backend;
         match self {
             Self::Stream(pending) => pending.accept(eval, value),
+            Self::LinearStream(pending) => pending.accept(eval, value),
             Self::Query(pending) => {
-                super::query_demand::query_step(pending.accept(eval, value)?, backend)
+                super::query_demand::query_step(pending.accept(eval, value)?, eval)
             }
+            Self::QueryOrdering(pending) => pending.accept(eval, value),
             Self::Traversal(pending) => pending.accept(eval, value),
             Self::Spectral(pending) => pending.accept(eval, value),
+            Self::Map(pending) => pending.accept(eval, value),
+            Self::Sort(pending) => Ok(super::sort_demand::sort_step(pending.accept(eval, value)?)),
+            Self::SeqBind(pending) => pending.accept(eval, value),
+            Self::Join(pending) => pending.accept(eval, value),
+            Self::Filter(pending) => pending.accept(eval, value),
         }
     }
 }
@@ -81,6 +114,12 @@ enum NativeCallable {
         input: Type,
         output: Type,
     },
+    ScalarDyadic {
+        callback: V,
+        first: Type,
+        second: (V, Type),
+        output: Type,
+    },
 }
 
 /// Minted only by the owning machine while preflighting one live
@@ -99,6 +138,39 @@ pub(super) struct NativeRequest {
 }
 
 impl NativeRequest {
+    pub(super) fn checked_scalar_dyadic(
+        callback: &V,
+        signature: &Type,
+        [first, second]: [V; 2],
+        span: Span,
+        backend: ExecutionBackend,
+    ) -> R<Option<Self>> {
+        let Type::Fun(a, residual) = signature else {
+            return Err(invariant(span, "dyadic native callback has no first arrow"));
+        };
+        let Type::Fun(b, output) = residual.as_ref() else {
+            return Err(invariant(
+                span,
+                "dyadic native callback has no second arrow",
+            ));
+        };
+        if backend != ExecutionBackend::Vm
+            || !super::super::application::scalar_dyadic_prefix(callback, a, b, output)
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            callable: NativeCallable::ScalarDyadic {
+                callback: callback.clone(),
+                first: a.as_ref().clone(),
+                second: (second, b.as_ref().clone()),
+                output: output.as_ref().clone(),
+            },
+            argument: first,
+            span,
+        }))
+    }
+
     pub(super) fn verified_stream(
         ticket: &VerifiedStreamCallback,
         argument: V,
@@ -151,7 +223,7 @@ impl NativeRequest {
 #[allow(dead_code, clippy::large_enum_variant)]
 enum OriginalNativePending {
     Stream(OriginalCollectLayout),
-    Query(PendingQuery),
+    Query(crate::hir_eval::relational::query::demand::OriginalPendingQueryLayout),
     Traversal(TraversalPending),
     Spectral(SpectralPending),
 }
@@ -175,6 +247,11 @@ impl NativeReturn {
             NativeFamily::Query => "query_demand",
             NativeFamily::Traversal => "sequence_traversal",
             NativeFamily::Spectral => "spectral_operator",
+            NativeFamily::Map => "sequence_map",
+            NativeFamily::Sort => "collection_sort",
+            NativeFamily::SeqBind => "sequence_bind",
+            NativeFamily::Join => "equijoin",
+            NativeFamily::Filter => "collection_filter",
         }
     }
 }
@@ -186,7 +263,51 @@ struct CallbackLease {
     frame_free: bool,
 }
 
+fn partial_request(callback: &V) -> bool {
+    let V::Fun(fun) = callback else {
+        return false;
+    };
+    let arity = match &fun.code {
+        Function::User { descriptor, .. } => descriptor.formals.len(),
+        Function::Core(operation, ..) => {
+            crate::builtins::for_operation(*operation).map_or(0, |spec| spec.arity)
+        }
+        Function::Constructor(_, arity) => *arity,
+        _ => 1,
+    };
+    fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 < arity
+}
+
 impl Machine<'_> {
+    /// Side-effect-free preflight for a live native cursor. Ownership of an
+    /// authored body comes from the same checked epoch and complete image;
+    /// immediate native values instead require their distinct value contract.
+    pub(super) fn checked_native_callable(
+        &self,
+        eval: &Eval<'_>,
+        value: &V,
+        signature: &Type,
+        span: Span,
+    ) -> R<Option<FunctionId>> {
+        if matches!(value, V::Fun(fun) if matches!(fun.code, Function::User { .. })) {
+            let (target, _) = captura::checked_user_callable(
+                self.image,
+                eval.callable_descriptors.as_deref(),
+                value,
+                signature,
+                span,
+            )?;
+            self.preflight_inherited_callable(eval, target, value, span)?;
+            Ok(Some(target))
+        } else {
+            let Type::Fun(input, output) = signature else {
+                return Err(invariant(span, "native callback has no unary signature"));
+            };
+            self.check_native_leaf_callback(value, input, output, span)?;
+            Ok(None)
+        }
+    }
+
     pub(super) fn native_callback(&self, value: &V, signature: &Type, at: Span) -> R<FunctionId> {
         self.checked_native_callback(value, |actual| actual == signature, at)
     }
@@ -246,111 +367,275 @@ impl Machine<'_> {
             .ok_or_else(|| invariant(at, "native demand callback has no verified executable body"))
     }
 
+    fn check_native_leaf_callback(
+        &self,
+        callback: &V,
+        input: &Type,
+        output: &Type,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || {
+            invariant(
+                span,
+                "native callback has no verified user body or callback-free leaf",
+            )
+        };
+        let V::Fun(fun) = callback else {
+            return Err(invalid());
+        };
+        let signature = Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
+        if fun
+            .instance
+            .as_ref()
+            .is_some_and(|actual| !crate::hir::executable::equivalent_type(actual, &signature))
+        {
+            return Err(invalid());
+        }
+        match &fun.code {
+            Function::Core(..) => {
+                captura::checked_native_core_callable(callback, &signature, span).map(|_| ())
+            }
+            Function::Identity
+            | Function::Projection(..)
+            | Function::Constructor(..)
+            | Function::LinearSolver(_) => Ok(()),
+            Function::User { .. } | Function::OrderedCarrier(_) => Err(invalid()),
+        }
+    }
+
     pub(super) fn advance_native(
         &mut self,
         eval: &mut Eval<'_>,
         destination: ReturnSite,
         family: NativeFamily,
-        step: NativeStep,
-        reuse: Option<Box<NativeReturn>>,
+        mut step: NativeStep,
+        mut reuse: Option<Box<NativeReturn>>,
         site_span: Span,
     ) -> R<()> {
-        match step {
-            NativeStep::Done(value) => {
-                self.put(destination.dest, value, site_span)?;
-                eval.record(family.publication());
-                Ok(())
-            }
-            NativeStep::Call(request, token) => {
-                let NativeRequest {
-                    callable,
-                    argument,
-                    span,
-                } = request;
-                let mark = eval.frames.len();
-                let (target, body, env, frame_free, verify_body) = match callable {
-                    NativeCallable::StreamTicket(ticket) => {
-                        let body = ticket.callback.body();
-                        let (env, frame_free) =
-                            eval.prepare_closed_native_unary(&ticket.callback, argument, span)?;
-                        (ticket.target, body, env, frame_free, false)
-                    }
-                    NativeCallable::Closed(callback) => {
-                        // The demand packet already bound the borrowed signature
-                        // to this *same* immutable live closure. Scope, authority
-                        // to execute the body, and every callback guard remain
-                        // separately verified here; the packet has no image ID.
-                        let body = callback.body();
-                        let target = self.native_callback_owner(body, span)?;
-                        let (env, frame_free) =
-                            eval.prepare_closed_native_unary(&callback, argument, span)?;
-                        (target, body, env, frame_free, true)
-                    }
-                    NativeCallable::Generic {
-                        callback,
-                        input,
-                        output,
-                    } => {
-                        let target = self.checked_native_callback(&callback, |actual| {
-                            matches!(actual, Type::Fun(from, to) if from.as_ref() == &input && to.as_ref() == &output)
-                        }, span)?;
-                        let frame_free = Eval::application_frame_free(&callback, 1, Some(&output));
-                        let pending = eval.prepare_apply(
-                            callback,
-                            CallArgs::unary(argument),
-                            Some(CallArgs::unary(input)),
-                            Some(output),
-                            span,
-                            None,
-                        )?;
-                        let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) =
-                            pending
-                        else {
-                            return Err(invariant(span, "native demand callback left its phase"));
-                        };
-                        (target, body, env, frame_free, true)
-                    }
-                };
-                if verify_body && self.image.body(body) != Some(target) {
-                    return Err(invariant(
+        loop {
+            match step {
+                NativeStep::Done(value) => {
+                    self.put(destination.dest, value, site_span)?;
+                    eval.record(family.publication());
+                    return Ok(());
+                }
+                NativeStep::Call(request, token) => {
+                    let NativeRequest {
+                        callable,
+                        argument,
                         span,
-                        "native demand callback resolved to a different body",
+                    } = request;
+                    let mark = eval.frames.len();
+                    let (target, body, env, frame_free, verify_body) = match callable {
+                        NativeCallable::StreamTicket(ticket) => {
+                            let body = ticket.callback.body();
+                            self.preflight_inherited_env(
+                                eval,
+                                ticket.target,
+                                ticket.callback.environment(),
+                                span,
+                            )?;
+                            eval.record(Event::VmIndirectCall);
+                            let (env, frame_free) =
+                                eval.prepare_closed_native_unary(&ticket.callback, argument, span)?;
+                            (ticket.target, body, env, frame_free, false)
+                        }
+                        NativeCallable::Closed(callback) => {
+                            // The demand packet already bound the borrowed signature
+                            // to this *same* immutable live closure. Scope, authority
+                            // to execute the body, and every callback guard remain
+                            // separately verified here; the packet has no image ID.
+                            let body = callback.body();
+                            if !eval
+                                .callable_descriptors
+                                .as_ref()
+                                .and_then(|items| items.get(&body))
+                                .is_some_and(|checked| callback.matches_descriptor(checked))
+                            {
+                                return Err(invariant(
+                                    span,
+                                    "native demand callback belongs to another execution epoch",
+                                ));
+                            }
+                            let target = self.native_callback_owner(body, span)?;
+                            self.preflight_inherited_env(
+                                eval,
+                                target,
+                                callback.environment(),
+                                span,
+                            )?;
+                            eval.record(Event::VmIndirectCall);
+                            let (env, frame_free) =
+                                eval.prepare_closed_native_unary(&callback, argument, span)?;
+                            (target, body, env, frame_free, true)
+                        }
+                        NativeCallable::Generic {
+                            callback,
+                            input,
+                            output,
+                        } => {
+                            let signature =
+                                Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
+                            let target =
+                                self.checked_native_callable(eval, &callback, &signature, span)?;
+                            let frame_free =
+                                Eval::application_frame_free(&callback, 1, Some(&output));
+                            let partial = partial_request(&callback);
+                            let expected_output = output.clone();
+                            if captura::saturated_host_constructor(&callback) {
+                                eval.record(Event::VmNativeHostConstructorCall);
+                            }
+                            eval.record(Event::VmIndirectCall);
+                            let pending = eval.prepare_apply(
+                                callback,
+                                CallArgs::unary(argument),
+                                Some(CallArgs::unary(input)),
+                                Some(output),
+                                span,
+                                None,
+                            )?;
+                            let (body, env) = match pending {
+                                Evaluation::Value(value) => {
+                                    if partial {
+                                        eval.record(Event::VmPartialCall);
+                                    }
+                                    eval.finish_frame_scope(mark, &value, |_| frame_free);
+                                    eval.record(family.entered());
+                                    eval.record(family.returned());
+                                    step = token.accept(eval, value)?;
+                                    // Immediate native leaves and partial prefixes
+                                    // resume this loop, never the Rust call stack.
+                                    continue;
+                                }
+                                Evaluation::Next(body, env) | Evaluation::Guarded(body, env) => {
+                                    (body, env)
+                                }
+                                Evaluation::ShapeReturn(body, env, guard) => {
+                                    self.hold_shape_return(self.returns.depth() + 1, guard)?;
+                                    eval.record(Event::VmShapeCall);
+                                    (body, env)
+                                }
+                                Evaluation::SelectedArm { .. } => {
+                                    return Err(invariant(
+                                        span,
+                                        "native callback preparation selected a foreign arm",
+                                    ))
+                                }
+                            };
+                            let actual_output = eval.type_at(&eval.p.node(body).ty, env);
+                            if !crate::hir::executable::equivalent_type(
+                                &actual_output,
+                                &expected_output,
+                            ) || actual_output.find_map(Type::variable_id).is_some()
+                            {
+                                return Err(invariant(
+                                    span,
+                                    "native callback return changed its checked type instance",
+                                ));
+                            }
+                            let target = target.ok_or_else(|| {
+                                invariant(
+                                    span,
+                                    "callback-free native leaf attempted authored execution",
+                                )
+                            })?;
+                            (target, body, env, frame_free, true)
+                        }
+                        NativeCallable::ScalarDyadic {
+                            callback,
+                            first,
+                            second: (second, second_type),
+                            output,
+                        } => {
+                            let signature = Type::Fun(
+                                Box::new(first.clone()),
+                                Box::new(Type::Fun(
+                                    Box::new(second_type.clone()),
+                                    Box::new(output.clone()),
+                                )),
+                            );
+                            let (target, _) = captura::checked_user_callable(
+                                self.image,
+                                eval.callable_descriptors.as_deref(),
+                                &callback,
+                                &signature,
+                                span,
+                            )?;
+                            // This sealed shortcut retains both original call
+                            // checkpoints without allocating a partial prefix.
+                            // One actual callback packet/activation is attributed
+                            // here; the shared helper retains two logical calls.
+                            self.preflight_inherited_callable(eval, target, &callback, span)?;
+                            eval.record(Event::VmIndirectCall);
+                            let pending = eval.prepare_scalar_dyadic(
+                                &callback,
+                                (argument, &first),
+                                || Ok(second),
+                                &second_type,
+                                &output,
+                                span,
+                            )?;
+                            let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) =
+                                pending
+                            else {
+                                return Err(invariant(
+                                    span,
+                                    "scalar dyadic callback changed its preparation protocol",
+                                ));
+                            };
+                            let actual = eval.type_at(&eval.p.node(body).ty, env);
+                            if !crate::hir::executable::equivalent_type(&actual, &output)
+                                || actual.find_map(Type::variable_id).is_some()
+                            {
+                                return Err(invariant(
+                                    span,
+                                    "scalar dyadic callback changed output",
+                                ));
+                            }
+                            (target, body, env, true, true)
+                        }
+                    };
+                    if verify_body && self.image.body(body) != Some(target) {
+                        return Err(invariant(
+                            span,
+                            "native demand callback resolved to a different body",
+                        ));
+                    }
+                    // Capture frame-free evidence before the callback can tail-transfer
+                    // and retire its original lexical evidence scope.
+                    let frame_free = frame_free || eval.frame_free_at(&eval.p.node(body).ty, env);
+                    let mut packet = match reuse.take() {
+                        Some(packet) => packet,
+                        None => Box::new(NativeReturn {
+                            destination,
+                            family,
+                            site_span,
+                            awaiting: None,
+                            _storage: resources::reserve(NATIVE_RETURN_CHARGE)
+                                .map_err(|why| error(span, why))?,
+                        }),
+                    };
+                    let register_base = self.regs.len();
+                    let scope_base = self.scopes.len();
+                    let next = self.image.start(target, env, register_base, scope_base);
+                    packet.awaiting = Some((
+                        std::mem::replace(&mut self.active, next),
+                        token,
+                        CallbackLease {
+                            mark,
+                            frame_free,
+                            register_base,
+                            scope_base,
+                        },
                     ));
+                    self.entering_mark = Some(eval.frames.len());
+                    self.returns.push_demand(packet, span)?;
+                    if !verify_body {
+                        eval.record(Event::VmStreamCallbackTicketEnter);
+                    }
+                    eval.record(family.entered());
+                    return Ok(());
                 }
-                // Capture frame-free evidence before the callback can tail-transfer
-                // and retire its original lexical evidence scope.
-                let frame_free = frame_free || eval.frame_free_at(&eval.p.node(body).ty, env);
-                let mut packet = match reuse {
-                    Some(packet) => packet,
-                    None => Box::new(NativeReturn {
-                        destination,
-                        family,
-                        site_span,
-                        awaiting: None,
-                        _storage: resources::reserve(NATIVE_RETURN_CHARGE)
-                            .map_err(|why| error(span, why))?,
-                    }),
-                };
-                let register_base = self.regs.len();
-                let scope_base = self.scopes.len();
-                let next = self.image.start(target, env, register_base, scope_base);
-                packet.awaiting = Some((
-                    std::mem::replace(&mut self.active, next),
-                    token,
-                    CallbackLease {
-                        mark,
-                        frame_free,
-                        register_base,
-                        scope_base,
-                    },
-                ));
-                self.entering_mark = Some(eval.frames.len());
-                self.returns.push_demand(packet, span)?;
-                if !verify_body {
-                    eval.record(Event::VmStreamCallbackTicketEnter);
-                }
-                eval.record(family.entered());
-                Ok(())
             }
         }
     }

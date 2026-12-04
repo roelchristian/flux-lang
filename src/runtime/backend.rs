@@ -6,7 +6,9 @@ use std::cell::Cell;
 ///
 /// Selection is orthogonal to source/HIR admission, optimization, host
 /// capabilities and cancellation. The default is currently HIR; explicit
-/// `Hir` remains a reference selection even if the default changes.
+/// `Hir` remains a reference selection even if the default changes. The
+/// `vm-only-qualification` build excludes reference execution and resolves
+/// `Default` to `Vm`; explicit `Hir` and `Preview` are rejected at ingress.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ExecutionBackend {
@@ -68,6 +70,7 @@ impl ExecutionBackend {
             None => Self::Default,
         };
         match backend {
+            Self::Default if cfg!(feature = "vm-only-qualification") => Self::Vm,
             Self::Default => Self::Hir,
             backend => backend,
         }

@@ -1,9 +1,12 @@
 """Fast tests of the acceptance gate itself; run with python3 -B benchmarks/qualification/transitus_test.py."""
 
 from pathlib import Path
+from contextlib import redirect_stdout
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import json
+import io
+from itertools import product
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -11,7 +14,9 @@ from unittest.mock import patch
 from transitus import (
     MAX_AUDIT_BYTES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
     Case, Witness, compare, embedding_case, perf_report, read_audit, validate_reference_trace,
+    CENSUS, CORPUS, ORACLE, invocation, main,
 )
+from harness.common import sha256
 
 
 def valid():
@@ -19,12 +24,101 @@ def valid():
         "schema": 2, "route": "cli", "backend": "vm", "image_entries": 1, "vm_instructions": 10,
         "hir_eval_entries": 0, "hir_fallback_entries": 0, "hir_root_action_entries": 0,
         "unsupported_entries": 0,
+        "static_unsupported_entries": 0, "runtime_unsupported_entries": 0,
         REFERENCE_BOUNDARY: 0, REFERENCE_MODE: "strict", REFERENCE_REFUSALS: 0,
         "paths": {"scalar": 10, "native_kernel": 2},
     }
 
 
 class GateTests(unittest.TestCase):
+    def test_candidate_prefix_preserves_arguments_without_shell_wrappers(self):
+        self.assertEqual(invocation(Path("/bin/flux"), ["check", "space name.flx"]),
+                         [Path("/bin/flux"), "check", "space name.flx"])
+        self.assertEqual(invocation([Path("/bin/flux"), "--backend", "vm"], ["repl"]),
+                         [Path("/bin/flux"), "--backend", "vm", "repl"])
+
+    def test_candidate_collection_uses_strict_explicit_vm_without_requiring_prior_go(self):
+        for skip_perf, drift in product((False, True), (None, "candidate", "candidate_probe", "build", "runner")):
+            with self.subTest(skip_perf=skip_perf, drift=drift), TemporaryDirectory() as directory:
+                root = Path(directory)
+                bins = {name: root / name for name in
+                        ("reference", "candidate", "reference_probe", "candidate_probe")}
+                for name, path in bins.items():
+                    path.write_text(name)
+                receipt = root / "build.json"
+                receipt.write_text(json.dumps({
+                    "schema": 1, "reference_revision": ORACLE, "candidate_revision": "a" * 40,
+                    "profile": "release", "rust_toolchain": "synthetic-test-only",
+                    "binaries": {key: sha256(path) for key, path in bins.items()},
+                    # Deliberately incomplete: collection must not demand an
+                    # independent closure assertion before reproducing gaps.
+                    "production_census": dict.fromkeys(CENSUS, "incomplete"),
+                    "unsupported": ["synthetic open blocker"],
+                }))
+                argv = [str(bins["reference"]), str(bins["candidate"]),
+                        "--reference-probe", str(bins["reference_probe"]),
+                        "--candidate-probe", str(bins["candidate_probe"]),
+                        "--receipt", str(receipt), "--qualify-candidate"]
+                if skip_perf:
+                    argv.append("--skip-perf")
+                output = io.StringIO()
+                case = Case("closed-root", (str(CORPUS / "closed-root.flx"),), b"", status=42)
+                runner_reads = 0
+
+                def checksum(path):
+                    nonlocal runner_reads
+                    if drift == "runner" and Path(path).name == "transitus.py":
+                        runner_reads += 1
+                        if runner_reads > 1:
+                            return "f" * 64
+                    return sha256(path)
+
+                def observe(*args, **kwargs):
+                    if drift in ("candidate", "candidate_probe", "build"):
+                        (receipt if drift == "build" else bins[drift]).write_text("changed during execution")
+                    return {}
+
+                with patch("transitus.corpus_cases", return_value=[case]), \
+                        patch("transitus.workloads", return_value=[]), \
+                        patch("transitus.sha256", side_effect=checksum), \
+                        patch("transitus.run_cli", return_value=SimpleNamespace(stdout="synthetic version\n")), \
+                        patch("transitus.resource_profile", return_value={}) as profile, \
+                        patch("transitus.read_audit", return_value={}) as audit, \
+                        patch("transitus.compare", side_effect=observe) as compared, \
+                        patch("transitus.perf_report", return_value=[]) as perf, \
+                        redirect_stdout(output):
+                    self.assertEqual(main(argv), int(drift is not None))
+                report = json.loads(output.getvalue())
+                self.assertEqual(report["mode"], "candidate-qualification")
+                self.assertFalse(report["cutover_eligible"])
+                self.assertEqual(report["verdict"], "NO-GO")
+                self.assertEqual(report["strict_candidate_evidence_passed"], not skip_perf and drift is None)
+                self.assertEqual(bool(report["blockers"]), drift is not None)
+                if drift is not None:
+                    self.assertIn("changed during execution", " ".join(report["blockers"]))
+                self.assertTrue(all(call.kwargs["strict"] for call in compared.call_args_list))
+                for call in compared.call_args_list:
+                    compared_case, _, candidate, _ = call.args
+                    expected = ([bins["candidate_probe"], "--candidate-vm"]
+                                if compared_case.route == "embedding"
+                                else [bins["candidate"], "--backend", "vm"])
+                    self.assertEqual(candidate, expected)
+                self.assertTrue(all(call.kwargs["strict"] for call in audit.call_args_list))
+                self.assertTrue(any(call.args[0] == [bins["candidate"], "--backend", "vm"]
+                                    for call in profile.call_args_list))
+                if skip_perf:
+                    perf.assert_not_called()
+                else:
+                    self.assertEqual(perf.call_args.args[1], [bins["candidate"], "--backend", "vm"])
+                    self.assertTrue(perf.call_args.kwargs["strict"])
+
+    def test_candidate_collection_cannot_be_confused_with_cutover_or_preview(self):
+        for mode in ("--cutover", "--registrum-preview", "--audit-preview"):
+            with self.subTest(mode=mode), redirect_stdout(io.StringIO()), \
+                    patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as error:
+                main(["ref", "candidate", "--qualify-candidate", mode])
+            self.assertEqual(error.exception.code, 2)
+
     def check(self, rows, *, route="cli", required=("scalar",), strict=True, witnesses=()):
         raw = None if rows is None else b"".join(
             json.dumps(row).encode("ascii") + b"\n" for row in rows
@@ -63,6 +157,36 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.check([row], strict=False)["counts"]["hir_eval_entries"], 0)
         with self.assertRaises(ValueError):
             self.check([row])
+
+    def test_runtime_decline_after_vm_prefix_is_reliable_failed_ownership(self):
+        runtime = {**valid(), "unsupported_entries": 1, "runtime_unsupported_entries": 1}
+        observed = self.check([runtime], strict=False)
+        self.assertEqual(observed["counts"]["unsupported_entries"], 1)
+        self.assertEqual(observed["counts"]["vm_instructions"], 10)
+        with self.assertRaisesRegex(ValueError, "not VM-only"):
+            self.check([runtime])
+        static = {**runtime, "runtime_unsupported_entries": 0, "static_unsupported_entries": 1}
+        with self.assertRaisesRegex(ValueError, "after all lowering declined"):
+            self.check([static], strict=False)
+
+    def test_missing_or_inconsistent_unsupported_breakdown_cannot_qualify(self):
+        for mutation in (
+            {"static_unsupported_entries": None}, {"runtime_unsupported_entries": None},
+            {"static_unsupported_entries": True}, {"runtime_unsupported_entries": False},
+            {"static_unsupported_entries": 2}, {"runtime_unsupported_entries": -1},
+            {"runtime_unsupported_entries": 1}, {"unsupported_entries": 1},
+            {"runtime_unsupported_entries": 1, "unsupported_entries": 1, "image_entries": 0,
+             "vm_instructions": 0, "backend": "none", "paths": {"scalar": 0}},
+            {"runtime_unsupported_entries": 1, "unsupported_entries": 1, "vm_instructions": 0},
+        ):
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, "unsupported breakdown"):
+                self.check([{**valid(), **mutation}])
+        legacy = valid()
+        del legacy["static_unsupported_entries"]
+        del legacy["runtime_unsupported_entries"]
+        self.check([legacy], strict=False)
+        with self.assertRaisesRegex(ValueError, "unsupported breakdown"):
+            self.check([legacy])
 
     def test_every_execution_must_have_a_vm_image(self):
         good = {**valid(), "route": "repl"}

@@ -2,10 +2,13 @@
 use super::{
     error, invariant,
     resources::{self, MemoryReservation},
-    CoreOp, Eval, HashMap, Key, KeyPlan, Rc, Span, Table, TableSchema, KEY_WORK_LIMIT, R, V,
+    Eval, HashMap, Key, Rc, Span, Table, TableSchema, R, V,
 };
 use crate::hir_eval::resources::SharedValues;
 use std::{collections::hash_map::Entry, mem::size_of};
+
+#[path = "pairs/cursor.rs"]
+pub(super) mod cursor;
 
 const NONE: usize = usize::MAX;
 
@@ -100,28 +103,6 @@ struct TrackedKey {
     _memory: MemoryReservation,
 }
 
-fn read_key(
-    plan: &KeyPlan<'_>,
-    index: usize,
-    budget: &mut usize,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<TrackedKey> {
-    // The canonical key builder also accounts for nested optionals, tuples,
-    // arbitrary-width numbers and borrowed string contents. Overcharge
-    // shared characters rather than allowing a key to evade resource policy.
-    let allowance = (*budget).min(resources::available_memory());
-    let mut available = allowance;
-    let key = plan.key(eval, index, &mut available, span)?;
-    let used = allowance - available;
-    let memory = resources::reserve(used).map_err(|why| error(span, why))?;
-    *budget -= used;
-    Ok(TrackedKey {
-        key,
-        _memory: memory,
-    })
-}
-
 #[derive(Clone, Copy)]
 struct Bucket {
     first: usize,
@@ -193,20 +174,6 @@ impl Index {
         }
     }
 
-    fn build(
-        keys: &KeyPlan<'_>,
-        paired: bool,
-        budget: &mut usize,
-        eval: &mut Eval<'_>,
-        span: Span,
-    ) -> R<Self> {
-        let mut index = Self::new(keys.table.len(), paired, span)?;
-        for j in 0..keys.table.len() {
-            index.insert(read_key(keys, j, budget, eval, span)?, j);
-        }
-        Ok(index)
-    }
-
     fn matches(&self, key: &Key) -> Option<(usize, impl Iterator<Item = usize> + '_)> {
         let bucket = self.buckets.get(key)?;
         let indices = std::iter::successors(Some(bucket.first), |&row| {
@@ -214,143 +181,6 @@ impl Index {
             (next != NONE).then_some(next)
         });
         Some((bucket.len, indices))
-    }
-}
-
-fn full(left: &KeyPlan<'_>, right: &KeyPlan<'_>, eval: &mut Eval<'_>, span: Span) -> R<Plan> {
-    let mut budget = KEY_WORK_LIMIT;
-    let index = Index::build(right, true, &mut budget, eval, span)?;
-    let (mut matched, _matched) = reserved(right.table.len(), span)?;
-    matched.resize(right.table.len(), false);
-    let mut output = Plan::default();
-    for i in 0..left.table.len() {
-        let key = read_key(left, i, &mut budget, eval, span)?;
-        if let Some((count, indices)) = index.matches(&key.key) {
-            output.room(count, span)?;
-            for j in indices {
-                eval.tick(span)?;
-                matched[j] = true;
-                output.rows.push(Pair::matched(i, j));
-            }
-        } else {
-            output.push(Pair::no_right(i), span)?;
-            eval.tick(span)?;
-        }
-    }
-    for (j, was_matched) in matched.into_iter().enumerate() {
-        if !was_matched {
-            output.push(Pair::no_left(j), span)?;
-            eval.tick(span)?;
-        }
-    }
-    Ok(output)
-}
-
-fn right(left: &KeyPlan<'_>, right: &KeyPlan<'_>, eval: &mut Eval<'_>, span: Span) -> R<Plan> {
-    // The callback order is RHS then LHS, like the other equijoins. Output
-    // order is independent: scan right rows, then their matches on the left.
-    let (mut keys, _keys) = reserved(right.table.len(), span)?;
-    let mut budget = KEY_WORK_LIMIT;
-    for j in 0..right.table.len() {
-        keys.push(read_key(right, j, &mut budget, eval, span)?);
-    }
-    let index = Index::build(left, true, &mut budget, eval, span)?;
-    let mut output = Plan::default();
-    for (j, key) in keys.into_iter().enumerate() {
-        if let Some((count, indices)) = index.matches(&key.key) {
-            output.room(count, span)?;
-            for i in indices {
-                eval.tick(span)?;
-                output.rows.push(Pair::matched(i, j));
-            }
-        } else {
-            output.push(Pair::no_left(j), span)?;
-            eval.tick(span)?;
-        }
-    }
-    Ok(output)
-}
-
-fn inner_or_left(
-    left: &KeyPlan<'_>,
-    right: &KeyPlan<'_>,
-    keep_unmatched: bool,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<Plan> {
-    let mut budget = KEY_WORK_LIMIT;
-    let index = Index::build(right, true, &mut budget, eval, span)?;
-    let mut output = Plan::default();
-    for i in 0..left.table.len() {
-        let key = read_key(left, i, &mut budget, eval, span)?;
-        if let Some((count, indices)) = index.matches(&key.key) {
-            // Preserve the established per-left-row output admission and the
-            // tick for each matched pair before evaluating the next key.
-            output.room(count, span)?;
-            for j in indices {
-                eval.tick(span)?;
-                output.rows.push(Pair::matched(i, j));
-            }
-        } else if keep_unmatched {
-            // Legacy left join does not tick for an unmatched row.
-            output.push(Pair::no_right(i), span)?;
-        }
-    }
-    Ok(output)
-}
-
-pub(super) fn equi(
-    op: CoreOp,
-    left: &KeyPlan<'_>,
-    right_keys: &KeyPlan<'_>,
-    schema: Rc<TableSchema>,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<V> {
-    use CoreOp::*;
-    let (plan, optional) = match op {
-        InnerJoin => (
-            inner_or_left(left, right_keys, false, eval, span)?,
-            (false, false),
-        ),
-        LeftJoin => (
-            inner_or_left(left, right_keys, true, eval, span)?,
-            (false, true),
-        ),
-        FullJoin => (full(left, right_keys, eval, span)?, (true, true)),
-        RightJoin => (right(left, right_keys, eval, span)?, (true, false)),
-        _ => unreachable!("checked equijoin"),
-    };
-    materialize(
-        left.table,
-        right_keys.table,
-        plan.pairs(),
-        optional,
-        schema,
-        span,
-    )
-}
-
-pub(super) fn filter(
-    op: CoreOp,
-    left: &KeyPlan<'_>,
-    right: &KeyPlan<'_>,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<V> {
-    let mut budget = KEY_WORK_LIMIT;
-    let index = Index::build(right, false, &mut budget, eval, span)?;
-    let mut selected = Tracked::default();
-    for i in 0..left.table.len() {
-        let key = read_key(left, i, &mut budget, eval, span)?;
-        if index.buckets.contains_key(&key.key) == (op == CoreOp::SemiJoin) {
-            selected.push(i, span)?;
-        }
-    }
-    if let Some(memory) = selected.lease {
-        left.table.gather(selected.rows, memory, span)
-    } else {
-        Ok(left.table.sliced(0, 0))
     }
 }
 

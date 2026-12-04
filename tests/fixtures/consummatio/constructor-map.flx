@@ -1,0 +1,39 @@
+<< "opt"
+<< "res"
+map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x
+forward(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := map f x
+partial(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @ (@ &map f) x
+factory(seed:~m[z]):z -> ~m[z] | functor ~m := \unused -> map &inc seed
+hidden(seed:~m[z]):z -> z | functor ~m := \x -> =>
+    ignored := map &inc seed
+    x
+inc(x:z):z := + x 1z
+defer(x:~a):!~a := ! =>
+    x
+!^ =>
+    none:?z := ?0
+    good:z^s := ^1 4z
+    bad:z^s := ^0 "original"
+    ! print (map &inc none)
+    ! print (map &inc (?1 41z))
+    ! print (forward &inc [1z 2z])
+    ! print (partial &inc (?1 8z))
+    ! print (map &inc good)
+    ! print (map &inc bad)
+    ! print (opt.map &inc (?1 6z))
+    ! print (res.map &inc good)
+    ! print (res.map &inc bad)
+    optional := factory (?1 10z)
+    sequence := factory [20z 30z]
+    ! print (@ optional 0z)
+    delayed := map &defer (?1 9z)
+    stored := ?! delayed
+    ! print (! stored)
+    ! print (! stored)
+    hidden_optional := hidden (?1 10z)
+    hidden_sequence := hidden [20z 30z]
+    ! print (@ hidden_optional 5z)
+    ! print (@: hidden_sequence [6z 7z])
+    ! print (@ hidden_optional 8z)
+    ! print (@ sequence 0z)
+    ! print (@ optional 0z)

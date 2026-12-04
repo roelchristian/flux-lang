@@ -1,0 +1,12 @@
+project(row:.{value:z,id:z}):?z := ?1 .value row
+inject(value:z):?z := ?1 (+ value 1z)
+rows := #[
+    .{value := 2z,id := 10z}
+    .{value := 1z,id := 20z}
+    .{value := 2z,id := 30z}
+]
+entries := #{"b" : 2z,"a" : 1z,"c" : 3z}
+!^ =>
+    ! print (@: &project rows)
+    ! print (@: &inject entries)
+    ! print (@: &.id rows)

@@ -1,0 +1,257 @@
+//! Ordinary eager collection mapping. Source types establish the protocol;
+//! the complete image and live callable epoch establish callback ownership.
+use super::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct MapSite {
+    pub(crate) origin: ExprId,
+    pub(crate) head: Option<u32>,
+}
+
+impl MapSite {
+    pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        let node = source.arena.get(origin.0)?;
+        let ExprKind::Call(target, operands) = &node.kind else {
+            return None;
+        };
+        let (operation, head) = match target {
+            Target::Builtin(operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap)) => {
+                (*operation, None)
+            }
+            Target::Contextual(CoreOp::Map, head) => (CoreOp::Map, Some(*head)),
+            _ => return None,
+        };
+        if node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || !matches!(&node.evidence, Some(Operation::Builtin(name))
+                if crate::builtins::for_operation(operation).is_some_and(|spec| name == spec.canonical)
+                    || crate::builtins::lookup(name).is_some_and(|spec| spec.op == Some(operation)))
+        {
+            return None;
+        }
+        let [callback, collection] = operands.as_slice() else {
+            return None;
+        };
+        let Type::Fun(input, output) = &source.node(*callback).ty else {
+            return None;
+        };
+        let (item, mapped) = match (&source.node(*collection).ty, &node.ty) {
+            (Type::ApplyCtor(input_head, item), Type::ApplyCtor(output_head, mapped))
+                if head == Some(*input_head) && input_head == output_head =>
+            {
+                (item, mapped)
+            }
+            (Type::Optional(item), Type::Optional(mapped))
+                if head.is_none() && matches!(operation, CoreOp::Map | CoreOp::OptMap) =>
+            {
+                (item, mapped)
+            }
+            (Type::Result(item, error), Type::Result(mapped, output_error))
+                if head.is_none()
+                    && matches!(operation, CoreOp::Map | CoreOp::ResMap)
+                    && equivalent_type(error, output_error) =>
+            {
+                (item, mapped)
+            }
+            (Type::Seq(item) | Type::Table(item), Type::Seq(mapped))
+                if head.is_none() && operation == CoreOp::Map =>
+            {
+                (item, mapped)
+            }
+            (Type::Dict(key, item), Type::Dict(mapped_key, mapped))
+                if head.is_none()
+                    && operation == CoreOp::Map
+                    && equivalent_type(key, mapped_key) =>
+            {
+                (item, mapped)
+            }
+            _ => return None,
+        };
+        (equivalent_type(input, item) && equivalent_type(output, mapped))
+            .then_some(Self { origin, head })
+    }
+}
+
+/// A native function value is constructed without running its kernel. Only
+/// an independently checked immediate-value contract may subsequently use
+/// synchronous application; a constructed action still needs an owned force.
+pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId) -> bool {
+    let node = source.node(origin);
+    if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
+        return matches!(&node.ty, Type::Fun(input, output)
+            if structural_projection(input, field, output).is_some())
+            && node.lift_mode.is_none()
+            && node.callee_type.is_none();
+    }
+    let ExprKind::Reference(Target::Builtin(op)) = node.kind else {
+        return false;
+    };
+    if node.lift_mode.is_some() || node.callee_type.is_some() {
+        return false;
+    }
+    NativeCallableContract::admit(op, &node.ty, true).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: &str = "inc(x:z):z := + x 1z\n!^ =>\n    ! print (@: &inc [1z])\n    ! print (@: &inc [2z])\n    ! print (@: &-: [1z])\n";
+
+    #[test]
+    fn map_protocol_rejects_foreign_origin_operands_return_and_callable_reference() {
+        let syntax = crate::parser::parse(SOURCE).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_actions(ir).unwrap().unwrap();
+        verify::module(ir, &image).unwrap();
+        let maps: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, site)| {
+                if let Callee::Map(proof) = site.callee {
+                    Some((index, proof))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(maps.len(), 3);
+        let (first, original) = maps[0];
+        image.sites[first].callee = Callee::Map(maps[1].1);
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[first].callee = Callee::Map(original);
+        let operands = image.sites[first].operands;
+        image.sites[first].operands.first.0 += 1;
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[first].operands = operands;
+        let at = image
+            .code
+            .iter()
+            .position(|loc| {
+                matches!(loc.op,
+            Instruction::Call { site, .. } if site.0 as usize == first)
+            })
+            .unwrap();
+        let finish = image.code[at + 1].clone();
+        image.code[at + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(verify::module(ir, &image).is_err());
+        image.code[at + 1] = finish;
+        let at = image
+            .code
+            .iter()
+            .position(|loc| matches!(loc.op, Instruction::Capture(Capture::Native { .. })))
+            .unwrap();
+        let original = image.code[at].source;
+        image.code[at].source = maps[0].1.origin;
+        assert!(verify::module(ir, &image).is_err());
+        image.code[at].source = original;
+        verify::module(ir, &image).unwrap();
+    }
+
+    #[test]
+    fn map_collection_protocol_rechecks_dictionary_keys_and_callback_relations() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/map-collections.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let mut tables = 0;
+        let mut dictionaries = 0;
+        for (index, node) in source.arena.iter().enumerate() {
+            let ExprKind::Call(Target::Builtin(CoreOp::Map), operands) = &node.kind else {
+                continue;
+            };
+            let origin = ExprId(index);
+            let [callback, collection] = operands.as_slice() else {
+                panic!("checked Map operands")
+            };
+            assert!(MapSite::admit(source, origin).is_some());
+            let mut forged = source.clone();
+            let Type::Fun(input, _) = &mut forged.arena[callback.0].ty else {
+                panic!("checked callback signature")
+            };
+            **input = Type::Prim(Prim::B);
+            assert!(MapSite::admit(&forged, origin).is_none());
+            match &source.node(*collection).ty {
+                Type::Table(_) => {
+                    tables += 1;
+                    let mut forged = source.clone();
+                    forged.arena[origin.0].ty =
+                        Type::Dict(Box::new(Type::Prim(Prim::S)), Box::new(Type::Prim(Prim::Z)));
+                    assert!(MapSite::admit(&forged, origin).is_none());
+                }
+                Type::Dict(..) => {
+                    dictionaries += 1;
+                    for key in [true, false] {
+                        let mut forged = source.clone();
+                        let Type::Dict(out_key, output) = &mut forged.arena[origin.0].ty else {
+                            panic!("checked dictionary output")
+                        };
+                        if key {
+                            **out_key = Type::Prim(Prim::Z);
+                        } else {
+                            **output = Type::Prim(Prim::B);
+                        }
+                        assert!(MapSite::admit(&forged, origin).is_none());
+                    }
+                }
+                _ => panic!("collection regression must cover tables and dictionaries"),
+            }
+        }
+        assert_eq!((tables, dictionaries), (2, 1));
+    }
+
+    #[test]
+    fn constructor_map_aliases_recheck_exact_operation_evidence_and_carrier() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/constructor-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let mut operations = Vec::new();
+        for (index, node) in source.arena.iter().enumerate() {
+            let ExprKind::Call(Target::Builtin(operation @ (CoreOp::OptMap | CoreOp::ResMap)), _) =
+                node.kind
+            else {
+                continue;
+            };
+            let origin = ExprId(index);
+            assert!(MapSite::admit(source, origin).is_some());
+            if !operations.contains(&operation) {
+                operations.push(operation);
+            }
+            for foreign in [CoreOp::SeqBind, CoreOp::ResMapErr] {
+                let mut forged = source.clone();
+                forged.arena[index].evidence = Some(Operation::Builtin(
+                    crate::builtins::for_operation(foreign)
+                        .unwrap()
+                        .canonical
+                        .into(),
+                ));
+                assert!(MapSite::admit(&forged, origin).is_none());
+            }
+            let mut forged = source.clone();
+            let ExprKind::Call(target, _) = &mut forged.arena[index].kind else {
+                unreachable!()
+            };
+            *target = Target::Builtin(match operation {
+                CoreOp::OptMap => CoreOp::ResMap,
+                CoreOp::ResMap => CoreOp::OptMap,
+                _ => unreachable!(),
+            });
+            assert!(MapSite::admit(&forged, origin).is_none());
+            forged.arena[index].evidence = Some(Operation::Builtin(
+                crate::builtins::for_operation(match operation {
+                    CoreOp::OptMap => CoreOp::ResMap,
+                    CoreOp::ResMap => CoreOp::OptMap,
+                    _ => unreachable!(),
+                })
+                .unwrap()
+                .canonical
+                .into(),
+            ));
+            assert!(MapSite::admit(&forged, origin).is_none());
+        }
+        assert_eq!(operations.len(), 2);
+    }
+}

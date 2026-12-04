@@ -230,6 +230,12 @@ impl Query {
                     let result = call.run_reference(eval)?;
                     pending.accept(eval, result)?
                 }
+                demand::Step::Ordering(_) => {
+                    return Err(invariant(
+                        span,
+                        "reference query cursor received VM ordering custody",
+                    ))
+                }
             };
         }
     }

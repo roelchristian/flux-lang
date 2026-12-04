@@ -21,6 +21,26 @@ pub(super) enum FrameEvidence {
 }
 
 impl FrameEvidence {
+    /// An inherited VM capture names the exact source application frame.
+    /// Presence is checked without inferring a type from a runtime value.
+    pub(super) fn owns_type(&self, owner: crate::hir::ExprId, variable: u32) -> bool {
+        match self {
+            Self::Compact(descriptor, _) if descriptor.body == owner => {
+                self.compact_type(variable).is_some()
+            }
+            Self::Structural(instance) => instance.types.get(&variable).is_some(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn owns_head(&self, owner: crate::hir::ExprId, head: u32) -> bool {
+        match self {
+            Self::Compact(descriptor, _) if descriptor.body == owner => self.head(head).is_some(),
+            Self::Structural(instance) => instance.constructors.get(&head).is_some(),
+            _ => false,
+        }
+    }
+
     pub(super) fn scope(&self, own: usize) -> Option<usize> {
         match self {
             Self::None => None,

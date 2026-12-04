@@ -2,6 +2,10 @@
 //! Registrum optionally executes the verified scalar image.
 mod action;
 mod call_evidence;
+mod constructor_evidence;
+mod evidence_scope;
+pub(crate) use constructor_evidence::ConstructorEvidence;
+pub(crate) use evidence_scope::TypeEvidenceCapture;
 mod captura;
 pub(crate) use call_evidence::{CallWitness, EvidenceSite};
 mod host_leaf;
@@ -24,6 +28,18 @@ pub(crate) use stream_site::StreamSite;
 mod transfer;
 mod tuple_call;
 pub(crate) use tuple_call::TuplePlan;
+mod map_site;
+pub(crate) use map_site::MapSite;
+mod sort_site;
+pub(crate) use sort_site::SortSite;
+mod seq_bind_site;
+pub(crate) use seq_bind_site::SeqBindSite;
+mod join_site;
+pub(crate) use join_site::JoinSite;
+mod filter_site;
+pub(crate) use filter_site::FilterSite;
+mod native_callable;
+pub(crate) use native_callable::NativeCallableContract;
 mod traversal_site;
 pub(crate) use traversal_site::TraversalSite;
 
@@ -42,9 +58,13 @@ mod action_form_tests;
 #[cfg(test)]
 mod captura_tests;
 #[cfg(test)]
+mod closed_data_tests;
+#[cfg(test)]
 mod constructio_tests;
 #[cfg(test)]
 mod exceptio_tests;
+#[cfg(test)]
+mod generic_tests;
 #[cfg(test)]
 mod impulsus;
 #[cfg(test)]
@@ -263,6 +283,11 @@ pub(crate) enum Callee {
     Stream(StreamSite),
     Query(QuerySite),
     Traversal(TraversalSite),
+    Map(MapSite),
+    Sort(SortSite),
+    SeqBind(SeqBindSite),
+    Join(JoinSite),
+    Filter(FilterSite),
     Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),
@@ -353,6 +378,7 @@ pub(crate) enum Capture {
     Make { dest: Reg, body: ExprId },
     Reify { dest: Reg, symbol: SymbolId },
     JoinKey { dest: Reg },
+    Native { dest: Reg },
     Pure { dest: Reg, operand: Reg, head: u32 },
 }
 
@@ -427,7 +453,7 @@ pub(crate) enum Instruction {
     },
     /// A checked payload allocation spanning all the authored children.
     BeginTuple {
-        width: u8,
+        width: u16,
     },
     PushTuple {
         child: Reg,
@@ -562,6 +588,10 @@ pub(crate) struct Function {
     result: Ty,
     registers: Box<[Ty]>,
     pub(crate) variables: Box<[u32]>,
+    pub(crate) constructor_variables: Box<[u32]>,
+    pub(crate) inherited: Box<[TypeEvidenceCapture]>,
+    pub(crate) constructors: Box<[ConstructorEvidence]>,
+    pub(crate) inherited_constructors: Box<[ConstructorEvidence]>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -577,11 +607,15 @@ pub(crate) struct ExecutableModule {
     /// Install callable shells before each group's eager initializers.
     groups: Vec<Group>,
     islands: bool,
+    // A claim rederived against every authored callable by the independent
+    // verifier. It supplies invocation capability, never action ownership.
+    complete_callables: bool,
     startup_claim: startup::StartupClaim,
     // Exact values supplied by a separately verified startup, never executable
     // transfers. Only an explicitly composed Action image can have imports.
     action_imports: Vec<StartupImport>,
     factory_forces: Vec<action::FactoryForce>,
+    dynamic_forces: bool,
     pub(crate) globals: Vec<FunctionId>,
     entry: Option<Entry>,
     constants: Vec<Constant>,
@@ -593,6 +627,24 @@ pub(crate) struct ExecutableModule {
 }
 
 impl Function {
+    pub(crate) fn has_type_evidence(&self) -> bool {
+        self.has_signature_evidence()
+            || !self.inherited.is_empty()
+            || !self.inherited_constructors.is_empty()
+    }
+
+    pub(crate) fn has_signature_evidence(&self) -> bool {
+        !self.variables.is_empty() || !self.constructor_variables.is_empty()
+    }
+
+    pub(crate) fn constructor(&self, head: u32) -> Option<ConstructorEvidence> {
+        self.constructors
+            .iter()
+            .chain(&self.inherited_constructors)
+            .copied()
+            .find(|entry| entry.head == head)
+    }
+
     pub(crate) fn register_count(&self) -> usize {
         self.registers.len()
     }
@@ -603,23 +655,31 @@ impl Function {
 fn island_signature<'a>(
     declared: &'a Type,
     formals: usize,
+    structural_evidence: bool,
     mut whole: impl FnMut(&'a Type) -> Option<Ty>,
 ) -> Option<(Vec<Ty>, Ty, Vec<u32>)> {
-    if formals == 0 || formals > 64 {
+    if formals == 0
+        || u16::try_from(formals).is_err()
+        || !crate::types::admissible_owned_type(declared)
+    {
         return None;
     }
     let mut ty = declared;
     let mut input = Vec::with_capacity(formals);
-    let mut variables = Vec::new();
+    let mut variables = if structural_evidence {
+        template_variables(declared)
+    } else {
+        Vec::new()
+    };
     let mut slot = |ty: &'a Type| {
-        scalar(ty).or_else(|| whole(ty)).or_else(|| {
-            let &Type::Var(id) = ty else {
-                return None;
-            };
-            if !variables.contains(&id) {
-                variables.push(id);
+        scalar(ty).or_else(|| {
+            if let Type::Var(id) = ty {
+                if !variables.contains(id) {
+                    variables.push(*id);
+                }
+                return Some(Ty::Variable(*id));
             }
-            Some(Ty::Variable(id))
+            whole(ty)
         })
     };
     for _ in 0..formals {
@@ -631,6 +691,7 @@ fn island_signature<'a>(
     }
     let result = slot(ty)?;
     if !variables.is_empty()
+        && !structural_evidence
         && !matches!(
             super::EvidencePlan::checked(declared, formals),
             super::EvidencePlan::Compact(_)
@@ -640,6 +701,160 @@ fn island_signature<'a>(
     }
     variables.sort_unstable();
     Some((input, result, variables))
+}
+
+fn template_variables(ty: &Type) -> Vec<u32> {
+    let mut variables = Vec::new();
+    ty.visit(|part| {
+        if let Type::Var(id) = part {
+            if !variables.contains(id) {
+                variables.push(*id);
+            }
+        }
+    });
+    variables.sort_unstable();
+    variables
+}
+
+/// Ordinary value variables use the same structural evidence fitter as HIR.
+/// Constructor-head variables and open rows keep their separate witness proofs.
+fn generic_value_template(ty: &Type) -> bool {
+    if !crate::types::admissible_owned_type(ty)
+        || ty
+            .find_map(|part| {
+                matches!(
+                    part,
+                    Type::ApplyCtor(..)
+                        | Type::Constructor(_)
+                        | Type::Record(crate::types::Row { tail: Some(_), .. })
+                )
+                .then_some(())
+            })
+            .is_some()
+    {
+        return false;
+    }
+    let variables = template_variables(ty);
+    if variables.is_empty() {
+        return false;
+    }
+    let arguments = vec![Type::Prim(Prim::Unit); variables.len()];
+    Type::instantiate_templates(std::slice::from_ref(ty), &variables, &arguments)
+        .is_some_and(|closed| vm_whole_type(&closed[0], true))
+}
+
+/// Prove one checked signature is an instantiation, including repeated
+/// variables. This never derives types from runtime value tags.
+pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
+    fn fit<'a>(
+        pattern: &Type,
+        actual: &'a Type,
+        bindings: &mut std::collections::BTreeMap<u32, &'a Type>,
+        heads: &mut std::collections::BTreeMap<u32, crate::types::ConstructorHead>,
+    ) -> bool {
+        match (pattern, actual) {
+            (Type::ApplyCtor(id, item), actual) => {
+                use crate::types::{ConstructorHead as H, ConstructorHeadRef as R};
+                let Some((head, payload)) = actual.constructor_parts(|_| None) else {
+                    return false;
+                };
+                let head = match head {
+                    R::Var(id) => H::Var(id),
+                    R::Optional => H::Optional,
+                    R::Seq => H::Seq,
+                    R::Result(error) => H::Result(Box::new(error.clone())),
+                    _ => return false,
+                };
+                let consistent = match heads.get(id) {
+                    Some(H::Result(previous)) => {
+                        matches!(&head, H::Result(error) if equivalent_type(previous, error))
+                    }
+                    Some(previous) => previous == &head,
+                    None => {
+                        heads.insert(*id, head);
+                        true
+                    }
+                };
+                consistent && fit(item, payload, bindings, heads)
+            }
+            (Type::Var(id), actual) => match bindings.get(id) {
+                Some(previous) => equivalent_type(previous, actual),
+                None => {
+                    bindings.insert(*id, actual);
+                    true
+                }
+            },
+            (Type::Seq(a), Type::Seq(b))
+            | (Type::Optional(a), Type::Optional(b))
+            | (Type::Action(a), Type::Action(b))
+            | (Type::Table(a), Type::Table(b)) => fit(a, b, bindings, heads),
+            (Type::Fun(a, b), Type::Fun(c, d))
+            | (Type::Result(a, b), Type::Result(c, d))
+            | (Type::Dict(a, b), Type::Dict(c, d)) => {
+                fit(a, c, bindings, heads) && fit(b, d, bindings, heads)
+            }
+            (Type::Tuple(a), Type::Tuple(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fit(a, b, bindings, heads))
+            }
+            (Type::Applied(a, xs), Type::Applied(b, ys)) => {
+                a == b
+                    && xs.len() == ys.len()
+                    && xs.iter().zip(ys).all(|(a, b)| fit(a, b, bindings, heads))
+            }
+            (Type::Record(a), Type::Record(b)) => {
+                a.tail.is_none()
+                    && b.tail.is_none()
+                    && a.fields.len() == b.fields.len()
+                    && a.fields.iter().all(|(name, a)| {
+                        b.fields
+                            .iter()
+                            .find(|(other, _)| name == other)
+                            .is_some_and(|(_, b)| fit(a, b, bindings, heads))
+                    })
+            }
+            _ => pattern == actual,
+        }
+    }
+    fit(
+        pattern,
+        actual,
+        &mut std::collections::BTreeMap::new(),
+        &mut std::collections::BTreeMap::new(),
+    )
+}
+
+pub(crate) fn equivalent_type(a: &Type, b: &Type) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a, b) {
+        (Type::Seq(a), Type::Seq(b))
+        | (Type::Optional(a), Type::Optional(b))
+        | (Type::Action(a), Type::Action(b))
+        | (Type::Table(a), Type::Table(b)) => equivalent_type(a, b),
+        (Type::Fun(a, b), Type::Fun(c, d))
+        | (Type::Dict(a, b), Type::Dict(c, d))
+        | (Type::Result(a, b), Type::Result(c, d)) => {
+            equivalent_type(a, c) && equivalent_type(b, d)
+        }
+        (Type::Tuple(a), Type::Tuple(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| equivalent_type(a, b))
+        }
+        (Type::Applied(a, xs), Type::Applied(b, ys)) => {
+            a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| equivalent_type(a, b))
+        }
+        (Type::Record(a), Type::Record(b)) => {
+            a.tail == b.tail
+                && a.fields.len() == b.fields.len()
+                && a.fields.iter().all(|(name, a)| {
+                    b.fields
+                        .iter()
+                        .find(|(other, _)| name == other)
+                        .is_some_and(|(_, b)| equivalent_type(a, b))
+                })
+        }
+        _ => false,
+    }
 }
 
 fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: SymbolId) -> Binding {
@@ -656,44 +871,50 @@ fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: Sym
         })
 }
 
-/// Structural slots exclude open rows and actions. An admitted constructor
+/// Structural slots exclude open rows. An admitted constructor
 /// variable keeps its lexical witness; its runtime domain is not inferred.
 /// Callable payloads retain their closed checked types, not body ownership.
-/// Bound the type tree, not the size of values.
+/// The compiler's type-tree authority bounds this walk; representation adds
+/// no field-count, label-size or shallower type-tree eligibility limits.
 /// A nominal type is an identity, not a recursive walk of its schema.
 fn structural_value_type(ty: &Type, actions: bool) -> bool {
-    fn visit(ty: &Type, depth: usize, nodes: &mut usize, actions: bool) -> bool {
-        if depth > 12 || *nodes == 0 {
-            return false;
-        }
-        *nodes -= 1;
+    fn visit(ty: &Type, actions: bool) -> bool {
         match ty {
-            Type::Tuple(items) | Type::Applied(_, items) if items.len() <= 32 => items
-                .iter()
-                .all(|item| visit(item, depth + 1, nodes, actions)),
-            Type::Record(row) if row.tail.is_none() && row.fields.len() <= 32 => row
-                .fields
-                .iter()
-                .all(|(label, item)| label.len() <= 128 && visit(item, depth + 1, nodes, actions)),
+            Type::Tuple(items) | Type::Applied(_, items) => {
+                items.iter().all(|item| visit(item, actions))
+            }
+            Type::Record(row) if row.tail.is_none() => {
+                row.fields.iter().all(|(_, item)| visit(item, actions))
+            }
             Type::Seq(item) | Type::Optional(item) | Type::ApplyCtor(_, item) => {
-                visit(item, depth + 1, nodes, actions)
+                visit(item, actions)
             }
-            Type::Result(ok, err) => {
-                visit(ok, depth + 1, nodes, actions) && visit(err, depth + 1, nodes, actions)
+            Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_) | Type::Record(_)) => {
+                visit(row, actions)
             }
+            Type::Result(ok, err) => visit(ok, actions) && visit(err, actions),
             Type::Dict(key, value) | Type::Fun(key, value) => {
-                visit(key, depth + 1, nodes, actions) && visit(value, depth + 1, nodes, actions)
+                visit(key, actions) && visit(value, actions)
             }
-            Type::Action(item) if actions => visit(item, depth + 1, nodes, actions),
+            Type::Action(item) if actions => visit(item, actions),
             Type::Prim(_) | Type::Nominal(_) => true,
             _ => false,
         }
     }
-    visit(ty, 0, &mut 256, actions)
+    crate::types::admissible_owned_type(ty) && visit(ty, actions)
 }
 
 fn structural_type(ty: &Type) -> bool {
-    matches!(ty, Type::Tuple(_) | Type::Record(_)) && structural_value_type(ty, false)
+    matches!(ty, Type::Tuple(_) | Type::Record(_))
+        && (structural_value_type(ty, true) || generic_value_template(ty))
+}
+
+pub(super) fn table_row_type(ty: &Type) -> bool {
+    structural_type(ty)
+}
+
+pub(super) fn value_transport_type(ty: &Type) -> bool {
+    structural_value_type(ty, true) || generic_value_template(ty)
 }
 
 fn vm_whole_type(ty: &Type, actions: bool) -> bool {
@@ -726,6 +947,14 @@ fn constructor_fields(source: &HirProgram, ctor: SymbolId, result: &Type) -> Opt
 /// record's declaration-derived index is only a hint for the shared runtime
 /// accessor: old clients can supply the same closed row in another order.
 fn structural_projection(input: &Type, field: &str, result: &Type) -> Option<u8> {
+    if !crate::types::admissible_owned_type(input) || !crate::types::admissible_owned_type(result) {
+        return None;
+    }
+    let (mut input, mut result) = (input, result);
+    while let (Type::Seq(row) | Type::Table(row), Type::Seq(output)) = (input, result) {
+        input = row;
+        result = output;
+    }
     if !structural_type(input) {
         return None;
     }
@@ -744,7 +973,9 @@ fn structural_projection(input: &Type, field: &str, result: &Type) -> Option<u8>
         }
         _ => unreachable!("structural input kind"),
     };
-    (item == result).then_some(slot as u8)
+    // 255 denotes an absent compact hint, not an unsupported field. The
+    // shared accessor still checks the authored label before using any hint.
+    (item == result).then(|| u8::try_from(slot).unwrap_or(u8::MAX))
 }
 
 fn scalar(ty: &crate::types::Type) -> Option<Ty> {
@@ -779,16 +1010,19 @@ fn literal_bytes(ty: Ty, literal: &Literal) -> Option<usize> {
 /// Only closed, first-order curried primitive signatures. Callable formals,
 /// array shape contracts, evidence and closures are not admitted here.
 fn callable_type(ty: &Type) -> bool {
+    if !crate::types::admissible_owned_type(ty) {
+        return false;
+    }
     let mut result = ty;
     let mut arity = 0;
     while let Type::Fun(input, output) = result {
         arity += 1;
-        if arity > 64 || scalar(input).is_none() {
+        if scalar(input).is_none() {
             return false;
         }
         result = output;
     }
-    arity != 0 && scalar(result).is_some()
+    arity != 0 && u16::try_from(arity).is_ok() && scalar(result).is_some()
 }
 
 fn scalar_result(ty: &Type) -> Option<Ty> {
@@ -1071,6 +1305,10 @@ impl ExecutableModule {
         self.islands && self.closed_root_action().is_some()
     }
 
+    pub(crate) fn generic_calls(&self) -> bool {
+        self.general_actions() || self.islands && self.complete_callables
+    }
+
     pub(crate) fn query_window_lane(&self) -> bool {
         // Only strict composed actions can have independently verified
         // startup imports. Ordinary islands and Preview remain unchanged.
@@ -1078,7 +1316,11 @@ impl ExecutableModule {
     }
 
     fn admits_whole_type(&self, ty: &Type) -> bool {
-        vm_whole_type(ty, self.general_actions())
+        // Transporting an inert action is an ordinary value operation. Its
+        // eventual force still requires a separately verified action owner.
+        vm_whole_type(ty, self.islands)
+            || self.generic_calls()
+                && (generic_value_template(ty) || constructor_evidence::carrier_template(ty))
             || self.query_window_lane() && query_site::window_register(ty)
     }
 
@@ -1169,6 +1411,37 @@ impl ExecutableModule {
         self.whole_types.get(usize::from(id))
     }
 
+    fn checked_type(&self, ty: Ty) -> Option<Type> {
+        Some(match ty {
+            Ty::Never => Type::Never,
+            Ty::Scalar(id) => Type::Prim(*self.types.get(usize::from(id))?),
+            Ty::Variable(id) => Type::Var(id),
+            Ty::Callable(id) => self.callable_types.get(usize::from(id))?.clone(),
+            Ty::Whole(id) => self.whole_types.get(usize::from(id))?.clone(),
+            Ty::Suspended(id) => {
+                Type::Action(Box::new(Type::Prim(*self.types.get(usize::from(id))?)))
+            }
+            Ty::ScalarResult { success, failure } => Type::Result(
+                Box::new(Type::Prim(*self.types.get(usize::from(success))?)),
+                Box::new(Type::Prim(*self.types.get(usize::from(failure))?)),
+            ),
+        })
+    }
+
+    pub(crate) fn register_type(&self, function: FunctionId, register: Reg) -> Option<Type> {
+        self.checked_type(
+            *self
+                .functions
+                .get(function.0 as usize)?
+                .registers
+                .get(usize::from(register.0))?,
+        )
+    }
+
+    pub(crate) fn result_type(&self, function: FunctionId) -> Option<Type> {
+        self.checked_type(self.functions.get(function.0 as usize)?.result)
+    }
+
     pub(crate) fn constant(&self, id: ConstId) -> (&Literal, Prim) {
         let constant = &self.constants[id.0 as usize];
         let Ty::Scalar(id) = constant.ty else {
@@ -1234,6 +1507,11 @@ impl ExecutableModule {
                     super::NativeKernelSite::admit_composed_rows(ir, source)
                 }
             })
+            .or_else(|| super::NativeKernelSite::admit_leaf(ir, source))
+            .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
+            .or_else(|| super::NativeKernelSite::admit_host_constructor(ir, source))
+            .or_else(|| super::NativeKernelSite::admit_tabular_transport(ir, source))
+            .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
     }
 
     fn lifted_native_site(
@@ -1378,6 +1656,17 @@ impl ExecutableModule {
         let image = phase_detail::lowering(|| lower::islands(ir));
         if let Some(image) = &image {
             phase_detail::verification(|| verify::module(ir, image))?;
+        }
+        Ok(image)
+    }
+
+    pub(crate) fn admit_complete_startup(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = phase_detail::lowering(|| lower::complete_startup(ir));
+        if let Some(image) = &image {
+            phase_detail::verification(|| verify::module(ir, image))?;
+            if VerifiedStartup::claim(ir, image)?.is_none() {
+                return Ok(None);
+            }
         }
         Ok(image)
     }

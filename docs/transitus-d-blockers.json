@@ -1,0 +1,280 @@
+{
+  "schema": "flux-consummatio-blockers-v1",
+  "contract_version": 1,
+  "baseline_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+  "note": "Finite initial obligations; open is the checked-in baseline state, never a certification. Candidate-specific closures require independent evidence. New genuine semantic/safety defects must be added, not waived as outside the corpus.",
+  "blockers": [
+    {
+      "id": "D-B01",
+      "deliverable": "T.D.01",
+      "gates": [
+        "independent-review"
+      ],
+      "status": "open",
+      "problem": "The Consummatio contract and initial register have no independently accepted freeze receipt.",
+      "reproduction": "Review docs/transitus-d-contract.json and this register; bind their digests to the integrated candidate.",
+      "closure_criterion": "Independent qualification accepts version 1 and every requirement/blocker without weakening existing Transitus gates."
+    },
+    {
+      "id": "D-B02",
+      "deliverable": "T.D.02",
+      "gates": [
+        "language-coverage"
+      ],
+      "status": "open",
+      "problem": "Executable image admission remains bounded and can decline valid checked HIR.",
+      "reproduction": "python3 -B tools/transitus_census.py; inspect lower.rs/verify.rs unsupported branches and docs/transitus-census.md.",
+      "closure_criterion": "Exhaustive HIR and execution-edge/native classification review plus malformed-image tests demonstrates generic VM lowering for all supported input.",
+      "remediation": {
+        "state": "implemented-in-working-tree",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the unchanged compiler type authority instead of independent VM width/depth/arity eligibility caps. Full HIR/native totality and aggregate image bounds remain open."
+      },
+      "remaining_examples": [
+        {
+          "program": "map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x\ninc(x:z):z := + x 1z\n!^ =>\n    ! print \"before\"\n    task := ! =>\n        1z\n    mapped := map &inc task\n    ! print (! mapped)\n",
+          "reason": "Action Functor method lacks the generic VM-owned contextual method route; HIR prints before then 2, while the reviewed VM artifact refuses entry admission."
+        },
+        {
+          "program": "<< stream\ninc(x:z):z := + x 1z\nplan := [: 3n (stream.iterate &inc 1z)\n!^ =>\n    ! print \"before\"\n    ! print (stream.collect plan)\n",
+          "reason": "Stream generator continuations remain unsupported at live native preflight; merge, unfold and flat-map also remain obligations."
+        },
+        {
+          "reproduction": "Generate vN := .{fN := Nz} for N=0..1024 as distinct global initializers, then !^ => ! print (.f1024 v1024). Exact source and both-policy observations: /tmp/qualification-type-pool/summary.json.",
+          "reason": "The separate 1,024-entry whole-type pool bound refuses a valid checked program; the compiler's per-type budget remediation does not address aggregate image capacity."
+        },
+        {
+          "reproduction": "Inspect UnsupportedQueryStage in src/runtime/relational/query/demand.rs and its Project/Filter/Join/Aggregate frontier regressions; run the supported generic Sort/Limit/Distinct/Reshape/Window controls alongside them.",
+          "reason": "These callback-taking query stages still lack generic VM-owned native demand. Authored nominal higher-kinded methods and wider staged tuple application also need explicit coverage review."
+        },
+        {
+          "program": "get(row:.{x:z, | ~r}):z := .x row\n!^ =>\n    ! print (get .{x := 7z, other := \"kept\"})\n",
+          "reason": "Open-row evidence is not covered by closed ordinary polymorphism. Both-policy independent reproduction: /tmp/qualification-remaining-contract/summary.json."
+        },
+        {
+          "program": "twice(x:~a):~a | num ~a := + x x\n!^ =>\n    ! print (twice 7z)\n",
+          "reason": "Numeric class evidence still lacks a generic VM route; unconstrained ordinary variables and supported constructor heads do not supply that authority."
+        },
+        {
+          "program": "inc(x:z):z := + x 1z\n!^ =>\n    ! print (@: &inc [|1z 2z])\n",
+          "reason": "Eager dense-array callbacks need an owned general traversal; Seq/Table/Dict Map does not qualify this representation."
+        },
+        {
+          "reproduction": "Run /tmp/consummatio-post-zip-prefixes/reconciliation-8.flx and reconciliation-9.flx with the archived cf1bcd23 Filter executable; the latter adds balances := +\\ variances. Exact prefix sources and results: /tmp/consummatio-filter-prefixes/summary.json.",
+          "reason": "General unseeded eager Scan remains outside the owned fold/scan contract after the newly owned Filter initializer."
+        }
+      ]
+    },
+    {
+      "id": "D-B03",
+      "deliverable": "T.D.03",
+      "gates": [
+        "language-coverage",
+        "reference-isolation",
+        "resource-semantics"
+      ],
+      "status": "open",
+      "problem": "Native demand and contextual higher-order method coverage is incomplete despite general authored dynamic calls, closures and suspension forces now using VM-owned frames.",
+      "reproduction": "Inspect callable/native bridge classifications in docs/transitus-census.md and strict dynamic/callback probes. The initial snapshot and clean b174e44 both failed plain_action_cohort_owns_nested_forces_and_action_valued_returns and nested_forces_preserve_first_logical_depth_and_work_faults; both regressions now pass after the native force-frame fix. See docs/consummatio-remediation.md.",
+      "closure_criterion": "Generic invocation, partial/surplus call guards, captured environments, tail calls and deferred callbacks run with VM-owned frames and correct resource/effect ordering.",
+      "remediation": {
+        "state": "implemented-in-working-tree",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Stream generators/merge/flat-map, additional query stages and Action/nominal contextual methods remain open."
+      },
+      "remaining_examples": [
+        {
+          "reproduction": "Run the bounded stream.iterate source in D-B02 and the stream Unfold/Merge/FlatMap native frontier regressions.",
+          "reason": "These deferred source/graph callbacks need VM-owned generator and composition continuations."
+        },
+        {
+          "reproduction": "Run the Action Functor source in D-B02 and inspect constructor_evidence.rs supported contextual method classification.",
+          "reason": "A generic representation and captured head witness alone do not supply the Action or authored nominal method's continuation."
+        },
+        {
+          "reproduction": "Run query Project/Filter/Join/Aggregate frontier tests in src/runtime/relational/query/demand/tests.rs and strict native preflight.",
+          "reason": "A complete query constructor image does not establish ownership of later callback demand."
+        },
+        {
+          "reproduction": "Run the mandatory fixed finalization.flx corpus case with strict audit at both policies; it uses res.maperr.",
+          "reason": "The Result error-mapping callback protocol is distinct from Optional/Result success Map and remains unqualified."
+        }
+      ]
+    },
+    {
+      "id": "D-B04",
+      "deliverable": "T.D.04",
+      "gates": [
+        "execution-ownership"
+      ],
+      "status": "open",
+      "problem": "Whole-workload strict ownership is incomplete. The Filter engineering snapshot owns 18 of 19 mandatory families at both policies; reconciliation now first refuses when its unseeded Scan initializer is added. All later source changes require a fresh integrated replay.",
+      "reproduction": "With an ordinary backend-audit build: python3 -B tools/consummatio_semantics.py --binary target/debug/flux --seed 130013 --cases 8 --depth 3 --shrink-steps 0 --out /tmp/consummatio-ownership-repro (fresh directory). Also run benchmarks/qualification/transitus_perf.py with --check-only, an exact build receipt and no --case filter.",
+      "closure_criterion": "Every mandatory whole workload and existing ownership/closure probe passes at both optimizer policies with exact output/work and zero legacy/refusal counters.",
+      "remediation": {
+        "state": "implemented-pending-integrated-review",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Archived phase-2 release owns 17/19 families; later immutable debug evidence owns 18/19 after generic query ordering, SeqBind, six equijoins and Filter. Reconciliation Scan remains refused. General host-action support has focused no-HIR positives; neither engineering matrix qualifies the final release candidate."
+      }
+    },
+    {
+      "id": "D-B05",
+      "deliverable": "T.D.05",
+      "gates": [
+        "reference-isolation"
+      ],
+      "status": "open",
+      "problem": "The qualification boundary must be compiled and adversarially demonstrated, not inferred from favorable traces.",
+      "reproduction": "Build/test --features backend-audit,vm-only-qualification; test injected reference bridge rejection and all mandatory workloads.",
+      "closure_criterion": "No recursive HIR dispatcher/action interpreter is compiled into the isolation build; all supported candidate programs execute; attempted legacy bridges fail before executing their authored computation or effects."
+    },
+    {
+      "id": "D-B06",
+      "deliverable": "T.D.06",
+      "gates": [
+        "semantic-equivalence",
+        "resource-semantics"
+      ],
+      "status": "open",
+      "problem": "Compositional semantic qualification, cancellation and historical-oracle coverage are not complete.",
+      "reproduction": "Run tools/consummatio_semantics.py and the pinned historical Transitus oracle plus resource/cancellation regressions.",
+      "closure_criterion": "No unexplained value/representation/output/ordered-effect/failure/span/work/cancellation/forcing difference across mandatory fixed and generated corpus; minimized discrepancies become regressions.",
+      "remediation": {
+        "state": "implemented-in-working-tree",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Typed differential infrastructure now optionally evaluates an independently built pinned historical oracle. Concrete composed startup, every-work-cutoff, controlled host cancellation, authority and repeated-force regressions have passing evidence; full semantic release qualification remains open."
+      }
+    },
+    {
+      "id": "D-B07",
+      "deliverable": "T.D.07",
+      "gates": [
+        "execution-median",
+        "long-workload-p95",
+        "short-script-latency",
+        "physical-peak-rss"
+      ],
+      "status": "open",
+      "problem": "Current performance parity has no controlled whole-corpus passing receipt; historical optimized costs exceed limits.",
+      "reproduction": "Run benchmarks/qualification/transitus_perf.py with full workload selection, paired schema-2 detail, >=2 sessions, >=100 pairs and >=5 warmups.",
+      "closure_criterion": "Every mandatory workload passes exact median/tail/short/RSS limits with costs decomposed into measured phases and unresolved costs explicitly identified.",
+      "remediation": {
+        "state": "implemented-in-working-tree",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Complete startup images retain their first verified candidate emission instead of re-lowering every body. Exact image equality and emission-count tests pass; noisy shared-host measurements cannot qualify latency or parity."
+      }
+    },
+    {
+      "id": "D-B08",
+      "deliverable": "T.D.08",
+      "gates": [
+        "runtime-ingress"
+      ],
+      "status": "open",
+      "problem": "No accepted evidence yet qualifies every ingress against the explicit production-candidate VM. The phase-3 canonical embedding client executes with clean base ownership, but lacks its required source/prepared/admitted API, authority and cancellation audit witnesses. Ordinary builds appropriately retain HIR default until T.13.",
+      "reproduction": "Run benchmarks/qualification/transitus.py --qualify-candidate with matched historical/candidate release binaries, both embedding probes, a build receipt, and candidate probe compiled with --cfg transitus_candidate. See docs/transitus-d.md. Strict collection precedes independent review; --cutover repeats with actual default after T.13.",
+      "closure_criterion": "The same explicit candidate VM owns every ingress, including prepared/readmitted embedding and REPL evaluation; frontend-only commands do not execute. Repeat all gates with the actual VM default in T.13.",
+      "remediation": {
+        "state": "implemented-in-working-tree",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Phase-3 client output and base ownership pass, but the full embedding_case contract lacks ingress/guard/cancellation witnesses. The subsequent source fix records actual outer per-evaluation Source/Path/Prepared/Admitted/raw-HIR provenance, actual host capability checks and actual cancellation observations without extra checks or polls. Seven focused isolation/no-execution/resource regressions pass, and the unchanged canonical client now passes all five exact strict witness rows at both policies on a matched development build. New integrated release replay and full mandatory ingress/corpus acceptance remain open."
+      }
+    },
+    {
+      "id": "D-B09",
+      "deliverable": "T.D.09",
+      "gates": [
+        "measurement-integrity",
+        "execution-ownership",
+        "semantic-equivalence",
+        "physical-peak-rss"
+      ],
+      "status": "open",
+      "problem": "Controlled reproducible release receipts do not exist for one clean integrated candidate.",
+      "reproduction": "Collect whole-corpus performance receipts with --controlled-host --cpu CPU --sessions 2 --pairs 100 --warmup-pairs 5 --phase-detail-v2 and archive Concordia evidence.",
+      "closure_criterion": "All raw logs, exact source/build/binary hashes, host controls and <=3% mirrored A/A noise accepted; no omitted, partial, mixed-revision, unstable or unsupported rows."
+    },
+    {
+      "id": "D-B10",
+      "deliverable": "T.D.10",
+      "gates": [
+        "independent-review"
+      ],
+      "status": "open",
+      "problem": "No independent unconditional GO exists for a single integrated release candidate.",
+      "reproduction": "python3 -B benchmarks/qualification/consummatio.py --candidate FULL_SHA; independently review the strict --qualify-candidate historical report and all mandatory D evidence. Replay transitus.py --cutover with accepted D evidence after the T.13 default switch.",
+      "closure_criterion": "Independent reviewer distinct from implementation authors accepts all 12 gates and closes every blocker at the same exact candidate; all existing gates rerun successfully."
+    },
+    {
+      "id": "D-B11",
+      "deliverable": "T.D.02",
+      "gates": [
+        "language-coverage",
+        "execution-ownership",
+        "semantic-equivalence"
+      ],
+      "status": "open",
+      "problem": "The verifier incorrectly bounded constant/call-site pools by HIR arena size even though complete bodies and independently owned match arms legitimately duplicate source operations.",
+      "reproduction": "A three-level nested Boolean match whose leaves return 1z is valid and prints 1 under HIR but the initial candidate and clean b174e44 refuse its VM image with E0300 unsupported module dimensions or startup. See docs/consummatio-remediation.md for the exact fixture and verifier regression.",
+      "closure_criterion": "Accept valid nested match images up to declared instruction limits, independently verify every constant/site use, and continue rejecting oversized, unused and forged pool entries; prove exact HIR/VM results, resource charges and strict ownership at both optimizer policies.",
+      "remediation": {
+        "state": "implemented-pending-integrated-review",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Pool dimensions are bounded by emitted code/MAX_CODE rather than unique HIR nodes; complete per-instruction source and table-consumption validation remains mandatory."
+      }
+    },
+    {
+      "id": "D-B12",
+      "deliverable": "T.D.06",
+      "gates": [
+        "language-coverage",
+        "semantic-equivalence",
+        "execution-ownership"
+      ],
+      "status": "open",
+      "problem": "Raw Rust equality of closed record-type rows rejected valid generic return slots, Map types and query rows whose labels were reordered. Equijoin declared keys also exposed the same pre-existing HIR defect; checked record types compare rigidly by label.",
+      "reproduction": "Map a function annotated .{first:~a,second:~a} over values authored .{second:=2z,first:=1z}; or return .{second:=x,first:=x} from make(x:~a):.{first:~a,second:~a}. See tests/fixtures/consummatio/map-record-order.flx and generic record regressions.",
+      "closure_criterion": "Use rigid by-label equivalence without binding variables; preserve exact field render order and every work/cancellation boundary across direct, dynamic, bound, returned and mapped generic calls; reject forged source variables/slots/signatures.",
+      "remediation": {
+        "state": "implemented-pending-integrated-review",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Authored returns, Map guards, generic query ordering rows/barriers and equijoin declared keys use existing rigid equivalent_type while retaining actual physical field/schema order. Focused work/cancellation/provenance tests pass. Join replay preserves and explains the old oracle's reordered-key failure rather than asserting universal historical equality."
+      }
+    },
+    {
+      "id": "D-B13",
+      "deliverable": "T.D.09",
+      "gates": [
+        "execution-ownership",
+        "language-coverage",
+        "independent-review"
+      ],
+      "status": "open",
+      "problem": "Live stream/query native protocol refusals after an owned VM prefix were absent from unsupported_entries, which counted only static ingress declines. Zero of that field could not establish that no runtime route was refused.",
+      "reproduction": "The immutable phase-2 engineering binary dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04 prints before, then refuses collecting a bounded stream.iterate plan with unsupported_entries=0. Reproduce with tests/tooling/consummatio_routes.rs under strict backend audit; query Project/Filter/Join/Aggregate frontier tests cover the same boundary.",
+      "closure_criterion": "Typed live protocol preflight emits a per-evaluator runtime decline event before allocation/pull or owned/publication receipts. Static/runtime integer counters exactly reconcile to the total; static decline forbids image execution, observation mode retains reliable runtime failures after a prefix, and strict qualification rejects any decline or missing/inconsistent breakdown. Resource, cancellation, semantic and forged-proof failures do not manufacture unsupported events.",
+      "remediation": {
+        "state": "implemented-pending-integrated-review",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Separate static_unsupported_entries and runtime_unsupported_entries attestations, typed stream/query classifiers, and fail-closed validator/regressions. This repairs evidence; the unsupported native protocols remain blocking D-B02/D-B03 obligations."
+      }
+    },
+    {
+      "id": "D-B14",
+      "deliverable": "T.D.02",
+      "gates": [
+        "semantic-equivalence",
+        "runtime-ingress"
+      ],
+      "status": "open",
+      "problem": "Broadened ordinary startup can claim a partial image whose transitive Native StreamCollect bridge requests recursive HIR. Optional Preview then fails valid dependent-stream programs at the VM startup boundary, while clean b174e44 and explicit HIR succeed.",
+      "reproduction": "Run benchmarks/qualification/numerical.py workload stream-demand with FLUX_REGISTRUM=1 and both optimizer policies, or benchmarks/qualification/transitus.py with --registrum-preview --skip-perf. Phase-2 dbacc6c9 and phase-3 ec4de83c fail with R0002 reference evaluator entered during VM startup at choose x. Clean b174e44 HIR/Preview controls pass. Exact source and raw controls: /tmp/consummatio-phase3-stream-demand-regression; calibration: /tmp/consummatio-phase3-calibration.json.",
+      "closure_criterion": "Independently reconstruct transitive startup execution closure and reject partial startup claims reaching legacy demand, including unresolved dynamic edges without a complete target universe. Preserve partial bodies for HIR-owned Preview startup, complete generic VM-owned demand, source/order/work/fault semantics and unchanged reference guards. Pass bounded positive/fault/work controls, malformed-image negatives, both-policy historical Preview calibration and strict no-HIR controls on the final integrated artifact.",
+      "remediation": {
+        "state": "implemented-pending-integrated-review",
+        "evidence": "docs/consummatio-remediation.md",
+        "scope": "Startup claims independently reconstruct transitive instruction/native call edges, conservatively propagate unknown target reachability and reject legacy demand. Ingress ownership independently rederives eligible Full/Island startup claims rather than inferring them from physical initializer counts. Four focused proof/semantic/work/poll tests and 48 independent clean-baseline observations pass. No source Preview whitelist, Graph enrollment or reference guard relaxation was added; final integrated release replay remains required."
+      }
+    }
+  ]
+}

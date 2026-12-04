@@ -410,7 +410,14 @@ fn vocatio_formals_startup_imports_reject_same_type_slot_and_foreign_hir() {
         .unwrap()
         .unwrap();
     verify::module_with_imported_formals(ir, &image, &startup).unwrap();
-    assert!(verify::module_with_startup(ir, &image, Some(&startup)).is_err());
+    // A complete image can use generic checked invocation without the
+    // earlier finite imported-formal producer proof. Slot/source/epoch
+    // integrity below remains mandatory under either verification policy.
+    verify::module_with_startup(ir, &image, Some(&startup)).unwrap();
+    assert!(image
+        .sites
+        .iter()
+        .any(|site| site.callee == Callee::Indirect));
     assert_eq!(image.action_imports.len(), 3);
 
     let original = image.action_imports[0];
@@ -483,7 +490,7 @@ fn vocatio_formals_startup_imports_reject_same_type_slot_and_foreign_hir() {
 }
 
 #[test]
-fn vocatio_formals_startup_verified_opaque_producer_still_declines() {
+fn vocatio_formals_startup_verified_closure_uses_generic_invocation() {
     let source =
         include_str!("../../../../tests/fixtures/transitus/vocatio-formals/startup-opaque.flx");
     let syntax = crate::parser::parse(source).unwrap();
@@ -493,7 +500,12 @@ fn vocatio_formals_startup_verified_opaque_producer_still_declines() {
     verify::module(ir, &island).unwrap();
     let startup = VerifiedStartup::claim(ir, &island).unwrap().unwrap();
     assert_eq!(startup.action_imports(ir).unwrap().len(), 1);
-    assert!(ExecutableModule::admit_composed_actions(ir, &startup)
+    let image = ExecutableModule::admit_composed_actions(ir, &startup)
         .unwrap()
-        .is_none());
+        .unwrap();
+    verify::module_with_startup(ir, &image, Some(&startup)).unwrap();
+    assert!(image
+        .sites
+        .iter()
+        .any(|site| site.callee == Callee::Indirect));
 }

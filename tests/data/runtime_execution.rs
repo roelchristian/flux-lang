@@ -389,7 +389,9 @@ fn partial_captures_elide_wide_argument_buffers() {
                 let a = reference.metrics();
                 let b = vm.metrics();
                 assert_eq!(b.vm_direct_calls, 1);
-                assert_eq!(b.vm_register_calls, 1);
+                // Ordinary eager startup owns this call without requiring
+                // the former scalar register-only specialization.
+                assert_eq!(b.vm_register_calls, 0);
                 assert_eq!(b.vm_indirect_calls, 5);
                 assert_eq!(b.vm_partial_calls, 2);
                 assert_eq!(b.vm_tail_transfers, 2);
@@ -397,7 +399,7 @@ fn partial_captures_elide_wide_argument_buffers() {
                 assert_eq!(vm.work(), reference.work());
                 assert_eq!(b.call_preparations, a.call_preparations);
                 assert_eq!(
-                    b.direct_value_buffers + 1 + b.vm_inline_scalar_calls,
+                    b.direct_value_buffers + b.vm_inline_scalar_calls,
                     a.direct_value_buffers
                 );
             }

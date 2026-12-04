@@ -2,6 +2,115 @@
 use super::*;
 use crate::hir::CoreOp;
 
+/// Resolve the live callable epoch and residual signature, not merely an
+/// equal source body number or a declared value tag. Both ordinary dynamic
+/// invocation and native-demand callbacks use this check.
+pub(super) fn checked_user_callable(
+    image: &Image,
+    descriptors: Option<&crate::hir::CallableDescriptors>,
+    callable: &V,
+    signature: &Type,
+    span: Span,
+) -> R<(FunctionId, u16)> {
+    use super::super::evidence::result_type;
+    let invalid = || {
+        invariant(
+            span,
+            "dynamic VM callable has no verified body or signature",
+        )
+    };
+    let V::Fun(fun) = callable else {
+        return Err(invalid());
+    };
+    let Function::User { descriptor, .. } = &fun.code else {
+        return Err(invalid());
+    };
+    let checked = descriptors
+        .and_then(|items| items.get(&descriptor.body))
+        .ok_or_else(invalid)?;
+    let function = image.body(descriptor.body).ok_or_else(invalid)?;
+    let bound = fun.bound.as_ref().map_or(0, |prefix| prefix.values.len());
+    if !Rc::ptr_eq(descriptor, checked)
+        || bound >= descriptor.formals.len()
+        || if !image.code.functions[function.0 as usize].has_signature_evidence() {
+            !crate::hir::executable::equivalent_type(
+                result_type(&descriptor.declared, bound),
+                signature,
+            )
+        } else {
+            !image.code.generic_calls()
+                || !crate::hir::executable::signature_instance(
+                    result_type(&descriptor.declared, bound),
+                    signature,
+                )
+        }
+        || fun
+            .instance
+            .as_ref()
+            .is_some_and(|actual| !crate::hir::executable::equivalent_type(actual, signature))
+    {
+        return Err(invalid());
+    }
+    Ok((function, u16::try_from(bound).map_err(|_| invalid())?))
+}
+
+/// A native value call uses the same complete contract for a direct dynamic
+/// application and for a native-demand callback. Neither a matching runtime
+/// tag nor a partial prefix grants permission to invoke authored code.
+pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span: Span) -> R<bool> {
+    use super::super::evidence::{fun_arg, result_type};
+    let invalid = || {
+        invariant(
+            span,
+            "native callable has no checked immediate-value contract",
+        )
+    };
+    let V::Fun(fun) = callable else {
+        return Err(invalid());
+    };
+    let Function::Core(operation, declared, _) = &fun.code else {
+        return Err(invalid());
+    };
+    let spec = crate::builtins::for_operation(*operation).ok_or_else(invalid)?;
+    let prefix = fun.bound.as_ref();
+    let count = prefix.map_or(0, |bound| bound.values.len());
+    if count >= spec.arity
+        || crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
+            .is_none()
+        || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
+        || fun
+            .instance
+            .as_ref()
+            .is_some_and(|actual| !crate::hir::executable::equivalent_type(actual, signature))
+        || prefix.is_some_and(|bound| {
+            bound.types.len() != count
+                || bound.types.iter().enumerate().any(|(index, actual)| {
+                    !fun_arg(declared, index).is_some_and(|expected| {
+                        crate::hir::executable::equivalent_type(expected, actual)
+                    })
+                })
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(count + 1 < spec.arity)
+}
+
+/// Called only after checking the native contract, at an actual application.
+/// A curried prefix constructs a function, not an action.
+pub(super) fn saturated_host_constructor(callable: &V) -> bool {
+    let V::Fun(fun) = callable else {
+        return false;
+    };
+    let Function::Core(operation, ..) = fun.code else {
+        return false;
+    };
+    crate::builtins::for_operation(operation).is_some_and(|spec| {
+        spec.effect == crate::builtins::Effect::ConstructAction
+            && fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 == spec.arity
+    })
+}
+
 /// Restrict initial dynamic ownership to callback-free, pure kernels. Other
 /// instances are declined on image ingress, before evaluating any operand.
 pub(super) fn injection(eval: &Eval<'_>, head: u32, env: usize) -> Option<CoreOp> {
@@ -15,6 +124,93 @@ pub(super) fn injection(eval: &Eval<'_>, head: u32, env: usize) -> Option<CoreOp
 }
 
 impl Machine<'_> {
+    /// Resolve a live checked callable in a complete action image. The
+    /// independent action-coverage verifier enumerates all authored bodies;
+    /// neither producer-flow cardinality nor its lexical capture shape
+    /// selects eligibility. The same ordinary frame/return protocol remains
+    /// responsible for every actual application and result shape check.
+    pub(super) fn dynamic_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        dest: Reg,
+        (callable, argument): (V, V),
+        mut mark: usize,
+        span: Span,
+    ) -> R<()> {
+        use super::super::call_args::CallArgs;
+        let invalid = || invariant(span, "dynamic VM callable has no verified body or leaf");
+        let source = self.image.code.code[at.0 as usize].source;
+        let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &eval.p.node(source).kind else {
+            return Err(invalid());
+        };
+        let [callee, _] = args.as_slice() else {
+            return Err(invalid());
+        };
+        let signature = eval.type_at(&eval.p.node(*callee).ty, self.active.env);
+        let Type::Fun(input, output) = &signature else {
+            return Err(invalid());
+        };
+        let V::Fun(fun) = &callable else {
+            return Err(invalid());
+        };
+        match &fun.code {
+            Function::User { .. } => {
+                let (function, bound) = checked_user_callable(
+                    self.image,
+                    eval.callable_descriptors.as_deref(),
+                    &callable,
+                    &signature,
+                    span,
+                )?;
+                self.captured_call(
+                    eval,
+                    at,
+                    dest,
+                    (function, bound),
+                    (callable, argument),
+                    mark,
+                    span,
+                )
+            }
+            // The checked Core contract distinguishes ordinary leaf values
+            // from inert host-action construction. Both complete without an
+            // authored callback; forcing the resulting action is separate.
+            Function::Core(..)
+            | Function::Identity
+            | Function::Projection(..)
+            | Function::Constructor(..)
+            | Function::LinearSolver(_) => {
+                let partial = if matches!(fun.code, Function::Core(..)) {
+                    checked_native_core_callable(&callable, &signature, span)?
+                } else {
+                    matches!(&fun.code, Function::Constructor(_, arity)
+                        if fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 < *arity)
+                };
+                if saturated_host_constructor(&callable) {
+                    eval.record(Event::VmNativeHostConstructorCall);
+                }
+                eval.record(Event::VmIndirectCall);
+                let pending = eval.prepare_apply(
+                    callable,
+                    CallArgs::unary(argument),
+                    Some(CallArgs::unary(input.as_ref().clone())),
+                    Some(output.as_ref().clone()),
+                    span,
+                    Some(&mut mark),
+                )?;
+                let Evaluation::Value(value) = pending else {
+                    return Err(invalid());
+                };
+                if partial {
+                    eval.record(Event::VmPartialCall);
+                }
+                self.put(dest, value, span)
+            }
+            Function::OrderedCarrier(_) => Err(invalid()),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn evidence_call(
         &mut self,
@@ -59,11 +255,13 @@ impl Machine<'_> {
             .as_ref()
             .ok_or_else(invalid)?;
         let callable = eval.specialize_fun(callable, signature, self.active.env);
+        self.preflight_inherited_callable(eval, transfer.function, &callable, span)?;
         let frame_free = self.call_result_frame_free(eval, dest);
         eval.record(Event::VmDirectCall);
         if operands.len() > 2 {
             eval.record(Event::DirectValueBuffer);
         }
+        self.prepare_return_instance(eval, at, transfer.function, span)?;
         let pending = eval.prepare_apply(callable, operands, None, None, span, Some(&mut mark))?;
         let guarded = matches!(pending, Evaluation::Guarded(..));
         let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) = pending else {
@@ -101,6 +299,24 @@ impl Machine<'_> {
                 eval.snapshot_named_reference(eval.load_at(env, source, symbol, span)?),
                 Event::VmNamedReification,
             ),
+            Capture::Native { dest } => {
+                let node = eval.p.node(source);
+                let code = match &node.kind {
+                    ExprKind::Reference(Target::Builtin(op)) => {
+                        Function::Core(*op, eval.type_at(&node.ty, env), node.table_schema.clone())
+                    }
+                    ExprKind::Reference(Target::Projection(field)) => {
+                        Function::Projection(field.clone(), eval.p.record_slot(source))
+                    }
+                    _ => {
+                        return Err(invariant(
+                            span,
+                            "invalid verified native function reference",
+                        ))
+                    }
+                };
+                return self.put(dest, crate::hir_eval::function(code), span);
+            }
             Capture::JoinKey { dest } => {
                 let node = eval.p.node(source);
                 let ExprKind::Reference(Target::Projection(field)) = &node.kind else {
@@ -213,6 +429,7 @@ impl Machine<'_> {
             return Err(invalid());
         }
         let partial = usize::from(bound) + 1 < descriptor.formals.len();
+        self.preflight_inherited_callable(eval, function, &callable, span)?;
         let shaped = !partial && descriptor.shape_contract.is_some();
         let returns_shape = shaped
             && descriptor
@@ -234,6 +451,9 @@ impl Machine<'_> {
         #[cfg(test)]
         if shaped {
             mensura::input_attempt(span);
+        }
+        if !partial {
+            self.prepare_return_instance(eval, at, function, span)?;
         }
         let transfer = eval.prepare_apply(
             callable,

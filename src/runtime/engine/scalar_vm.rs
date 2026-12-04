@@ -49,10 +49,19 @@ mod exceptio;
 #[cfg(test)]
 mod exceptio_tests;
 mod native_demand;
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod preview_startup_tests;
 mod query_demand;
 mod ready_entries;
 use ready_entries::{OwnedReadyEntry, ReadyEntries, ReadyEntry};
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod consummatio_sort_tests;
+mod filter_demand;
+mod join_demand;
+mod map_demand;
 mod seeded;
+mod seq_bind_demand;
+mod sort_demand;
 mod spectral_demand;
 mod staged_packed;
 mod staged_tuple;
@@ -230,10 +239,20 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
     // A known older contextual operation later in the same image cannot
     // make the newer lexical evidence or factory cohort part of Preview.
     if image.has_factory_forces()
-        || image
-            .sites
-            .iter()
-            .any(|call| matches!(call.callee, Callee::WithEvidence(_)))
+        || image.has_dynamic_forces()
+        || image.sites.iter().any(|call| {
+            matches!(
+                call.callee,
+                Callee::WithEvidence(_)
+                    | Callee::Indirect
+                    | Callee::Map(_)
+                    | Callee::Sort(_)
+                    | Callee::SeqBind(_)
+                    | Callee::Join(_)
+                    | Callee::Filter(_)
+            ) || matches!(call.callee, Callee::Stream(site) if site.generic)
+                || matches!(call.callee, Callee::Query(site) if site.generic)
+        })
     {
         return false;
     }
@@ -242,7 +261,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
     if image.sites.iter().any(|call| {
         matches!(call.callee, Callee::Native(site)
             if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)
-                || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead))
+                || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead | KernelFamily::HostConstructor))
     }) {
         return false;
     }
@@ -281,10 +300,13 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
             .is_none_or(|image| !image.closed_scalar_startup());
     let islands = if root.is_none() || scoped || needs_startup {
         let explicit_startup = if needs_startup && backend == ExecutionBackend::Vm {
-            let stream =
-                ExecutableModule::admit_stream_startup_islands(ir).map_err(Control::Fatal)?;
-            if stream.is_some() {
-                stream
+            let complete = ExecutableModule::admit_complete_startup(ir).map_err(Control::Fatal)?;
+            if complete.is_some() {
+                complete
+            } else if let Some(stream) =
+                ExecutableModule::admit_stream_startup_islands(ir).map_err(Control::Fatal)?
+            {
+                Some(stream)
             } else if let Some(matmul) =
                 ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
             {
@@ -749,6 +771,10 @@ struct Machine<'a> {
     // An authored arm or tail callable inherits its eval-entry reclamation
     // mark but replaces its logical depth slot instead of nesting it.
     entering_mark: Option<usize>,
+    // A user-call preparation can reclaim its caller's type-evidence frame.
+    // Bind this one transient return proof before that preparation, never
+    // recover the old caller's type from a reused frame index afterward.
+    return_instance: Option<(FunctionId, Pc, FunctionId, Type)>,
 }
 
 /// The root driver and the explicit VM force share ownership and the two
@@ -875,6 +901,7 @@ fn run_inline_root(
         shapes: TrackedVec::new(),
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
+        return_instance: None,
     };
     let result = vm.execute(eval, None);
     // A failing child never resumes, but its dynamic effect/depth entry
@@ -918,6 +945,7 @@ fn run_tracked(
         shapes: TrackedVec::new(),
         active: image.start(function, env, 0, 0),
         entering_mark: Some(entry_mark),
+        return_instance: None,
     };
     vm.active.retained = retained;
     let result = vm.execute(eval, None);
@@ -957,6 +985,7 @@ pub(super) fn run_fold<'a>(
         shapes: TrackedVec::new(),
         active: entry.image.start(entry.function, entry.env, 0, 0),
         entering_mark: Some(entry.body_mark),
+        return_instance: None,
     };
     let mut pending = Some(pending);
     let mut call_mark = entry.application_mark;
@@ -1165,6 +1194,21 @@ impl<'a> Machine<'a> {
         if scope.builtin {
             value = wide::guard_embedded(value).map_err(|why| error(span, why))?;
         }
+        if self.image.code.functions[self.active.function.0 as usize].has_type_evidence() {
+            let template = self
+                .image
+                .code
+                .register_type(self.active.function, reg)
+                .ok_or_else(|| invariant(span, "generic value lost its verified type"))?;
+            let checked = eval.type_at(&template, self.active.env);
+            if matches!(checked, Type::Fun(..)) {
+                value = Eval::specialize_result(value, checked);
+            }
+            eval.finish_frame_scope(scope.mark, &value, |eval| {
+                eval.frame_free_at(&template, self.active.env)
+            });
+            return self.put(reg, value, span);
+        }
         let callable = self.image.code.register_callable(self.active.function, reg);
         if let Some(signature) = callable {
             let signature = eval.type_for_dispatch(signature, self.active.env);
@@ -1217,6 +1261,13 @@ impl<'a> Machine<'a> {
     }
 
     fn call_result_frame_free(&self, eval: &Eval<'_>, dest: Reg) -> bool {
+        if self.image.code.functions[self.active.function.0 as usize].has_type_evidence() {
+            return self
+                .image
+                .code
+                .register_type(self.active.function, dest)
+                .is_some_and(|ty| eval.frame_free_at(&ty, self.active.env));
+        }
         self.image
             .code
             .register_callable(self.active.function, dest)
@@ -1244,11 +1295,12 @@ impl<'a> Machine<'a> {
         (mark, guarded, frame_free, shape): (usize, bool, bool, Option<Box<ReturnShape>>),
         span: Span,
     ) -> R<()> {
+        let checked_site = self.checked_call_return_site(eval, function, env, at, span)?;
         let ReturnSite {
             caller,
             dest,
             resume,
-        } = self.return_site(at, function, span)?;
+        } = checked_site;
         debug_assert_eq!(caller, self.active.function);
         let scope = self.exit_expression(eval, span)?;
         let embedded_guard = (scope.builtin && self.image.code.islands())
@@ -1298,6 +1350,239 @@ impl<'a> Machine<'a> {
                 },
                 span,
             )?;
+        }
+        Ok(())
+    }
+
+    fn checked_call_return_site(
+        &mut self,
+        eval: &Eval<'_>,
+        function: FunctionId,
+        env: usize,
+        at: Pc,
+        span: Span,
+    ) -> R<ReturnSite> {
+        let generic = self.image.code.functions[function.0 as usize].has_type_evidence()
+            || self.image.code.functions[self.active.function.0 as usize].has_type_evidence();
+        if generic {
+            let invalid = || invariant(span, "generic VM return types changed lexical instance");
+            let site = self
+                .image
+                .code
+                .instantiated_return_site(self.active.function, at, function)
+                .ok_or_else(invalid)?;
+            let (caller, call, target, expected) =
+                self.return_instance.take().ok_or_else(invalid)?;
+            if caller != self.active.function || call != at || target != function {
+                return Err(invalid());
+            }
+            let returned = self.image.code.result_type(function).ok_or_else(invalid)?;
+            let returned = eval.type_at(&returned, env);
+            if !crate::hir::executable::equivalent_type(&expected, &returned)
+                || expected.find_map(Type::variable_id).is_some()
+            {
+                return Err(invalid());
+            }
+            Ok(site)
+        } else {
+            // A resolved instance belongs to one exact pending generic call.
+            // Ordinary entries must never retain it for a later transfer.
+            debug_assert!(self.return_instance.is_none());
+            self.return_instance = None;
+            self.return_site(at, function, span)
+        }
+    }
+
+    pub(super) fn prepare_return_instance(
+        &mut self,
+        eval: &Eval<'_>,
+        at: Pc,
+        function: FunctionId,
+        span: Span,
+    ) -> R<()> {
+        self.return_instance = None;
+        if !self.image.code.functions[function.0 as usize].has_type_evidence()
+            && !self.image.code.functions[self.active.function.0 as usize].has_type_evidence()
+        {
+            return Ok(());
+        }
+        let invalid = || invariant(span, "generic VM return lacks its source type instance");
+        let site = self
+            .image
+            .code
+            .instantiated_return_site(self.active.function, at, function)
+            .ok_or_else(invalid)?;
+        let expected = self
+            .image
+            .code
+            .register_type(self.active.function, site.dest)
+            .ok_or_else(invalid)?;
+        let expected = eval.type_at(&expected, self.active.env);
+        let source = self.image.code.code[at.0 as usize].source;
+        let authored = eval.type_at(&eval.p.node(source).ty, self.active.env);
+        if !crate::hir::executable::equivalent_type(&expected, &authored)
+            || expected.find_map(Type::variable_id).is_some()
+        {
+            return Err(invalid());
+        }
+        self.return_instance = Some((self.active.function, at, function, expected));
+        Ok(())
+    }
+
+    fn check_inherited_evidence(
+        &self,
+        eval: &Eval<'_>,
+        function: FunctionId,
+        env: usize,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || {
+            invariant(
+                span,
+                "VM inherited type evidence lost its lexical source owner",
+            )
+        };
+        for capture in &self.image.code.functions[function.0 as usize].inherited {
+            let layout = eval
+                .lexical_slots
+                .entry(capture.owner)
+                .ok_or_else(invalid)?;
+            let mut current = Some(env);
+            let mut remaining = eval.frames.len();
+            let mut found = false;
+            while let Some(index) = current {
+                if remaining == 0 {
+                    break;
+                }
+                remaining -= 1;
+                let frame = eval.frames.get(index).ok_or_else(invalid)?;
+                if frame.layout == layout {
+                    found = frame.evidence.owns_type(capture.owner, capture.variable);
+                    if found {
+                        let inherited = eval.type_at(&Type::Var(capture.variable), index);
+                        let prepared = eval.type_at(&Type::Var(capture.variable), env);
+                        found = crate::hir::executable::equivalent_type(&inherited, &prepared);
+                    }
+                    break;
+                }
+                current = frame.parent.as_ref().and_then(LexicalEnv::linked_frame);
+            }
+            if !found {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    fn preflight_inherited_env(
+        &self,
+        eval: &Eval<'_>,
+        function: FunctionId,
+        parent: &LexicalEnv,
+        span: Span,
+    ) -> R<()> {
+        if self.image.code.functions[function.0 as usize]
+            .inherited
+            .is_empty()
+            && self.image.code.functions[function.0 as usize]
+                .inherited_constructors
+                .is_empty()
+        {
+            return Ok(());
+        }
+        let env = parent.linked_frame().ok_or_else(|| {
+            invariant(
+                span,
+                "VM inherited type evidence has no retained lexical link",
+            )
+        })?;
+        self.check_inherited_evidence(eval, function, env, span)?;
+        self.check_constructor_evidence(eval, function, env, false, span)
+    }
+
+    fn preflight_inherited_callable(
+        &self,
+        eval: &Eval<'_>,
+        function: FunctionId,
+        callable: &V,
+        span: Span,
+    ) -> R<()> {
+        if self.image.code.functions[function.0 as usize]
+            .inherited
+            .is_empty()
+            && self.image.code.functions[function.0 as usize]
+                .inherited_constructors
+                .is_empty()
+        {
+            return Ok(());
+        }
+        let V::Fun(fun) = callable else {
+            return Err(invariant(span, "VM inherited callable is not a user body"));
+        };
+        let Function::User { env, .. } = &fun.code else {
+            return Err(invariant(span, "VM inherited callable is not a user body"));
+        };
+        self.preflight_inherited_env(eval, function, env, span)
+    }
+
+    fn check_constructor_evidence(
+        &self,
+        eval: &Eval<'_>,
+        function: FunctionId,
+        env: usize,
+        own: bool,
+        span: Span,
+    ) -> R<()> {
+        use super::evidence::ContextualMethod;
+        let info = &self.image.code.functions[function.0 as usize];
+        let invalid = || {
+            invariant(
+                span,
+                "VM constructor evidence lost its source binder or supported method",
+            )
+        };
+        let required = info
+            .constructors
+            .iter()
+            .filter(|_| own)
+            .chain(&info.inherited_constructors);
+        for capture in required {
+            let layout = eval
+                .lexical_slots
+                .entry(capture.owner)
+                .ok_or_else(invalid)?;
+            let mut current = Some(env);
+            let mut remaining = eval.frames.len();
+            let mut found = false;
+            while let Some(index) = current {
+                if remaining == 0 {
+                    break;
+                }
+                remaining -= 1;
+                let frame = eval.frames.get(index).ok_or_else(invalid)?;
+                if frame.layout == layout {
+                    if frame.evidence.owns_head(capture.owner, capture.head) {
+                        let template = Type::ApplyCtor(
+                            capture.head,
+                            Box::new(Type::Prim(crate::types::Prim::Unit)),
+                        );
+                        let captured = eval.type_at(&template, index);
+                        let prepared = eval.type_at(&template, env);
+                        found = crate::hir::executable::equivalent_type(&captured, &prepared)
+                            && matches!(
+                                eval.contextual_method(CoreOp::Map, capture.head, env),
+                                Some(ContextualMethod::Native(
+                                    CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap
+                                ))
+                            );
+                    }
+                    break;
+                }
+                current = frame.parent.as_ref().and_then(LexicalEnv::linked_frame);
+            }
+            if !found {
+                return Err(invalid());
+            }
         }
         Ok(())
     }
@@ -1373,6 +1658,23 @@ impl<'a> Machine<'a> {
         loop {
             let at = self.active.pc;
             let instruction = &self.image.code.code[at.0 as usize];
+            if self.active.fresh
+                && at == self.image.code.functions[self.active.function.0 as usize].start
+            {
+                self.check_inherited_evidence(
+                    eval,
+                    self.active.function,
+                    self.active.env,
+                    self.image.code.span(instruction.source),
+                )?;
+                self.check_constructor_evidence(
+                    eval,
+                    self.active.function,
+                    self.active.env,
+                    true,
+                    self.image.code.span(instruction.source),
+                )?;
+            }
             #[cfg(feature = "backend-audit")]
             if let Some(trace) = trace {
                 let kind = match instruction.op {
@@ -1385,6 +1687,11 @@ impl<'a> Machine<'a> {
                             Callee::Stream(_) => "stream_demand",
                             Callee::Query(_) => "query_demand",
                             Callee::Traversal(_) => "traversal_demand",
+                            Callee::Map(_) => "sequence_map",
+                            Callee::Sort(_) => "stable_sort",
+                            Callee::SeqBind(_) => "sequence_bind",
+                            Callee::Join(_) => "join_keys",
+                            Callee::Filter(_) => "filter_rows",
                             Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
@@ -1554,7 +1861,7 @@ impl<'a> Machine<'a> {
                     let value = self.take(operand, span)?;
                     let projected = crate::hir_eval::value::projection_at(
                         field,
-                        Some(usize::from(field_slot)),
+                        (field_slot != u8::MAX).then_some(usize::from(field_slot)),
                         value,
                         span,
                     )?;
@@ -1761,6 +2068,26 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.query_operation(eval, at, site, args, dest, span)?;
                         }
+                        Callee::Map(site) => {
+                            scope.builtin = true;
+                            self.map_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::Sort(site) => {
+                            scope.builtin = true;
+                            self.sort_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::SeqBind(site) => {
+                            scope.builtin = true;
+                            self.seq_bind_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::Join(site) => {
+                            scope.builtin = true;
+                            self.join_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::Filter(site) => {
+                            scope.builtin = true;
+                            self.filter_operation(eval, at, site, args, dest, span)?;
+                        }
                         Callee::Traversal(site) => {
                             scope.builtin = true;
                             self.traverse_operation(eval, at, site, args, dest, span)?;
@@ -1807,6 +2134,12 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
                                 KernelFamily::ClosedOptional => Event::VmClosedOptional,
+                                KernelFamily::Leaf => Event::VmNativeLeafCall,
+                                KernelFamily::ValueTransport => Event::VmNativeValueTransport,
+                                KernelFamily::HostConstructor => Event::VmNativeHostConstructorCall,
+                                KernelFamily::DeferredConstructor => {
+                                    Event::VmDeferredPlanConstruction
+                                }
                                 KernelFamily::ExactRootRead => Event::VmExactRootRead,
                             });
                             eval.record(Event::DirectValueBuffer);
@@ -1841,9 +2174,26 @@ impl<'a> Machine<'a> {
                             if args.len() > 2 {
                                 eval.record(Event::DirectValueBuffer);
                             }
-                            let callable = scope.resolved.take().ok_or_else(|| {
+                            let mut callable = scope.resolved.take().ok_or_else(|| {
                                 invariant(span, "missing verified resolved callable")
                             })?;
+                            if self.image.code.functions[function.0 as usize]
+                                .has_signature_evidence()
+                            {
+                                let checked = eval
+                                    .p
+                                    .node(instruction.source)
+                                    .callee_type
+                                    .as_ref()
+                                    .ok_or_else(|| {
+                                        invariant(
+                                            span,
+                                            "generic direct call lacks checked specialization",
+                                        )
+                                    })?;
+                                callable = eval.specialize_fun(callable, checked, self.active.env);
+                            }
+                            self.preflight_inherited_callable(eval, function, &callable, span)?;
                             if args.len()
                                 < usize::from(self.image.code.functions[function.0 as usize].arity)
                             {
@@ -1864,7 +2214,7 @@ impl<'a> Machine<'a> {
                                     callable,
                                     args,
                                     None,
-                                    Some(output.clone()),
+                                    Some(eval.type_at(output, self.active.env)),
                                     span,
                                     Some(&mut mark),
                                 )?;
@@ -1910,6 +2260,7 @@ impl<'a> Machine<'a> {
                                 if site.is_some() {
                                     mensura::input_attempt(span);
                                 }
+                                self.prepare_return_instance(eval, at, function, span)?;
                                 let pending = eval.prepare_apply(
                                     callable,
                                     args,
@@ -1984,10 +2335,14 @@ impl<'a> Machine<'a> {
                         }
                         Callee::Indirect => {
                             scope.builtin = true;
-                            eval.record(Event::VmIndirectCall);
                             let CallArgs::Binary([callable, arg]) = args else {
                                 return Err(invariant(span, "invalid verified indirect operands"));
                             };
+                            if self.image.code.generic_calls() {
+                                self.dynamic_call(eval, at, dest, (callable, arg), mark, span)?;
+                                continue;
+                            }
+                            eval.record(Event::VmIndirectCall);
                             let reg = call
                                 .operands
                                 .iter()
@@ -2375,7 +2730,10 @@ answer := + (quad 1n 2n 3n 4n) (@ (@ (@ partial 20n) 300n) 4000n)
             assert_eq!(vm_out, b"4338\n");
             assert_eq!(vm_out, ref_out);
             assert_eq!(ref_metrics.vm_direct_calls, 0);
-            assert_eq!(vm_metrics.vm_register_calls, 1);
+            // Eager calls now use the ordinary verified startup island;
+            // the former scalar register-call specialization is optional.
+            assert_eq!(vm_metrics.vm_register_calls, 0);
+            assert_eq!(vm_metrics.vm_direct_calls, 1);
             assert_eq!(vm_metrics.vm_indirect_calls, 4);
             assert_eq!(vm_metrics.vm_partial_calls, 3);
             assert_eq!(vm_metrics.vm_tail_transfers, 0);
@@ -2440,3 +2798,20 @@ loop(a:n, b:n):n := ? =>
             .unwrap();
     }
 }
+
+#[cfg(test)]
+mod closed_data_control_tests;
+#[cfg(test)]
+mod constructor_tests;
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod consummatio_map_tests;
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod contextual_map_tests;
+#[cfg(test)]
+mod inherited_tests;
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod native_callable_tests;
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod native_host_tests;
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod table_transport_tests;

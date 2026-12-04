@@ -1,0 +1,11 @@
+first(seed:z):.{key:z} -> z := =>
+    bad := // seed 0z
+    \row -> (+ bad (.key row))
+second(seed:z):.{key:z} -> z := =>
+    bad := // (+ seed 1z) 0z
+    \row -> (+ bad (.key row))
+empty:#.{key:z} := #[]
+!^ =>
+    ! print "before"
+    ! print (*= (first 1z) (second 2z) empty empty)
+    ! print "never"

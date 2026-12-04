@@ -1,0 +1,200 @@
+use super::*;
+use crate::{
+    parser,
+    semantic::{prepare, Mode},
+    ExecutionBackend, FsInput, RuntimeOptions,
+};
+
+const SOURCE: &str = r#"
+id(x:~a):~a := x
+pair(x:~a,y:~a):(~a,~a) := (x,y)
+again(x:~b):~b := id x
+pass(f:~a -> ~a,x:~a):~a := @ f x
+factory(bias:z):z -> z := \x -> + x bias
+make(x:z):!z := ! =>
+    x
+stages(x:n):n -> n -> n := \y -> \z -> + (+ x y) z
+staged(x:~a):n := @@ &stages (3n,4n,5n)
+!^ =>
+    ! print (id 7z)
+    ! print (id .{second := 2z, first := 1z})
+    kept := id (factory 7z)
+    ! print (@ kept 5z)
+    delayed := id (make 9z)
+    ! print (! delayed)
+    ! print (pair 3z 4z)
+    ! print (again 13z)
+    ! print (pass &id 23z)
+    ! print (staged 0z)
+"#;
+
+#[test]
+fn generic_vm_instances_preserve_aggregate_callable_and_action_lifetimes() {
+    compare_instances(
+        SOURCE,
+        b"7\n{second := 2; first := 1}\n12\n9\n(3, 4)\n13\n23\n12\n",
+    );
+}
+
+#[test]
+fn generic_record_instances_preserve_reordered_rows_across_call_forms() {
+    compare_instances(
+        r#"
+row(x:.{first:~a,second:~a}):.{first:~a,second:~a} := x
+prefixed(seed:z,x:.{first:~a,second:~a}):.{first:~a,second:~a} := x
+keep(f:~a -> ~a):~a -> ~a := f
+made(x:~a):.{first:~a,second:~a} := .{second := x,first := x}
+!^ =>
+    ! print (row .{second := 2z,first := 1z})
+    ! print (@ &row .{second := 4z,first := 3z})
+    ! print (@ (keep &row) .{second := 6z,first := 5z})
+    part := @ &prefixed 7z
+    ! print (@ part .{second := 8z,first := 7z})
+    ! print (made 9z)
+    ! print (@ &made 10z)
+"#,
+        b"{second := 2; first := 1}\n{second := 4; first := 3}\n{second := 6; first := 5}\n{second := 8; first := 7}\n{second := 9; first := 9}\n{second := 10; first := 10}\n",
+    );
+}
+
+fn compare_instances(source: &str, expected: &[u8]) {
+    let parsed = parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let mut expected_work = None;
+        for backend in [
+            ExecutionBackend::Hir,
+            ExecutionBackend::Vm,
+            ExecutionBackend::Vm,
+        ] {
+            let mut output = Vec::new();
+            let (exit, metrics, logical) = backend
+                .during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        true,
+                    )
+                })
+                .unwrap_or_else(|error| panic!("{backend:?}: {error}"));
+            assert_eq!(exit.status, 0);
+            assert_eq!(output, expected);
+            let work = logical.unwrap().work_units;
+            if backend == ExecutionBackend::Hir {
+                expected_work = Some(work);
+            } else {
+                assert_eq!(Some(work), expected_work);
+                assert_eq!(metrics.hir_dispatches, 0);
+                assert_eq!(metrics.hir_fallback_dispatches, 0);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+            }
+        }
+        let work = expected_work.unwrap();
+        assert!(work < 512);
+        for cutoff in 1..=work + 1 {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let mut options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                options.resources.max_work = cutoff;
+                let result = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                        )
+                    })
+                    .map(|exit| exit.status);
+                (result, output)
+            };
+            assert_eq!(
+                run(ExecutionBackend::Vm),
+                run(ExecutionBackend::Hir),
+                "optimize={optimize} cutoff={cutoff}"
+            );
+        }
+    }
+}
+
+#[test]
+fn generic_signature_instances_bind_repeated_variables_and_closed_record_labels() {
+    use crate::types::Row;
+    let variable = Type::Var(7);
+    let z = Type::Prim(Prim::Z);
+    let b = Type::Prim(Prim::B);
+    let arrow = |a: Type, b: Type| Type::Fun(Box::new(a), Box::new(b));
+    assert!(signature_instance(
+        &arrow(variable.clone(), variable.clone()),
+        &arrow(z.clone(), z.clone())
+    ));
+    assert!(!signature_instance(
+        &arrow(variable.clone(), variable.clone()),
+        &arrow(z.clone(), b.clone())
+    ));
+    assert!(!signature_instance(
+        &arrow(b.clone(), z.clone()),
+        &arrow(z.clone(), z.clone())
+    ));
+    let row = |fields| Type::Record(Row { fields, tail: None });
+    let template = row(vec![
+        ("first".into(), variable.clone()),
+        ("second".into(), variable),
+    ]);
+    let reordered = row(vec![
+        ("second".into(), z.clone()),
+        ("first".into(), z.clone()),
+    ]);
+    assert!(signature_instance(&template, &reordered));
+    let different = row(vec![("second".into(), b), ("first".into(), z)]);
+    assert!(!signature_instance(&template, &different));
+}
+
+#[test]
+fn generic_source_verifier_rejects_forged_template_scope_and_slots() {
+    let parsed = parser::parse(SOURCE).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = lower::actions(ir).expect("complete generic image");
+    verify::module(ir, &image).unwrap();
+    let index = image
+        .functions
+        .iter()
+        .position(|function| !function.variables.is_empty())
+        .unwrap();
+    for alteration in 0..4 {
+        let mut changed = lower::actions(ir).unwrap();
+        let function = &mut changed.functions[index];
+        match alteration {
+            0 => function.variables = Box::new([]),
+            1 => function.variables = Box::new([u32::MAX]),
+            2 => function.result = Ty::Variable(u32::MAX),
+            3 => function.registers[0] = Ty::Variable(u32::MAX),
+            _ => unreachable!(),
+        }
+        assert!(
+            verify::module(ir, &changed).is_err(),
+            "accepted forged generic metadata {alteration}"
+        );
+    }
+    // Nested templates are checked against the source too; replacing one
+    // with an unrelated variable must not grant a new evidence slot.
+    let index = image
+        .whole_types
+        .iter()
+        .position(|ty| ty.find_map(Type::variable_id).is_some())
+        .unwrap();
+    let mut changed = lower::actions(ir).unwrap();
+    changed.whole_types[index] = Type::Seq(Box::new(Type::Var(u32::MAX)));
+    assert!(verify::module(ir, &changed).is_err());
+}

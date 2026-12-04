@@ -199,13 +199,6 @@ impl DataStartup {
             .find(|site| site.owner == owner && site.kernel.origin == id)
             .map(|site| site.kernel)
     }
-
-    pub(super) fn matrix_call(&self, owner: Origin, expression: ExprId) -> bool {
-        self.0
-            .matrix_calls
-            .iter()
-            .any(|call| call.owner == owner && call.expression == expression)
-    }
 }
 
 impl Discover<'_, '_> {
@@ -776,7 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn closed_data_matrix_wrapper_does_not_admit_other_calls_or_transposes() {
+    fn ordinary_matrix_calls_preserve_failures_without_a_special_wrapper_shape() {
         const SOURCE: &str =
             include_str!("../../../../../benchmarks/initium_ii/eager-real-matrix-wrapper.flx");
         for changed in [
@@ -794,12 +787,31 @@ mod tests {
         ] {
             let syntax = parser::parse(&changed).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
-            assert!(
-                ExecutableModule::admit_closed_data_islands(prepared.execution_ir())
-                    .unwrap()
-                    .is_none(),
-                "{changed}"
-            );
+            let ir = prepared.execution_ir();
+            if let Some(image) = ExecutableModule::admit_closed_data_islands(ir).unwrap() {
+                // Ordinary verified invocation can now own these calls too;
+                // it must retain the actual before-root dimension failures.
+                verify::module_with_closed_data(ir, &image).unwrap();
+                for optimize in [false, true] {
+                    let run = |backend: crate::ExecutionBackend| {
+                        backend.during(|| {
+                            crate::run_source_with_options(
+                                &changed,
+                                crate::RuntimeOptions {
+                                    optimize,
+                                    ..crate::RuntimeOptions::default()
+                                },
+                            )
+                            .map(|output| (output.status, output.stdout))
+                        })
+                    };
+                    assert_eq!(
+                        run(crate::ExecutionBackend::Vm),
+                        run(crate::ExecutionBackend::Hir),
+                        "{changed}"
+                    );
+                }
+            }
         }
     }
 }

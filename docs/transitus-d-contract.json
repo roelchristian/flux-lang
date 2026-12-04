@@ -1,0 +1,235 @@
+{
+  "schema": "flux-consummatio-contract-v1",
+  "programme": "Transitus D — Consummatio",
+  "version": 1,
+  "baseline_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+  "historical_oracle_revision": "a507ce80dda58cb3b24b459bd1ca180fdb25e5f6",
+  "objective": "An independently reviewable unconditional GO for T.13; no production-default change in this programme.",
+  "supported_language": "Every valid executable checked HIR program admitted by the candidate language specification, including dynamic and composed execution. Corpus membership does not limit semantic or safety obligations.",
+  "architecture_invariant": "Declining any scalar, packed, fused or relational specialization must transfer to generic VM instructions or VM-owned continuations, never recursive HIR interpretation.",
+  "change_policy": "Only changes discharging a named blocker; general refactoring, speculative optimization and new language features are out of scope. New semantic or safety defects remain blocking: add a reproduced blocker and version the contract if requirements change.",
+  "thresholds": {
+    "execution_median_fraction": [
+      110,
+      100
+    ],
+    "long_p95_fraction": [
+      120,
+      100
+    ],
+    "short_median_delta_ns": 2000000,
+    "physical_rss_median_fraction": [
+      110,
+      100
+    ],
+    "aa_noise_budget_pct": 3,
+    "minimum_sessions": 2,
+    "minimum_pairs_per_session": 100,
+    "minimum_warmup_pairs": 5,
+    "optimizer_policies": [
+      0,
+      1
+    ]
+  },
+  "mandatory_corpus": {
+    "historical_and_ingress": "benchmarks/qualification/transitus.py:corpus_cases and embedding_case",
+    "whole_workloads": "benchmarks/qualification/transitus_perf.py:corpus plus transitus_c/manifest.json; all cases, both policies",
+    "existing_strict_ownership": "benchmarks/qualification/transitus_ownership.py, transitus_closure.py and transitus_routes.py",
+    "differential": "tools/consummatio_semantics.py plus historical-oracle and cancellation/resource regressions; generated smoke alone is insufficient",
+    "cross_platform": "docs/concordia-v.md"
+  },
+  "gates": [
+    {
+      "id": "execution-ownership",
+      "requirement": "All mandatory workloads execute entirely through VM-owned execution.",
+      "evidence_kinds": [
+        "ownership-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "reference-isolation",
+      "requirement": "No recursive HIR execution, fallback, refused re-entry or legacy root dispatch; compile-time isolation holds.",
+      "evidence_kinds": [
+        "isolation-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "language-coverage",
+      "requirement": "Every executable HIR variant and native execution edge within the supported language has generic VM lowering.",
+      "evidence_kinds": [
+        "source-review"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "semantic-equivalence",
+      "requirement": "No unresolved differential discrepancy, including compositions and the supported historical-oracle subset.",
+      "evidence_kinds": [
+        "semantic-report",
+        "source-review"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "resource-semantics",
+      "requirement": "Exact logical charges, failure precedence, ordered effects, cancellation and repeated forcing match.",
+      "evidence_kinds": [
+        "resource-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "execution-median",
+      "requirement": "Every mandatory workload has VM/HIR execution median <= 1.10.",
+      "evidence_kinds": [
+        "performance-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "long-workload-p95",
+      "requirement": "Every designated long workload has VM/HIR evaluation p95 <= 1.20.",
+      "evidence_kinds": [
+        "performance-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "short-script-latency",
+      "requirement": "Every designated short workload has median paired VM minus HIR whole-process latency <= 2000000 ns.",
+      "evidence_kinds": [
+        "performance-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "physical-peak-rss",
+      "requirement": "Every mandatory workload has VM/HIR per-child physical peak RSS median <= 1.10.",
+      "evidence_kinds": [
+        "performance-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "measurement-integrity",
+      "requirement": "Two controlled sessions, CPU affinity, >=100 pairs, >=5 warmups and same-binary A/A noise <=3%.",
+      "evidence_kinds": [
+        "performance-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "runtime-ingress",
+      "requirement": "Normal CLI, checked alias, REPL, profile/phases and public embedding use the same production candidate VM.",
+      "evidence_kinds": [
+        "ingress-report"
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "independent-review",
+      "requirement": "Independent adversarial review accepts every gate at one exact integrated release candidate.",
+      "evidence_kinds": [
+        "source-review"
+      ],
+      "mandatory": true
+    }
+  ],
+  "deliverables": [
+    {
+      "id": "T.D.01",
+      "name": "Pactum",
+      "scope": "Freeze the versioned acceptance contract and finite blocker register.",
+      "blocking_obligations": [
+        "D-B01"
+      ]
+    },
+    {
+      "id": "T.D.02",
+      "name": "Totalitas",
+      "scope": "General executable lowering for every supported HIR variant and edge.",
+      "blocking_obligations": [
+        "D-B02"
+      ]
+    },
+    {
+      "id": "T.D.03",
+      "name": "Continuatio",
+      "scope": "Generic invocation and VM-owned continuation frames.",
+      "blocking_obligations": [
+        "D-B03"
+      ]
+    },
+    {
+      "id": "T.D.04",
+      "name": "Clausura",
+      "scope": "Existing whole workloads pass strict ownership under both policies.",
+      "blocking_obligations": [
+        "D-B04"
+      ]
+    },
+    {
+      "id": "T.D.05",
+      "name": "Separatio",
+      "scope": "Compile-time recursive evaluator isolation.",
+      "blocking_obligations": [
+        "D-B05"
+      ]
+    },
+    {
+      "id": "T.D.06",
+      "name": "Aequivalentia",
+      "scope": "Typed differential qualification and permanent minimized regressions.",
+      "blocking_obligations": [
+        "D-B06"
+      ]
+    },
+    {
+      "id": "T.D.07",
+      "name": "Celeritas",
+      "scope": "Remediate measured costs until every performance gate passes.",
+      "blocking_obligations": [
+        "D-B07"
+      ]
+    },
+    {
+      "id": "T.D.08",
+      "name": "Unificatio",
+      "scope": "Qualify every runtime ingress at the production candidate.",
+      "blocking_obligations": [
+        "D-B08"
+      ]
+    },
+    {
+      "id": "T.D.09",
+      "name": "Testimonium",
+      "scope": "Reproducible controlled semantic, ownership, performance and resource receipts.",
+      "blocking_obligations": [
+        "D-B09"
+      ]
+    },
+    {
+      "id": "T.D.10",
+      "name": "Iudicium",
+      "scope": "Independent adversarial review of a single integrated commit.",
+      "blocking_obligations": [
+        "D-B10"
+      ]
+    }
+  ],
+  "roles": {
+    "implementation": "Own runtime and compiler remediation; never self-certify release acceptance.",
+    "semantics": "Own typed generation, differential tests and minimized regressions.",
+    "performance": "Own measured cost decomposition and controlled performance receipts.",
+    "qualification": "Independently inspect integrated source and evidence; do not author implementation being certified."
+  },
+  "verdict_policy": "GO iff every mandatory gate is pass, every blocker is closed and the historical Transitus execution gate also passes. Missing/unreliable evidence is unqualified and means NO-GO. No weighted score.",
+  "sequence": [
+    "T.D.10: freeze and independently certify integrated candidate",
+    "T.13: minimal production-default switch and repeat all gates",
+    "Stabilization: complete supported corpus with actual production default",
+    "T.14: retire recursive evaluator/bridges separately; retain checked HIR and historical external oracle"
+  ]
+}

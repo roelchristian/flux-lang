@@ -1,0 +1,5 @@
+add(a:z,b:z):z := + a b
+saved := @ &add 7z
+!^ =>
+    ! print (@: saved [1z 2z])
+    ! print (@: &-: [1z -2z])

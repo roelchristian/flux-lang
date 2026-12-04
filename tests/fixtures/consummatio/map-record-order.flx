@@ -1,0 +1,10 @@
+row(x:.{first:~a,second:~a}):.{first:~a,second:~a} := x
+make(x:~a):.{first:~a,second:~a} := .{second := x,first := x}
+keep(x:~a):~a := x
+!^ =>
+    input := @: &row [.{second := 2z,first := 1z} .{second := 4z,first := 3z}]
+    output := @: &make [5z 6z]
+    escaped := @: &keep output
+    ! print input
+    ! print output
+    ! print escaped
