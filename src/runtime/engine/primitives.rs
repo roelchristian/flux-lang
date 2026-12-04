@@ -1,5 +1,5 @@
 //! Dispatch statically checked primitive operations and their operand evidence.
-use super::{evidence::inner_type, Eval};
+use super::{call_args::CallArgs, evidence::inner_type, measure::Event, Eval};
 use crate::{
     core::operation::{ContextForm, ContextMethod, TraversalShape},
     hir::{CoreOp, LiftMode, Span, TableSchema},
@@ -9,7 +9,7 @@ use crate::{
         finite, invariant, joins, json, layout, lift, lift_one, math, named, native,
         numeric_reduce, order_metered, ordering, packed, range_with_fuel, real_of, reduction,
         relational, relations, resources, scalar_binary, stats, to_exact, traversal, wide,
-        wrap_shared, Action, Collection, Domain, Exact, Table, R, V,
+        wrap_shared, Action, Collection, Domain, Exact, NumericResult, Table, R, V,
     },
     types::{Prim, Type},
 };
@@ -322,6 +322,76 @@ impl Eval<'_> {
         }
     }
 
+    fn check_core_call(&mut self, op: CoreOp, arity: usize, span: Span) -> R<()> {
+        self.tick(span)?;
+        if arity != operation_arity(op, span)? {
+            return Err(error(span, "invalid typed HIR operator arity"));
+        }
+        Ok(())
+    }
+
+    /// An independently verified VM scalar site has exactly one or two
+    /// primitive operands and no collection lifting. It cannot select any of
+    /// the generic core's packed, collection, text or host pre-dispatches.
+    /// Consume its existing inline storage, but use the same arithmetic,
+    /// lifting, charge and error boundaries as the generic core.
+    pub(super) fn core_inline_scalar(
+        &mut self,
+        op: CoreOp,
+        args: CallArgs<V>,
+        ty: &Type,
+        mode: Option<LiftMode>,
+        span: Span,
+    ) -> R<V> {
+        self.check_core_call(op, args.len(), span)?;
+        let result = match args {
+            CallArgs::Unary([a]) => core_scalar_unary(op, a, ty, mode),
+            CallArgs::Binary([a, b]) => self.core_scalar_binary(op, a, b, ty, mode),
+            _ => return Err(invariant(span, "invalid verified inline scalar operands")),
+        };
+        self.record(Event::VmInlineScalarCall);
+        result.map_err(|message| error(span, message))
+    }
+
+    fn core_scalar_binary(
+        &self,
+        op: CoreOp,
+        a: V,
+        b: V,
+        ty: &Type,
+        mode: Option<LiftMode>,
+    ) -> NumericResult<V> {
+        use CoreOp::*;
+        match op {
+            EqualWhole => equal_metered(&a, &b).map(V::Bool),
+            Equal | NotEqual => lift(a, b, mode, &|x, y| {
+                if matches!((&x, &y), (V::String(_), V::String(_)))
+                    || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))
+                {
+                    return equal_metered(&x, &y).map(|same| V::Bool(same == (op == Equal)));
+                }
+                scalar_binary(op, x, y, inner_type(ty))
+            }),
+            Lt | Le | Gt | Ge => lift(a, b, mode, &|x, y| {
+                if matches!((&x, &y), (V::String(_), V::String(_)))
+                    || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))
+                {
+                    return order_metered(&x, &y, &self.fuel).map(|c| {
+                        V::Bool(match op {
+                            Lt => c.is_lt(),
+                            Le => !c.is_gt(),
+                            Gt => c.is_gt(),
+                            Ge => !c.is_lt(),
+                            _ => unreachable!("checked order operation"),
+                        })
+                    });
+                }
+                scalar_binary(op, x, y, inner_type(ty))
+            }),
+            _ => lift(a, b, mode, &|x, y| scalar_binary(op, x, y, inner_type(ty))),
+        }
+    }
+
     pub(in crate::hir_eval) fn core(
         &mut self,
         op: CoreOp,
@@ -332,10 +402,7 @@ impl Eval<'_> {
         span: Span,
     ) -> R<V> {
         use CoreOp::*;
-        self.tick(span)?;
-        if args.len() != operation_arity(op, span)? {
-            return Err(error(span, "invalid typed HIR operator arity"));
-        }
+        self.check_core_call(op, args.len(), span)?;
         if *ty == Type::Prim(Prim::S) {
             match (op, args.as_slice()) {
                 (Add, [_, _]) => return native::concatenate(&args, span),
@@ -389,36 +456,11 @@ impl Eval<'_> {
                 }
                 return Ok(value);
             }
-            Equal | NotEqual => lift(a(), a(), mode, &|x, y| {
-                if matches!((&x, &y), (V::String(_), V::String(_)))
-                    || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))
-                {
-                    return equal_metered(&x, &y).map(|same| V::Bool(same == (op == Equal)));
-                }
-                scalar_binary(op, x, y, inner_type(ty))
-            }),
-            Lt | Le | Gt | Ge => lift(a(), a(), mode, &|x, y| {
-                if matches!((&x, &y), (V::String(_), V::String(_)))
-                    || matches!((&x, &y), (V::Wide(_), _) | (_, V::Wide(_)))
-                {
-                    return order_metered(&x, &y, &self.fuel).map(|c| {
-                        V::Bool(match op {
-                            Lt => c.is_lt(),
-                            Le => !c.is_gt(),
-                            Gt => c.is_gt(),
-                            Ge => !c.is_lt(),
-                            _ => unreachable!("checked order operation"),
-                        })
-                    });
-                }
-                scalar_binary(op, x, y, inner_type(ty))
-            }),
-            Add | Sub | Mul | Div | Quotient | Remainder | Pow | And | Or => {
-                lift(a(), a(), mode, &|x, y| {
-                    scalar_binary(op, x, y, inner_type(ty))
-                })
+            Equal | NotEqual | EqualWhole | Lt | Le | Gt | Ge | Add | Sub | Mul | Div
+            | Quotient | Remainder | Pow | And | Or => {
+                self.core_scalar_binary(op, a(), a(), ty, mode)
             }
-            Sqrt => lift_one(a(), mode, &|v| crate::hir_eval::arithmetic::sqrt(&v)),
+            Sqrt | Negate | Abs | Not => core_scalar_unary(op, a(), ty, mode),
             IoRead | IoWrite | IoExists | IoPrint | CheckedDiv => {
                 return Err(invariant(span, "checked operation has no implementation"))
             }
@@ -723,21 +765,6 @@ impl Eval<'_> {
                     "checked standard library operation has no implementation",
                 ));
             }
-            EqualWhole => equal_metered(&a(), &a()).map(V::Bool),
-            Negate | Abs | Not => lift_one(a(), mode, &|v| {
-                if op == Not {
-                    return Ok(V::Bool(!as_bool(&v)?));
-                }
-                if *inner_type(ty) == Type::Prim(Prim::R) {
-                    let V::Real(n) = v else {
-                        return Err("expected finite real operand");
-                    };
-                    return finite(if op == Abs { n.abs() } else { -n });
-                }
-                let k = domain(inner_type(ty))
-                    .ok_or("numeric domain is unresolved at typed execution")?;
-                exact_unary(op, &v, k)
-            }),
             Count => {
                 let count = match a() {
                     V::Sequence(v) => v.len(),
@@ -1121,4 +1148,24 @@ impl Eval<'_> {
         };
         result.map_err(fail)
     }
+}
+
+fn core_scalar_unary(op: CoreOp, a: V, ty: &Type, mode: Option<LiftMode>) -> NumericResult<V> {
+    use CoreOp::*;
+    lift_one(a, mode, &|v| {
+        if op == Sqrt {
+            return crate::hir_eval::arithmetic::sqrt(&v);
+        }
+        if op == Not {
+            return Ok(V::Bool(!as_bool(&v)?));
+        }
+        if *inner_type(ty) == Type::Prim(Prim::R) {
+            let V::Real(n) = v else {
+                return Err("expected finite real operand");
+            };
+            return finite(if op == Abs { n.abs() } else { -n });
+        }
+        let k = domain(inner_type(ty)).ok_or("numeric domain is unresolved at typed execution")?;
+        exact_unary(op, &v, k)
+    })
 }

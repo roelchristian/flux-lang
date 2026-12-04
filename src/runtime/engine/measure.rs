@@ -103,6 +103,7 @@ counters! {
     vm_compact_body_entries: VmCompactBodyEntry,
     vm_evidence_declines: VmEvidenceDecline,
     vm_direct_calls: VmDirectCall,
+    vm_inline_scalar_calls: VmInlineScalarCall,
     vm_indirect_calls: VmIndirectCall,
     vm_register_calls: VmRegisterCall,
     vm_partial_calls: VmPartialCall,
