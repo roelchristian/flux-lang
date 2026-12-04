@@ -169,7 +169,7 @@ impl Images {
     }
 }
 
-pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
+pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option<Images>> {
     let ir = ExecutionIr::from_prepared(program);
     let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
     let scoped = program.arena.iter().any(|node| match &node.kind {
@@ -190,7 +190,14 @@ pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
         && root
             .as_ref()
             .is_none_or(|image| !image.closed_scalar_startup());
-    let islands = if root.is_none() || scoped || needs_startup {
+    let strict_eager = if needs_startup && backend == ExecutionBackend::Vm {
+        ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
+    } else {
+        None
+    };
+    let islands = if strict_eager.is_some() {
+        strict_eager
+    } else if root.is_none() || scoped || needs_startup {
         ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
     } else {
         None
@@ -1594,7 +1601,11 @@ impl<'a> Machine<'a> {
                             eval.record(match native.family {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
                                 KernelFamily::StartupData if eval.vm_startup_active => {
-                                    if native.operation == crate::hir::CoreOp::ArrayForm {
+                                    if matches!(
+                                        native.operation,
+                                        crate::hir::CoreOp::ArrayForm
+                                            | crate::hir::CoreOp::ArrayMatMul
+                                    ) {
                                         Event::NucleusArrayCall
                                     } else {
                                         Event::NucleusRelationalCall

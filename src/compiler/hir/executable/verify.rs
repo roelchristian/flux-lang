@@ -19,6 +19,39 @@ mod constructio;
 mod exceptio;
 
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
+    if image.startup_matmul.is_some() {
+        return Err(diagnose(
+            Span::default(),
+            "unexpected strict eager matrix product",
+        ));
+    }
+    verify_module(ir, image)
+}
+
+pub(super) fn module_with_eager_matmul(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    let proof = startup::MatmulStartup::derive(ir);
+    if !image.islands
+        || image.general_actions()
+        || proof.is_none_or(|proof| {
+            image.startup_matmul != Some(proof)
+                || !image
+                    .functions
+                    .iter()
+                    .any(|function| function.origin == proof.owner)
+        })
+    {
+        return Err(diagnose(
+            Span::default(),
+            "incorrect strict eager matrix product",
+        ));
+    }
+    verify_module(ir, image)
+}
+
+fn verify_module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
     Verify::new(ir.program(), image)?.verify()?;
     if image.general_actions() {
         let bindings = super::captura::CapturaBindings::new(ir.program(), true);
@@ -729,6 +762,7 @@ impl<'a> Verify<'a> {
                 ExecutionIr::from_prepared(self.source),
                 frame.owner.origin,
                 id,
+                self.image.startup_matmul,
             )
         {
             return Err(invalid(
@@ -1321,9 +1355,11 @@ impl<'a> Verify<'a> {
                             && (actual.operation != CoreOp::QueryMaterialize
                                 || self.query_site(id).is_none())
                             && (if initializer {
-                                super::super::NativeKernelSite::admit_initializer(
+                                startup::initializer_kernel(
                                     ExecutionIr::from_prepared(self.source),
+                                    frame.owner.origin,
                                     id,
+                                    self.image.startup_matmul,
                                 )
                             } else {
                                 super::super::NativeKernelSite::admit(

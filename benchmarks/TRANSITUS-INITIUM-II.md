@@ -66,3 +66,29 @@ cargo build --locked --features backend-audit --bin flux
 python3 -B benchmarks/probatio_v.py target/debug/flux --profile post-initium
 python3 -B tools/transitus_census.py
 ```
+
+## Strict startup follow-up: one exact integer matrix product
+
+The [eager matrix fixture](initium_ii/eager-matmul.flx) keeps the three
+eager declarations from the `structure` benchmark and deliberately has
+no entry action. The focused embedding tests execute this fixture; the CLI
+still requires an executable action. Explicit VM can publish the two literal rank-two
+array forms and then one exact-integer product of their already-published
+root slots. Admission checks the whole authored matrix-product expression,
+the exact lexically resolved operand slots and their prior forms, and the
+closed integer-array types. It does not evaluate literal values, check
+dimension compatibility early, or grant authority to invoke a callable.
+The verifier rederives the source certificate and checks the exact runtime
+reads, operand registers and ordinary native return.
+
+The ordinary matrix kernel still owns dimension errors, exact arithmetic,
+work, cancellation, and allocation. A failed form or multiplication is
+never published or retried. Preview continues to decline this startup
+cohort and the default remains HIR. The standalone B.04 image does not
+thereby own an effectful or inspecting root with array imports; the original
+`structure` benchmark also needs separate root support for `dim` and `,.`.
+
+The focused `initium_eager_matmul` tests compare authored diagnostics and
+logical budgets with HIR, observe the exact published cells without holding
+runtime array storage, and reject same-typed slot substitution and an
+attempt to replace the startup-only call with a generic native descriptor.
