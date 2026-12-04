@@ -43,6 +43,7 @@ policy	query-plan	native-owned	Native materialization of an already constructed 
 policy	action	unsupported	No general VM force owner for this whole action value or plan. The bounded image-owner exceptions have separate rows; general force, current host authority, cleanup and errors keep the existing path.	src/runtime/engine/execution.rs	fn execute_action(
 policy	noexec	unsupported	Non-executing preparation, inspection, formatting, configuration, documentation or migration API: no runtime owner is applicable.	src/cli/commands.rs	const COMMANDS:
 policy	startup-data	vm-owned	An exact eager owner constructs closed aggregate, callable or inert suspended values before publishing its checked global slot. Constructor kernels consume only already returned operands and do not own action force, latent callbacks or the root entry.	src/compiler/hir/kernel_call.rs	fn admit_initializer(
+policy	startup-literal-rows	mixed	Strict VM startup proves an exact eagerly published literal row table with the authored ordered primitive-record schema; the shared constructor retains resource admission. Computed rows, row-generating callbacks, keyed joins, and Preview remain out of scope.	src/compiler/hir/executable/startup/table_rows.rs	fn literal_rows(
 policy	startup-numeric-data	mixed	Explicit VM startup verifies an exact callback-free integer Range, ArrayForm and dense ToReal recipe with earlier checked root publications. Exact real-array Negate and two ordered real dense operands of <= may extend that same recipe; shared kernels retain runtime admission and charges. Not a root, packed-fusion or Preview claim.	src/compiler/hir/executable/startup/data.rs	fn derive(
 policy	verified-scalar-entry	vm-owned	Explicit VM selection may evaluate an exact verified scalar entry in independently admitted HIR before the shared non-action entry diagnostic. This is not an admission claim for arbitrary root values.	src/runtime/engine/host.rs	scalar_vm::run(&mut eval, image, function, 0, (mark, 0))
 policy	closed-action-edge	vm-owned	Independent opt-in construction, force or return for a bounded scalar root or its one nested plain block. This cohort may call checked scalar functions on the same LIFO return stack; general or contextual actions and host effects retain their existing rules.	src/runtime/engine/scalar_vm.rs	fn run_closed_root_action(
@@ -143,12 +144,13 @@ operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc 
 operation.CoreOp	core-gap	StrUpper StreamBatch StreamBatchMap StreamConcat StreamDrop StreamFilter StreamFlatMap StreamFold
 operation.CoreOp	core-gap	StreamFoldWith StreamFrom StreamInterleave StreamIterate StreamMap StreamScan StreamTakeWhile
 operation.CoreOp	core-gap	StreamUnfold StreamWindow StreamWindowMap StreamZip StructuralRows SuffixWindowMap Sum
-operation.CoreOp	core-gap	SysEnv TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot TableRows
+operation.CoreOp	core-gap	SysEnv TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot
 operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot Take ToComplex ToDecimal ToInteger ToNatural
 operation.CoreOp	core-gap	ToRational Variance WindowCumsum WindowDenseRank WindowLag WindowLead
 operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
 operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
 operation.CoreOp	seeded	Fold Scan
+operation.CoreOp	startup-literal-rows	TableRows
 operation.CoreOp	startup-numeric-data	Range ToReal
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat

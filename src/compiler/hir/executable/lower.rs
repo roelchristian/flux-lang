@@ -1228,6 +1228,16 @@ pub(super) fn islands_closed_data(ir: ExecutionIr<'_>) -> Option<ExecutableModul
         .then_some(image)
 }
 
+pub(super) fn islands_literal_rows(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    let proof = startup::LiteralRowsStartup::derive(ir)?;
+    let image = island_image(ir, true, startup::StartupClaim::LiteralRows(proof))?;
+    image
+        .functions
+        .iter()
+        .any(|function| matches!(function.origin, Origin::Initializer { .. }))
+        .then_some(image)
+}
+
 fn island_image(
     ir: ExecutionIr<'_>,
     startup: bool,

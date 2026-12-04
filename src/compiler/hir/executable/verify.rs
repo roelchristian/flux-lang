@@ -111,6 +111,23 @@ pub(super) fn module_with_closed_data(
     )
 }
 
+pub(super) fn module_with_literal_rows(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    let proof = startup::LiteralRowsStartup::derive(ir)
+        .ok_or_else(|| diagnose(Span::default(), "incorrect literal rows startup image"))?;
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::None,
+        StartupClaim::LiteralRows(proof),
+        false,
+    )
+}
+
 pub(super) fn module_with_local_streams(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
@@ -216,10 +233,14 @@ fn module_with_policy(
             (StartupClaim::Ordinary, StartupClaim::ClosedData(_)) => {
                 "unexpected numeric data startup image"
             }
+            (StartupClaim::Ordinary, StartupClaim::LiteralRows(_)) => {
+                "unexpected literal rows startup image"
+            }
             (StartupClaim::Ordinary, _) => "unexpected strict eager matrix product",
             (StartupClaim::Stream(_), _) => "incorrect startup-only stream image",
             (StartupClaim::Matmul(_), _) => "incorrect strict eager matrix product",
             (StartupClaim::ClosedData(_), _) => "incorrect numeric data startup image",
+            (StartupClaim::LiteralRows(_), _) => "incorrect literal rows startup image",
         };
         return Err(diagnose(Span::default(), message));
     }

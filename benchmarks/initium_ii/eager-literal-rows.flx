@@ -1,0 +1,10 @@
+ledger := #[
+    .{ id := 1z, due := 800z, paid := 780z }
+    .{ id := 2z, due := 500z, paid := 540z }
+]
+accounts := #[.{ id := 2z, name := "silver" } .{ id := 1z, name := "gold" }]
+empty : #.{zed:z, alpha:s} := #[]
+!^ =>
+    ! print (:# ledger)
+    ! print (:# accounts)
+    ! print (:# empty)

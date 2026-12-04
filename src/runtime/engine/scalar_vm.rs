@@ -284,8 +284,12 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
                 ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
             {
                 Some(matmul)
-            } else {
+            } else if let Some(data) =
                 ExecutableModule::admit_closed_data_islands(ir).map_err(Control::Fatal)?
+            {
+                Some(data)
+            } else {
+                ExecutableModule::admit_literal_rows_islands(ir).map_err(Control::Fatal)?
             }
         } else {
             None

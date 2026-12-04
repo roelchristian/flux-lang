@@ -1065,3 +1065,112 @@ fn initium_closed_real_compare_preserves_operand_failure_and_work_boundaries() {
         }
     });
 }
+
+const LITERAL_ROWS: &str = include_str!("../../../../benchmarks/initium_ii/eager-literal-rows.flx");
+
+#[test]
+fn initium_literal_rows_startup_publishes_rows_and_empty_schema_in_order() {
+    const GOLDEN: &[u8] =
+        b"[{id := 1; due := 800; paid := 780} {id := 2; due := 500; paid := 540}]\n\
+[{id := 2; name := silver} {id := 1; name := gold}]\n[]\n";
+    program(LITERAL_ROWS, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let (reference, hir) = run(ExecutionBackend::Hir);
+            assert_eq!(reference, GOLDEN);
+            let ((out, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+            assert_eq!(out, reference);
+            let (status, vm, work) = vm.unwrap();
+            let (hir_status, _, hir_work) = hir.unwrap();
+            assert_eq!((status, work), (hir_status, hir_work));
+            let published: Vec<_> = transitions
+                .iter()
+                .filter_map(|transition| match transition {
+                    Transition::Publish(slot, ..) => Some(*slot),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(published, [0, 1, 2]);
+            assert_eq!(vm.vm_startup_initializer_entries, 3);
+            assert_eq!(vm.vm_startup_initializer_returns, 3);
+            assert_eq!(vm.vm_startup_initializer_publications, 3);
+            assert_eq!(vm.nucleus_relational_calls, 6);
+            assert_eq!(vm.hir_dispatches, 0);
+            assert_eq!(vm.hir_fallback_dispatches, 0);
+            assert_eq!(vm.hir_root_action_entries, 0);
+
+            let (preview_out, preview) = run(ExecutionBackend::Preview);
+            assert_eq!(preview_out, reference);
+            let (status, preview, preview_work) = preview.unwrap();
+            assert_eq!((status, preview_work), (hir_status, work));
+            assert_eq!(preview.vm_startup_initializer_publications, 0);
+        }
+    });
+}
+
+#[test]
+fn initium_literal_rows_startup_preserves_work_and_first_cell_failure() {
+    program(LITERAL_ROWS, |ready| {
+        for optimize in [false, true] {
+            let base = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                let (output, result) = backend.during(|| measured(&ready, false, options));
+                (output, result.map(|(status, _, work)| (status, work)))
+            };
+            let (_, hir) = run(ExecutionBackend::Hir, base);
+            for cap in 1..=hir.unwrap().1 {
+                let mut options = base;
+                options.resources.max_work = cap;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, options),
+                    run(ExecutionBackend::Hir, options),
+                    "work {cap} optimize={optimize}"
+                );
+            }
+            let mut options = base;
+            options.resources.max_exact_bits = 8;
+            let hir = run(ExecutionBackend::Hir, options);
+            assert_eq!(
+                hir.1.as_ref().unwrap_err().start,
+                LITERAL_ROWS.find("800z").unwrap()
+            );
+            let (vm, partial) = trace(|| run(ExecutionBackend::Vm, options));
+            assert_eq!(vm, hir);
+            assert!(vm.0.is_empty());
+            assert!(matches!(partial.as_slice(), [Transition::Enter(0, ..)]));
+        }
+    });
+}
+
+#[test]
+fn initium_literal_rows_startup_still_refuses_unowned_reconciliation_schedule() {
+    const FULL: &str =
+        include_str!("../../../../benchmarks/oeconomia/composite-reconciliation/canonical.flx");
+    program(FULL, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let (hir, reference) =
+                ExecutionBackend::Hir.during(|| measured(&ready, false, options));
+            assert!(!hir.is_empty());
+            assert!(reference.is_ok());
+            let ((out, vm), partial) =
+                trace(|| ExecutionBackend::Vm.during(|| measured(&ready, false, options)));
+            assert!(out.is_empty() && partial.is_empty());
+            assert!(vm
+                .unwrap_err()
+                .message
+                .contains("VM backend cannot own an eager initializer"));
+        }
+    });
+}

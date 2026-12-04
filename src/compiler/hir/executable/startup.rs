@@ -14,9 +14,11 @@ use std::{borrow::Cow, fmt::Write, rc::Rc};
 mod data;
 mod matmul;
 mod stream;
+mod table_rows;
 pub(super) use data::DataStartup;
 pub(super) use matmul::MatmulStartup;
 pub(super) use stream::StreamStartup;
+pub(super) use table_rows::LiteralRowsStartup;
 
 /// A startup island may carry at most one narrow source certificate.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -25,6 +27,7 @@ pub(super) enum StartupClaim {
     Stream(StreamStartup),
     Matmul(MatmulStartup),
     ClosedData(DataStartup),
+    LiteralRows(LiteralRowsStartup),
 }
 
 impl StartupClaim {
@@ -34,6 +37,7 @@ impl StartupClaim {
             Self::Stream(proof) => StreamStartup::derive(ir) == Some(*proof),
             Self::Matmul(proof) => MatmulStartup::derive(ir) == Some(*proof),
             Self::ClosedData(proof) => DataStartup::derive(ir).as_ref() == Some(proof),
+            Self::LiteralRows(proof) => LiteralRowsStartup::derive(ir).as_ref() == Some(proof),
         }
     }
 
@@ -50,6 +54,7 @@ impl StartupClaim {
             Self::Stream(proof) => proof.kernel(ir, owner, id),
             Self::Matmul(proof) => proof.kernel(ir, owner, id),
             Self::ClosedData(proof) => proof.kernel(owner, id),
+            Self::LiteralRows(proof) => proof.kernel(ir, owner, id),
         }
     }
 }
@@ -387,6 +392,7 @@ impl VerifiedStartup {
                 match &image.startup_claim {
                     StartupClaim::Stream(_) => "incorrect inert startup stream certificate",
                     StartupClaim::ClosedData(_) => "incorrect numeric data startup certificate",
+                    StartupClaim::LiteralRows(_) => "incorrect literal rows startup certificate",
                     _ => "incorrect eager matrix product certificate",
                 },
             ));
