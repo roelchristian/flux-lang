@@ -17,7 +17,7 @@ SHA-256 and checks that the binary and receipt did not change during the run.
 python3 -B benchmarks/transitus_perf.py target/release/flux \
     --build-receipt /tmp/flux-release.json --case closed-root --check-only
 python3 -B benchmarks/transitus_perf.py target/release/flux \
-    --build-receipt /tmp/flux-release.json --pairs 22 \
+    --build-receipt /tmp/flux-release.json --pairs 100 \
     --output /tmp/transitus-performance.json
 python3 -B -m unittest discover -s benchmarks -p transitus_perf_test.py
 ```
@@ -26,7 +26,8 @@ Without `--case` the suite includes short roots, recursion, closures,
 ordered callbacks, existing dense/packed, relational and stream cases, and
 the composed query/stream/fold/packed witness. An unsupported case is an
 **incomplete row**, not an omitted benchmark or a poor VM timing. Explicit
-case filters list omitted workloads. `--check-only` stops after attribution.
+case filters list omitted workloads. `--check-only` stops after attribution,
+with latency explicitly unqualified.
 
 ### Evidence and clocks
 
@@ -49,10 +50,19 @@ case filters list omitted workloads. `--check-only` stops after attribution.
   physical process RSS. Sidecar and profile work is never included in a
   timed sample.
 * After discarded warmups, adjacent pairs alternate HIR→VM and VM→HIR.
-  The first order reverses between the two optimizer policies. Every
-  pair includes both complete observations, its order and case identity.
-  Ratios are medians of paired VM/HIR quotients, not cutover gates or
-  assertions of statistical significance.
+  The first order reverses between the two optimizer policies. The
+  report retains every complete timed pair and its order. If a timed arm
+  fails or is interrupted, it retains earlier pairs and any completed
+  arm of the final pair separately; that partial pair never contributes
+  to a latency statistic. Descriptive ratios are medians of the adjacent
+  paired VM/HIR quotients on each available clock.
+* `cli_wall_ns` includes the entire ordinary script subprocess, from
+  spawn through captured output and exit. It excludes audit, resource
+  profiling and optional phase instrumentation. It keeps the workload's
+  stdin and authored result status and inherits the same working
+  directory as the untimed CLI witness. Fixtures must supply one script
+  file and no script arguments: the required `phases` route does not
+  accept the ordinary CLI's `-- ARG` suffix.
 * `wall_ns` measures the entire `phases` subprocess, including startup,
   captured output, phase reporting and process exit. The CLI reports its
   own file/module load and parse, resolution, inference, HIR elaboration,
@@ -67,12 +77,43 @@ case filters list omitted workloads. `--check-only` stops after attribution.
   Measurements on a shared or uncontrolled host are engineering evidence,
   not controlled performance qualification.
 
-Exit status 1 means at least one selected series or requested attribution
-is incomplete. Core evidence failures return the reason and no timing for
-that series. A failure confined to optional attribution records separate
-errors and preserves the already attributable raw pairs. Invalid artifacts
-or command-line inputs exit 2. A clean run is attributable for the selected
-series only. It does not authorize T.13.
+### Latency decisions
+
+Workload classes are fixed by authored input size, not inferred from
+observed durations. Apply each gate to each workload independently, under
+both optimization policies.
+
+| Workload class | Authored cases | Clock, threshold and sample minimum |
+| --- | --- | --- |
+| Short | `closed-root`, `controller`, `closures`, `fold`, `structure`, `ordinary-suspension`, `stream`, `reconciliation`, `composed-query-stream-fold-packed` | Median of the signed adjacent-pair deltas VM − HIR on ordinary CLI `cli_wall_ns` ≤ 2,000,000 ns. At least 30 complete pairs. |
+| Long | `packed-expression` and `fused-comparison` (8,000 elements each), `packed-contraction` (64×64), `deferred-order` (6,000 rows) | Ratio of VM p95 to HIR p95 on aggregate `eval_ns` ≤ 1.20. At least 100 complete pairs. |
+
+The default is 100 pairs per case and policy; the requested count must be
+even. Thirty pairs give a coarse paired central-latency sample; 100 give five observations
+above the nearest-rank p95 point. These are protocol floors, not confidence
+intervals. Sort each long-workload arm separately and take the observation
+at one-based rank `ceil(95*n/100)`. This is not the p95 of paired
+quotients. Compare the exact underlying measurements to the thresholds,
+without rounding. A passing median cannot waive a failing long tail.
+
+Report schema `flux-transitus-performance-v2` includes each rule,
+requested and observed pair counts, the relevant statistic where available,
+and the verdict `pass`, `fail` or `unqualified`. Missing, interrupted,
+insufficient and invalid timed samples are unqualified for the affected
+series. Invalid strict ownership or work evidence prevents timing that
+series. A complete measured threshold breach makes the run exit 1
+(`latency-threshold-exceeded`); missing evidence makes it exit 1
+(`incomplete`), preserving any separately observed threshold breach.
+Optional attribution failures are separately reported and exit 1 without
+invalidating completed timing observations. A successful audit-only run
+can exit 0 without qualifying latency. Invalid artifacts or arguments exit 2.
+
+The short clock is whole-process latency, not pure startup. The long
+clock is aggregate evaluation, not isolated steady state. Neither gate
+substitutes for the separate per-workload ≤ 1.10× execution-median
+requirement or physical RSS qualification, neither of which this latency
+report evaluates. A clean run qualifies only the selected latency series;
+it does not authorize T.13.
 
 ### Optional runtime phase attribution
 

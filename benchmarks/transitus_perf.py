@@ -15,14 +15,14 @@ import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns, time_ns
 
-from common import paired_samples, sha256
+from common import sha256
 from ferrum.protocol import (LIMITS, host_snapshot, profile_mismatches, read_build_receipt,
                              read_profile, runtime_environment)
 from nucleus import workloads
 from transitus import (BENCH, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE,
                        REFERENCE_REFUSALS, Case, Witness, corpus_cases, golden, read_audit)
 
-SCHEMA = "flux-transitus-performance-v1"
+SCHEMA = "flux-transitus-performance-v2"
 BACKENDS = ("hir", "vm")
 POLICIES = (0, 1)
 UNTIMED = ("cli", "phases", "profile")
@@ -33,9 +33,10 @@ BOUNDARIES = {
     "elaborate_ns": "typed HIR lowering and independent HIR admission",
     "eval_ns": "aggregate CLI execution including executable preparation, startup and output",
     "wall_ns": "whole phases subprocess, from spawn through captured output and process exit",
+    "cli_wall_ns": "ordinary script subprocess, from spawn through captured output and process exit",
 }
 UNAVAILABLE = {
-    "raw_process_startup_ns": "not instrumented independently of the phases subprocess",
+    "raw_process_startup_ns": "not instrumented independently of the whole subprocess",
     "executable_lowering_verification_ns": "not standalone; included in eval_ns and optional executable_admission_ns",
     "runtime_initializer_ns": "not standalone; included in eval_ns and optional runtime_startup_ns",
     "steady_state_execution_ns": "not isolated from startup, effects or rendering",
@@ -78,6 +79,91 @@ SPECIALIZED_UNAVAILABLE = {
     "fused-comparison": ("standalone fused-comparison commitment",),
     "deferred-order": ("ordering-specific query callback scheduling",),
 }
+
+
+# Classify by authored input, not by observed timings or the number of
+# operations a smoke fixture names. New cases must declare their class.
+CASE_CLASSES = {
+    "closed-root": "short",
+    "controller": "short",
+    "closures": "short",
+    "fold": "short",
+    "structure": "short",
+    "ordinary-suspension": "short",
+    "stream": "short",
+    "reconciliation": "short",
+    COMPOSED: "short",
+    "packed-expression": "long",
+    "fused-comparison": "long",
+    "packed-contraction": "long",
+    "deferred-order": "long",
+}
+LATENCY_RULES = {
+    "short": {
+        "route": "cli", "clock": "cli_wall_ns", "minimum_pairs": 30,
+        "statistic": "median of adjacent paired VM minus HIR durations",
+        "limit_ns": 2_000_000,
+    },
+    "long": {
+        "route": "phases", "clock": "eval_ns", "minimum_pairs": 100,
+        "statistic": "VM nearest-rank p95 divided by HIR nearest-rank p95",
+        "rank": "ceil(95*n/100), one-based, separately per backend",
+        "limit_ratio": 1.20, "limit_exact_fraction": (120, 100),
+    },
+}
+DEFAULT_PAIRS = max(rule["minimum_pairs"] for rule in LATENCY_RULES.values())
+
+
+class InterruptedSampling(Exception):
+    def __init__(self, error, pairs, partial, stage, backend):
+        super().__init__(str(error) or type(error).__name__)
+        self.pairs = pairs
+        self.partial = partial
+        self.stage = stage
+        self.backend = backend
+        self.cancelled = isinstance(error, KeyboardInterrupt)
+
+
+def latency_rule(case):
+    if case.name not in CASE_CLASSES:
+        raise ValueError(f"no latency class declared for {case.name}")
+    kind = CASE_CLASSES[case.name]
+    return {"workload_class": kind, **LATENCY_RULES[kind]}
+
+
+def evaluate_latency(rule, pairs, requested_pairs, *, reason=None):
+    verdict = {**rule, "requested_pairs": requested_pairs, "observed_pairs": len(pairs),
+               "status": "unqualified"}
+    if reason is not None:
+        return {**verdict, "reason": reason}
+    if len(pairs) != requested_pairs:
+        return {**verdict, "reason": "missing complete timed pairs"}
+    if len(pairs) < rule["minimum_pairs"]:
+        return {**verdict, "reason": f"requires at least {rule['minimum_pairs']} complete timed pairs"}
+    key = rule["clock"]
+    try:
+        hir = [pair["hir"][key] for pair in pairs]
+        vm = [pair["vm"][key] for pair in pairs]
+    except (KeyError, TypeError):
+        return {**verdict, "reason": "missing timed clock"}
+    if any(type(value) is not int or value <= 0 for value in (*hir, *vm)):
+        return {**verdict, "reason": "timed clocks must be positive integer nanoseconds"}
+
+    if rule["workload_class"] == "short":
+        deltas = sorted(v - h for h, v in zip(hir, vm))
+        count = len(deltas)
+        # Compare the exact doubled median, not a rounded millisecond value.
+        doubled = deltas[(count - 1) // 2] + deltas[count // 2]
+        measurements = {"paired_median_vm_minus_hir_ns": doubled / 2}
+        passes = doubled <= 2 * rule["limit_ns"]
+    else:
+        rank = (95 * len(hir) + 99) // 100
+        h95, v95 = sorted(hir)[rank - 1], sorted(vm)[rank - 1]
+        measurements = {"hir_p95_ns": h95, "vm_p95_ns": v95, "vm_hir_p95_ratio": v95 / h95}
+        # Exactly compare 1.20, with no display rounding or float threshold.
+        numerator, denominator = rule["limit_exact_fraction"]
+        passes = v95 * denominator <= h95 * numerator
+    return {**verdict, **measurements, "status": "pass" if passes else "fail"}
 
 
 def corpus(scratch):
@@ -228,7 +314,7 @@ def invoke(binary, case, backend, route, env, timeout, proof=None, contract=None
         golden(case, result)
         if result.stderr:
             raise ValueError("profiling corpus must have no authored diagnostics")
-        data = {}
+        data = {"cli_wall_ns": wall}
     else:
         # The phases command discards an authored action's result status.
         # Ordinary and profile CLI probes independently check this status.
@@ -248,17 +334,21 @@ def invoke(binary, case, backend, route, env, timeout, proof=None, contract=None
 
 
 def samples(run_hir, run_vm, count, warmup, start_vm):
-    # Use the repository pairing helper, retaining the order of each pair
-    # and every field of both actual process observations in the report.
-    probes = (run_vm, run_hir) if start_vm else (run_hir, run_vm)
-    paired_samples(probes, warmup, warmup=False)
-    first, second = paired_samples(probes, count, warmup=False)
-    hir, vm = (second, first) if start_vm else (first, second)
-    return [
-        {"pair": index + 1, "order": ["vm", "hir"] if start_vm ^ bool(index % 2) else ["hir", "vm"],
-         "hir": left, "vm": right}
-        for index, (left, right) in enumerate(zip(hir, vm))
-    ]
+    runners = {"hir": run_hir, "vm": run_vm}
+    pairs = []
+    for stage, runs in (("warmup", warmup), ("timing", count)):
+        for index in range(runs):
+            order = ["vm", "hir"] if start_vm ^ bool(index % 2) else ["hir", "vm"]
+            pair = {"pair": index + 1, "order": order}
+            for backend in order:
+                try:
+                    pair[backend] = runners[backend]()
+                except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+                    raise InterruptedSampling(error, pairs, pair if stage == "timing" else None,
+                                              stage, backend) from error
+            if stage == "timing":
+                pairs.append(pair)
+    return pairs
 
 
 def fixture_identity(case):
@@ -272,6 +362,11 @@ def fixture_identity(case):
 
 
 def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only, *, phase_detail=False):
+    rule = latency_rule(case)
+    # The ordinary CLI accepts script arguments after "--", but the
+    # required phases probe does not. Compare only this common ingress.
+    if case.route != "cli" or len(case.args) != 1:
+        raise ValueError("performance cases must be ordinary CLI scripts with one file and no script arguments")
     identity = fixture_identity(case)
     if not set(case.env) <= LIMITS.keys():
         raise ValueError("case may only override recorded runtime limits")
@@ -297,27 +392,51 @@ def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only, 
                                  compare_work=True)
     if changed:
         raise ValueError(f"logical work or observable I/O differs: {changed}")
-    if not check_only:
+    if check_only:
+        row["latency_gate"] = evaluate_latency(rule, [], 0, reason="timing not requested")
+    else:
+        route = rule["route"]
         begin = time_ns()
-        pair_rows = samples(
-            lambda: invoke(binary, case, "hir", "phases", env, timeout),
-            lambda: invoke(binary, case, "vm", "phases", env, timeout),
-            count, warmup, start_vm=bool(policy),
-        )
-        row["timing"] = {"begin_utc_unix_ns": begin, "end_utc_unix_ns": time_ns(), "pairs": pair_rows}
-        row["paired_median_vm_hir_ratio"] = {
-            key: median(pair["vm"][key] / pair["hir"][key] for pair in pair_rows)
-            for key in ("wall_ns", *PHASES)
-        }
-    if phase_detail:
+        failure = None
+        try:
+            pair_rows = samples(
+                lambda: invoke(binary, case, "hir", route, env, timeout),
+                lambda: invoke(binary, case, "vm", route, env, timeout),
+                count, warmup, start_vm=bool(policy),
+            )
+        except InterruptedSampling as error:
+            failure = error
+            pair_rows = error.pairs
+        row["timing"] = {"route": route, "begin_utc_unix_ns": begin, "end_utc_unix_ns": time_ns(),
+                         "pairs": pair_rows}
+        if failure is not None:
+            reason = f"{failure.stage} {failure.backend}: {failure}"
+            row["timing"].update(status="incomplete", reason=reason, partial_pair=failure.partial)
+            if failure.cancelled:
+                row["cancelled"] = True
+            row["latency_gate"] = evaluate_latency(rule, pair_rows, count, reason=reason)
+        else:
+            row["timing"]["status"] = "complete"
+            keys = ("cli_wall_ns",) if route == "cli" else ("wall_ns", *PHASES)
+            row["paired_median_vm_hir_ratio"] = {
+                key: median(pair["vm"][key] / pair["hir"][key] for pair in pair_rows)
+                for key in keys
+                if all(type(pair[backend].get(key)) is int and pair[backend][key] > 0
+                       for pair in pair_rows for backend in BACKENDS)
+            } if pair_rows else {}
+            row["latency_gate"] = evaluate_latency(rule, pair_rows, count)
+    if phase_detail and not row.get("cancelled"):
         attributions, errors = {}, {}
         for backend in BACKENDS:
             try:
                 attributions[backend] = profile_attribution(binary, case, backend, env, timeout)
+            except KeyboardInterrupt:
+                errors[backend] = "cancelled"
+                row["cancelled"] = True
+                break
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 errors[backend] = str(error)
-        # The timing samples above already passed the ordinary evidence gate.
-        # Keep them even when optional attribution cannot be qualified.
+        # Optional attribution cannot fill or discard actual timed samples.
         row["profile_attribution"] = attributions
         row["profile_attribution_status"] = "incomplete" if errors else "attributable"
         row["profile_attribution_errors"] = errors
@@ -340,7 +459,8 @@ def main(argv=None):
     parser.add_argument("binary", type=Path)
     parser.add_argument("--build-receipt", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[], help="exact workload name; default all")
-    parser.add_argument("--pairs", type=int, default=22)
+    parser.add_argument("--pairs", type=int, default=DEFAULT_PAIRS,
+                        help=f"timed pairs per workload and policy (default {DEFAULT_PAIRS})")
     parser.add_argument("--warmup-pairs", type=int, default=1)
     parser.add_argument("--timeout-s", type=float, default=60)
     parser.add_argument("--check-only", action="store_true", help="collect untimed evidence only")
@@ -369,6 +489,9 @@ def main(argv=None):
             "runner_sha256": sha256(Path(__file__).resolve()), "host_before": host_snapshot(None),
             "bounds": LIMITS, "phase_boundaries": BOUNDARIES, "unavailable": UNAVAILABLE,
             "timing_requested": not args.check_only,
+            "latency_rules": LATENCY_RULES,
+            "latency_class_by_case": CASE_CLASSES,
+            "execution_median_gate": "not evaluated by this latency report; 1.10x remains a separate gate",
             "profile_attribution_requested": args.phase_detail,
             "profile_attribution_boundaries": DETAIL_BOUNDARIES if args.phase_detail else None,
             "pairs_per_series": args.pairs if not args.check_only else 0,
@@ -380,39 +503,73 @@ def main(argv=None):
             fixtures = {case.name: case for case in corpus(scratch)}
             if set(args.case) - fixtures.keys():
                 parser.error(f"unknown cases: {', '.join(sorted(set(args.case) - fixtures.keys()))}")
+            if fixtures.keys() != CASE_CLASSES.keys():
+                raise ValueError("latency classifications do not exactly cover the authored corpus")
             selected = [case for name, case in fixtures.items() if not args.case or name in args.case]
             report["omitted_cases"] = sorted(set(fixtures) - {case.name for case in selected})
-            for i, case in enumerate(selected):
-                for policy in POLICIES:
-                    proof_dir = scratch / f"audit-{i}-{policy}"
-                    proof_dir.mkdir()
-                    try:
-                        row = series(binary, case, policy, proof_dir, args.pairs, args.warmup_pairs,
-                                     args.timeout_s, args.check_only, phase_detail=args.phase_detail)
-                    except (OSError, ValueError, subprocess.SubprocessError) as error:
-                        row = {
-                            "case": case.name, "optimize": policy, "status": "incomplete",
-                            "reason": str(error), **witness_summary(witness(case, policy)),
-                        }
-                    else:
-                        row["status"] = "attributable"
-                    report["rows"].append(row)
+            requested = [(case, policy) for case in selected for policy in POLICIES]
+            for i, (case, policy) in enumerate(requested):
+                proof_dir = scratch / f"audit-{i}-{policy}"
+                proof_dir.mkdir()
+                try:
+                    row = series(binary, case, policy, proof_dir, args.pairs, args.warmup_pairs,
+                                 args.timeout_s, args.check_only, phase_detail=args.phase_detail)
+                except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+                    reason = str(error) or type(error).__name__
+                    rule = latency_rule(case)
+                    row = {
+                        "case": case.name, "optimize": policy, "status": "incomplete",
+                        "reason": reason, **witness_summary(witness(case, policy)),
+                        "latency_gate": evaluate_latency(
+                            rule, [], 0 if args.check_only else args.pairs, reason=reason
+                        ),
+                    }
+                    if isinstance(error, KeyboardInterrupt):
+                        row["cancelled"] = True
+                else:
+                    row["status"] = "attributable"
+                report["rows"].append(row)
+                if row.get("cancelled"):
+                    break
+            report["unrun_series"] = [{"case": case.name, "optimize": policy}
+                                      for case, policy in requested[len(report["rows"]):]]
         if sha256(binary) != digest or sha256(args.build_receipt) != receipt_digest:
             raise ValueError("binary or build receipt changed; discarding all observations")
         report["host_after"] = host_snapshot(None)
-        complete = bool(report["rows"]) and all(
+        complete = bool(report["rows"]) and not report["unrun_series"] and all(
             row["status"] == "attributable"
+            and not row.get("cancelled")
             and (not args.phase_detail or row.get("profile_attribution_status") == "attributable")
             for row in report["rows"]
         )
-        report["status"] = "attributable" if complete else "incomplete"
+        verdicts = [row.get("latency_gate", {}).get("status") for row in report["rows"]]
+        if args.check_only:
+            latency = "unqualified"
+        elif "fail" in verdicts:
+            latency = "fail"
+        elif (verdicts and not report["unrun_series"]
+              and not any(row.get("cancelled") for row in report["rows"])
+              and all(status == "pass" for status in verdicts)):
+            latency = "pass"
+        else:
+            latency = "unqualified"
+        report["selected_latency_status"] = latency
+        missing_latency = not args.check_only and (
+            not verdicts or any(status not in {"pass", "fail"} for status in verdicts)
+        )
+        if not complete or missing_latency:
+            report["status"] = "incomplete"
+        elif latency == "fail":
+            report["status"] = "latency-threshold-exceeded"
+        else:
+            report["status"] = "attributable"
         rendered = json.dumps(report, indent=2, allow_nan=False) + "\n"
         if args.output:
             with args.output.open("x", encoding="utf-8") as file:
                 file.write(rendered)
         else:
             sys.stdout.write(rendered)
-        return 0 if complete else 1
+        return 0 if report["status"] == "attributable" else 1
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"transitus performance: {error}", file=sys.stderr)
         return 2

@@ -17,9 +17,11 @@ from transitus import (
     Case, COUNTS, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
     Witness,
 )
-from transitus_perf import (COMPOSED, PHASE_DETAIL_ENV, corpus, identify_binary, main, ownership,
-                             parse_attribution, parse_phase, require_release, samples, series,
-                             witness, witness_summary)
+from transitus_perf import (
+    CASE_CLASSES, COMPOSED, LATENCY_RULES, PHASE_DETAIL_ENV, corpus, evaluate_latency,
+    identify_binary, latency_rule, main, ownership, parse_attribution, parse_phase, require_release,
+    samples, series, witness, witness_summary,
+)
 
 
 def record(route, backend):
@@ -191,6 +193,70 @@ class AttributionTests(unittest.TestCase):
                     require_release(path, digest)
 
 
+def timed_pairs(clock, durations):
+    return [{"pair": i, "order": ["hir", "vm"] if i % 2 else ["vm", "hir"],
+             "hir": {clock: h}, "vm": {clock: v}}
+            for i, (h, v) in enumerate(durations, start=1)]
+
+
+class LatencyTests(unittest.TestCase):
+    def test_all_authored_cases_have_a_fixed_latency_class(self):
+        with TemporaryDirectory() as scratch:
+            cases = {case.name: latency_rule(case) for case in corpus(Path(scratch))}
+        self.assertEqual(cases.keys(), CASE_CLASSES.keys())
+        self.assertEqual({name for name, rule in cases.items() if rule["workload_class"] == "long"},
+                         {"packed-expression", "fused-comparison", "packed-contraction", "deferred-order"})
+        self.assertEqual(cases[COMPOSED]["route"], "cli")
+        with self.assertRaisesRegex(ValueError, "no latency class declared"):
+            latency_rule(Case("unknown", (), b""))
+
+    def test_long_tail_regression_fails_despite_passing_median(self):
+        rule = latency_rule(Case("packed-expression", (), b""))
+        pairs = timed_pairs("eval_ns", [(100, 105)] * 94 + [(100, 135)] * 6)
+        self.assertEqual(sorted(pair["vm"]["eval_ns"] / pair["hir"]["eval_ns"]
+                                for pair in pairs)[49], 1.05)
+        gate = evaluate_latency(rule, pairs, 100)
+        self.assertEqual(gate["vm_hir_p95_ratio"], 1.35)
+        self.assertEqual(gate["status"], "fail")
+        for delta, want in [(119, "pass"), (120, "pass"), (121, "fail")]:
+            checked = timed_pairs("eval_ns", [(100, 105)] * 94 + [(100, delta)] + [(100, 400)] * 5)
+            self.assertEqual(evaluate_latency(rule, checked, 100)["status"], want)
+        # The largest paired quotients need not align with either arm's tail.
+        crossed = timed_pairs("eval_ns", [(100, 400)] * 5 + [(400, 100)] * 5 + [(100, 105)] * 90)
+        self.assertEqual(evaluate_latency(rule, crossed, 100)["vm_hir_p95_ratio"], 1.05)
+
+    def test_short_threshold_uses_signed_adjacent_deltas(self):
+        rule = latency_rule(Case("closed-root", (), b""))
+        for delta, want in [(2_000_000, "pass"), (2_000_001, "fail")]:
+            # The VM wins five times by a large margin, but median paired
+            # latency exceeds the threshold despite favorable marginal medians.
+            samples = [(1, delta + 1)] * 14 + [(25_000_000, 25_000_000 + delta)] * 11
+            samples += [(25_000_000, 1)] * 5
+            gate = evaluate_latency(rule, timed_pairs("cli_wall_ns", samples), 30)
+            self.assertEqual(gate["paired_median_vm_minus_hir_ns"], delta)
+            self.assertEqual(gate["status"], want)
+        faster = timed_pairs("cli_wall_ns", [(3_000_000, 100_000)] * 30)
+        self.assertEqual(evaluate_latency(rule, faster, 30)["paired_median_vm_minus_hir_ns"], -2_900_000)
+        half = timed_pairs("cli_wall_ns", [(1, 2_000_001)] * 15 + [(1, 2_000_002)] * 15)
+        self.assertEqual(evaluate_latency(rule, half, 30)["status"], "fail")
+
+    def test_missing_insufficient_and_invalid_clocks_are_unqualified(self):
+        for name, kind in [("closed-root", "short"), ("fused-comparison", "long")]:
+            rule = latency_rule(Case(name, (), b""))
+            count = LATENCY_RULES[kind]["minimum_pairs"]
+            clock = rule["clock"]
+            pairs = timed_pairs(clock, [(1000, 1000)] * count)
+            with self.subTest(name=name):
+                self.assertIn("missing complete", evaluate_latency(rule, pairs[:-1], count)["reason"])
+                self.assertIn("requires at least", evaluate_latency(rule, pairs[:-2], count - 2)["reason"])
+                for bad in [0, -1, True, 1.0, None]:
+                    pairs[-1]["vm"][clock] = bad
+                    self.assertIn("positive integer", evaluate_latency(rule, pairs, count)["reason"])
+                del pairs[-1]["vm"][clock]
+                self.assertIn("missing timed clock", evaluate_latency(rule, pairs, count)["reason"])
+                self.assertEqual(evaluate_latency(rule, pairs, count)["status"], "unqualified")
+
+
 class SeriesTests(unittest.TestCase):
     def test_order_and_raw_data_are_preserved(self):
         order = []
@@ -208,13 +274,19 @@ class SeriesTests(unittest.TestCase):
         })
         self.assertEqual(rows[1]["order"], ["hir", "vm"])
 
-    def fake_runner(self, *, altered_work=False, bad_detail=False):
+    def fake_runner(self, *, altered_work=False, bad_detail=False, timing_error=None):
         calls = []
 
         def run(cmd, *, env, timeout, input, capture_output):
             self.assertEqual(cmd[:2], [Path("/pinned/flux"), "--backend"])
+            self.assertEqual(input, b"authored input")
+            self.assertTrue(capture_output)
+            self.assertEqual(timeout, 30)
             backend = cmd[2]
             route = cmd[3] if cmd[3] in {"phases", "profile"} else "cli"
+            source = cmd[3:] if route == "cli" else cmd[4:]
+            self.assertEqual(len(source), 1)
+            self.assertEqual(Path(source[0]).name, "case.flx")
             sidecar = env.get("FLUX_BACKEND_AUDIT")
             detailed = env.get(PHASE_DETAIL_ENV) == "1"
             calls.append((backend, "detail" if detailed else route, bool(sidecar), env["FLUX_OPTIMIZE"]))
@@ -226,6 +298,8 @@ class SeriesTests(unittest.TestCase):
                 Path(sidecar).write_text(json.dumps(record(route, backend)) + "\n", encoding="ascii")
             else:
                 self.assertNotIn(REFERENCE_ENV, env)
+                if not detailed and len(calls) == 12 and timing_error is not None:
+                    raise timing_error
             stderr = b""
             if route == "phases":
                 if detailed and not (bad_detail and backend == "vm"):
@@ -242,21 +316,23 @@ class SeriesTests(unittest.TestCase):
 
         return calls, run
 
-    def one_series(self, altered=False, detailed=False, bad_detail=False):
-        calls, run = self.fake_runner(altered_work=altered, bad_detail=bad_detail)
+    def one_series(self, altered=False, detailed=False, bad_detail=False, *, short=False,
+                   timing_error=None, count=2, check_only=False):
+        calls, run = self.fake_runner(altered_work=altered, bad_detail=bad_detail, timing_error=timing_error)
         with TemporaryDirectory() as directory:
             root = Path(directory)
             file = root / "case.flx"
             file.write_bytes(b"! =>\n    7n\n")
             proof = root / "proof"
             proof.mkdir()
-            case = Case("test", (str(file),), b"ok\n", status=7)
+            case = Case("closed-root" if short else "packed-expression", (str(file),),
+                        b"ok\n", stdin=b"authored input", status=7)
             with patch("transitus_perf.subprocess.run", side_effect=run):
                 if altered:
                     with self.assertRaisesRegex(ValueError, "logical work"):
-                        series(Path("/pinned/flux"), case, 1, proof, 2, 1, 30, False)
+                        series(Path("/pinned/flux"), case, 1, proof, count, 1, 30, check_only)
                     return None, calls
-                result = series(Path("/pinned/flux"), case, 1, proof, 2, 1, 30, False,
+                result = series(Path("/pinned/flux"), case, 1, proof, count, 1, 30, check_only,
                                 phase_detail=detailed)
                 return result, calls
 
@@ -268,6 +344,43 @@ class SeriesTests(unittest.TestCase):
         self.assertTrue(all(row[2] for row in calls[:6]))
         self.assertTrue(all(row[1:] == ("phases", False, "1") for row in calls[6:]))
         self.assertEqual(result["resource_profiles"]["vm"]["tracked_peak_bytes"], 80)
+
+    def test_short_clocks_are_for_the_ordinary_cli_script_only(self):
+        result, calls = self.one_series(short=True)
+        self.assertEqual(result["timing"]["route"], "cli")
+        self.assertTrue(all(row[1:] == ("cli", False, "1") for row in calls[6:]))
+        self.assertEqual(set(result["timing"]["pairs"][0]["hir"]), {"cli_wall_ns"})
+        self.assertEqual(result["latency_gate"]["status"], "unqualified")
+        self.assertEqual(result["latency_gate"]["minimum_pairs"], 30)
+        self.assertEqual(result["latency_gate"]["observed_pairs"], 2)
+
+    def test_script_arguments_are_rejected_before_any_observation(self):
+        case = Case("closed-root", ("case.flx", "--", "script-arg"), b"")
+        with patch("transitus_perf.subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "one file and no script arguments"):
+                series(Path("/pinned/flux"), case, 0, Path("proof"), 30, 1, 30, False)
+        run.assert_not_called()
+
+    def test_timed_failures_retain_complete_pairs_and_completed_arm(self):
+        for error in [subprocess.TimeoutExpired("flux", 30), KeyboardInterrupt()]:
+            with self.subTest(error=type(error).__name__):
+                result, calls = self.one_series(short=True, detailed=True, timing_error=error)
+                timing = result["timing"]
+                self.assertEqual(timing["status"], "incomplete")
+                self.assertEqual(len(timing["pairs"]), 1)
+                self.assertEqual(timing["partial_pair"]["pair"], 2)
+                self.assertEqual(set(timing["partial_pair"]), {"pair", "order", "hir"})
+                self.assertEqual(result["latency_gate"]["status"], "unqualified")
+                self.assertEqual(result["latency_gate"]["observed_pairs"], 1)
+                self.assertEqual(bool(result.get("cancelled")), isinstance(error, KeyboardInterrupt))
+                self.assertEqual(any(call[1] == "detail" for call in calls), not result.get("cancelled", False))
+
+    def test_audit_only_never_attests_a_latency_gate(self):
+        result, calls = self.one_series(check_only=True)
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(result["latency_gate"]["status"], "unqualified")
+        self.assertEqual(result["latency_gate"]["reason"], "timing not requested")
+        self.assertNotIn("timing", result)
 
     def test_detail_runs_once_per_backend_after_the_uninstrumented_pairs(self):
         result, calls = self.one_series(detailed=True)
@@ -285,7 +398,7 @@ class SeriesTests(unittest.TestCase):
         self.assertIn("missing runtime phase attribution", result["profile_attribution_errors"]["vm"])
         self.assertEqual(calls[-2:], [("hir", "detail", False, "1"), ("vm", "detail", False, "1")])
 
-    def test_failed_optional_attribution_fails_report_without_invalidation_of_raw_pairs(self):
+    def mock_report(self, rows, *options):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / "flux"
@@ -294,49 +407,76 @@ class SeriesTests(unittest.TestCase):
             build = root / "artifact.json"
             build.write_text(json.dumps(receipt(sha256(binary))), encoding="ascii")
             output = io.StringIO()
-            case = Case("probe", ("case.flx",), b"")
-            preserved = {"pair": 1, "hir": {"eval_ns": 10}, "vm": {"eval_ns": 9}}
-            partial_row = {"case": "probe", "optimize": 0,
-                           "profile_attribution_status": "incomplete", "timing": {"pairs": [preserved]}}
-            complete_row = {"case": "probe", "optimize": 1, "profile_attribution_status": "attributable"}
+            case = Case("closed-root", ("case.flx",), b"")
             with redirect_stdout(output), patch("transitus_perf.corpus", return_value=iter([case])), \
+                    patch("transitus_perf.CASE_CLASSES", {case.name: "short"}), \
                     patch("transitus_perf.identify_binary", return_value="Flux test"), \
-                    patch("transitus_perf.series", side_effect=[partial_row, complete_row]):
-                rc = main([str(binary), "--build-receipt", str(build), "--phase-detail"])
-            report = json.loads(output.getvalue())
-            self.assertEqual(rc, 1)
-            self.assertEqual(report["status"], "incomplete")
-            self.assertEqual(report["rows"][0]["status"], "attributable")
-            self.assertEqual(report["rows"][0]["timing"]["pairs"], [preserved])
+                    patch("transitus_perf.series", side_effect=rows):
+                rc = main([str(binary), "--build-receipt", str(build), *options])
+            return rc, json.loads(output.getvalue())
+
+    def test_failed_optional_attribution_fails_report_without_invalidation_of_raw_pairs(self):
+        preserved = {"pair": 1, "hir": {"cli_wall_ns": 10}, "vm": {"cli_wall_ns": 9}}
+        partial_row = {"case": "closed-root", "optimize": 0, "latency_gate": {"status": "pass"},
+                       "profile_attribution_status": "incomplete", "timing": {"pairs": [preserved]}}
+        complete_row = {"case": "closed-root", "optimize": 1, "latency_gate": {"status": "pass"},
+                        "profile_attribution_status": "attributable"}
+        rc, report = self.mock_report([partial_row, complete_row], "--phase-detail")
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["selected_latency_status"], "pass")
+        self.assertEqual(report["rows"][0]["status"], "attributable")
+        self.assertEqual(report["rows"][0]["timing"]["pairs"], [preserved])
 
     def test_semantic_budget_drift_never_gets_timed(self):
         _, calls = self.one_series(altered=True)
         self.assertEqual(len(calls), 6)
         self.assertTrue(all(row[2] for row in calls))
 
-    def test_incomplete_policy_gets_no_timing_and_makes_the_report_fail(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            binary = root / "flux"
-            binary.write_bytes(b"test artifact")
-            binary.chmod(0o755)
-            build = root / "artifact.json"
-            build.write_text(json.dumps(receipt(sha256(binary))), encoding="ascii")
-            output = io.StringIO()
-            case = Case("probe", ("case.flx",), b"")
-            with redirect_stdout(output), patch("transitus_perf.corpus", return_value=iter([case])), \
-                    patch("transitus_perf.identify_binary", return_value="Flux test"), \
-                    patch("transitus_perf.series", side_effect=[
-                        {"case": "probe", "optimize": 0},
-                        ValueError("vm phases: no regular audit"),
-                    ]):
-                rc = main([str(binary), "--build-receipt", str(build), "--check-only"])
-            report = json.loads(output.getvalue())
+    def test_one_measured_policy_failure_exits_nonzero_even_if_other_passes(self):
+        losing = {"case": "closed-root", "optimize": 0, "latency_gate": {"status": "fail"}}
+        winning = {"case": "closed-root", "optimize": 1, "latency_gate": {"status": "pass"}}
+        for rows in [[losing, winning], [winning, losing]]:
+            rc, report = self.mock_report(rows)
             self.assertEqual(rc, 1)
-            self.assertEqual(report["status"], "incomplete")
+            self.assertEqual(report["status"], "latency-threshold-exceeded")
+            self.assertEqual(report["selected_latency_status"], "fail")
             self.assertFalse(report["cutover_authorized"])
-            self.assertEqual(report["rows"][1]["status"], "incomplete")
-            self.assertNotIn("timing", report["rows"][1])
+
+    def test_a_known_regression_does_not_hide_missing_timing_in_another_policy(self):
+        rc, report = self.mock_report([
+            {"case": "closed-root", "optimize": 0, "latency_gate": {"status": "fail"}},
+            {"case": "closed-root", "optimize": 1, "latency_gate": {"status": "unqualified"}},
+        ])
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["selected_latency_status"], "fail")
+        self.assertEqual(report["rows"][1]["latency_gate"]["status"], "unqualified")
+
+    def test_incomplete_policy_gets_no_timing_and_makes_the_report_fail(self):
+        rc, report = self.mock_report([{"case": "closed-root", "optimize": 0},
+                                       ValueError("vm phases: no regular audit")], "--check-only")
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["selected_latency_status"], "unqualified")
+        self.assertFalse(report["cutover_authorized"])
+        self.assertEqual(report["rows"][1]["status"], "incomplete")
+        self.assertNotIn("timing", report["rows"][1])
+
+    def test_clean_audit_only_is_successful_but_timing_unqualified(self):
+        rows = [{"case": "closed-root", "optimize": policy} for policy in (0, 1)]
+        rc, report = self.mock_report(rows, "--check-only")
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["status"], "attributable")
+        self.assertEqual(report["selected_latency_status"], "unqualified")
+
+    def test_interruption_keeps_unrun_policy_explicit(self):
+        rc, report = self.mock_report([KeyboardInterrupt()])
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["selected_latency_status"], "unqualified")
+        self.assertTrue(report["rows"][0]["cancelled"])
+        self.assertEqual(report["unrun_series"], [{"case": "closed-root", "optimize": 1}])
 
 
 if __name__ == "__main__":
