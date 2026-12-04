@@ -1,0 +1,3 @@
+populated := #: .{ zed := [20z 10z], alpha := [1z 2z] }
+!^ =>
+    ! print (:# populated)

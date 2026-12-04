@@ -260,11 +260,17 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
     } else {
         None
     };
+    let selection =
+        ownership::select_startup(ir, [root.as_ref(), islands.as_ref()]).map_err(Control::Fatal)?;
     let actions = if root
         .as_ref()
         .is_some_and(|image| image.closed_root_action().is_some())
     {
         None
+    } else if let Some(startup) = selection.plan().filter(|_| backend == ExecutionBackend::Vm) {
+        // Only explicit VM admits a new composition cohort. The legacy
+        // Preview's startup and root selection remain independent.
+        ExecutableModule::admit_composed_actions(ir, startup).map_err(Control::Fatal)?
     } else {
         ExecutableModule::admit_actions(ir)
             .map_err(Control::Fatal)?
@@ -278,7 +284,8 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
         ingress,
         regions,
         startup,
-    } = ownership::assemble(ir, physical.each_ref().map(Option::as_ref)).map_err(Control::Fatal)?;
+    } = ownership::assemble_with_startup(ir, physical.each_ref().map(Option::as_ref), selection)
+        .map_err(Control::Fatal)?;
     let mut owners = regions.into_iter();
     let scalar = physical.map(|code| {
         let region = owners.next().expect("three independently verified regions");

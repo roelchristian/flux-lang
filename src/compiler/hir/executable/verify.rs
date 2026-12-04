@@ -19,13 +19,21 @@ mod constructio;
 mod exceptio;
 
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
+    module_with_startup(ir, image, None)
+}
+
+pub(super) fn module_with_startup(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+    startup: Option<&VerifiedStartup>,
+) -> Result<(), Error> {
     if image.startup_matmul.is_some() {
         return Err(diagnose(
             Span::default(),
             "unexpected strict eager matrix product",
         ));
     }
-    verify_module(ir, image)
+    verify_module(ir, image, startup)
 }
 
 pub(super) fn module_with_eager_matmul(
@@ -48,10 +56,15 @@ pub(super) fn module_with_eager_matmul(
             "incorrect strict eager matrix product",
         ));
     }
-    verify_module(ir, image)
+    verify_module(ir, image, None)
 }
 
-fn verify_module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
+fn verify_module(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+    startup: Option<&VerifiedStartup>,
+) -> Result<(), Error> {
+    image.verify_action_imports(ir, startup)?;
     Verify::new(ir.program(), image)?.verify()?;
     if image.general_actions() {
         let bindings = super::captura::CapturaBindings::new(ir.program(), true);
@@ -63,17 +76,18 @@ fn verify_module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Er
         })?;
     }
     if image.islands
-        && image.sites.iter().any(|site| {
-            matches!(
-                site.callee,
-                Callee::Seeded(_)
-                    | Callee::Context(_)
-                    | Callee::Stream(_)
-                    | Callee::Query(_)
-                    | Callee::Traversal(_)
-                    | Callee::Spectral(_)
-            )
-        })
+        && (!image.action_imports.is_empty()
+            || image.sites.iter().any(|site| {
+                matches!(
+                    site.callee,
+                    Callee::Seeded(_)
+                        | Callee::Context(_)
+                        | Callee::Stream(_)
+                        | Callee::Query(_)
+                        | Callee::Traversal(_)
+                        | Callee::Spectral(_)
+                )
+            }))
     {
         let mut graph = seeded_graph::SeededGraph::new(image.functions.len());
         for (owner, function) in image.functions.iter().enumerate() {
@@ -84,7 +98,10 @@ fn verify_module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Er
                 }
             }
         }
-        if image.general_actions() && graph.unsafe_dynamic_action_image() {
+        if image.general_actions()
+            && (graph.unsafe_dynamic_action_image()
+                || !image.action_imports.is_empty() && graph.has_legacy_demand())
+        {
             return Err(diagnose(
                 Span::default(),
                 "owned action image can reach a deferred native callback",
@@ -1362,11 +1379,9 @@ impl<'a> Verify<'a> {
                                     self.image.startup_matmul,
                                 )
                             } else {
-                                super::super::NativeKernelSite::admit(
-                                    ExecutionIr::from_prepared(self.source),
-                                    id,
-                                )
-                                .or(packed_replay)
+                                self.image
+                                    .post_operand_site(ExecutionIr::from_prepared(self.source), id)
+                                    .or(packed_replay)
                             }) == Some(actual) =>
                     {
                         false

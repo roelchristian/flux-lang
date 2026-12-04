@@ -451,7 +451,7 @@ fn initium_ii_publishes_closed_aggregates_and_inert_environments() {
 }
 
 #[test]
-fn initium_ii_owns_three_query_bindings_without_claiming_the_root() {
+fn initium_ii_owns_three_query_bindings_without_changing_the_preview_root() {
     let loaded = crate::modules::load(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/benchmarks/nucleus_ii/ready-in-query.flx"
@@ -493,13 +493,14 @@ fn initium_ii_owns_three_query_bindings_without_claiming_the_root() {
             })
             .collect::<Vec<_>>();
         assert_eq!(published, expected);
-        let (output, unsupported) =
+        let (strict_output, strict) =
             crate::ExecutionBackend::Vm.during(|| measured(&ready, true, options));
-        assert!(output.is_empty());
-        assert!(unsupported
-            .unwrap_err()
-            .message
-            .contains("cannot own this program entry"));
+        let (status, strict, strict_work) = strict.unwrap();
+        assert_eq!((status, strict_output, strict_work), (0, output, work));
+        assert_eq!(strict.vm_startup_initializer_publications, 3);
+        assert_eq!(strict.hir_dispatches, 0);
+        assert_eq!(strict.hir_fallback_dispatches, 0);
+        assert_eq!(strict.hir_root_action_entries, 0);
     }
 }
 
@@ -711,26 +712,43 @@ fn initium_eager_matmul_preserves_authored_failures_work_caps_and_cancellation()
 }
 
 #[test]
-fn initium_eager_matmul_does_not_claim_an_effectful_reading_root() {
-    let source = format!("<< arr\n{EAGER_MATMUL}!^ =>\n    ! print (arr.ravel product)\n");
-    program(&source, |ready| {
-        for optimize in [false, true] {
-            let options = RuntimeOptions {
-                optimize,
-                ..RuntimeOptions::default()
-            };
-            let (reference, expected) =
-                ExecutionBackend::Hir.during(|| measured(&ready, false, options));
-            assert_eq!(reference, b"[19 22 43 50]\n");
-            assert_eq!(expected.unwrap().0, 0);
-            let ((output, vm), transitions) =
-                trace(|| ExecutionBackend::Vm.during(|| measured(&ready, false, options)));
-            assert!(output.is_empty());
-            assert!(transitions.is_empty());
-            assert_eq!(
-                vm.unwrap_err().message,
-                "R0001: VM backend cannot own this program entry"
-            );
-        }
-    });
+fn initium_eager_matmul_uses_existing_ravel_but_does_not_claim_the_structure_root() {
+    const STRUCTURE: &str = include_str!("../../../../benchmarks/transitus/structure.flx");
+    let ravel = format!("<< arr\n{EAGER_MATMUL}!^ =>\n    ! print (arr.ravel product)\n");
+    for (source, expected_stdout, admitted) in [
+        (ravel.as_str(), b"[19 22 43 50]\n".as_slice(), true),
+        (STRUCTURE, b"[2 2]\n[19 22 43 50]\n".as_slice(), false),
+    ] {
+        program(source, |ready| {
+            for optimize in [false, true] {
+                let options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                let (reference, expected) =
+                    ExecutionBackend::Hir.during(|| measured(&ready, false, options));
+                assert_eq!(reference, expected_stdout);
+                let (status, _, work) = expected.unwrap();
+                let ((output, vm), transitions) =
+                    trace(|| ExecutionBackend::Vm.during(|| measured(&ready, false, options)));
+                if admitted {
+                    assert_eq!(output, reference);
+                    let (actual_status, metrics, actual_work) = vm.unwrap();
+                    assert_eq!((actual_status, actual_work), (status, work));
+                    assert_eq!(metrics.vm_startup_initializer_publications, 3);
+                    assert_eq!(metrics.nucleus_array_calls, 4);
+                    assert_eq!(metrics.hir_dispatches, 0);
+                    assert_eq!(metrics.hir_fallback_dispatches, 0);
+                    assert_eq!(metrics.hir_root_action_entries, 0);
+                } else {
+                    assert!(output.is_empty());
+                    assert!(transitions.is_empty());
+                    assert_eq!(
+                        vm.unwrap_err().message,
+                        "R0001: VM backend cannot own this program entry"
+                    );
+                }
+            }
+        });
+    }
 }

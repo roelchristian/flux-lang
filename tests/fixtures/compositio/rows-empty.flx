@@ -1,0 +1,4 @@
+values: [z] := []
+empty := #: .{ id := values }
+!^ =>
+    ! print (:# empty)

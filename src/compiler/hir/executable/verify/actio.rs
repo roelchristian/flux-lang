@@ -41,8 +41,12 @@ impl Verify<'_> {
             return Err(invalid("invalid root action claim or evidence"));
         }
         for def in self.source.groups.iter().flatten() {
-            if def.formals.is_empty()
-                || !def.scheme.vars.is_empty()
+            if def.formals.is_empty() {
+                // The module verifier already matched the exact full import
+                // list to an independently admitted startup schedule.
+                continue;
+            }
+            if !def.scheme.vars.is_empty()
                 || !def.scheme.constraints.is_empty()
                 || !self.callables.contains_key(&def.symbol)
             {
@@ -119,6 +123,108 @@ impl Verify<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TWICE: &str = r#"
+first := #: .{ id := [1z 2z] }
+second := #: .{ id := [3z 4z] }
+!^ =>
+    ! print (:# first)
+    ! print (:# second)
+"#;
+
+    #[test]
+    fn compositio_requires_exact_startup_source_slot_and_order() {
+        let parsed = crate::parser::parse(TWICE).unwrap();
+        let ready = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        let ir = ready.execution_ir();
+        let island = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        let startup = VerifiedStartup::claim(ir, &island).unwrap().unwrap();
+        assert!(ExecutableModule::admit_actions(ir).unwrap().is_none());
+        let mut image = ExecutableModule::admit_composed_actions(ir, &startup)
+            .unwrap()
+            .expect("closed action after verified aggregate startup");
+        let original = image.action_imports.clone();
+        assert_eq!(original.len(), 2);
+        let verify =
+            |image: &ExecutableModule| super::super::module_with_startup(ir, image, Some(&startup));
+        verify(&image).unwrap();
+        assert!(super::super::module(ir, &image).is_err());
+        image.action_imports.swap(0, 1);
+        assert!(verify(&image).is_err());
+        image.action_imports = original.clone();
+        image.action_imports[0].body = original[1].body;
+        assert!(verify(&image).is_err());
+        image.action_imports = original.clone();
+        image.action_imports[0].symbol = original[1].symbol;
+        assert!(verify(&image).is_err());
+        image.action_imports = original.clone();
+        image.action_imports[0].slot = original[1].slot;
+        assert!(verify(&image).is_err());
+        image.action_imports = original;
+        image.action_imports.pop();
+        assert!(verify(&image).is_err());
+
+        // Both programs have identical lexical and register shapes. Their
+        // admitted source identity (and therefore value ownership) differs.
+        let foreign_source = TWICE.replace("1z", "5z");
+        let foreign_syntax = crate::parser::parse(&foreign_source).unwrap();
+        let foreign =
+            crate::semantic::prepare(&foreign_syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_composed_actions(foreign.execution_ir(), &startup).is_err()
+        );
+    }
+
+    #[test]
+    fn compositio_checks_exact_closed_rows_and_caller_finish() {
+        let parsed = crate::parser::parse(TWICE).unwrap();
+        let ready = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        let ir = ready.execution_ir();
+        let island = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        let startup = VerifiedStartup::claim(ir, &island).unwrap().unwrap();
+        let mut image = ExecutableModule::admit_composed_actions(ir, &startup)
+            .unwrap()
+            .unwrap();
+        let sites: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(id, site)| {
+                matches!(site.callee, Callee::Native(site) if site.operation == CoreOp::Rows)
+                    .then_some((id, site.clone()))
+            })
+            .collect();
+        let [(first, lhs), (_, rhs)] = sites.as_slice() else {
+            panic!("both exact rows sites must lower")
+        };
+        assert_ne!(lhs.callee, rhs.callee);
+        let verify =
+            |image: &ExecutableModule| super::super::module_with_startup(ir, image, Some(&startup));
+        image.sites[*first].callee = rhs.callee;
+        assert!(
+            verify(&image).is_err(),
+            "same-row foreign instruction must be rejected"
+        );
+        image.sites[*first] = lhs.clone();
+        let index = image
+            .code
+            .iter()
+            .position(|located| {
+                matches!(
+                    located.op, Instruction::Call { site, .. } if site.0 as usize == *first,
+                )
+            })
+            .unwrap();
+        let finish = image.code[index + 1].clone();
+        assert!(matches!(finish.op, Instruction::Finish(_)));
+        image.code[index + 1].source = image.code[index + 2].source;
+        assert!(
+            verify(&image).is_err(),
+            "another authored expression cannot finish Rows"
+        );
+        image.code[index + 1] = finish;
+        verify(&image).unwrap();
+    }
 
     const SOURCE: &str = include_str!("../../../../../benchmarks/transitus/actio-ii/mixed.flx");
 

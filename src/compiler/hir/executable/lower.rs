@@ -9,7 +9,7 @@ use std::collections::HashMap;
 mod actio;
 mod constructio;
 mod exceptio;
-pub(super) use actio::actions;
+pub(super) use actio::{actions, actions_with_imports};
 
 struct Decl {
     origin: Origin,
@@ -117,6 +117,7 @@ impl<'a> Lower<'a> {
                 groups: Vec::new(),
                 islands,
                 startup_matmul: None,
+                action_imports: Vec::new(),
                 globals: Vec::new(),
                 entry: None,
                 constants: Vec::new(),
@@ -953,11 +954,9 @@ impl<'a> Lower<'a> {
                             Callee::Spectral(site)
                         } else {
                             Callee::Native(
-                                super::super::NativeKernelSite::admit(
-                                    ExecutionIr::from_prepared(self.source),
-                                    id,
-                                )
-                                .or(packed_replay)?,
+                                self.image
+                                    .post_operand_site(ExecutionIr::from_prepared(self.source), id)
+                                    .or(packed_replay)?,
                             )
                         }
                     }
@@ -1384,11 +1383,10 @@ impl<'a> Lower<'a> {
                 || ready_packed::body(self.source, origin, body)
                 || super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
                     .is_some()
-                || super::super::NativeKernelSite::admit(
-                    ExecutionIr::from_prepared(self.source),
-                    body,
-                )
-                .is_some();
+                || self
+                    .image
+                    .post_operand_site(ExecutionIr::from_prepared(self.source), body)
+                    .is_some();
             if !admitted {
                 return;
             }

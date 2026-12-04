@@ -71,6 +71,12 @@ impl SeededGraph {
         }
     }
 
+    /// A composed action root cannot inherit the synchronous callback
+    /// bridge merely because its old native terminal lowered successfully.
+    pub(super) fn has_legacy_demand(&self) -> bool {
+        !self.demand.is_empty()
+    }
+
     /// Dynamic checked Force may reach any matching action owner. Until
     /// the graph records that separate relation, never combine a seeded
     /// site and out-of-image-capable deferred demand in a whole action image.

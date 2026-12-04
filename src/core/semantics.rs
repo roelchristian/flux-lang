@@ -150,6 +150,8 @@ fn callback_free(op: CoreOp) -> bool {
             // remain checked and this does not authorize folding operands.
             | ArrayForm
             | TableFrom
+            // Materialises existing checked rows; does not run a deferred query.
+            | Rows
             | Present
             | Absent
             | Has

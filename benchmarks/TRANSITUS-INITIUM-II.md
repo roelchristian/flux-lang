@@ -84,9 +84,10 @@ reads, operand registers and ordinary native return.
 The ordinary matrix kernel still owns dimension errors, exact arithmetic,
 work, cancellation, and allocation. A failed form or multiplication is
 never published or retried. Preview continues to decline this startup
-cohort and the default remains HIR. The standalone B.04 image does not
-thereby own an effectful or inspecting root with array imports; the original
-`structure` benchmark also needs separate root support for `dim` and `,.`.
+cohort and the default remains HIR. With independently verified Compositio
+startup imports, the existing `arr.ravel` can read the published product.
+The unchanged `structure` benchmark still needs separate root support for
+`dim` and `,.`.
 
 The focused `initium_eager_matmul` tests compare authored diagnostics and
 logical budgets with HIR, observe the exact published cells without holding
