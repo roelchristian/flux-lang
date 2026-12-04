@@ -66,7 +66,7 @@ jobs:
           name: concordia-${{ matrix.platform }}-${{ github.run_attempt }}
           path: evidence/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 45
 
   evidence:
     needs: [input, platform]
@@ -112,4 +112,4 @@ jobs:
           name: concordia-summary-${{ github.run_attempt }}
           path: concordia-summary.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 45

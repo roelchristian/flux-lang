@@ -7,9 +7,11 @@ as permission to perform T.13.
 
 ## On-demand runner matrix
 
-Dispatch **Concordia V candidate evidence** from a trusted repository
-revision containing the workflow and checker, at the same collector
-revision as the candidate. Supply the candidate's full
+GitHub registers this manual workflow only after its file is on the
+repository's default branch. An open draft or a candidate SHA does not
+register it. Once registered, dispatch **Concordia V candidate evidence**
+from a trusted repository revision containing the workflow and checker,
+at the same collector revision as the candidate. Supply the candidate's full
 lowercase Git SHA, not a branch or tag. The candidate itself must contain the
 collector. The workflow runs repository code, so only dispatch against a
 candidate trusted for that purpose. It does not run automatically on PRs
@@ -64,14 +66,22 @@ cryptographic attestation that an untrusted candidate ran honestly.
 Each `concordia-PLATFORM-ATTEMPT` artifact contains the run-specific platform
 record, command logs, audit rows, both release binaries and
 `ordinary-build.json` / `audit-build.json`. Those two build identities
-use the exact Mensura VI receipt fields. Pass the **audit** release binary
-and its matching build receipt to B.15; verify any later measurements
-against the same platform, version, feature configuration and binary SHA.
-Do not substitute the ordinary binary or a second build that happens to
-print the same version. After downloading on Linux or macOS, you may need
+use the Mensura receipt fields. The B.14 closure validator and current
+B.15 timing harness require additional Ferrum build metadata. The
+integrated collector must emit a trusted common build manifest (or both
+validated receipts) for the same **audit** binary before those tools can
+certify the release comparison. Do not fabricate omitted metadata or
+substitute the ordinary binary or a different build with the same version. After downloading on Linux or macOS, you may need
 to restore the execution bit on the extracted binary; this does not change
 its SHA-256. For matrix evidence, rerun all platform jobs in one attempt;
 earlier attempts must not fill missing artifacts.
+
+Workflow artifacts request 45 days of retention, subject to repository
+limits. Archive the exact candidate, workflow run and attempt, runner and
+toolchain metadata, binary and input digests, raw logs, audits, and
+measurement receipts before expiration. The archive must remain available
+through B.20 review and the entire post-cutover stabilization period;
+GitHub artifact retention alone is not that guarantee.
 
 Concordia does **not** collect timing or peak process memory. The summary
 explicitly marks them absent or unsupported. Flux's tracked memory is not
