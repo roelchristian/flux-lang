@@ -1,0 +1,14 @@
+<< stream
+
+advance(x:n):n := + x 1n
+make(k:n):stream[n] := stream.map &advance (stream.range 1n k)
+drain(plan:stream[n]):[n] := stream.collect plan
+
+rows := #: .{id:=[1z 2z]}
+
+!^ =>
+    ! print "before"
+    saved := make 3n
+    ! print (drain saved)
+    ! print (:# rows)
+    ! print "after"

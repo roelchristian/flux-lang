@@ -182,9 +182,9 @@ impl StreamSite {
                     stored = proof.stored;
                     proof.callback.filter(|_| stored)
                 } else {
-                    if !local_aliases {
-                        return None;
-                    }
+                    // Formal/capture certificates are separately selected
+                    // and verified; local_aliases only controls inline/load
+                    // provenance inside owned_plan above.
                     let callback = formals.callback_at(id).or(scoped_capture)?;
                     stored = true;
                     if let Some(body) = callback {

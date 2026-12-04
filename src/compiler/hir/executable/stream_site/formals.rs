@@ -24,6 +24,13 @@ struct Terminal {
     callback: Option<ExprId>,
 }
 
+#[derive(Clone, Copy)]
+enum SupplierScope {
+    Local,
+    Startup(StreamStartup),
+    ComposedLocalReturned,
+}
+
 #[derive(Default)]
 pub(in super::super) struct FormalSuppliers {
     terminal: Option<Terminal>,
@@ -39,7 +46,7 @@ impl FormalSuppliers {
         source: &HirProgram,
         captura: &super::super::captura::CapturaBindings,
     ) -> Self {
-        Self::closed(source, captura, None).unwrap_or_default()
+        Self::closed(source, captura, SupplierScope::Local).unwrap_or_default()
     }
 
     pub(in super::super) fn derive_with_stream(
@@ -47,18 +54,30 @@ impl FormalSuppliers {
         captura: &super::super::captura::CapturaBindings,
         stream: StreamStartup,
     ) -> Option<Self> {
-        Self::closed(source, captura, Some(stream))
+        Self::closed(source, captura, SupplierScope::Startup(stream))
+    }
+
+    pub(in super::super) fn derive_composed_local_return(
+        source: &HirProgram,
+        captura: &super::super::captura::CapturaBindings,
+        proof: super::super::startup::ComposedLocalReturned<'_>,
+        imports: &[super::super::StartupImport],
+    ) -> Option<Self> {
+        if !proof.matches(source, imports) {
+            return None;
+        }
+        Self::closed(source, captura, SupplierScope::ComposedLocalReturned)
     }
 
     fn closed(
         source: &HirProgram,
         captura: &super::super::captura::CapturaBindings,
-        stream: Option<StreamStartup>,
+        scope: SupplierScope,
     ) -> Option<Self> {
         use super::super::{CoreOp, Origin, MAX_NODES};
         if source.arena.len() > MAX_NODES
             || source.groups.len() > MAX_NODES
-            || stream.is_none()
+            || matches!(scope, SupplierScope::Local)
                 && source
                     .groups
                     .iter()
@@ -174,7 +193,7 @@ impl FormalSuppliers {
                         ExprKind::Load(symbol) => Some(symbol),
                         _ => None,
                     };
-                    let callback = if let Some(published) = stream {
+                    let callback = if let SupplierScope::Startup(published) = scope {
                         local?;
                         Some(published.supplying_callback(source, *actual)?)
                     } else if let Some(PlanProof {
@@ -213,6 +232,21 @@ impl FormalSuppliers {
                     supplies.insert(id, *actual);
                 }
                 _ => {}
+            }
+        }
+        if matches!(scope, SupplierScope::ComposedLocalReturned) {
+            let (symbol, _) = saved?;
+            let action = super::super::PlainAction::admit(source, source.entry?)?;
+            let binding = slots.binding(symbol)?;
+            // A fallible root places authored steps in its immediate tail.
+            // No separate deferred action or nested callable owns this slot.
+            if binding.layout != action.layout
+                && !action.tail.is_some_and(|tail| {
+                    matches!(source.node(tail).kind, ExprKind::Fallible { .. })
+                        && slots.block(tail) == Some(binding.layout)
+                })
+            {
+                return None;
             }
         }
         if let Some(factory) = factory {
@@ -696,6 +730,104 @@ mod tests {
             image.code[pc].op = original;
         }
         verify::module_with_local_streams(ir, &image).unwrap();
+    }
+
+    #[test]
+    fn composed_local_return_requires_exact_startup_read_and_terminal_ownership() {
+        use crate::hir::executable::{Callee, CoreOp, ExecutableModule, VerifiedStartup};
+
+        let fixture =
+            include_str!("../../../../../benchmarks/fluxus_b08/composed-local-return.flx")
+                .replace(
+                    "    saved := make 3n",
+                    "    spare := stream.range 7n 8n\n    saved := make 3n",
+                )
+                .replace(
+                    "! print (:# rows)",
+                    "! print (:# rows)\n    unused := stream.take 0n spare",
+                );
+        let syntax = parser::parse(&fixture).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let islands = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        let startup = VerifiedStartup::claim(ir, &islands).unwrap().unwrap();
+        let imports = startup.action_imports(ir).unwrap();
+        let proof = startup
+            .composed_local_return(ir, &imports)
+            .unwrap()
+            .unwrap();
+        let mut image = ExecutableModule::admit_composed_actions(ir, &startup)
+            .unwrap()
+            .expect("composed stream lane");
+        verify::module_with_composed_local_return(ir, &image, &startup).unwrap();
+        assert!(verify::module_with_startup(ir, &image, Some(&startup)).is_err());
+
+        let another = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let another_ir = another.execution_ir();
+        let another_island = ExecutableModule::admit_islands(another_ir)
+            .unwrap()
+            .unwrap();
+        let another_startup = VerifiedStartup::claim(another_ir, &another_island)
+            .unwrap()
+            .unwrap();
+        assert!(!proof.matches(another_ir.program(), &imports));
+        assert!(verify::module_with_composed_local_return(ir, &image, &another_startup).is_err());
+        image.action_imports[0].slot += 1;
+        assert!(verify::module_with_composed_local_return(ir, &image, &startup).is_err());
+        image.action_imports[0] = imports[0];
+
+        let source = ir.program();
+        let bindings = crate::hir::executable::captura::CapturaBindings::new(source, true);
+        let formal =
+            FormalSuppliers::derive_composed_local_return(source, &bindings, proof, &imports)
+                .unwrap();
+        let read = *formal.supplies.values().next().unwrap();
+        let spare_start = fixture.find("0n spare").unwrap() + 3;
+        let spare = source
+            .arena
+            .iter()
+            .find_map(|node| match node.kind {
+                ExprKind::Load(symbol) if node.span.start == spare_start => Some(symbol),
+                _ => None,
+            })
+            .unwrap();
+        let read_pc = image
+            .code
+            .iter_mut()
+            .find(|instruction| {
+                instruction.source == read && matches!(instruction.op, Instruction::Read { .. })
+            })
+            .unwrap();
+        let original = read_pc.op.clone();
+        let Instruction::Read { binding, .. } = &mut read_pc.op else {
+            unreachable!();
+        };
+        *binding = Binding::Lexical(spare);
+        assert!(verify::module_with_composed_local_return(ir, &image, &startup).is_err());
+        image
+            .code
+            .iter_mut()
+            .find(|item| item.source == read && matches!(item.op, Instruction::Read { .. }))
+            .unwrap()
+            .op = original;
+
+        let (index, terminal) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::Stream(stream) if stream.operation == CoreOp::StreamCollect => {
+                    Some((index, stream))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(terminal.stored && terminal.callback.is_some());
+        image.sites[index].callee =
+            Callee::Native(crate::hir::NativeKernelSite::admit(ir, terminal.origin).unwrap());
+        assert!(verify::module_with_composed_local_return(ir, &image, &startup).is_err());
+        image.sites[index].callee = Callee::Stream(terminal);
+        verify::module_with_composed_local_return(ir, &image, &startup).unwrap();
     }
 
     #[test]

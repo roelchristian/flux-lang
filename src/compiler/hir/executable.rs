@@ -1138,6 +1138,14 @@ impl ExecutableModule {
         if imports.is_empty() {
             return Ok(None);
         }
+        if let Some(proof) = startup.composed_local_return(ir, &imports)? {
+            if let Some(image) =
+                lower::actions_with_composed_local_return(ir, imports.clone(), proof)
+            {
+                verify::module_with_composed_local_return(ir, &image, startup)?;
+                return Ok(Some(image));
+            }
+        }
         let donors = captura::ImportedDonors::checked(ir, startup, &imports)?;
         let image = lower::actions_with_imported_formals(ir, imports, &donors);
         if let Some(image) = &image {

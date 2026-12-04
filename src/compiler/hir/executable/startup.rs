@@ -260,6 +260,23 @@ impl StartupImport {
     }
 }
 
+/// Evidence that this exact action image shares one callback-free table
+/// publication. It does not identify a stream or authorize legacy demand.
+#[derive(Clone, Copy)]
+pub(super) struct ComposedLocalReturned<'a> {
+    import: StartupImport,
+    slots: &'a Rc<LexicalSlots>,
+}
+
+impl ComposedLocalReturned<'_> {
+    pub(super) fn matches(self, source: &HirProgram, imports: &[StartupImport]) -> bool {
+        imports == [self.import]
+            && source
+                .lexical_slots()
+                .is_some_and(|slots| Rc::ptr_eq(&slots, self.slots))
+    }
+}
+
 pub(crate) enum StartupStep<'hir> {
     Callable {
         slot: usize,
@@ -452,6 +469,26 @@ impl VerifiedStartup {
             ));
         }
         Ok(Some(proof))
+    }
+
+    pub(super) fn composed_local_return(
+        &self,
+        ir: ExecutionIr<'_>,
+        imports: &[StartupImport],
+    ) -> Result<Option<ComposedLocalReturned<'_>>, Error> {
+        self.verify_imports(ir, imports)?;
+        let &[import] = imports else {
+            return Ok(None);
+        };
+        let ty = &ir.program().node(import.body).ty;
+        // Native table admission supplies the closed primitive-record check.
+        Ok((self.stream.is_none()
+            && matches!(ty, Type::Table(_))
+            && crate::hir::kernel_call::native_whole_type(ty))
+        .then_some(ComposedLocalReturned {
+            import,
+            slots: &self.slots,
+        }))
     }
 
     pub(super) fn verify_imports(

@@ -1198,3 +1198,115 @@ fn strict_stream_factory_return_keeps_first_callback_fault_and_work_order() {
         }
     }
 }
+
+const COMPOSED_LOCAL_RETURN: &str =
+    include_str!("../../../../../benchmarks/fluxus_b08/composed-local-return.flx");
+
+#[test]
+fn strict_composed_local_return_owns_startup_and_demand_without_widening_preview() {
+    use crate::ExecutionBackend;
+
+    let direct = COMPOSED_LOCAL_RETURN.replace(
+        "    saved := make 3n\n    ! print (drain saved)",
+        "    ! print (drain (make 3n))",
+    );
+    let opaque = COMPOSED_LOCAL_RETURN.replace("saved := make 3n", "saved := @ &make 3n");
+    let other_demand = COMPOSED_LOCAL_RETURN.replace(
+        "rows :=",
+        "unsealed(items:stream[n]):[n] := stream.collect (stream.take 1n items)\n\nrows :=",
+    );
+    let second_table =
+        COMPOSED_LOCAL_RETURN.replace("!^ =>", "second := #: .{id := [3z 4z]}\n\n!^ =>");
+    let non_table = COMPOSED_LOCAL_RETURN
+        .replace("#: .{id:=[1z 2z]}", "[1z 2z]")
+        .replace("(:# rows)", "rows");
+    for (source, expected, admitted) in [
+        (
+            COMPOSED_LOCAL_RETURN,
+            "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
+            true,
+        ),
+        (
+            direct.as_str(),
+            "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
+            false,
+        ),
+        (
+            opaque.as_str(),
+            "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
+            false,
+        ),
+        (
+            other_demand.as_str(),
+            "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
+            false,
+        ),
+        (
+            second_table.as_str(),
+            "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
+            false,
+        ),
+        (non_table.as_str(), "before\n[2 3 4]\n[1 2]\nafter\n", false),
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend| {
+                let mut output = Vec::new();
+                let result = ExecutionBackend::during(backend, || {
+                    let mut execute = || {
+                        prepared.run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            true,
+                        )
+                    };
+                    if backend == ExecutionBackend::Vm {
+                        watch::during(execute)
+                    } else {
+                        execute()
+                    }
+                });
+                (result, output)
+            };
+            let (reference, stdout) = run(ExecutionBackend::Hir);
+            let (execution, _, work) = reference.unwrap();
+            assert_eq!(execution.status, 0);
+            assert_eq!(stdout, expected.as_bytes(), "{source}");
+            let (actual, stdout) = run(ExecutionBackend::Vm);
+            if admitted {
+                let (execution, metrics, vm_work) = actual.unwrap();
+                assert_eq!(execution.status, 0);
+                assert_eq!(stdout, expected.as_bytes());
+                assert_eq!(vm_work.unwrap().work_units, work.unwrap().work_units);
+                assert_eq!(metrics.hir_dispatches, 0);
+                assert_eq!(metrics.hir_fallback_dispatches, 0);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+                assert_eq!(metrics.vm_startup_initializer_publications, 1);
+                assert_eq!(metrics.vm_root_action_forced, 1);
+                assert_eq!(metrics.vm_owned_stream_collects, 1);
+                assert_eq!(metrics.vm_stream_publications, 1);
+                assert_eq!(metrics.vm_stream_callback_entries, 3);
+                assert_eq!(metrics.vm_stream_callback_returns, 3);
+
+                let (preview, stdout) = run(ExecutionBackend::Preview);
+                let (_, metrics, _) = preview.unwrap();
+                assert_eq!(stdout, expected.as_bytes());
+                assert_eq!(metrics.vm_owned_stream_collects, 0);
+            } else {
+                assert_eq!(
+                    actual.unwrap_err().message,
+                    "R0001: VM backend cannot own this program entry",
+                    "{source}"
+                );
+                assert!(stdout.is_empty(), "{source}");
+            }
+        }
+    }
+}

@@ -10,8 +10,8 @@ mod actio;
 mod constructio;
 mod exceptio;
 pub(super) use actio::{
-    actions, actions_with_formals, actions_with_imported_formals, actions_with_imports,
-    actions_with_stream_import,
+    actions, actions_with_composed_local_return, actions_with_formals,
+    actions_with_imported_formals, actions_with_imports, actions_with_stream_import,
 };
 
 struct Decl {

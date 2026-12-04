@@ -91,3 +91,19 @@ failure, the print after publication still executes, and the error is
 observed only at collection. Tests compare authored diagnostics and logical
 work boundaries in both optimization modes. Preview and the production
 default are unchanged.
+
+## One verified table initializer and a local returned plan
+
+`composed-local-return.flx` combines the exact stored-return stream proof
+with one independently verified eager table initializer. Its row schema is
+closed and contains only primitive fields. The startup token names the
+same admitted lexical layout and exact root import; it conveys no stream
+or callback evidence. The stream plan still comes only from the known
+factory, is stored in the root action or its immediate fallible body,
+and has one authored same-frame read into the sealed collector.
+
+The new path admits no other imported values, arbitrary local aliases,
+captured plans, opaque demand or direct-return substitutes. It does not
+change Preview or the production default. The independent verifier
+rejects mismatched startup admissions, stored-slot substitutions and
+attempts to downgrade the collector to a legacy native terminal.

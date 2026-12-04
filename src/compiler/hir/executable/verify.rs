@@ -18,6 +18,13 @@ mod actio;
 mod constructio;
 mod exceptio;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StreamClaims {
+    None,
+    Local,
+    ComposedLocalReturned,
+}
+
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
     module_with_startup(ir, image, None)
 }
@@ -27,28 +34,33 @@ pub(super) fn module_with_startup(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, startup, false, startup.is_some(), false)
+    let stream = if startup.is_some() {
+        StreamClaims::Local
+    } else {
+        StreamClaims::None
+    };
+    module_with_policy(ir, image, startup, false, stream, false)
 }
 
 pub(super) fn module_with_stream_startup(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, false, false, true)
+    module_with_policy(ir, image, None, false, StreamClaims::None, true)
 }
 
 pub(super) fn module_with_local_streams(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, false, true, false)
+    module_with_policy(ir, image, None, false, StreamClaims::Local, false)
 }
 
 pub(super) fn module_with_formals(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, true, true, false)
+    module_with_policy(ir, image, None, true, StreamClaims::Local, false)
 }
 
 pub(super) fn module_with_imported_formals(
@@ -56,7 +68,28 @@ pub(super) fn module_with_imported_formals(
     image: &ExecutableModule,
     startup: &VerifiedStartup,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, Some(startup), true, true, false)
+    module_with_policy(ir, image, Some(startup), true, StreamClaims::Local, false)
+}
+
+pub(super) fn module_with_composed_local_return(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+    startup: &VerifiedStartup,
+) -> Result<(), Error> {
+    if !image.general_actions() {
+        return Err(diagnose(
+            Span::default(),
+            "invalid composed local-return image",
+        ));
+    }
+    module_with_policy(
+        ir,
+        image,
+        Some(startup),
+        false,
+        StreamClaims::ComposedLocalReturned,
+        false,
+    )
 }
 
 fn module_with_policy(
@@ -64,7 +97,7 @@ fn module_with_policy(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
     admit_formals: bool,
-    local_stream_aliases: bool,
+    stream_claims: StreamClaims,
     stream_startup: bool,
 ) -> Result<(), Error> {
     if stream_startup {
@@ -86,7 +119,22 @@ fn module_with_policy(
     }
     image.verify_action_imports(ir, startup)?;
     let mut verifier = Verify::new(ir.program(), image)?;
-    verifier.local_stream_aliases = local_stream_aliases && image.general_actions();
+    verifier.local_stream_aliases = stream_claims == StreamClaims::Local && image.general_actions();
+    if stream_claims == StreamClaims::ComposedLocalReturned {
+        let proof = startup
+            .map(|plan| plan.composed_local_return(ir, &image.action_imports))
+            .transpose()?
+            .flatten()
+            .ok_or_else(|| diagnose(Span::default(), "missing composed table publication"))?;
+        verifier.stream_formals =
+            stream_site::formals::FormalSuppliers::derive_composed_local_return(
+                ir.program(),
+                &verifier.captura,
+                proof,
+                &image.action_imports,
+            )
+            .ok_or_else(|| diagnose(Span::default(), "missing composed local returned stream"))?;
+    }
     if verifier.local_stream_aliases && image.action_imports.is_empty() {
         verifier.stream_formals =
             stream_site::formals::FormalSuppliers::derive(ir.program(), &verifier.captura);
