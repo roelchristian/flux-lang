@@ -101,6 +101,26 @@ impl Machine<'_> {
                 eval.snapshot_named_reference(eval.load_at(env, source, symbol, span)?),
                 Event::VmNamedReification,
             ),
+            Capture::JoinKey { dest } => {
+                let node = eval.p.node(source);
+                let ExprKind::Reference(Target::Projection(field)) = &node.kind else {
+                    return Err(invariant(span, "invalid verified eager join key"));
+                };
+                if !eval.vm_startup_active {
+                    return Err(invariant(
+                        span,
+                        "join key outside the verified startup schedule",
+                    ));
+                }
+                return self.put(
+                    dest,
+                    crate::hir_eval::function(Function::Projection(
+                        field.clone(),
+                        eval.p.record_slot(source),
+                    )),
+                    span,
+                );
+            }
             Capture::Pure {
                 dest,
                 operand,

@@ -13,10 +13,14 @@ use std::{borrow::Cow, fmt::Write, rc::Rc};
 
 mod data;
 mod matmul;
+mod range_form;
+mod ready_comparison;
 mod stream;
+mod table_rows;
 pub(super) use data::DataStartup;
 pub(super) use matmul::MatmulStartup;
 pub(super) use stream::StreamStartup;
+pub(super) use table_rows::LiteralRowsStartup;
 
 /// A startup island may carry at most one narrow source certificate.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -25,6 +29,7 @@ pub(super) enum StartupClaim {
     Stream(StreamStartup),
     Matmul(MatmulStartup),
     ClosedData(DataStartup),
+    LiteralRows(LiteralRowsStartup),
 }
 
 impl StartupClaim {
@@ -34,6 +39,7 @@ impl StartupClaim {
             Self::Stream(proof) => StreamStartup::derive(ir) == Some(*proof),
             Self::Matmul(proof) => MatmulStartup::derive(ir) == Some(*proof),
             Self::ClosedData(proof) => DataStartup::derive(ir).as_ref() == Some(proof),
+            Self::LiteralRows(proof) => LiteralRowsStartup::derive(ir).as_ref() == Some(proof),
         }
     }
 
@@ -44,12 +50,25 @@ impl StartupClaim {
         }
     }
 
+    pub(super) fn join_key_reference(&self, owner: Origin, id: ExprId) -> bool {
+        matches!(self, Self::LiteralRows(proof) if proof.key_reference(owner, id))
+    }
+
+    fn join_result(&self, owner: Origin, id: ExprId) -> bool {
+        matches!(self, Self::LiteralRows(proof) if proof.join_result(owner, id))
+    }
+
+    pub(super) fn register_type(&self, ty: &Type) -> bool {
+        value_type(ty) || matches!(self, Self::LiteralRows(proof) if proof.contains_result(ty))
+    }
+
     fn kernel(&self, ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
         match self {
             Self::Ordinary => None,
             Self::Stream(proof) => proof.kernel(ir, owner, id),
             Self::Matmul(proof) => proof.kernel(ir, owner, id),
             Self::ClosedData(proof) => proof.kernel(owner, id),
+            Self::LiteralRows(proof) => proof.kernel(ir, owner, id),
         }
     }
 }
@@ -85,6 +104,9 @@ pub(super) fn may_evaluate(
         .and_then(|proof| proof.kernel(ir, owner, id))
         .is_some()
     {
+        return true;
+    }
+    if claim.join_result(owner, id) || claim.join_key_reference(owner, id) {
         return true;
     }
     let node = source.node(id);
@@ -124,6 +146,9 @@ pub(super) fn may_evaluate(
                         .iter()
                         .all(|arg| scalar(&source.node(*arg).ty).is_some())
         }
+        ExprKind::Call(Target::Symbol(_), _) => {
+            matches!(claim, StartupClaim::ClosedData(data) if data.matrix_call(owner, id))
+        }
         _ => false,
     }
 }
@@ -146,6 +171,7 @@ pub(super) fn initializer_value(
     claim: &StartupClaim,
 ) -> bool {
     value_type(&def.scheme.ty)
+        || claim.join_result(owner, def.body)
         || claim
             .stream()
             .and_then(|proof| proof.kernel(ir, owner, def.body))
@@ -387,6 +413,7 @@ impl VerifiedStartup {
                 match &image.startup_claim {
                     StartupClaim::Stream(_) => "incorrect inert startup stream certificate",
                     StartupClaim::ClosedData(_) => "incorrect numeric data startup certificate",
+                    StartupClaim::LiteralRows(_) => "incorrect literal rows startup certificate",
                     _ => "incorrect eager matrix product certificate",
                 },
             ));

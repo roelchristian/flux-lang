@@ -61,6 +61,8 @@ fn execute_checked(
                 #[cfg(test)]
                 tests::record(tests::Transition::Return(slot, def.body, function));
                 #[cfg(test)]
+                tests::observe_pair_table(slot, &value);
+                #[cfg(test)]
                 let observed = tests::capture_dense_publication(slot, &value);
                 eval.put_slot(0, slot, value, def.span)?;
                 #[cfg(test)]

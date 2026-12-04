@@ -790,11 +790,11 @@ const RANGE_SLOTS: &str = include_str!("../../../../benchmarks/initium_ii/eager-
 fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
     let scalar = RANGE_CAST.replace("[2n 2n] (.. 1z 4z)", "[] (.. 2z 2z)");
     let empty = RANGE_CAST.replace("[2n 2n] (.. 1z 4z)", "[0n] (.. 2z 1z)");
-    for (source, count, expected) in [
-        (RANGE_CAST, 1, b"[1 2 3 4]\n".as_slice()),
-        (RANGE_SLOTS, 7, b"[1 2 3 4]\n".as_slice()),
-        (scalar.as_str(), 1, b"[2]\n".as_slice()),
-        (empty.as_str(), 1, b"[]\n".as_slice()),
+    for (source, count, expected, inline) in [
+        (RANGE_CAST, 1, b"[1 2 3 4]\n".as_slice(), true),
+        (RANGE_SLOTS, 7, b"[1 2 3 4]\n".as_slice(), false),
+        (scalar.as_str(), 1, b"[2]\n".as_slice(), true),
+        (empty.as_str(), 1, b"[]\n".as_slice(), false),
     ] {
         program(source, |ready| {
             for optimize in [false, true] {
@@ -823,6 +823,10 @@ fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
                 assert_eq!(vm.vm_startup_initializer_returns, count);
                 assert_eq!(vm.vm_startup_initializer_publications, count);
                 assert_eq!(vm.vm_startup_numeric_calls, 3);
+                assert_eq!(
+                    vm.vm_startup_packed_range_forms,
+                    usize::from(optimize && inline)
+                );
                 assert_eq!(vm.hir_dispatches, 0);
                 assert_eq!(vm.hir_fallback_dispatches, 0);
                 assert_eq!(vm.hir_root_action_entries, 0);
@@ -831,10 +835,221 @@ fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
                 let (_, preview, preview_work) = preview.unwrap();
                 assert_eq!(preview_work, work);
                 assert_eq!(preview.vm_startup_numeric_calls, 0);
+                assert_eq!(preview.vm_startup_packed_range_forms, 0);
                 assert_eq!(preview.vm_startup_initializer_publications, 0);
             }
         });
     }
+}
+
+#[test]
+fn initium_packed_startup_elides_the_boxed_range_not_its_work_or_lease() {
+    let large = RANGE_CAST
+        .replace("[2n 2n] (.. 1z 4z)", "[8000n] (.. 1z 8000z)")
+        .replace("(arr.ravel a)", "(dim a)");
+    program(&large, |ready| {
+        let run = |backend: ExecutionBackend, optimize, max_memory| {
+            backend.during(|| {
+                let mut out = Vec::new();
+                let mut options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                options.resources.max_memory = max_memory;
+                let result = ready.run_with_host_resource_metrics(
+                    &mut crate::FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut out,
+                    options,
+                );
+                (out, result)
+            })
+        };
+        let max_memory = RuntimeOptions::default().resources.max_memory;
+        let (ordinary_out, ordinary) = run(ExecutionBackend::Vm, false, max_memory);
+        let (packed_out, packed) = run(ExecutionBackend::Vm, true, max_memory);
+        let (hir_out, hir) = run(ExecutionBackend::Hir, true, max_memory);
+        assert_eq!(ordinary_out, b"[8000]\n");
+        assert_eq!(packed_out, ordinary_out);
+        assert_eq!(hir_out, ordinary_out);
+        let (_, ordinary) = ordinary.unwrap();
+        let (_, packed) = packed.unwrap();
+        let (_, hir) = hir.unwrap();
+        assert_eq!(packed.work_units, ordinary.work_units);
+        assert_eq!(packed.work_units, hir.work_units);
+        // The packed initializer retains two 64KB buffers at conversion,
+        // rather than a boxed 8000-element range plus the form buffer.
+        assert!(packed.tracked_peak_bytes < 256 * 1024);
+        assert!(ordinary.tracked_peak_bytes > packed.tracked_peak_bytes);
+        for backend in [ExecutionBackend::Vm, ExecutionBackend::Hir] {
+            let (output, result) = run(backend, true, 40 * 1024);
+            assert!(output.is_empty());
+            let fault = result.unwrap_err();
+            assert_eq!(fault.start, large.find("(..").unwrap());
+            assert!(fault.message.contains("memory"), "{fault:?}");
+        }
+    });
+}
+
+#[test]
+fn initium_packed_startup_declines_wide_endpoints() {
+    let wide = RANGE_CAST.replace(".. 1z 4z", ".. 9223372036854775808z 9223372036854775811z");
+    program(&wide, |ready| {
+        let run = |backend: ExecutionBackend| {
+            backend.during(|| measured(&ready, false, RuntimeOptions::default()))
+        };
+        let (out, vm) = run(ExecutionBackend::Vm);
+        let (expected, hir) = run(ExecutionBackend::Hir);
+        let (status, counters, work) = vm.unwrap();
+        let (expected_status, _, expected_work) = hir.unwrap();
+        assert_eq!(
+            (out, status, work),
+            (expected, expected_status, expected_work)
+        );
+        assert_eq!(counters.vm_startup_numeric_calls, 3);
+        assert_eq!(counters.vm_startup_packed_range_forms, 0);
+        assert_eq!(counters.hir_dispatches, 0);
+    });
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn initium_packed_startup_retains_the_second_controlled_range_chunk() {
+    use super::super::audit::Request;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    struct AuditDir(PathBuf);
+    impl Drop for AuditDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "flux-controlled-range-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&path).unwrap();
+    let audit = AuditDir(path);
+
+    let source = |n| {
+        RANGE_CAST
+            .replace("[2n 2n] (.. 1z 4z)", &format!("[{n}n] (.. 1z {n}z)"))
+            .replace("(arr.ravel a)", "(dim a)")
+            .replace("!^ =>", "b := <= (-: a) a\n!^ =>")
+    };
+    let short = source(256);
+    let long = source(257);
+    let form_span = short.find("(form").unwrap();
+    let range_span = long.find("(..").unwrap();
+    let cancelled_at = |result: &Result<u8, Error>, start| {
+        result
+            .as_ref()
+            .is_err_and(|err| err.start == start && err.message.contains("execution cancelled"))
+    };
+
+    program(&short, |short| {
+        program(&long, |long| {
+            let run = |ready: &Prepared<'_>, optimize, controlled: bool, cutoff| {
+                ExecutionBackend::Vm.during(|| {
+                    let token = CancellationToken::new();
+                    let invoke = || {
+                        embedded(
+                            ready,
+                            false,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            controlled.then_some(&token),
+                        )
+                    };
+                    let (out, result) = match cutoff {
+                        Some(count) => during_poll_countdown(count, invoke),
+                        None => invoke(),
+                    };
+                    (out, result.map(|exit| exit.status))
+                })
+            };
+            // Both fixtures have the same prefix and operand syntax. At this
+            // poll the ordinary 256-element case has advanced to Form; the
+            // 257-element case is still at Range, because item 257 checkpoints.
+            let cutoff = (0..32)
+                .find(|&count| {
+                    let short = run(&short, false, true, Some(count));
+                    let long = run(&long, false, true, Some(count));
+                    cancelled_at(&short.1, form_span) && cancelled_at(&long.1, range_span)
+                })
+                .expect("the generic range must poll again for item 257");
+
+            let observed = |name, optimize, controlled, cutoff| {
+                let sidecar = audit.0.join(name);
+                let result = Request::during_strict_test(sidecar.clone(), || {
+                    run(&long, optimize, controlled, cutoff)
+                });
+                let text = fs::read_to_string(sidecar).unwrap();
+                let mut rows = text.lines();
+                let row: serde_json::Value = serde_json::from_str(rows.next().unwrap()).unwrap();
+                assert!(rows.next().is_none(), "execution restarted");
+                assert_eq!(row["schema"], 2);
+                assert_eq!(row["backend"], "vm");
+                assert_eq!(row["reference_audit"], "strict");
+                assert_eq!(row["reference_trace"]["complete"], true);
+                for field in [
+                    "hir_eval_entries",
+                    "hir_fallback_entries",
+                    "hir_root_action_entries",
+                    "reference_eval_entries",
+                    "reference_reentries_refused",
+                    "unsupported_entries",
+                ] {
+                    assert_eq!(row[field], 0, "{field}");
+                }
+                (result, row)
+            };
+            let (off, off_aux) = observed("cancel-off", false, true, Some(cutoff));
+            let (on, on_aux) = observed("cancel-on", true, true, Some(cutoff));
+            assert_eq!(on, off);
+            assert!(off.0.is_empty() && cancelled_at(&off.1, range_span));
+            for row in [&off_aux, &on_aux] {
+                assert_eq!(row["startup"]["initializers_entered"], 1);
+                assert_eq!(row["startup"]["initializers_published"], 0);
+                assert_eq!(row["startup"]["numeric_calls"], 1);
+                assert_eq!(row["startup"]["packed_range_forms"], 0);
+                assert_eq!(row["startup"]["ready_compare_attempted"], 0);
+                assert_eq!(row["startup"]["ready_compare_committed"], 0);
+                assert_eq!(row["startup"]["ready_compare_replayed"], 0);
+                assert_eq!(row["paths"]["root_action_forced"], 0);
+            }
+
+            let (off, off_aux) = observed("complete-off", false, true, None);
+            let (on, on_aux) = observed("complete-on", true, true, None);
+            assert_eq!(on, off);
+            assert_eq!(off, (b"[257]\n".to_vec(), Ok(0)));
+            for row in [&off_aux, &on_aux] {
+                assert_eq!(row["startup"]["initializers_published"], 2);
+                assert_eq!(row["startup"]["numeric_calls"], 5);
+                assert_eq!(row["startup"]["packed_range_forms"], 0);
+                assert_eq!(row["startup"]["ready_compare_attempted"], 0);
+                assert_eq!(row["startup"]["ready_compare_committed"], 0);
+                assert_eq!(row["startup"]["ready_compare_replayed"], 0);
+            }
+            let (positive, row) = observed("uncontrolled-on", true, false, None);
+            assert_eq!(positive, off);
+            assert_eq!(row["startup"]["packed_range_forms"], 1);
+            assert_eq!(row["startup"]["ready_compare_attempted"], 1);
+            assert_eq!(row["startup"]["ready_compare_committed"], 1);
+            assert_eq!(row["startup"]["ready_compare_replayed"], 0);
+        })
+    });
 }
 
 #[test]
@@ -895,7 +1110,7 @@ fn initium_closed_data_preserves_authored_failure_and_work_boundaries() {
 
 #[test]
 fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
-    let unsupported = RANGE_CAST.replace("!^ =>", "b := + a 1r\n!^ =>");
+    let unsupported = RANGE_CAST.replace("!^ =>", "b := - a 1r\n!^ =>");
     program(&unsupported, |ready| {
         for optimize in [false, true] {
             let options = RuntimeOptions {
@@ -936,7 +1151,7 @@ fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
 const REAL_COMPARE: &str = include_str!("../../../../benchmarks/initium_ii/eager-real-compare.flx");
 
 #[test]
-fn initium_closed_real_compare_keeps_separate_ordered_kernels_and_signed_zero() {
+fn initium_closed_real_compare_preserves_ordered_charges_and_signed_zero() {
     let scalar = REAL_COMPARE.replace("[3n] (.. -1z 1z)", "[] (.. 0z 0z)");
     let empty = REAL_COMPARE.replace("[3n] (.. -1z 1z)", "[0n] (.. 1z 0z)");
     let broadcast = REAL_COMPARE.replace("<= (-: a) a", "<= (-: a) (:r (form [1n] (.. 0z 0z)))");
@@ -975,6 +1190,10 @@ fn initium_closed_real_compare_keeps_separate_ordered_kernels_and_signed_zero() 
                 assert_eq!(metrics.vm_startup_initializer_returns, 3);
                 assert_eq!(metrics.vm_startup_initializer_publications, 3);
                 assert_eq!(metrics.vm_startup_numeric_calls, sites);
+                let eligible = usize::from(optimize && sites == 6);
+                assert_eq!(metrics.vm_startup_ready_compare_attempts, eligible);
+                assert_eq!(metrics.vm_startup_ready_compare_commits, eligible);
+                assert_eq!(metrics.vm_startup_ready_compare_replays, 0);
                 assert_eq!(metrics.hir_dispatches, 0);
                 assert_eq!(metrics.hir_fallback_dispatches, 0);
                 assert_eq!(metrics.hir_root_action_entries, 0);
@@ -989,9 +1208,47 @@ fn initium_closed_real_compare_keeps_separate_ordered_kernels_and_signed_zero() 
                 );
                 assert_eq!(preview.vm_startup_initializer_publications, 0);
                 assert_eq!(preview.vm_startup_numeric_calls, 0);
+                assert_eq!(preview.vm_startup_ready_compare_attempts, 0);
+                assert_eq!(preview.vm_startup_ready_compare_commits, 0);
             }
         });
     }
+}
+
+#[test]
+fn initium_ready_comparison_reuses_the_earlier_array_when_headroom_declines() {
+    let source = include_str!("../../../../benchmarks/initium_ii/eager-fused-comparison.flx");
+    program(source, |ready| {
+        let wide = RuntimeOptions::default();
+        let mut limited = wide;
+        // Insufficient headroom for the conservative ready-plan proof,
+        // but adequate for the two authored packed native operations.
+        limited.resources.max_memory = 256 * 1024;
+        let run = |options| ExecutionBackend::Vm.during(|| measured(&ready, false, options));
+        let (packed_out, packed) = run(wide);
+        let (ordinary_out, ordinary) = run(limited);
+        assert!(packed_out.is_empty() && ordinary_out.is_empty());
+        let (packed_status, packed, packed_work) = packed.unwrap();
+        let (ordinary_status, ordinary, ordinary_work) = ordinary.unwrap();
+        assert_eq!(packed_status, 0);
+        assert_eq!(
+            (ordinary_status, ordinary_work),
+            (packed_status, packed_work)
+        );
+        assert_eq!(packed.vm_startup_ready_compare_attempts, 1);
+        assert_eq!(packed.vm_startup_ready_compare_commits, 1);
+        assert_eq!(ordinary.vm_startup_ready_compare_attempts, 1);
+        assert_eq!(ordinary.vm_startup_ready_compare_commits, 0);
+        for evidence in [packed, ordinary] {
+            assert_eq!(evidence.vm_startup_ready_compare_replays, 0);
+            assert_eq!(evidence.vm_startup_numeric_calls, 5);
+            assert_eq!(evidence.vm_startup_initializer_entries, 2);
+            assert_eq!(evidence.vm_startup_initializer_publications, 2);
+            assert_eq!(evidence.hir_dispatches, 0);
+            assert_eq!(evidence.hir_fallback_dispatches, 0);
+            assert_eq!(evidence.hir_root_action_entries, 0);
+        }
+    });
 }
 
 #[test]
@@ -1062,6 +1319,358 @@ fn initium_closed_real_compare_preserves_operand_failure_and_work_boundaries() {
                     "limit {cap}; optimize={optimize}"
                 );
             }
+        }
+    });
+}
+
+const REAL_MATRIX_WRAPPER: &str =
+    include_str!("../../../../benchmarks/initium_ii/eager-real-matrix-wrapper.flx");
+
+#[test]
+fn initium_closed_matrix_wrapper_publishes_ordered_real_cells_without_fallback() {
+    program(REAL_MATRIX_WRAPPER, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let (expected, hir) = run(ExecutionBackend::Hir);
+            let ((actual, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+            let (hir_status, _, hir_work) = hir.unwrap();
+            let (status, vm, work) = vm.unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(actual, b"[2 2]\n[14 32 32 77]\n");
+            assert_eq!((status, work), (hir_status, hir_work));
+            assert!(matches!(
+                transitions.as_slice(),
+                [
+                    Transition::Callable(0),
+                    Transition::Enter(1, ..),
+                    Transition::Return(1, ..),
+                    Transition::Publish(1, ..),
+                    Transition::Enter(2, ..),
+                    Transition::Return(2, ..),
+                    Transition::Publish(2, ..)
+                ]
+            ));
+            assert_eq!(vm.vm_startup_initializer_publications, 2);
+            assert_eq!(vm.vm_startup_numeric_calls, 4);
+            assert_eq!(vm.packed_matrix_products, usize::from(optimize));
+            assert_eq!(vm.hir_dispatches, 0);
+            assert_eq!(vm.hir_fallback_dispatches, 0);
+            assert_eq!(vm.hir_root_action_entries, 0);
+            let (preview_output, preview) = run(ExecutionBackend::Preview);
+            let (preview_status, preview, preview_work) = preview.unwrap();
+            assert_eq!(
+                (preview_output, preview_status, preview_work),
+                (actual, status, work)
+            );
+            assert_eq!(preview.vm_startup_initializer_publications, 0);
+            assert_eq!(preview.vm_startup_numeric_calls, 0);
+        }
+    });
+}
+
+#[test]
+fn initium_closed_matrix_wrapper_preserves_source_failure_and_budget_order() {
+    for (extent, culprit, diagnostic, published) in [
+        ("[6n]", "arr.mul a b", "arr.mul requires rank-two arrays", 1),
+        (
+            "[6n 2n]",
+            "(form",
+            "array shape does not match the number of elements",
+            0,
+        ),
+    ] {
+        let changed = REAL_MATRIX_WRAPPER.replace("[2n 3n]", extent);
+        program(&changed, |ready| {
+            for optimize in [false, true] {
+                let options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                let run = |backend: ExecutionBackend| {
+                    let (out, result) = backend.during(|| measured(&ready, false, options));
+                    (out, result.map(|(status, _, work)| (status, work)))
+                };
+                let ((out, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+                let (hir_out, hir) = run(ExecutionBackend::Hir);
+                assert_eq!(out, hir_out);
+                assert!(out.is_empty());
+                assert_eq!(vm, hir);
+                let failure = vm.unwrap_err();
+                assert_eq!(failure.start, changed.find(culprit).unwrap());
+                assert!(failure.message.contains(diagnostic), "{failure:?}");
+                assert_eq!(
+                    transitions
+                        .iter()
+                        .filter(|item| matches!(item, Transition::Publish(..)))
+                        .count(),
+                    published
+                );
+                assert!(matches!(transitions.last(), Some(Transition::Enter(..))));
+            }
+        });
+    }
+    program(REAL_MATRIX_WRAPPER, |ready| {
+        for optimize in [false, true] {
+            let base = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                let (out, result) = backend.during(|| measured(&ready, false, options));
+                (out, result.map(|(status, _, work)| (status, work)))
+            };
+            let work = run(ExecutionBackend::Hir, base).1.unwrap().1;
+            for cap in 1..=work {
+                let mut options = base;
+                options.resources.max_work = cap;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, options),
+                    run(ExecutionBackend::Hir, options),
+                    "work limit {cap}; optimize={optimize}"
+                );
+            }
+        }
+    });
+}
+
+const LITERAL_ROWS: &str = include_str!("../../../../benchmarks/initium_ii/eager-literal-rows.flx");
+
+#[test]
+fn initium_literal_rows_startup_publishes_rows_and_empty_schema_in_order() {
+    const GOLDEN: &[u8] =
+        b"[{id := 1; due := 800; paid := 780} {id := 2; due := 500; paid := 540}]\n\
+[{id := 2; name := silver} {id := 1; name := gold}]\n[]\n";
+    program(LITERAL_ROWS, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let (reference, hir) = run(ExecutionBackend::Hir);
+            assert_eq!(reference, GOLDEN);
+            let ((out, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+            assert_eq!(out, reference);
+            let (status, vm, work) = vm.unwrap();
+            let (hir_status, _, hir_work) = hir.unwrap();
+            assert_eq!((status, work), (hir_status, hir_work));
+            let published: Vec<_> = transitions
+                .iter()
+                .filter_map(|transition| match transition {
+                    Transition::Publish(slot, ..) => Some(*slot),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(published, [0, 1, 2]);
+            assert_eq!(vm.vm_startup_initializer_entries, 3);
+            assert_eq!(vm.vm_startup_initializer_returns, 3);
+            assert_eq!(vm.vm_startup_initializer_publications, 3);
+            assert_eq!(vm.nucleus_relational_calls, 6);
+            assert_eq!(vm.hir_dispatches, 0);
+            assert_eq!(vm.hir_fallback_dispatches, 0);
+            assert_eq!(vm.hir_root_action_entries, 0);
+
+            let (preview_out, preview) = run(ExecutionBackend::Preview);
+            assert_eq!(preview_out, reference);
+            let (status, preview, preview_work) = preview.unwrap();
+            assert_eq!((status, preview_work), (hir_status, work));
+            assert_eq!(preview.vm_startup_initializer_publications, 0);
+        }
+    });
+}
+
+#[test]
+fn initium_literal_rows_startup_preserves_work_and_first_cell_failure() {
+    program(LITERAL_ROWS, |ready| {
+        for optimize in [false, true] {
+            let base = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                let (output, result) = backend.during(|| measured(&ready, false, options));
+                (output, result.map(|(status, _, work)| (status, work)))
+            };
+            let (_, hir) = run(ExecutionBackend::Hir, base);
+            for cap in 1..=hir.unwrap().1 {
+                let mut options = base;
+                options.resources.max_work = cap;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, options),
+                    run(ExecutionBackend::Hir, options),
+                    "work {cap} optimize={optimize}"
+                );
+            }
+            let mut options = base;
+            options.resources.max_exact_bits = 8;
+            let hir = run(ExecutionBackend::Hir, options);
+            assert_eq!(
+                hir.1.as_ref().unwrap_err().start,
+                LITERAL_ROWS.find("800z").unwrap()
+            );
+            let (vm, partial) = trace(|| run(ExecutionBackend::Vm, options));
+            assert_eq!(vm, hir);
+            assert!(vm.0.is_empty());
+            assert!(matches!(partial.as_slice(), [Transition::Enter(0, ..)]));
+        }
+    });
+}
+
+#[test]
+fn initium_literal_rows_startup_still_refuses_unowned_reconciliation_schedule() {
+    const FULL: &str =
+        include_str!("../../../../benchmarks/oeconomia/composite-reconciliation/canonical.flx");
+    program(FULL, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let (hir, reference) =
+                ExecutionBackend::Hir.during(|| measured(&ready, false, options));
+            assert!(!hir.is_empty());
+            assert!(reference.is_ok());
+            let ((out, vm), partial) =
+                trace(|| ExecutionBackend::Vm.during(|| measured(&ready, false, options)));
+            assert!(out.is_empty() && partial.is_empty());
+            assert!(vm
+                .unwrap_err()
+                .message
+                .contains("VM backend cannot own an eager initializer"));
+        }
+    });
+}
+
+type ObservedJoin = Vec<(i128, i128)>;
+
+thread_local! {
+    static JOIN_SLOT: Cell<Option<usize>> = const { Cell::new(None) };
+    static JOIN_PAIRS: RefCell<Option<ObservedJoin>> = const { RefCell::new(None) };
+}
+
+pub(super) fn observe_pair_table(slot: usize, value: &crate::hir_eval::V) {
+    use crate::hir_eval::V;
+    if JOIN_SLOT.get() != Some(slot) {
+        return;
+    }
+    let V::Table(table) = value else {
+        panic!("expected joined table publication");
+    };
+    // This test retains only small primitive tags, not table backing,
+    // temporary rows, or allocation leases.
+    assert!(table.len() <= 16);
+    let tag = |row: &V| {
+        let V::Record(row) = row else {
+            panic!("expected a record row")
+        };
+        let Some(V::Exact(tag)) = row.field("tag") else {
+            panic!("expected a row tag")
+        };
+        tag.numerator()
+    };
+    let observed = (0..table.len())
+        .map(|i| {
+            let V::Tuple(row) = table.get(i).unwrap() else {
+                panic!("expected paired join row");
+            };
+            let [left, right] = row.as_ref() else {
+                panic!("expected two rows")
+            };
+            (tag(left), tag(right))
+        })
+        .collect();
+    let _ = JOIN_PAIRS.replace(Some(observed));
+}
+
+fn watch_join<T>(slot: usize, run: impl FnOnce() -> T) -> (T, Option<ObservedJoin>) {
+    struct Restore(Option<usize>, Option<ObservedJoin>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            JOIN_SLOT.set(self.0);
+            let _ = JOIN_PAIRS.replace(self.1.take());
+        }
+    }
+    let _restore = Restore(JOIN_SLOT.replace(Some(slot)), JOIN_PAIRS.take());
+    let result = run();
+    (result, JOIN_PAIRS.take())
+}
+
+const KEYED_JOIN: &str =
+    include_str!("../../../../benchmarks/initium_ii/eager-keyed-inner-join.flx");
+
+#[test]
+fn initium_keyed_inner_join_uses_exact_native_keys_and_stable_pairs() {
+    program(KEYED_JOIN, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let (hir_out, hir) = run(ExecutionBackend::Hir);
+            assert_eq!(hir_out, b"joined\n");
+            let ((out, vm), observed) = watch_join(2, || run(ExecutionBackend::Vm));
+            assert_eq!(out, hir_out);
+            let (status, vm, work) = vm.unwrap();
+            let (hir_status, _, hir_work) = hir.unwrap();
+            assert_eq!((status, work), (hir_status, hir_work));
+            assert_eq!(
+                observed.unwrap(),
+                [(10, 102), (10, 103), (20, 101), (30, 102), (30, 103)],
+            );
+            assert_eq!(vm.vm_startup_initializer_publications, 3);
+            assert_eq!(vm.nucleus_relational_calls, 3);
+            assert_eq!(vm.hir_dispatches, 0);
+            assert_eq!(vm.hir_fallback_dispatches, 0);
+            assert_eq!(vm.hir_root_action_entries, 0);
+            let (preview_out, preview) = run(ExecutionBackend::Preview);
+            assert_eq!(preview_out, hir_out);
+            assert_eq!(preview.unwrap().1.vm_startup_initializer_publications, 0);
+        }
+    });
+}
+
+#[test]
+fn initium_keyed_inner_join_preserves_work_and_the_output_limit() {
+    program(KEYED_JOIN, |ready| {
+        for optimize in [false, true] {
+            let base = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                let (out, value) = backend.during(|| measured(&ready, false, options));
+                (out, value.map(|(status, _, work)| (status, work)))
+            };
+            let work = run(ExecutionBackend::Hir, base).1.unwrap().1;
+            for cap in 1..=work {
+                let mut options = base;
+                options.resources.max_work = cap;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, options),
+                    run(ExecutionBackend::Hir, options)
+                );
+            }
+            let mut options = base;
+            options.resources.max_elements = 4;
+            let hir = run(ExecutionBackend::Hir, options);
+            assert!(hir.0.is_empty());
+            assert!(hir
+                .1
+                .as_ref()
+                .unwrap_err()
+                .message
+                .contains("join output row limit exceeded"));
+            let (vm, partial) = trace(|| run(ExecutionBackend::Vm, options));
+            assert_eq!(vm, hir);
+            assert!(matches!(partial.last(), Some(Transition::Enter(2, ..))));
         }
     });
 }
