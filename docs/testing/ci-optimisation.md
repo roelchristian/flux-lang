@@ -80,6 +80,30 @@ or missing dependency. The workflow mapping retains every original runtime
 command, six exact-name guards, calibration identity/refusal checks and evidence
 upload.
 
-Post-change hosted timings and verification are recorded here after running the
-PR workflow. The immutable pre-change API evidence is in
-[ci-baseline.json](ci-baseline.json).
+The [successful cold-cache PR run](https://github.com/roelchristian/flux-lang/actions/runs/47337937104)
+at `e752902` passed all four lanes and the final aggregate. All three compiled
+lanes reported `No cache found`; quality bypassed the dependency cache.
+[ci-optimised.json](ci-optimised.json) records job and step timestamps; the
+immutable pre-change API evidence remains in [ci-baseline.json](ci-baseline.json).
+
+| Metric | Latest main | PR #352 baseline | Optimised PR |
+| --- | ---: | ---: | ---: |
+| Rust workflow duration | 383 s | 522 s | **152 s** |
+| Earliest job start through final gate | 381 s | 520 s | **149 s** |
+| Summed observed runner wall time | 381 s (Rust only) | 670 s (Rust + extended) | **405 s** (all five jobs) |
+
+The new workflow took **60.3% less elapsed time than latest main**, and 70.9%
+less than PR #352. Summed runner time fell 39.6% against that paired PR baseline.
+Against main's narrower single job it increased 6.3%, while adding full Python
+contracts, all six extended cases and expanded oracles. Different hosted
+runners and the change from Ubuntu 26.04 to pinned 24.04 prevent attributing the
+entire difference to one setting or treating these observations as a forecast.
+
+The quality/default/audit/release lanes took 37/122/103/140 seconds respectively;
+the aggregate took three seconds, following a six-second dispatch gap. The
+release lane passed every exact-name guard and scale case, independent oracle,
+Transitus calibration/refusal and quota smoke, then uploaded its evidence.
+The first setup-only attempt failed because a composite input rejected
+`success()`; the repaired action uses its own successful-job postcondition and
+the supported event/ref expression. That failed attempt is excluded from the
+successful-run comparison. Warm-cache savings are not yet measured.

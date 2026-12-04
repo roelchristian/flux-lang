@@ -1,0 +1,436 @@
+{
+  "revision": "e752902c60d75c28f90498944ccdaf6e61391feb",
+  "workflow_run_url": "https://github.com/roelchristian/flux-lang/actions/runs/47337937104",
+  "run_id": 47337937104,
+  "event": "pull_request",
+  "conclusion": "success",
+  "workflow_duration_seconds": 152,
+  "job_span_seconds": 149,
+  "summed_job_wall_seconds": 405,
+  "metric_notes": [
+    "Workflow duration from GitHub timing API; job span from earliest start through aggregate completion; summed job wall is not billed minutes.",
+    "All three compiled lanes explicitly reported No cache found; quality cache disabled.",
+    "Hosted observations are not a controlled same-runner benchmark. Production/test sources unchanged from main a209da9; workflows and Ubuntu runner selection changed.",
+    "First attempt 47337796466 failed composite input validation and is excluded from successful-run timing; fixed before this run.",
+    "Concordia candidate builds and controlled performance gates remain unchanged."
+  ],
+  "comparisons": [
+    {
+      "baseline": "latest main a209da9",
+      "workflow_run_id": 47334645335,
+      "workflow_duration_seconds": 383,
+      "runner_wall_seconds": 381,
+      "workflow_latency_reduction_percent": 60.3,
+      "scope_note": "Main baseline contains one Rust job; new run also contains extended and complete Python qualification."
+    },
+    {
+      "baseline": "PR #352 3388531",
+      "workflow_duration_seconds": 522,
+      "summed_rust_and_extended_job_wall_seconds": 670,
+      "workflow_latency_reduction_percent": 70.9,
+      "summed_job_wall_reduction_percent": 39.6
+    },
+    {
+      "baseline": "PR #351 a796d8e",
+      "workflow_duration_seconds": 443,
+      "summed_rust_and_extended_job_wall_seconds": 603,
+      "workflow_latency_reduction_percent": 65.7,
+      "summed_job_wall_reduction_percent": 32.8
+    }
+  ],
+  "jobs": [
+    {
+      "id": 145058009599,
+      "name": "Formatting and Python contracts",
+      "conclusion": "success",
+      "started_at": "2026-12-04T12:50:11Z",
+      "completed_at": "2026-12-04T12:50:48Z",
+      "wall_seconds": 37,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:11Z",
+          "completed_at": "2026-12-04T12:50:12Z",
+          "seconds": 1
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:12Z",
+          "completed_at": "2026-12-04T12:50:13Z",
+          "seconds": 1
+        },
+        {
+          "name": "Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:13Z",
+          "completed_at": "2026-12-04T12:50:22Z",
+          "seconds": 9
+        },
+        {
+          "name": "Formatting",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:22Z",
+          "completed_at": "2026-12-04T12:50:25Z",
+          "seconds": 3
+        },
+        {
+          "name": "Verify Linux ELF fixture tools",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:25Z",
+          "completed_at": "2026-12-04T12:50:25Z",
+          "seconds": 0
+        },
+        {
+          "name": "Execution ownership and all Python contracts",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:25Z",
+          "completed_at": "2026-12-04T12:50:46Z",
+          "seconds": 21
+        },
+        {
+          "name": "Post Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:46Z",
+          "completed_at": "2026-12-04T12:50:46Z",
+          "seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:46Z",
+          "completed_at": "2026-12-04T12:50:46Z",
+          "seconds": 0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:46Z",
+          "completed_at": "2026-12-04T12:50:46Z",
+          "seconds": 0
+        }
+      ]
+    },
+    {
+      "id": 145058010016,
+      "name": "Release and extended qualification / Release build, oracles and scale qualification",
+      "conclusion": "success",
+      "started_at": "2026-12-04T12:50:11Z",
+      "completed_at": "2026-12-04T12:52:31Z",
+      "wall_seconds": 140,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:11Z",
+          "completed_at": "2026-12-04T12:50:12Z",
+          "seconds": 1
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:12Z",
+          "completed_at": "2026-12-04T12:50:14Z",
+          "seconds": 2
+        },
+        {
+          "name": "Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:14Z",
+          "completed_at": "2026-12-04T12:50:23Z",
+          "seconds": 9
+        },
+        {
+          "name": "Record evidence identity",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:23Z",
+          "completed_at": "2026-12-04T12:50:23Z",
+          "seconds": 0
+        },
+        {
+          "name": "Release build",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:23Z",
+          "completed_at": "2026-12-04T12:51:58Z",
+          "seconds": 95
+        },
+        {
+          "name": "Record release build identity",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:58Z",
+          "completed_at": "2026-12-04T12:51:58Z",
+          "seconds": 0
+        },
+        {
+          "name": "Numerical execution equivalence smoke",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:58Z",
+          "completed_at": "2026-12-04T12:51:59Z",
+          "seconds": 1
+        },
+        {
+          "name": "Transitus preview and fail-closed gate",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:59Z",
+          "completed_at": "2026-12-04T12:52:00Z",
+          "seconds": 1
+        },
+        {
+          "name": "Exact systems and decomposition residuals",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:00Z",
+          "completed_at": "2026-12-04T12:52:00Z",
+          "seconds": 0
+        },
+        {
+          "name": "Typed relational and interchange smoke",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:00Z",
+          "completed_at": "2026-12-04T12:52:01Z",
+          "seconds": 1
+        },
+        {
+          "name": "Mensura calibration oracle",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:01Z",
+          "completed_at": "2026-12-04T12:52:01Z",
+          "seconds": 0
+        },
+        {
+          "name": "Linux process quota contract",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:01Z",
+          "completed_at": "2026-12-04T12:52:01Z",
+          "seconds": 0
+        },
+        {
+          "name": "Complete examples execution matrix",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:01Z",
+          "completed_at": "2026-12-04T12:52:08Z",
+          "seconds": 7
+        },
+        {
+          "name": "Independent generic-definition scale qualification",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:08Z",
+          "completed_at": "2026-12-04T12:52:13Z",
+          "seconds": 5
+        },
+        {
+          "name": "Tail and callback scale qualification",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:13Z",
+          "completed_at": "2026-12-04T12:52:23Z",
+          "seconds": 10
+        },
+        {
+          "name": "Expanded numerical and relational oracles",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:23Z",
+          "completed_at": "2026-12-04T12:52:28Z",
+          "seconds": 5
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:28Z",
+          "completed_at": "2026-12-04T12:52:29Z",
+          "seconds": 1
+        },
+        {
+          "name": "Post Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:29Z",
+          "completed_at": "2026-12-04T12:52:29Z",
+          "seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:29Z",
+          "completed_at": "2026-12-04T12:52:29Z",
+          "seconds": 0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:29Z",
+          "completed_at": "2026-12-04T12:52:29Z",
+          "seconds": 0
+        }
+      ]
+    },
+    {
+      "id": 145058010121,
+      "name": "Default tests and Clippy",
+      "conclusion": "success",
+      "started_at": "2026-12-04T12:50:11Z",
+      "completed_at": "2026-12-04T12:52:13Z",
+      "wall_seconds": 122,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:12Z",
+          "completed_at": "2026-12-04T12:50:13Z",
+          "seconds": 1
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:13Z",
+          "completed_at": "2026-12-04T12:50:17Z",
+          "seconds": 4
+        },
+        {
+          "name": "Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:17Z",
+          "completed_at": "2026-12-04T12:50:28Z",
+          "seconds": 11
+        },
+        {
+          "name": "Tests",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:28Z",
+          "completed_at": "2026-12-04T12:51:41Z",
+          "seconds": 73
+        },
+        {
+          "name": "Clippy",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:41Z",
+          "completed_at": "2026-12-04T12:52:11Z",
+          "seconds": 30
+        },
+        {
+          "name": "Post Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:11Z",
+          "completed_at": "2026-12-04T12:52:11Z",
+          "seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:11Z",
+          "completed_at": "2026-12-04T12:52:12Z",
+          "seconds": 1
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:12Z",
+          "completed_at": "2026-12-04T12:52:12Z",
+          "seconds": 0
+        }
+      ]
+    },
+    {
+      "id": 145058010133,
+      "name": "Backend audit tests and Clippy",
+      "conclusion": "success",
+      "started_at": "2026-12-04T12:50:11Z",
+      "completed_at": "2026-12-04T12:51:54Z",
+      "wall_seconds": 103,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:11Z",
+          "completed_at": "2026-12-04T12:50:12Z",
+          "seconds": 1
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:12Z",
+          "completed_at": "2026-12-04T12:50:13Z",
+          "seconds": 1
+        },
+        {
+          "name": "Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:13Z",
+          "completed_at": "2026-12-04T12:50:21Z",
+          "seconds": 8
+        },
+        {
+          "name": "Backend audit Clippy",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:50:21Z",
+          "completed_at": "2026-12-04T12:51:02Z",
+          "seconds": 41
+        },
+        {
+          "name": "Build backend audit test targets",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:02Z",
+          "completed_at": "2026-12-04T12:51:50Z",
+          "seconds": 48
+        },
+        {
+          "name": "Developer backend audit",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:50Z",
+          "completed_at": "2026-12-04T12:51:52Z",
+          "seconds": 2
+        },
+        {
+          "name": "Post Run ./.github/actions/rust-environment",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:52Z",
+          "completed_at": "2026-12-04T12:51:52Z",
+          "seconds": 0
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:52Z",
+          "completed_at": "2026-12-04T12:51:53Z",
+          "seconds": 1
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:51:53Z",
+          "completed_at": "2026-12-04T12:51:53Z",
+          "seconds": 0
+        }
+      ]
+    },
+    {
+      "id": 145059313020,
+      "name": "Rust 1.85 / ubuntu-latest",
+      "conclusion": "success",
+      "started_at": "2026-12-04T12:52:37Z",
+      "completed_at": "2026-12-04T12:52:40Z",
+      "wall_seconds": 3,
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:38Z",
+          "completed_at": "2026-12-04T12:52:38Z",
+          "seconds": 0
+        },
+        {
+          "name": "Require every validation lane",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:38Z",
+          "completed_at": "2026-12-04T12:52:38Z",
+          "seconds": 0
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success",
+          "started_at": "2026-12-04T12:52:38Z",
+          "completed_at": "2026-12-04T12:52:38Z",
+          "seconds": 0
+        }
+      ]
+    }
+  ]
+}
