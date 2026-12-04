@@ -202,11 +202,13 @@ mod tests {
         assert!(verify::module(ir, &image).is_err());
         let lease = VerifiedStartup::claim(ir, &image).unwrap().unwrap();
         lease.verify_attachment(ir, &image).unwrap();
-        let proof = image.startup_stream.unwrap();
-        image.startup_stream.as_mut().unwrap().import.slot += 1;
+        let proof = image.startup_claim.stream().unwrap();
+        let mut forged = proof;
+        forged.import.slot += 1;
+        image.startup_claim = super::super::StartupClaim::Stream(forged);
         assert!(verify::module_with_stream_startup(ir, &image).is_err());
         assert!(lease.verify_attachment(ir, &image).is_err());
-        image.startup_stream = Some(proof);
+        image.startup_claim = super::super::StartupClaim::Stream(proof);
         let site = image
             .sites
             .iter_mut()
@@ -243,7 +245,7 @@ mod tests {
             .unwrap();
         verify::module_with_startup(ir, &action, Some(&lease)).unwrap();
         assert!(verify::module(ir, &action).is_err());
-        let proof = image.startup_stream.unwrap();
+        let proof = image.startup_claim.stream().unwrap();
         let [import] = action.action_imports.as_mut_slice() else {
             panic!("expected one published stream");
         };

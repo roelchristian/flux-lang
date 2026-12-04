@@ -124,7 +124,7 @@ impl<'a> Lower<'a> {
                 functions: Vec::new(),
                 groups: Vec::new(),
                 islands,
-                startup_stream: None,
+                startup_claim: startup::StartupClaim::Ordinary,
                 action_imports: Vec::new(),
                 globals: Vec::new(),
                 entry: None,
@@ -516,7 +516,7 @@ impl<'a> Lower<'a> {
                 ExecutionIr::from_prepared(self.source),
                 owner,
                 id,
-                self.image.startup_stream,
+                self.image.startup_claim,
             )
         }) {
             return None;
@@ -873,7 +873,7 @@ impl<'a> Lower<'a> {
                             ExecutionIr::from_prepared(self.source),
                             initializer?,
                             id,
-                            self.image.startup_stream,
+                            self.image.startup_claim,
                         )?)
                     }
                     Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
@@ -1173,12 +1173,13 @@ impl<'a> Lower<'a> {
 // does not prevent a scalar closure born inside it from running; a match or
 // typed recovery can enter a compiled arm after the reference evaluator selects it.
 pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    island_image(ir, true, None).or_else(|| island_image(ir, false, None))
+    use startup::StartupClaim::Ordinary;
+    island_image(ir, true, Ordinary).or_else(|| island_image(ir, false, Ordinary))
 }
 
 pub(super) fn islands_stream_startup(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     let proof = startup::StreamStartup::derive(ir)?;
-    let image = island_image(ir, true, Some(proof))?;
+    let image = island_image(ir, true, startup::StartupClaim::Stream(proof))?;
     image
         .functions
         .iter()
@@ -1186,10 +1187,20 @@ pub(super) fn islands_stream_startup(ir: ExecutionIr<'_>) -> Option<ExecutableMo
         .then_some(image)
 }
 
+pub(super) fn islands_eager_matmul(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    let proof = startup::MatmulStartup::derive(ir)?;
+    let image = island_image(ir, true, startup::StartupClaim::Matmul(proof))?;
+    image
+        .functions
+        .iter()
+        .any(|function| function.origin == proof.owner)
+        .then_some(image)
+}
+
 fn island_image(
     ir: ExecutionIr<'_>,
     startup: bool,
-    stream: Option<startup::StreamStartup>,
+    claim: startup::StartupClaim,
 ) -> Option<ExecutableModule> {
     use crate::hir::Step;
     let source = ir.program();
@@ -1197,7 +1208,7 @@ fn island_image(
         return None;
     }
     let mut lower = Lower::new(source, true);
-    lower.image.startup_stream = stream;
+    lower.image.startup_claim = claim;
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
             let (group, slot) = (group as u32, slot as u32);
@@ -1374,7 +1385,7 @@ impl<'a> Lower<'a> {
                 ExecutionIr::from_prepared(self.source),
                 origin,
                 def.body,
-                self.image.startup_stream,
+                self.image.startup_claim,
             )
         {
             return None;

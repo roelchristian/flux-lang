@@ -11,8 +11,43 @@ use crate::{
 };
 use std::{borrow::Cow, fmt::Write, rc::Rc};
 
+mod matmul;
 mod stream;
+pub(super) use matmul::MatmulStartup;
 pub(super) use stream::StreamStartup;
+
+/// A startup island may carry at most one narrow source certificate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum StartupClaim {
+    Ordinary,
+    Stream(StreamStartup),
+    Matmul(MatmulStartup),
+}
+
+impl StartupClaim {
+    fn checked(self, ir: ExecutionIr<'_>) -> bool {
+        match self {
+            Self::Ordinary => true,
+            Self::Stream(proof) => StreamStartup::derive(ir) == Some(proof),
+            Self::Matmul(proof) => MatmulStartup::derive(ir) == Some(proof),
+        }
+    }
+
+    pub(super) fn stream(self) -> Option<StreamStartup> {
+        match self {
+            Self::Stream(proof) => Some(proof),
+            _ => None,
+        }
+    }
+
+    fn kernel(self, ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
+        match self {
+            Self::Ordinary => None,
+            Self::Stream(proof) => proof.kernel(ir, owner, id),
+            Self::Matmul(proof) => proof.kernel(ir, owner, id),
+        }
+    }
+}
 
 /// Closed, bounded register types for startup. Streams and queries carry
 /// latent native demand, and cannot be smuggled in through another carrier.
@@ -34,13 +69,14 @@ pub(super) fn may_evaluate(
     ir: ExecutionIr<'_>,
     owner: Origin,
     id: ExprId,
-    stream: Option<StreamStartup>,
+    claim: StartupClaim,
 ) -> bool {
     let source = ir.program();
     let Some(def) = owner.definition(source) else {
         return false;
     };
-    if stream
+    if claim
+        .stream()
         .and_then(|proof| proof.kernel(ir, owner, id))
         .is_some()
     {
@@ -73,7 +109,7 @@ pub(super) fn may_evaluate(
             suspended: true, ..
         } => matches!(&node.ty, Type::Action(_)),
         ExprKind::Call(Target::Builtin(op), args) => {
-            NativeKernelSite::admit_initializer(ir, id).is_some()
+            initializer_kernel(ir, owner, id, claim).is_some()
                 || node
                     .lift_mode
                     .is_none_or(|mode| mode == super::LiftMode::Scalar)
@@ -91,10 +127,10 @@ pub(super) fn initializer_kernel(
     ir: ExecutionIr<'_>,
     owner: Origin,
     id: ExprId,
-    stream: Option<StreamStartup>,
+    claim: StartupClaim,
 ) -> Option<NativeKernelSite> {
-    stream
-        .and_then(|proof| proof.kernel(ir, owner, id))
+    claim
+        .kernel(ir, owner, id)
         .or_else(|| NativeKernelSite::admit_initializer(ir, id))
 }
 
@@ -102,10 +138,11 @@ pub(super) fn initializer_value(
     ir: ExecutionIr<'_>,
     owner: Origin,
     def: &Definition,
-    stream: Option<StreamStartup>,
+    claim: StartupClaim,
 ) -> bool {
     value_type(&def.scheme.ty)
-        || stream
+        || claim
+            .stream()
             .and_then(|proof| proof.kernel(ir, owner, def.body))
             .is_some()
 }
@@ -235,7 +272,7 @@ pub(crate) struct VerifiedStartup {
     schedule: Startup,
     slots: Rc<LexicalSlots>,
     initializers: Box<[FunctionId]>,
-    stream: Option<StreamStartup>,
+    claim: StartupClaim,
 }
 
 /// A value crosses from an initializer image only through this lexical
@@ -313,7 +350,7 @@ impl VerifiedStartup {
             schedule,
             slots,
             initializers,
-            stream: image.startup_stream,
+            claim: image.startup_claim,
         }))
     }
 
@@ -339,10 +376,13 @@ impl VerifiedStartup {
         schedule: &Startup,
         ids: &[FunctionId],
     ) -> Result<bool, Error> {
-        if image.startup_stream.is_some() && image.startup_stream != StreamStartup::derive(ir) {
+        if !image.startup_claim.checked(ir) {
             return Err(diagnose(
                 Span::default(),
-                "incorrect inert startup stream certificate",
+                match image.startup_claim {
+                    StartupClaim::Stream(_) => "incorrect inert startup stream certificate",
+                    _ => "incorrect eager matrix product certificate",
+                },
             ));
         }
         let program = ir.program();
@@ -402,7 +442,7 @@ impl VerifiedStartup {
                 scalar(&def.scheme.ty) == Some(function.result)
                     || matches!(function.result, Ty::Whole(index)
                         if image.whole_types.get(usize::from(index)) == Some(&def.scheme.ty)
-                            && initializer_value(ir, function.origin, def, image.startup_stream))
+                            && initializer_value(ir, function.origin, def, image.startup_claim))
             } else {
                 matches!(function.result, Ty::Scalar(_))
             };
@@ -458,7 +498,7 @@ impl VerifiedStartup {
         ir: ExecutionIr<'_>,
         imports: &[StartupImport],
     ) -> Result<Option<StreamStartup>, Error> {
-        let Some(proof) = self.stream else {
+        let Some(proof) = self.claim.stream() else {
             return Ok(None);
         };
         self.verify_imports(ir, imports)?;
@@ -482,7 +522,7 @@ impl VerifiedStartup {
         };
         let ty = &ir.program().node(import.body).ty;
         // Native table admission supplies the closed primitive-record check.
-        Ok((self.stream.is_none()
+        Ok((self.claim.stream().is_none()
             && matches!(ty, Type::Table(_))
             && crate::hir::kernel_call::native_whole_type(ty))
         .then_some(ComposedLocalReturned {
@@ -518,7 +558,7 @@ impl VerifiedStartup {
         self.verify_source(ir)?;
         self.schedule.verify(ir)?;
         if self.initializers != Self::image_initializers(image)
-            || self.stream != image.startup_stream
+            || self.claim != image.startup_claim
             || !Self::check_functions(ir, image, &self.schedule, &self.initializers)?
         {
             return Err(diagnose(

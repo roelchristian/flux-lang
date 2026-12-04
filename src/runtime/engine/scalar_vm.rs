@@ -259,13 +259,19 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
             .as_ref()
             .is_none_or(|image| !image.closed_scalar_startup());
     let islands = if root.is_none() || scoped || needs_startup {
-        let inert_stream = if needs_startup && backend == ExecutionBackend::Vm {
-            ExecutableModule::admit_stream_startup_islands(ir).map_err(Control::Fatal)?
+        let explicit_startup = if needs_startup && backend == ExecutionBackend::Vm {
+            let stream =
+                ExecutableModule::admit_stream_startup_islands(ir).map_err(Control::Fatal)?;
+            if stream.is_some() {
+                stream
+            } else {
+                ExecutableModule::admit_eager_matmul_islands(ir).map_err(Control::Fatal)?
+            }
         } else {
             None
         };
-        if inert_stream.is_some() {
-            inert_stream
+        if explicit_startup.is_some() {
+            explicit_startup
         } else {
             ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
         }
@@ -1701,7 +1707,9 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Dense => Event::NucleusArrayCall,
                                 KernelFamily::StartupData if eval.vm_startup_active => {
                                     match native.operation {
-                                        CoreOp::ArrayForm => Event::NucleusArrayCall,
+                                        CoreOp::ArrayForm | CoreOp::ArrayMatMul => {
+                                            Event::NucleusArrayCall
+                                        }
                                         CoreOp::StreamFrom | CoreOp::StreamMap => {
                                             Event::NucleusStreamCall
                                         }

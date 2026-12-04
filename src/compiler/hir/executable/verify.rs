@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::*;
+use super::{startup::StartupClaim, *};
 use crate::{
     hir::{Definition, ExprKind, HirProgram, Target},
     resolve::SymbolId,
@@ -39,28 +39,77 @@ pub(super) fn module_with_startup(
     } else {
         StreamClaims::None
     };
-    module_with_policy(ir, image, startup, false, stream, false)
+    module_with_policy(ir, image, startup, false, stream, StartupClaim::Ordinary)
 }
 
 pub(super) fn module_with_stream_startup(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, false, StreamClaims::None, true)
+    let proof = startup::StreamStartup::derive(ir)
+        .ok_or_else(|| diagnose(Span::default(), "incorrect startup-only stream image"))?;
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::None,
+        StartupClaim::Stream(proof),
+    )
+}
+
+pub(super) fn module_with_eager_matmul(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    let proof = startup::MatmulStartup::derive(ir)
+        .ok_or_else(|| diagnose(Span::default(), "incorrect strict eager matrix product"))?;
+    if !image
+        .functions
+        .iter()
+        .any(|function| function.origin == proof.owner)
+    {
+        return Err(diagnose(
+            Span::default(),
+            "missing strict eager matrix product owner",
+        ));
+    }
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::None,
+        StartupClaim::Matmul(proof),
+    )
 }
 
 pub(super) fn module_with_local_streams(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, false, StreamClaims::Local, false)
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::Local,
+        StartupClaim::Ordinary,
+    )
 }
 
 pub(super) fn module_with_formals(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, true, StreamClaims::Local, false)
+    module_with_policy(
+        ir,
+        image,
+        None,
+        true,
+        StreamClaims::Local,
+        StartupClaim::Ordinary,
+    )
 }
 
 pub(super) fn module_with_imported_formals(
@@ -68,7 +117,14 @@ pub(super) fn module_with_imported_formals(
     image: &ExecutableModule,
     startup: &VerifiedStartup,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, Some(startup), true, StreamClaims::Local, false)
+    module_with_policy(
+        ir,
+        image,
+        Some(startup),
+        true,
+        StreamClaims::Local,
+        StartupClaim::Ordinary,
+    )
 }
 
 pub(super) fn module_with_composed_local_return(
@@ -88,7 +144,7 @@ pub(super) fn module_with_composed_local_return(
         Some(startup),
         false,
         StreamClaims::ComposedLocalReturned,
-        false,
+        StartupClaim::Ordinary,
     )
 }
 
@@ -98,24 +154,20 @@ fn module_with_policy(
     startup: Option<&VerifiedStartup>,
     admit_formals: bool,
     stream_claims: StreamClaims,
-    stream_startup: bool,
+    startup_claim: StartupClaim,
 ) -> Result<(), Error> {
-    if stream_startup {
-        if !image.islands
-            || image.general_actions()
-            || image.startup_stream.is_none()
-            || image.startup_stream != startup::StreamStartup::derive(ir)
-        {
-            return Err(diagnose(
-                Span::default(),
-                "incorrect startup-only stream image",
-            ));
-        }
-    } else if image.startup_stream.is_some() {
-        return Err(diagnose(
-            Span::default(),
-            "unexpected startup-only stream image",
-        ));
+    if image.startup_claim != startup_claim
+        || startup_claim != StartupClaim::Ordinary && (!image.islands || image.general_actions())
+    {
+        let message = match (startup_claim, image.startup_claim) {
+            (StartupClaim::Ordinary, StartupClaim::Stream(_)) => {
+                "unexpected startup-only stream image"
+            }
+            (StartupClaim::Ordinary, _) => "unexpected strict eager matrix product",
+            (StartupClaim::Stream(_), _) => "incorrect startup-only stream image",
+            (StartupClaim::Matmul(_), _) => "incorrect strict eager matrix product",
+        };
+        return Err(diagnose(Span::default(), message));
     }
     image.verify_action_imports(ir, startup)?;
     let mut verifier = Verify::new(ir.program(), image)?;
@@ -583,7 +635,7 @@ impl<'a> Verify<'a> {
                         ExecutionIr::from_prepared(self.source),
                         function.origin,
                         def,
-                        self.image.startup_stream,
+                        self.image.startup_claim,
                     )
                     || scalar(&def.scheme.ty)
                         .or_else(|| self.whole_types.get(&def.scheme.ty).copied())
@@ -929,7 +981,7 @@ impl<'a> Verify<'a> {
                 ExecutionIr::from_prepared(self.source),
                 frame.owner.origin,
                 id,
-                self.image.startup_stream,
+                self.image.startup_claim,
             )
         {
             return Err(invalid(
@@ -1534,7 +1586,7 @@ impl<'a> Verify<'a> {
                                     ExecutionIr::from_prepared(self.source),
                                     frame.owner.origin,
                                     id,
-                                    self.image.startup_stream,
+                                    self.image.startup_claim,
                                 )
                             } else {
                                 self.image
