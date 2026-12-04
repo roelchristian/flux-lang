@@ -180,6 +180,11 @@ impl Eval<'_> {
                     return Err(invariant(span, "invalid checked relation arity"));
                 }
                 if matches!(op, WitnessedOp::Join(_)) {
+                    if core == CoreOp::InnerJoin && self.vm_startup_active {
+                        return joins::apply_with_key_policy(
+                            core, args, inputs, output, schema, self, span, true,
+                        );
+                    }
                     return joins::apply(core, args, inputs, output, schema, self, span);
                 }
                 self.tick(span)?;

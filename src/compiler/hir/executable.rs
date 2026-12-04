@@ -350,6 +350,7 @@ pub(crate) enum Construct {
 pub(crate) enum Capture {
     Make { dest: Reg, body: ExprId },
     Reify { dest: Reg, symbol: SymbolId },
+    JoinKey { dest: Reg },
     Pure { dest: Reg, operand: Reg, head: u32 },
 }
 

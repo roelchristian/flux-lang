@@ -155,7 +155,25 @@ generators, computations within cells, open/nominal/positional layouts,
 callbacks, or HIR fallback.
 
 The `eager-literal-rows.flx` witness reuses the verified `:#` action reader.
-It is just the literal-table prerequisite of the reconciliation workload.
-The following keyed join and later transformations are unowned, so the full
-fixture still refuses before any partial startup effects. Preview and the
+This witness isolates literal-table construction. The next section covers
+the keyed join; the subsequent sort and consumers still lack proofs, so the
+full reconciliation fixture refuses before partial startup. Preview and the
 production HIR default are unchanged.
+
+### Keyed inner join over published literal tables
+
+A verified eager initializer can now pair two earlier literal named tables
+with the authored `*=[.id]` form (one same-name bare integer field; the two
+source rows may have different layouts). This proof binds both exact root
+loads, both native projection references, and the ordered positional pair
+schema. It neither rewrites arbitrary key functions nor consumes a later
+join, sort, or projection.
+
+The VM uses the ordinary join kernel for stable right indexing, duplicate
+pair order, output admission and final materialization. It keeps the
+existing optimized column read and the generic row read; the latter
+settles the same checked native projection application without transferring
+to a recursive evaluator. The `eager-keyed-inner-join.flx` test verifies
+ordered duplicate pairs under both policies. The canonical reconciliation
+still declines before partial startup because its ordered result and later
+consumers do not yet have proofs.

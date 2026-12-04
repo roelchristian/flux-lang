@@ -1,0 +1,15 @@
+left := #[
+    .{ id := 2z, tag := 10z }
+    .{ id := 1z, tag := 20z }
+    .{ id := 2z, tag := 30z }
+    .{ id := 3z, tag := 40z }
+]
+right := #[
+    .{ tag := 101z, id := 1z }
+    .{ tag := 102z, id := 2z }
+    .{ tag := 103z, id := 2z }
+    .{ tag := 104z, id := 4z }
+]
+paired := *=[.id] left right
+!^ =>
+    ! print "joined"

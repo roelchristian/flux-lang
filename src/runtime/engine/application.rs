@@ -84,6 +84,42 @@ impl Eval<'_> {
         self.apply_args(f, args, Some(CallArgs::unary(input)), Some(output), span)
     }
 
+    /// Same authored application boundary but never transfers into a Flux
+    /// body. Used only by the strict startup join over verified bare fields.
+    pub(in crate::hir_eval) fn apply_join_projection(
+        &mut self,
+        f: V,
+        arg: V,
+        input: Type,
+        output: Type,
+        span: Span,
+    ) -> R<V> {
+        let invalid = || {
+            invariant(
+                span,
+                "verified eager join requires a bare native projection",
+            )
+        };
+        if !matches!(&f, V::Fun(f) if f.bound.is_none() && matches!(f.code, Function::Projection(..)))
+        {
+            return Err(invalid());
+        }
+        let mark = self.frames.len();
+        let frame_free = Self::application_frame_free(&f, 1, Some(&output));
+        let pending = self.prepare_apply(
+            f,
+            CallArgs::unary(arg),
+            Some(CallArgs::unary(input)),
+            Some(output),
+            span,
+            None,
+        )?;
+        if !matches!(pending, Evaluation::Value(_)) {
+            return Err(invalid());
+        }
+        self.finish_application(pending, mark, frame_free)
+    }
+
     /// Release activations created by a completed synchronous scope if its
     /// only outgoing value cannot refer to those activations. Evaluation
     /// installs bindings only into fresh frames; older frames do not gain

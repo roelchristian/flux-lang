@@ -1174,3 +1174,131 @@ fn initium_literal_rows_startup_still_refuses_unowned_reconciliation_schedule() 
         }
     });
 }
+
+type ObservedJoin = Vec<(i128, i128)>;
+
+thread_local! {
+    static JOIN_SLOT: Cell<Option<usize>> = const { Cell::new(None) };
+    static JOIN_PAIRS: RefCell<Option<ObservedJoin>> = const { RefCell::new(None) };
+}
+
+pub(super) fn observe_pair_table(slot: usize, value: &crate::hir_eval::V) {
+    use crate::hir_eval::V;
+    if JOIN_SLOT.get() != Some(slot) {
+        return;
+    }
+    let V::Table(table) = value else {
+        panic!("expected joined table publication");
+    };
+    // This test retains only small primitive tags, not table backing,
+    // temporary rows, or allocation leases.
+    assert!(table.len() <= 16);
+    let tag = |row: &V| {
+        let V::Record(row) = row else {
+            panic!("expected a record row")
+        };
+        let Some(V::Exact(tag)) = row.field("tag") else {
+            panic!("expected a row tag")
+        };
+        tag.numerator()
+    };
+    let observed = (0..table.len())
+        .map(|i| {
+            let V::Tuple(row) = table.get(i).unwrap() else {
+                panic!("expected paired join row");
+            };
+            let [left, right] = row.as_ref() else {
+                panic!("expected two rows")
+            };
+            (tag(left), tag(right))
+        })
+        .collect();
+    let _ = JOIN_PAIRS.replace(Some(observed));
+}
+
+fn watch_join<T>(slot: usize, run: impl FnOnce() -> T) -> (T, Option<ObservedJoin>) {
+    struct Restore(Option<usize>, Option<ObservedJoin>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            JOIN_SLOT.set(self.0);
+            let _ = JOIN_PAIRS.replace(self.1.take());
+        }
+    }
+    let _restore = Restore(JOIN_SLOT.replace(Some(slot)), JOIN_PAIRS.take());
+    let result = run();
+    (result, JOIN_PAIRS.take())
+}
+
+const KEYED_JOIN: &str =
+    include_str!("../../../../benchmarks/initium_ii/eager-keyed-inner-join.flx");
+
+#[test]
+fn initium_keyed_inner_join_uses_exact_native_keys_and_stable_pairs() {
+    program(KEYED_JOIN, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let (hir_out, hir) = run(ExecutionBackend::Hir);
+            assert_eq!(hir_out, b"joined\n");
+            let ((out, vm), observed) = watch_join(2, || run(ExecutionBackend::Vm));
+            assert_eq!(out, hir_out);
+            let (status, vm, work) = vm.unwrap();
+            let (hir_status, _, hir_work) = hir.unwrap();
+            assert_eq!((status, work), (hir_status, hir_work));
+            assert_eq!(
+                observed.unwrap(),
+                [(10, 102), (10, 103), (20, 101), (30, 102), (30, 103)],
+            );
+            assert_eq!(vm.vm_startup_initializer_publications, 3);
+            assert_eq!(vm.nucleus_relational_calls, 3);
+            assert_eq!(vm.hir_dispatches, 0);
+            assert_eq!(vm.hir_fallback_dispatches, 0);
+            assert_eq!(vm.hir_root_action_entries, 0);
+            let (preview_out, preview) = run(ExecutionBackend::Preview);
+            assert_eq!(preview_out, hir_out);
+            assert_eq!(preview.unwrap().1.vm_startup_initializer_publications, 0);
+        }
+    });
+}
+
+#[test]
+fn initium_keyed_inner_join_preserves_work_and_the_output_limit() {
+    program(KEYED_JOIN, |ready| {
+        for optimize in [false, true] {
+            let base = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                let (out, value) = backend.during(|| measured(&ready, false, options));
+                (out, value.map(|(status, _, work)| (status, work)))
+            };
+            let work = run(ExecutionBackend::Hir, base).1.unwrap().1;
+            for cap in 1..=work {
+                let mut options = base;
+                options.resources.max_work = cap;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, options),
+                    run(ExecutionBackend::Hir, options)
+                );
+            }
+            let mut options = base;
+            options.resources.max_elements = 4;
+            let hir = run(ExecutionBackend::Hir, options);
+            assert!(hir.0.is_empty());
+            assert!(hir
+                .1
+                .as_ref()
+                .unwrap_err()
+                .message
+                .contains("join output row limit exceeded"));
+            let (vm, partial) = trace(|| run(ExecutionBackend::Vm, options));
+            assert_eq!(vm, hir);
+            assert!(matches!(partial.last(), Some(Transition::Enter(2, ..))));
+        }
+    });
+}

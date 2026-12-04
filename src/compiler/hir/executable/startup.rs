@@ -48,6 +48,18 @@ impl StartupClaim {
         }
     }
 
+    pub(super) fn join_key_reference(&self, owner: Origin, id: ExprId) -> bool {
+        matches!(self, Self::LiteralRows(proof) if proof.key_reference(owner, id))
+    }
+
+    fn join_result(&self, owner: Origin, id: ExprId) -> bool {
+        matches!(self, Self::LiteralRows(proof) if proof.join_result(owner, id))
+    }
+
+    pub(super) fn register_type(&self, ty: &Type) -> bool {
+        value_type(ty) || matches!(self, Self::LiteralRows(proof) if proof.contains_result(ty))
+    }
+
     fn kernel(&self, ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
         match self {
             Self::Ordinary => None,
@@ -90,6 +102,9 @@ pub(super) fn may_evaluate(
         .and_then(|proof| proof.kernel(ir, owner, id))
         .is_some()
     {
+        return true;
+    }
+    if claim.join_result(owner, id) || claim.join_key_reference(owner, id) {
         return true;
     }
     let node = source.node(id);
@@ -151,6 +166,7 @@ pub(super) fn initializer_value(
     claim: &StartupClaim,
 ) -> bool {
     value_type(&def.scheme.ty)
+        || claim.join_result(owner, def.body)
         || claim
             .stream()
             .and_then(|proof| proof.kernel(ir, owner, def.body))

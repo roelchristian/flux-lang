@@ -468,7 +468,8 @@ impl<'a> Verify<'a> {
         let has_startup = image.islands && !image.general_actions();
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !(image.admits_whole_type(ty) || has_startup && startup::value_type(ty))
+            if !(image.admits_whole_type(ty)
+                || has_startup && image.startup_claim.register_type(ty))
                 || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
             {
                 return Err(invalid("unsupported or duplicate whole register type"));
@@ -827,7 +828,7 @@ impl<'a> Verify<'a> {
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
                 _ if self.image.admits_whole_type(ty)
                     || matches!(frame.owner.origin, Origin::Initializer { .. })
-                        && startup::value_type(ty) =>
+                        && self.image.startup_claim.register_type(ty) =>
                 {
                     self.whole_types.get(ty).copied()
                 }
@@ -1200,6 +1201,15 @@ impl<'a> Verify<'a> {
                     frame,
                     Instruction::Capture(Capture::Make { dest, body: *body }),
                 )?;
+            }
+            ExprKind::Reference(Target::Projection(_))
+                if initializer
+                    && self
+                        .image
+                        .startup_claim
+                        .join_key_reference(frame.owner.origin, id) =>
+            {
+                self.expect(id, frame, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
                 if !matches!(node.ty, Type::Fun(..))

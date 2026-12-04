@@ -301,7 +301,9 @@ impl<'a> Lower<'a> {
     }
 
     fn intern_whole(&mut self, ty: &'a Type, initializer: bool) -> Option<Ty> {
-        if !(self.image.admits_whole_type(ty) || initializer && startup::value_type(ty)) {
+        if !(self.image.admits_whole_type(ty)
+            || initializer && self.image.startup_claim.register_type(ty))
+        {
             return None;
         }
         if let Some(id) = self.whole_types.get(ty) {
@@ -591,6 +593,13 @@ impl<'a> Lower<'a> {
                     id,
                     Instruction::Capture(Capture::Make { dest, body: *body }),
                 )?;
+            }
+            ExprKind::Reference(Target::Projection(_))
+                if initializer.is_some_and(|owner| {
+                    self.image.startup_claim.join_key_reference(owner, id)
+                }) =>
+            {
+                self.emit(id, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
                 self.source.lexical_slots()?.binding(*symbol)?;

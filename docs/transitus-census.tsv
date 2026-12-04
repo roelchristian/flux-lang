@@ -44,6 +44,7 @@ policy	action	unsupported	No general VM force owner for this whole action value 
 policy	noexec	unsupported	Non-executing preparation, inspection, formatting, configuration, documentation or migration API: no runtime owner is applicable.	src/cli/commands.rs	const COMMANDS:
 policy	startup-data	vm-owned	An exact eager owner constructs closed aggregate, callable or inert suspended values before publishing its checked global slot. Constructor kernels consume only already returned operands and do not own action force, latent callbacks or the root entry.	src/compiler/hir/kernel_call.rs	fn admit_initializer(
 policy	startup-literal-rows	mixed	Strict VM startup proves an exact eagerly published literal row table with the authored ordered primitive-record schema; the shared constructor retains resource admission. Computed rows, row-generating callbacks, keyed joins, and Preview remain out of scope.	src/compiler/hir/executable/startup/table_rows.rs	fn literal_rows(
+policy	startup-keyed-inner-join	mixed	Strict startup can own one exact kind of inner join over earlier verified literal named tables, using a same-name bare exact-integer key and the shared key and pair materialization kernels. Projected results, arbitrary callbacks, computed sources, and Preview are not claimed.	src/compiler/hir/executable/startup/table_rows.rs	fn keyed_join(
 policy	startup-numeric-data	mixed	Explicit VM startup verifies an exact callback-free integer Range, ArrayForm and dense ToReal recipe with earlier checked root publications. Exact real-array Negate and two ordered real dense operands of <= may extend that same recipe; shared kernels retain runtime admission and charges. Not a root, packed-fusion or Preview claim.	src/compiler/hir/executable/startup/data.rs	fn derive(
 policy	verified-scalar-entry	vm-owned	Explicit VM selection may evaluate an exact verified scalar entry in independently admitted HIR before the shared non-action entry diagnostic. This is not an admission claim for arbitrary root values.	src/runtime/engine/host.rs	scalar_vm::run(&mut eval, image, function, 0, (mark, 0))
 policy	closed-action-edge	vm-owned	Independent opt-in construction, force or return for a bounded scalar root or its one nested plain block. This cohort may call checked scalar functions on the same LIFO return stack; general or contextual actions and host effects retain their existing rules.	src/runtime/engine/scalar_vm.rs	fn run_closed_root_action(
@@ -114,7 +115,7 @@ operation.CoreOp	core-gap	Extend Fill Filter FsBase FsJoin FsList FsMkdir FullJo
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
-operation.CoreOp	core-gap	InnerJoin IoExists IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinCholeskySolver LinDet
+operation.CoreOp	core-gap	IoExists IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinCholeskySolver LinDet
 operation.CoreOp	spectral-demand	LinEigshApply
 operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinLuSolver LinNorm LinPow LinQr LinQrSolver LinRank LinSolve LinTrace
 operation.CoreOp	exact-root-read	Lookup
@@ -151,6 +152,7 @@ operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
 operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
 operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	startup-literal-rows	TableRows
+operation.CoreOp	startup-keyed-inner-join	InnerJoin
 operation.CoreOp	startup-numeric-data	Range ToReal
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
@@ -252,6 +254,7 @@ image.ActionInstruction	actio-plain	Body Suspend Force
 image.Origin	actio-plain	ActionBody
 actio.ForceSlots	actio-storage	Disabled Inline Tracked
 image.Capture	captura-step	Make Reify Pure
+image.Capture	startup-keyed-inner-join	JoinKey
 image.Instruction	exceptio-edge	Control
 image.ControlEdge	exceptio-edge	Arm UnwrapSuccess Exhausted Open Success Raise Propagate
 image.Construct	constructio-step	OpenBlock InstallCallable PrepareBinding PublishBinding Discard TailBlock LeaveBlock EmptyBlock Begin Push Complete Variant Text
