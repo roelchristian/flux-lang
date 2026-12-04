@@ -11,7 +11,8 @@ mod constructio;
 mod exceptio;
 pub(super) use actio::{
     actions, actions_with_composed_local_return, actions_with_formals,
-    actions_with_imported_formals, actions_with_imports, actions_with_stream_import,
+    actions_with_imported_formals, actions_with_imports, actions_with_seeded_choices,
+    actions_with_stream_import,
 };
 
 struct Decl {
@@ -43,6 +44,7 @@ struct Lower<'a> {
     stream_formals: stream_site::formals::FormalSuppliers,
     captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
+    admit_seeded_choices: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -160,6 +162,7 @@ impl<'a> Lower<'a> {
             stream_formals: Default::default(),
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
+            admit_seeded_choices: false,
             call_evidence: Default::default(),
             bodies: HashMap::new(),
             actions: HashMap::new(),
@@ -298,9 +301,7 @@ impl<'a> Lower<'a> {
     }
 
     fn intern_whole(&mut self, ty: &'a Type, initializer: bool) -> Option<Ty> {
-        if !(vm_whole_type(ty, self.image.general_actions())
-            || initializer && startup::value_type(ty))
-        {
+        if !(self.image.admits_whole_type(ty) || initializer && startup::value_type(ty)) {
             return None;
         }
         if let Some(id) = self.whole_types.get(ty) {
@@ -855,9 +856,14 @@ impl<'a> Lower<'a> {
                 )?;
             }
             ExprKind::Call(target, args) => {
-                let packed_replay = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
+                let native_lift = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
                     let (owner, root, _) = self.active_owner.as_ref()?;
-                    Some(ready_packed::replay_site(self.source, *owner, *root, id)?)
+                    Some(self.image.lifted_native_site(
+                        ExecutionIr::from_prepared(self.source),
+                        *owner,
+                        *root,
+                        id,
+                    )?)
                 } else {
                     None
                 };
@@ -945,8 +951,6 @@ impl<'a> Lower<'a> {
                             ExecutionIr::from_prepared(self.source),
                             id,
                         )?;
-                        let [prefix, element] =
-                            self.captura.seeded_flows(self.source, site.operands[0])?;
                         let target = |flow: super::captura::CallableFlow| {
                             let function = *self.bodies.get(&flow.body)?;
                             let decl = &self.decls[function.0 as usize];
@@ -962,11 +966,12 @@ impl<'a> Lower<'a> {
                                     .is_some_and(|shape| shape.output.is_some()),
                             })
                         };
-                        Callee::Seeded(SeededPlan {
-                            mode: site.mode,
-                            prefix: target(prefix)?,
-                            element: target(element)?,
-                        })
+                        Callee::Seeded(self.captura.seeded_plan(
+                            self.source,
+                            site,
+                            self.admit_seeded_choices,
+                            target,
+                        )?)
                     }
                     Target::Builtin(op)
                         if self.image.general_actions() && ContextSite::supports(*op) =>
@@ -1005,9 +1010,13 @@ impl<'a> Lower<'a> {
                             ),
                         ) {
                             Callee::Stream(site)
-                        } else if let Some(site) =
-                            QuerySite::admit(self.source, id, &self.captura, owner)
-                        {
+                        } else if let Some(site) = QuerySite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            self.image.query_window_lane(),
+                            owner,
+                        ) {
                             Callee::Query(site)
                         } else if let Some(site) =
                             TraversalSite::admit(self.source, id, &self.captura, owner)
@@ -1020,8 +1029,12 @@ impl<'a> Lower<'a> {
                         } else {
                             Callee::Native(
                                 self.image
-                                    .post_operand_site(ExecutionIr::from_prepared(self.source), id)
-                                    .or(packed_replay)?,
+                                    .post_operand_site(
+                                        ExecutionIr::from_prepared(self.source),
+                                        self.active_owner.as_ref()?.0,
+                                        id,
+                                    )
+                                    .or(native_lift)?,
                             )
                         }
                     }
@@ -1470,7 +1483,7 @@ impl<'a> Lower<'a> {
                 || self.image.general_actions() && ContextSite::supports(op)
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
-                || QuerySite::can_stage(op)
+                || QuerySite::can_stage(op, self.image.query_window_lane())
                 || TraversalSite::supports(op)
                 || SpectralSite::supports(op)
                 || ready_packed::body(self.source, origin, body)
@@ -1478,7 +1491,7 @@ impl<'a> Lower<'a> {
                     .is_some()
                 || self
                     .image
-                    .post_operand_site(ExecutionIr::from_prepared(self.source), body)
+                    .post_operand_site(ExecutionIr::from_prepared(self.source), origin, body)
                     .is_some();
             if !admitted {
                 return;

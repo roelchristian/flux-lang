@@ -1,0 +1,9 @@
+<< act
+
+next(x:n):n := + 1n x
+
+!^ =>
+    staged := act.map &next (act.pure 6n)
+    answer := ! staged
+    ! print answer
+    ! print (form [2n 1n] [2n 3n])

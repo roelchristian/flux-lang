@@ -341,3 +341,182 @@ fn nested_seeded_callbacks_share_ordered_return_custody() {
         assert_eq!(execute(true), reference);
     }
 }
+
+const DYNAMIC: &str = include_str!("../../../../../benchmarks/traversatio_vi/dynamic-seeded.flx");
+
+#[test]
+fn explicit_vm_owns_both_dynamic_seeded_paths_without_preview_changes() {
+    use crate::ExecutionBackend::{Default, Hir, Preview, Vm};
+
+    let syntax = parse(DYNAMIC).unwrap();
+    let checked = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: crate::ExecutionBackend, resources| {
+            backend.during(|| {
+                let execute = || {
+                    let mut output = Vec::new();
+                    let result = checked.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            resources,
+                        },
+                        true,
+                    );
+                    (result, output)
+                };
+                if backend == Vm {
+                    watch::during(execute)
+                } else {
+                    // Preview is deliberately mixed. Its existing HIR callback
+                    // bridge must not be treated as new VM ownership.
+                    execute()
+                }
+            })
+        };
+        let resources = ResourcePolicy::default();
+        let (reference, stdout) = run(Hir, resources);
+        let (reference, _, work) = reference.unwrap();
+        let work = work.unwrap().work_units;
+        assert_eq!(
+            stdout,
+            b"fold before\n7\nscan before\n[1 -2 -4 -5]\n1\n[1]\nafter\n"
+        );
+        for backend in [Default, Preview, Vm] {
+            let (candidate, output) = run(backend, resources);
+            let (candidate, counts, numerical) = candidate
+                .unwrap_or_else(|error| panic!("{backend:?}, optimize={optimize}: {error:?}"));
+            assert_eq!(output, stdout);
+            assert_eq!(candidate.status, reference.status);
+            assert_eq!(numerical.unwrap().work_units, work);
+            if backend == Vm {
+                assert_eq!(counts.hir_dispatches, 0);
+                assert_eq!(counts.hir_root_action_entries, 0);
+                assert_eq!(counts.hir_fallback_dispatches, 0);
+                assert_eq!(counts.vm_seeded_sites, 4);
+                assert_eq!(counts.vm_seeded_prefix_entries, 6);
+                assert_eq!(counts.vm_seeded_prefix_returns, 6);
+                assert_eq!(counts.vm_seeded_element_entries, 6);
+                assert_eq!(counts.vm_seeded_element_returns, 6);
+                assert_eq!(counts.vm_seeded_fold_publications, 2);
+                assert_eq!(counts.vm_seeded_scan_publications, 2);
+            } else {
+                assert_eq!(counts.vm_seeded_sites, 0);
+                assert_eq!(counts.hir_root_action_entries, 1, "{backend:?}");
+                if backend == Default {
+                    assert_eq!(counts.scalar_vm_instructions, 0);
+                }
+            }
+        }
+        for max_work in 1..work {
+            let resources = ResourcePolicy {
+                max_work,
+                ..resources
+            };
+            let (actual, output) = run(Vm, resources);
+            let (expected, stdout) = run(Hir, resources);
+            assert_eq!(output, stdout, "work limit {max_work}");
+            assert_eq!(
+                actual.unwrap_err(),
+                expected.unwrap_err(),
+                "work limit {max_work}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_seeded_keeps_distinct_curried_faults_and_authored_cancellation() {
+    use crate::{hir_eval::cancellation::during_poll_countdown, ExecutionBackend};
+
+    for (source, fault) in [
+        (DYNAMIC.to_owned(), None),
+        (
+            DYNAMIC.replace("fold 1b [3z 2z 1z]", "fold 1b [8z 0z 1z]"),
+            Some("// denominator denominator"),
+        ),
+        (
+            DYNAMIC.replace("fold 1b [3z 2z 1z]", "fold 0b [1z 0z 2z]"),
+            Some("(// (* item item) item)"),
+        ),
+    ] {
+        let syntax = parse(&source).unwrap();
+        let checked = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let execute = |backend: ExecutionBackend, cutoff: Option<usize>| {
+                backend.during(|| {
+                    watch::during(|| {
+                        let mut output = Vec::new();
+                        let options = RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        };
+                        let result = match cutoff {
+                            Some(cutoff) => {
+                                let token = crate::CancellationToken::new();
+                                during_poll_countdown(cutoff, || {
+                                    checked.run_with_host_cancellation(
+                                        &mut FsInput,
+                                        &mut std::io::empty(),
+                                        &[],
+                                        &mut output,
+                                        options,
+                                        &token,
+                                    )
+                                })
+                            }
+                            // Installing a cancellation token suppresses
+                            // optimization. Exercise the uncancelled fault
+                            // path with the actual requested policy.
+                            None => checked.run_with_host_options(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut output,
+                                options,
+                            ),
+                        };
+                        (result.map(|result| result.status), output)
+                    })
+                })
+            };
+            let expected = execute(ExecutionBackend::Hir, None);
+            assert_eq!(execute(ExecutionBackend::Vm, None), expected);
+            if let Some(at) = fault {
+                assert_eq!(expected.1, b"fold before\n");
+                let err = expected.0.unwrap_err();
+                assert!(err.message.contains("division by zero"));
+                let start = source.find(at).unwrap();
+                let span = err.structured().unwrap().primary;
+                assert_eq!(
+                    (err.start, span.start, span.end),
+                    (start, start, start + at.len())
+                );
+            } else {
+                assert!(expected.0.is_ok());
+                assert!((0..1_024).any(|cutoff| {
+                    let expected_at = execute(ExecutionBackend::Hir, Some(cutoff));
+                    assert_eq!(
+                        execute(ExecutionBackend::Vm, Some(cutoff)),
+                        expected_at,
+                        "cancellation poll {cutoff}"
+                    );
+                    if expected_at == expected {
+                        true
+                    } else {
+                        assert!(expected_at
+                            .0
+                            .unwrap_err()
+                            .message
+                            .contains("execution cancelled"));
+                        assert!(expected.1.starts_with(&expected_at.1));
+                        false
+                    }
+                }));
+            }
+        }
+    }
+}

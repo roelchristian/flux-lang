@@ -1,7 +1,7 @@
 //! One-machine checked callbacks for consuming native demand. The pending
 //! token owns its cursor; this envelope owns the ordinary callable lease and
 //! the exact authored terminal destination on the shared ordered return stack.
-use super::super::call_args::CallArgs;
+use super::super::{application::ClosedNativeUnary, call_args::CallArgs};
 use super::{spectral_demand::SpectralPending, traversal_demand::TraversalPending, *};
 use crate::hir_eval::{
     relational::query::demand::Pending as PendingQuery, resources, streams::PendingCollect,
@@ -53,11 +53,14 @@ pub(super) enum NativePending {
 
 impl NativePending {
     fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        let backend = eval.backend;
         match self {
             Self::Stream(pending) => {
-                super::stream_demand::stream_step(pending.accept(eval, value)?)
+                super::stream_demand::stream_step(pending.accept(eval, value)?, backend)
             }
-            Self::Query(pending) => super::query_demand::query_step(pending.accept(eval, value)?),
+            Self::Query(pending) => {
+                super::query_demand::query_step(pending.accept(eval, value)?, backend)
+            }
             Self::Traversal(pending) => pending.accept(eval, value),
             Self::Spectral(pending) => pending.accept(eval, value),
         }
@@ -72,26 +75,51 @@ pub(super) enum NativeStep {
     Call(NativeRequest, NativePending),
 }
 
+enum NativeCallable {
+    Closed(ClosedNativeUnary),
+    Generic {
+        callback: V,
+        input: Type,
+        output: Type,
+    },
+}
+
 pub(super) struct NativeRequest {
-    callback: V,
-    input: Type,
-    output: Type,
+    callable: NativeCallable,
     argument: V,
     span: Span,
 }
 
 impl NativeRequest {
-    pub(super) fn checked(callback: &V, signature: &Type, argument: V, span: Span) -> R<Self> {
+    pub(super) fn checked(
+        callback: &V,
+        signature: &Type,
+        argument: V,
+        span: Span,
+        backend: ExecutionBackend,
+    ) -> R<Self> {
         let Type::Fun(input, output) = signature else {
             return Err(invariant(
                 span,
                 "native demand callback has no unary signature",
             ));
         };
+        // Do not change Preview's packet or read the request TLS here: a
+        // nested host run may have selected a different current backend.
+        let closed = match backend {
+            ExecutionBackend::Vm => ClosedNativeUnary::capture(callback, signature),
+            _ => None,
+        };
+        let callable = closed.map_or_else(
+            || NativeCallable::Generic {
+                callback: callback.clone(),
+                input: input.as_ref().clone(),
+                output: output.as_ref().clone(),
+            },
+            NativeCallable::Closed,
+        );
         Ok(Self {
-            callback: callback.clone(),
-            input: input.as_ref().clone(),
-            output: output.as_ref().clone(),
+            callable,
             argument,
             span,
         })
@@ -153,8 +181,12 @@ impl Machine<'_> {
         {
             return Err(invariant(at, "native demand callback signature changed"));
         }
+        self.native_callback_owner(descriptor.body, at)
+    }
+
+    fn native_callback_owner(&self, body: ExprId, at: Span) -> R<FunctionId> {
         self.image
-            .body(descriptor.body)
+            .body(body)
             .filter(|id| {
                 self.image.code.functions[id.0 as usize]
                     .variables
@@ -181,27 +213,47 @@ impl Machine<'_> {
             }
             NativeStep::Call(request, token) => {
                 let NativeRequest {
-                    callback,
-                    input,
-                    output,
+                    callable,
                     argument,
                     span,
                 } = request;
-                let target = self.checked_native_callback(&callback, |actual| {
-                    matches!(actual, Type::Fun(from, to) if from.as_ref() == &input && to.as_ref() == &output)
-                }, span)?;
                 let mark = eval.frames.len();
-                let frame_free = Eval::application_frame_free(&callback, 1, Some(&output));
-                let pending = eval.prepare_apply(
-                    callback,
-                    CallArgs::unary(argument),
-                    Some(CallArgs::unary(input)),
-                    Some(output),
-                    span,
-                    None,
-                )?;
-                let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) = pending else {
-                    return Err(invariant(span, "native demand callback left its phase"));
+                let (target, body, env, frame_free) = match callable {
+                    NativeCallable::Closed(callback) => {
+                        // The demand packet already bound the borrowed signature
+                        // to this *same* immutable live closure. Scope, authority
+                        // to execute the body, and every callback guard remain
+                        // separately verified here; the packet has no image ID.
+                        let body = callback.body();
+                        let target = self.native_callback_owner(body, span)?;
+                        let (env, frame_free) =
+                            eval.prepare_closed_native_unary(&callback, argument, span)?;
+                        (target, body, env, frame_free)
+                    }
+                    NativeCallable::Generic {
+                        callback,
+                        input,
+                        output,
+                    } => {
+                        let target = self.checked_native_callback(&callback, |actual| {
+                            matches!(actual, Type::Fun(from, to) if from.as_ref() == &input && to.as_ref() == &output)
+                        }, span)?;
+                        let frame_free = Eval::application_frame_free(&callback, 1, Some(&output));
+                        let pending = eval.prepare_apply(
+                            callback,
+                            CallArgs::unary(argument),
+                            Some(CallArgs::unary(input)),
+                            Some(output),
+                            span,
+                            None,
+                        )?;
+                        let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) =
+                            pending
+                        else {
+                            return Err(invariant(span, "native demand callback left its phase"));
+                        };
+                        (target, body, env, frame_free)
+                    }
                 };
                 if self.image.body(body) != Some(target) {
                     return Err(invariant(

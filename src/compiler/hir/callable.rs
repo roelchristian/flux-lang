@@ -15,7 +15,7 @@ pub(crate) struct CallableDescriptor {
     pub(crate) shape_contract: Option<Contract>,
 }
 
-pub(super) type CallableDescriptors = HashMap<ExprId, Rc<CallableDescriptor>>;
+pub(crate) type CallableDescriptors = HashMap<ExprId, Rc<CallableDescriptor>>;
 
 impl HirProgram {
     pub(super) fn record_callable_descriptors<'a>(
@@ -53,6 +53,10 @@ impl HirProgram {
         }
         *self.callable_descriptors.borrow_mut() =
             (!descriptors.is_empty()).then(|| Rc::new(descriptors));
+    }
+
+    pub(crate) fn callable_descriptors(&self) -> Option<Rc<CallableDescriptors>> {
+        self.callable_descriptors.borrow().clone()
     }
 
     pub(crate) fn callable_descriptor(&self, body: ExprId) -> Option<Rc<CallableDescriptor>> {

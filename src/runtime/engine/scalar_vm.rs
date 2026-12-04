@@ -41,6 +41,9 @@ mod constructio;
 #[cfg(test)]
 mod constructio_tests;
 mod context_action;
+mod executable_cache;
+pub(super) use executable_cache::explicit_plan;
+pub(crate) use executable_cache::VmPlanCache;
 mod exceptio;
 #[cfg(test)]
 mod exceptio_tests;
@@ -48,6 +51,7 @@ mod native_demand;
 mod query_demand;
 mod seeded;
 mod spectral_demand;
+mod staged_packed;
 mod staged_tuple;
 mod stream_demand;
 mod traversal_demand;
@@ -67,6 +71,8 @@ mod opcode_pairs;
 mod ready_packed_tests;
 #[cfg(test)]
 mod reditus;
+#[cfg(all(test, feature = "backend-audit"))]
+mod reference_bridge_test;
 
 /// Compatibility toggle for developer-only mixed execution. Explicit
 /// [ExecutionBackend] scopes take precedence.
@@ -226,6 +232,15 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
     {
         return false;
     }
+    // Preserve the old selection before a contextual call can accept.
+    // A verified ordinary dense leaf is not a legacy ready-fork proof.
+    if image.sites.iter().any(|call| {
+        matches!(call.callee, Callee::Native(site)
+            if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)
+                || site.family == KernelFamily::OrdinaryDenseUnary)
+    }) {
+        return false;
+    }
     let mut needs_context = false;
     for call in &image.sites {
         if let Callee::Context(site) = call.callee {
@@ -291,7 +306,7 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
         // Preview's startup and root selection remain independent.
         ExecutableModule::admit_composed_actions(ir, startup).map_err(Control::Fatal)?
     } else if backend == ExecutionBackend::Vm {
-        ExecutableModule::admit_strict_formal_actions(ir).map_err(Control::Fatal)?
+        ExecutableModule::admit_strict_actions(ir).map_err(Control::Fatal)?
     } else {
         ExecutableModule::admit_actions(ir)
             .map_err(Control::Fatal)?
@@ -1549,6 +1564,12 @@ impl<'a> Machine<'a> {
                     self.put(dest, action, span)?;
                 }
                 Instruction::ForceHostLeaf { dest, action, site } => {
+                    #[cfg(all(test, feature = "backend-audit"))]
+                    if reference_bridge_test::take_at(span.start) {
+                        // Intentionally attempt the actual, forbidden bridge
+                        // while the normal VM audit owner is still active.
+                        eval.eval(instruction.source, self.active.env)?;
+                    }
                     let value = self.take(action, span)?;
                     self.scopes
                         .last_mut()
@@ -1592,6 +1613,13 @@ impl<'a> Machine<'a> {
                         .ok_or_else(|| {
                             invariant(span, "missing verified program call ownership")
                         })?;
+                    if matches!(call.callee, Callee::Native(native)
+                        if native.operation == CoreOp::Negate
+                            && native.family == KernelFamily::OrdinaryDenseUnary)
+                        && self.attempt_staged_packed(eval, at, span)?
+                    {
+                        continue;
+                    }
                     if let Callee::Direct(function) = call.callee {
                         if !self.image.code.islands()
                             && call.operands.len() > 2
@@ -1705,7 +1733,9 @@ impl<'a> Machine<'a> {
                                     invariant(span, "invalid verified native call origin")
                                 })?;
                             eval.record(match native.family {
-                                KernelFamily::Dense => Event::NucleusArrayCall,
+                                KernelFamily::Dense | KernelFamily::OrdinaryDenseUnary => {
+                                    Event::NucleusArrayCall
+                                }
                                 KernelFamily::StartupData if eval.vm_startup_active => {
                                     match native.operation {
                                         CoreOp::ArrayForm | CoreOp::ArrayMatMul => {

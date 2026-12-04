@@ -25,20 +25,29 @@ fn seeded_verifier_rejects_swapped_mode_target_window_and_finish() {
     for bad in [
         SeededPlan { mode, ..plan },
         SeededPlan {
-            prefix: plan.element,
-            ..plan
-        },
-        SeededPlan {
-            element: SeededTarget {
-                returns_shape: true,
-                ..plan.element
+            first: SeededPath {
+                prefix: plan.first.element,
+                ..plan.first
             },
             ..plan
         },
         SeededPlan {
-            element: SeededTarget {
-                bound: 1,
-                ..plan.element
+            first: SeededPath {
+                element: SeededTarget {
+                    returns_shape: true,
+                    ..plan.first.element
+                },
+                ..plan.first
+            },
+            ..plan
+        },
+        SeededPlan {
+            first: SeededPath {
+                element: SeededTarget {
+                    bound: 1,
+                    ..plan.first.element
+                },
+                ..plan.first
             },
             ..plan
         },
@@ -63,4 +72,114 @@ fn seeded_verifier_rejects_swapped_mode_target_window_and_finish() {
         .expect("verified native call");
     image.code[position + 1].op = Instruction::Finish(Reg(dest.0 + 1));
     assert!(verify::module(ir, &image).is_err());
+}
+
+const DYNAMIC: &str = include_str!("../../../../benchmarks/traversatio_vi/dynamic-seeded.flx");
+
+#[test]
+fn dynamic_seeded_verifier_rejects_missing_reordered_or_crossed_stage_owners() {
+    let syntax = crate::parser::parse(DYNAMIC).unwrap();
+    let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let ir = checked.execution_ir();
+    assert!(lower::actions(ir).is_none());
+    let mut image = lower::actions_with_seeded_choices(ir).expect("two exact reducer paths");
+    verify::module_with_seeded_choices(ir, &image).unwrap();
+    assert!(verify::module(ir, &image).is_err());
+    let (index, plan, alternate) = image
+        .sites
+        .iter()
+        .enumerate()
+        .find_map(|(index, site)| match site.callee {
+            Callee::Seeded(plan) => Some((index, plan, plan.alternate?)),
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(plan.first.prefix.function, alternate.prefix.function);
+    assert_ne!(plan.first.element.function, alternate.element.function);
+    for forged in [
+        SeededPlan {
+            alternate: None,
+            ..plan
+        },
+        SeededPlan {
+            first: alternate,
+            alternate: Some(plan.first),
+            ..plan
+        },
+        SeededPlan {
+            alternate: Some(plan.first),
+            ..plan
+        },
+        SeededPlan {
+            first: SeededPath {
+                element: alternate.element,
+                ..plan.first
+            },
+            alternate: Some(SeededPath {
+                element: plan.first.element,
+                ..alternate
+            }),
+            ..plan
+        },
+        SeededPlan {
+            alternate: Some(SeededPath {
+                prefix: SeededTarget {
+                    bound: alternate.prefix.bound + 1,
+                    ..alternate.prefix
+                },
+                ..alternate
+            }),
+            ..plan
+        },
+    ] {
+        image.sites[index].callee = Callee::Seeded(forged);
+        assert!(
+            verify::module_with_seeded_choices(ir, &image).is_err(),
+            "accepted {forged:?}"
+        );
+    }
+}
+
+#[test]
+fn dynamic_seeded_declines_third_producer_and_ambiguous_residual() {
+    let ambiguous = r#"advance(acc:z):z -> z :=
+    ? (= acc 9z) (\item -> + acc item) (\item -> - acc item)
+
+"#;
+    let original = "select_path(forward:b):z -> z -> z := ? forward &advance &retreat";
+    let third = r#"third(acc:z):z -> z := \item -> + acc item
+
+select_path(forward:b):z -> z -> z := ? forward &advance (? forward &retreat &third)"#;
+    for source in [
+        format!(
+            "{ambiguous}{}",
+            &DYNAMIC[DYNAMIC.find("retreat(").unwrap()..]
+        ),
+        DYNAMIC.replace(original, third),
+    ] {
+        let syntax = crate::parser::parse(&source).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let program = ir.program();
+        let captura = captura::CapturaBindings::new(program, true);
+        let sites: Vec<_> = (0..program.arena.len())
+            .filter_map(|i| super::super::SeededSite::admit(ir, ExprId(i)))
+            .collect();
+        assert_eq!(sites.len(), 2);
+        for site in sites {
+            // This fixture remains valid HIR and its strict sequence contract
+            // still holds. The refusal is the specific missing paired proof.
+            assert!(captura
+                .seeded_plan(program, site, true, |flow| {
+                    Some(SeededTarget {
+                        function: FunctionId(u32::try_from(flow.body.0).ok()?),
+                        bound: flow.bound,
+                        shaped: false,
+                        returns_shape: false,
+                    })
+                })
+                .is_none());
+        }
+        assert!(lower::actions_with_seeded_choices(ir).is_none());
+    }
 }

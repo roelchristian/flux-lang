@@ -234,6 +234,10 @@ def require_route_selection(root):
             "ExecutionBackend::during_registrum(enabled, run)",
             "if image.has_factory_forces() || image.sites.iter()"
             ".any(|call| matches!(call.callee, Callee::WithEvidence(_))) { return false; }",
+            "if image.sites.iter().any(|call| { matches!(call.callee, Callee::Native(site)"
+            " if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)"
+            " || site.family == KernelFamily::OrdinaryDenseUnary) }) { return false; }"
+            " let mut needs_context = false;",
             ".filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))")
     require("src/cli/config.rs",
             'if let Some(backend) = explicit { return Ok(backend); } '
@@ -248,11 +252,19 @@ def require_route_selection(root):
             "if token.is_some_and(CancellationToken::is_cancelled) { "
             "return Err(error(entry_span, cancellation::CANCELLED)); } } "
             "let admission_start = (phases.is_some() && backend.requests_vm()).then(Instant::now); "
-            "let executable",
-            "let executable = if backend.requests_vm() { super::scalar_vm::admit(program, backend)? } "
-            "else { None };",
+            "let ir",
+            "let vm_plan = if backend == ExecutionBackend::Vm { "
+            "super::scalar_vm::explicit_plan(ir, entry_span)? } else { None };",
+            "let preview = if backend == ExecutionBackend::Preview { "
+            "super::scalar_vm::admit(program, backend)? } else { None };",
             "if let (None, RootExecution::Reference(entry)) = (unsupported, root)",
-            "if let Some((span, reason)) = unsupported { return Err(error(span, reason)); }")
+            "if let Some((span, reason)) = unsupported { return Err(error(span, reason)); } "
+            "if let Some(plan) = &vm_plan { plan.remember(); }")
+    require("src/runtime/engine/scalar_vm/executable_cache.rs",
+            "impl Clone for VmPlanCache { fn clone(&self) -> Self { Self::default() } }",
+            "Rc::ptr_eq(&plan.generation, generation)")
+    require("src/compiler/hir/validate/mod.rs",
+            "pub fn validate(p: &HirProgram) -> Result<(), Error> { p.vm_plan.clear();")
     require("src/runtime/engine/execution.rs",
             'if self.backend == crate::ExecutionBackend::Vm { return Err(invariant('
             'self.p.node(id).span, "VM backend refused reference evaluator entry", )); }',

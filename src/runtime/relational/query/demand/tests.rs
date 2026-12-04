@@ -122,3 +122,64 @@ fn query_ticket_never_uses_limit_to_hide_unsupported_upstream_work() {
     assert!(Ticket::prepare(&deep, Some(&mut no_callbacks)).is_none());
     assert!(Ticket::prepare(&deep, None).is_some());
 }
+
+#[test]
+fn query_distinct_ticket_owns_only_callback_free_named_chains() {
+    let scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let fields = vec![("id".to_owned(), Type::Prim(Prim::Z))];
+    let row = Type::Record(crate::types::Row {
+        fields: fields.clone(),
+        tail: None,
+    });
+    let schema = Rc::new(TableSchema::Named(fields));
+    let V::Table(table) = Table::from_rows(SharedValues::from([]), schema.clone()) else {
+        unreachable!()
+    };
+    let source = node(&row, schema.clone(), Plan::Source(table), 0);
+    let distinct = node(&row, schema.clone(), Plan::Distinct(source.clone()), 10);
+    let limit = node(
+        &row,
+        schema.clone(),
+        Plan::Limit(exact_i128(0, Domain::Natural), distinct.clone()),
+        20,
+    );
+    let baseline = scope.tracked_live_bytes();
+    let ticket = Ticket::prepare_distinct(&limit, &row).unwrap();
+    assert_eq!(ticket.owned_extent, NonZeroUsize::new(3));
+    let cursor = ticket.open_compact_owned(limit.span).ok().unwrap();
+    assert_eq!(
+        scope.tracked_live_bytes() - baseline,
+        3 * std::mem::size_of::<Visit>() + std::mem::size_of::<V>()
+    );
+    drop(cursor);
+    assert_eq!(scope.tracked_live_bytes(), baseline);
+    let mut wrong_extent = node(
+        &row,
+        schema.clone(),
+        Plan::Limit(exact_i128(0, Domain::Natural), distinct.clone()),
+        21,
+    );
+    Rc::get_mut(&mut wrong_extent).unwrap().depth = 2;
+    assert!(Ticket::prepare_distinct(&wrong_extent, &row).is_none());
+    assert!(Ticket::prepare_distinct(&source, &row).is_none());
+    assert!(Ticket::prepare_distinct(&limit, &Type::Prim(Prim::Z)).is_none());
+    assert!(Ticket::prepare(&distinct, Some(&mut |_, _, _| true)).is_none());
+    let table_ty = Type::Table(Box::new(row.clone()));
+    let barrier = node(
+        &row,
+        schema.clone(),
+        Plan::Reshape(mapper(table_ty.clone(), table_ty), distinct),
+        30,
+    );
+    assert!(Ticket::prepare_distinct(&barrier, &row).is_none());
+    let changed_schema = node(
+        &row,
+        Rc::new(TableSchema::Named(vec![(
+            "renamed".to_owned(),
+            Type::Prim(Prim::Z),
+        )])),
+        Plan::Distinct(source),
+        40,
+    );
+    assert!(Ticket::prepare_distinct(&changed_schema, &row).is_none());
+}

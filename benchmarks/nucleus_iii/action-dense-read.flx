@@ -1,0 +1,7 @@
+!^ =>
+    leaf := !^ =>
+        ! print "produced"
+        form [2n 3n] [-0.0r 1r -2r 0.0r 3r -4r]
+    view := |: (^? ! leaf)
+    ! print (dim view)
+    ! print (,. view)

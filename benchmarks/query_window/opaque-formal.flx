@@ -1,0 +1,10 @@
+<< query
+rows := #: .{ id := [3z 1z 2z] }
+drain(plan: query[(.{ id: z }, z)]):#(.{ id: z }, z) := query.run plan
+run(input:#.{ id: z }):#(.{ id: z }, z) :=
+    scores(t:#.{ id: z }): [z] := [30z 10z 20z]
+    drain (query.window &scores (query.from input))
+!^ =>
+    ! print "before"
+    ! print (run rows)
+    ! print "after"

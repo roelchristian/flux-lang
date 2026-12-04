@@ -39,7 +39,15 @@ pub(super) fn module_with_startup(
     } else {
         StreamClaims::None
     };
-    module_with_policy(ir, image, startup, false, stream, StartupClaim::Ordinary)
+    module_with_policy(
+        ir,
+        image,
+        startup,
+        false,
+        stream,
+        StartupClaim::Ordinary,
+        false,
+    )
 }
 
 pub(super) fn module_with_stream_startup(
@@ -55,6 +63,7 @@ pub(super) fn module_with_stream_startup(
         false,
         StreamClaims::None,
         StartupClaim::Stream(proof),
+        false,
     )
 }
 
@@ -81,6 +90,7 @@ pub(super) fn module_with_eager_matmul(
         false,
         StreamClaims::None,
         StartupClaim::Matmul(proof),
+        false,
     )
 }
 
@@ -95,6 +105,7 @@ pub(super) fn module_with_local_streams(
         false,
         StreamClaims::Local,
         StartupClaim::Ordinary,
+        false,
     )
 }
 
@@ -109,6 +120,7 @@ pub(super) fn module_with_formals(
         true,
         StreamClaims::Local,
         StartupClaim::Ordinary,
+        false,
     )
 }
 
@@ -124,6 +136,25 @@ pub(super) fn module_with_imported_formals(
         true,
         StreamClaims::Local,
         StartupClaim::Ordinary,
+        false,
+    )
+}
+
+pub(super) fn module_with_seeded_choices(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    if !image.general_actions() || !image.action_imports.is_empty() {
+        return Err(diagnose(Span::default(), "invalid reducer-choice image"));
+    }
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::Local,
+        StartupClaim::Ordinary,
+        true,
     )
 }
 
@@ -145,6 +176,7 @@ pub(super) fn module_with_composed_local_return(
         false,
         StreamClaims::ComposedLocalReturned,
         StartupClaim::Ordinary,
+        false,
     )
 }
 
@@ -155,6 +187,7 @@ fn module_with_policy(
     admit_formals: bool,
     stream_claims: StreamClaims,
     startup_claim: StartupClaim,
+    admit_seeded_choices: bool,
 ) -> Result<(), Error> {
     if image.startup_claim != startup_claim
         || startup_claim != StartupClaim::Ordinary && (!image.islands || image.general_actions())
@@ -206,6 +239,7 @@ fn module_with_policy(
             .ok_or_else(|| diagnose(Span::default(), "missing sealed stream formal consumer"))?;
         }
     }
+    verifier.admit_seeded_choices = admit_seeded_choices;
     if admit_formals {
         if !image.general_actions() || image.action_imports.is_empty() != startup.is_none() {
             return Err(diagnose(Span::default(), "invalid callable-formal image"));
@@ -306,6 +340,7 @@ struct Verify<'a> {
     stream_formals: stream_site::formals::FormalSuppliers,
     captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
+    admit_seeded_choices: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -391,8 +426,7 @@ impl<'a> Verify<'a> {
         let has_startup = image.islands && !image.general_actions();
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !(vm_whole_type(ty, image.general_actions())
-                || has_startup && startup::value_type(ty))
+            if !(image.admits_whole_type(ty) || has_startup && startup::value_type(ty))
                 || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
             {
                 return Err(invalid("unsupported or duplicate whole register type"));
@@ -409,6 +443,7 @@ impl<'a> Verify<'a> {
             stream_formals: Default::default(),
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
+            admit_seeded_choices: false,
             call_evidence: if image.general_actions() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
                     .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
@@ -703,7 +738,8 @@ impl<'a> Verify<'a> {
                 return Err(invalid("duplicate executable body owner"));
             }
             let (inputs, result, variables) = island_signature(declared, formals.len(), |ty| {
-                vm_whole_type(ty, self.image.general_actions())
+                self.image
+                    .admits_whole_type(ty)
                     .then(|| self.whole_types.get(ty).copied())
                     .flatten()
             })
@@ -747,7 +783,7 @@ impl<'a> Verify<'a> {
             return scalar(ty).or_else(|| match ty {
                 Type::Never => Some(Ty::Never),
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
-                _ if vm_whole_type(ty, self.image.general_actions())
+                _ if self.image.admits_whole_type(ty)
                     || matches!(frame.owner.origin, Origin::Initializer { .. })
                         && startup::value_type(ty) =>
                 {
@@ -941,14 +977,20 @@ impl<'a> Verify<'a> {
     }
 
     fn query_site(&self, source: ExprId) -> Option<QuerySite> {
-        QuerySite::admit(self.source, source, &self.captura, |body| {
-            let function = *self.bodies.get(&body)?;
-            let code = self.image.functions.get(function.0 as usize)?;
-            (code.arity == 1
-                && code.variables.is_empty()
-                && self.image.capture_heads(function).next().is_none())
-            .then_some(function)
-        })
+        QuerySite::admit(
+            self.source,
+            source,
+            &self.captura,
+            self.image.query_window_lane(),
+            |body| {
+                let function = *self.bodies.get(&body)?;
+                let code = self.image.functions.get(function.0 as usize)?;
+                (code.arity == 1
+                    && code.variables.is_empty()
+                    && self.image.capture_heads(function).next().is_none())
+                .then_some(function)
+            },
+        )
     }
 
     fn take(&mut self, id: ExprId, frame: &Frame<'_>) -> Result<&'a Instruction, Error> {
@@ -1457,15 +1499,20 @@ impl<'a> Verify<'a> {
                     .sites
                     .get(self.site)
                     .ok_or_else(|| invalid("missing call descriptor"))?;
-                let packed_replay = (self.image.islands
-                    && call.lift.is_some_and(|mode| mode != LiftMode::Scalar))
+                let native_lift = (self.image.islands
+                    && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
                 .then(|| {
-                    ready_packed::replay_site(self.source, frame.owner.origin, frame.owner.body, id)
+                    self.image.lifted_native_site(
+                        ExecutionIr::from_prepared(self.source),
+                        frame.owner.origin,
+                        frame.owner.body,
+                        id,
+                    )
                 })
                 .flatten();
                 if call.lift != node.lift_mode
                     || call.lift.is_some_and(|mode| mode != LiftMode::Scalar)
-                        && packed_replay.is_none()
+                        && native_lift.is_none()
                     || call.evidence != node.evidence
                     || call.operands.len() != args.len()
                 {
@@ -1501,12 +1548,6 @@ impl<'a> Verify<'a> {
                         let site = super::super::SeededSite::admit(ir, id).ok_or_else(|| {
                             invalid("invalid seeded reduction source or signature")
                         })?;
-                        let [prefix, element] = self
-                            .captura
-                            .seeded_flows(self.source, site.operands[0])
-                            .ok_or_else(|| {
-                                invalid("reducer stages have no exact callable origins")
-                            })?;
                         let target = |flow: super::captura::CallableFlow| {
                             let function = *self.bodies.get(&flow.body)?;
                             let code = self.image.functions.get(function.0 as usize)?;
@@ -1523,9 +1564,12 @@ impl<'a> Verify<'a> {
                                     .is_some_and(|shape| shape.output.is_some()),
                             })
                         };
-                        if site.mode != plan.mode
-                            || target(prefix) != Some(plan.prefix)
-                            || target(element) != Some(plan.element)
+                        if self.captura.seeded_plan(
+                            self.source,
+                            site,
+                            self.admit_seeded_choices,
+                            target,
+                        ) != Some(plan)
                         {
                             return Err(invalid(
                                 "reducer mode, callback owner or prefix bind differs",
@@ -1603,8 +1647,12 @@ impl<'a> Verify<'a> {
                                 )
                             } else {
                                 self.image
-                                    .post_operand_site(ExecutionIr::from_prepared(self.source), id)
-                                    .or(packed_replay)
+                                    .post_operand_site(
+                                        ExecutionIr::from_prepared(self.source),
+                                        frame.owner.origin,
+                                        id,
+                                    )
+                                    .or(native_lift)
                             }) == Some(actual) =>
                     {
                         false

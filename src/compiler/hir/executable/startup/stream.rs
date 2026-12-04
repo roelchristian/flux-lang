@@ -186,6 +186,7 @@ fn native(ir: ExecutionIr<'_>, id: ExprId, operation: CoreOp) -> Option<NativeKe
 
 #[cfg(test)]
 mod tests {
+    use super::super::StartupClaim;
     use super::*;
     use crate::hir::executable::{lower, verify, Callee, ExecutableModule, VerifiedStartup};
     use crate::{parser, semantic};
@@ -205,10 +206,10 @@ mod tests {
         let proof = image.startup_claim.stream().unwrap();
         let mut forged = proof;
         forged.import.slot += 1;
-        image.startup_claim = super::super::StartupClaim::Stream(forged);
+        image.startup_claim = StartupClaim::Stream(forged);
         assert!(verify::module_with_stream_startup(ir, &image).is_err());
         assert!(lease.verify_attachment(ir, &image).is_err());
-        image.startup_claim = super::super::StartupClaim::Stream(proof);
+        image.startup_claim = StartupClaim::Stream(proof);
         let site = image
             .sites
             .iter_mut()

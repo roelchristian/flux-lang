@@ -1,0 +1,11 @@
+<< act
+
+negate_dense(x:array[r]):array[r] := -: x
+
+next(x:n):n := + 1n x
+
+!^ =>
+    staged := act.map &next (act.pure 6n)
+    answer := ! staged
+    ! print answer
+    ! print [2n 3n]

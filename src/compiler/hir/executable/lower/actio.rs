@@ -10,7 +10,7 @@ enum StreamClaims<'a> {
 
 /// Lexical plain-action roots without cross-image startup dependencies.
 pub(in super::super) fn actions(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_claims(ir, Vec::new(), false, None, StreamClaims::None)
+    actions_with_claims(ir, Vec::new(), false, None, StreamClaims::None, false)
 }
 
 /// The composed root shares already published values, not initializer code.
@@ -18,12 +18,19 @@ pub(in super::super) fn actions_with_imports(
     ir: ExecutionIr<'_>,
     imports: Vec<StartupImport>,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, false, None, StreamClaims::Local)
+    actions_with_claims(ir, imports, false, None, StreamClaims::Local, false)
 }
 
 /// Explicit VM only; this lane cannot borrow an eager initializer image.
 pub(in super::super) fn actions_with_formals(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    actions_with_claims(ir, Vec::new(), true, None, StreamClaims::Local)
+    actions_with_claims(ir, Vec::new(), true, None, StreamClaims::Local, false)
+}
+
+/// Explicit VM only; the initial reducer cohort has no startup imports.
+pub(in super::super) fn actions_with_seeded_choices(
+    ir: ExecutionIr<'_>,
+) -> Option<ExecutableModule> {
+    actions_with_claims(ir, Vec::new(), false, None, StreamClaims::Local, true)
 }
 
 pub(in super::super) fn actions_with_imported_formals(
@@ -31,7 +38,7 @@ pub(in super::super) fn actions_with_imported_formals(
     imports: Vec<StartupImport>,
     donors: &captura::ImportedDonors,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, true, Some(donors), StreamClaims::Local)
+    actions_with_claims(ir, imports, true, Some(donors), StreamClaims::Local, false)
 }
 
 pub(in super::super) fn actions_with_stream_import(
@@ -39,7 +46,14 @@ pub(in super::super) fn actions_with_stream_import(
     imports: Vec<StartupImport>,
     stream: startup::StreamStartup,
 ) -> Option<ExecutableModule> {
-    actions_with_claims(ir, imports, false, None, StreamClaims::Startup(stream))
+    actions_with_claims(
+        ir,
+        imports,
+        false,
+        None,
+        StreamClaims::Startup(stream),
+        false,
+    )
 }
 
 pub(in super::super) fn actions_with_composed_local_return(
@@ -53,6 +67,7 @@ pub(in super::super) fn actions_with_composed_local_return(
         false,
         None,
         StreamClaims::ComposedLocalReturned(proof),
+        false,
     )
 }
 
@@ -62,6 +77,7 @@ fn actions_with_claims(
     admit_formals: bool,
     donors: Option<&captura::ImportedDonors>,
     stream: StreamClaims<'_>,
+    admit_seeded_choices: bool,
 ) -> Option<ExecutableModule> {
     let source = ir.program();
     let scope = source.entry?;
@@ -104,6 +120,7 @@ fn actions_with_claims(
         }
         _ => {}
     }
+    lower.admit_seeded_choices = admit_seeded_choices;
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
     }

@@ -24,11 +24,11 @@ pub(super) struct TraversalPending {
 impl TraversalPending {
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         let next = self.prefix.accept(eval, value)?;
-        step(next, self.callback)
+        step(next, self.callback, eval.backend)
     }
 }
 
-fn step(next: PartialStep, callback: Callback) -> R<NativeStep> {
+fn step(next: PartialStep, callback: Callback, backend: ExecutionBackend) -> R<NativeStep> {
     Ok(match next {
         PartialStep::Done(value) => NativeStep::Done(value),
         PartialStep::Call(argument, prefix) => {
@@ -37,6 +37,7 @@ fn step(next: PartialStep, callback: Callback) -> R<NativeStep> {
                 &callback.signature,
                 argument,
                 callback.span,
+                backend,
             )?;
             NativeStep::Call(
                 request,
@@ -90,6 +91,7 @@ impl Machine<'_> {
                 signature: signature.clone(),
                 span,
             },
+            eval.backend,
         )?;
         self.advance_native(eval, destination, NativeFamily::Traversal, next, None, span)
     }
