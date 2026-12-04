@@ -543,6 +543,8 @@ fn sequence_pattern_types(
 /// Validate the arena and witnesses before executing external or newly lowered
 /// HIR. This checks structural integrity, not source typing or effect inference.
 pub fn validate(p: &HirProgram) -> Result<(), Error> {
+    // Discard the previous executable generation before any validation can fail.
+    p.vm_plan.clear();
     *p.record_slots.borrow_mut() = None;
     // Public raw HIR may have been edited since its last successful check.
     *p.callable_descriptors.borrow_mut() = None;

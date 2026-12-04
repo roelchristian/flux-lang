@@ -1,7 +1,10 @@
 //! Internal typed HIR interpreter: frames, closures, dispatch and host entry points.
 use super::{function, resources, Function, RuntimeInput, VariantValue, V};
 use crate::{
-    hir::{Definition, DirectSlot, ExprId, HirProgram, LayoutId, LexicalSlots, Span},
+    hir::{
+        CallableDescriptor, CallableDescriptors, Definition, DirectSlot, ExprId, HirProgram,
+        LayoutId, LexicalSlots, Span,
+    },
     resolve::SymbolId,
 };
 use std::{
@@ -44,6 +47,7 @@ mod scalar_vm;
 mod shape;
 #[doc(hidden)]
 pub use scalar_vm::with_registrum;
+pub(crate) use scalar_vm::VmPlanCache;
 
 pub(super) use contexts::Suspension;
 pub(super) use control::{error, invariant, succeeded, Control, Failure, R};
@@ -86,6 +90,9 @@ pub(in crate::hir_eval) struct Eval<'a> {
     pub(in crate::hir_eval) p: &'a HirProgram,
     frames: frames::FrameArena,
     lexical_slots: Rc<LexicalSlots>,
+    // Host code may independently re-admit this same immutable graph. An
+    // active run must compare callable identities only within its own epoch.
+    callable_descriptors: Option<Rc<CallableDescriptors>>,
     pub(in crate::hir_eval) input: &'a mut dyn RuntimeInput,
     pub(in crate::hir_eval) output: &'a mut dyn Write,
     pub(in crate::hir_eval) capabilities: crate::HostCapabilities,
@@ -331,9 +338,12 @@ impl Eval<'_> {
         self.put(env, d.symbol, callable, d.span)
     }
 
-    fn user_function(&self, body: crate::hir::ExprId, env: LexicalEnv, span: Span) -> R<V> {
+    fn callable_descriptor(&self, body: ExprId) -> Option<Rc<CallableDescriptor>> {
+        self.callable_descriptors.as_ref()?.get(&body).cloned()
+    }
+
+    fn user_function(&self, body: ExprId, env: LexicalEnv, span: Span) -> R<V> {
         let descriptor = self
-            .p
             .callable_descriptor(body)
             .ok_or_else(|| invariant(span, "admitted callable descriptor is unavailable"))?;
         self.record(measure::Event::UserClosure);

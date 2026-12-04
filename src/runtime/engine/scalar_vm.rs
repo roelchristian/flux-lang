@@ -41,6 +41,9 @@ mod constructio;
 #[cfg(test)]
 mod constructio_tests;
 mod context_action;
+mod executable_cache;
+pub(super) use executable_cache::explicit_plan;
+pub(crate) use executable_cache::VmPlanCache;
 mod exceptio;
 #[cfg(test)]
 mod exceptio_tests;

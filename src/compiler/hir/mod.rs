@@ -16,7 +16,7 @@ pub use crate::core::{
     operation::{ContextMethod, CoreOp},
 };
 pub use crate::diagnostic::Span;
-pub(crate) use callable::CallableDescriptor;
+pub(crate) use callable::{CallableDescriptor, CallableDescriptors};
 pub(crate) use callable_evidence::{EvidenceId, EvidencePlan};
 pub(crate) use effect_requirements::{EffectContract, EffectContractKind};
 pub(crate) use executable::describe as describe_executable;

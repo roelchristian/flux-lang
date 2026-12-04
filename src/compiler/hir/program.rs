@@ -104,6 +104,8 @@ pub struct HirProgram {
     /// One immutable cache shared by clones of the same admitted graph.
     pub(super) callable_descriptors: RefCell<Option<Rc<super::callable::CallableDescriptors>>>,
     pub(super) lexical_slots: RefCell<Option<Rc<super::lexical_slots::LexicalSlots>>>,
+    /// Immutable explicit-VM metadata for this admission, never inherited by raw clones.
+    pub(crate) vm_plan: crate::hir_eval::VmPlanCache,
 }
 
 // Keep the public HIR dump about typed source, not cached admission facts.

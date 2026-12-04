@@ -250,11 +250,19 @@ def require_route_selection(root):
             "let backend = ExecutionBackend::selected();",
             "if backend == ExecutionBackend::Vm { options.validate().map_err(Control::Fatal)?; "
             "if token.is_some_and(CancellationToken::is_cancelled) { "
-            "return Err(error(entry_span, cancellation::CANCELLED)); } } let executable",
-            "let executable = if backend.requests_vm() { super::scalar_vm::admit(program, backend)? } "
-            "else { None };",
+            "return Err(error(entry_span, cancellation::CANCELLED)); } } let ir",
+            "let vm_plan = if backend == ExecutionBackend::Vm { "
+            "super::scalar_vm::explicit_plan(ir, entry_span)? } else { None };",
+            "let preview = if backend == ExecutionBackend::Preview { "
+            "super::scalar_vm::admit(program, backend)? } else { None };",
             "if let (None, RootExecution::Reference(entry)) = (unsupported, root)",
-            "if let Some((span, reason)) = unsupported { return Err(error(span, reason)); }")
+            "if let Some((span, reason)) = unsupported { return Err(error(span, reason)); } "
+            "if let Some(plan) = &vm_plan { plan.remember(); }")
+    require("src/runtime/engine/scalar_vm/executable_cache.rs",
+            "impl Clone for VmPlanCache { fn clone(&self) -> Self { Self::default() } }",
+            "Rc::ptr_eq(&plan.generation, generation)")
+    require("src/compiler/hir/validate/mod.rs",
+            "pub fn validate(p: &HirProgram) -> Result<(), Error> { p.vm_plan.clear();")
     require("src/runtime/engine/execution.rs",
             'if self.backend == crate::ExecutionBackend::Vm { return Err(invariant('
             'self.p.node(id).span, "VM backend refused reference evaluator entry", )); }',

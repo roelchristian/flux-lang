@@ -199,7 +199,7 @@ impl Machine<'_> {
                 Stage::Element => (site.plan.element, contract.residual),
             };
             let extends_prefix =
-                self.checked_seeded_callee(eval.p, &callee, target, signature, span)?;
+                self.checked_seeded_callee(eval, &callee, target, signature, span)?;
             let mark = eval.frames.len();
             let frame_free = Eval::application_frame_free(&callee, 1, None);
             #[cfg(test)]
@@ -289,7 +289,7 @@ impl Machine<'_> {
 
     fn checked_seeded_callee(
         &self,
-        program: &HirProgram,
+        eval: &Eval<'_>,
         callee: &V,
         target: SeededTarget,
         expected: &Type,
@@ -315,7 +315,7 @@ impl Machine<'_> {
             || bound != usize::from(target.bound)
             || usize::from(function.arity) != descriptor.formals.len()
             || bound >= descriptor.formals.len()
-            || program.callable_descriptor(descriptor.body).is_none()
+            || eval.callable_descriptor(descriptor.body).is_none()
             || descriptor.shape_contract.is_some() != target.shaped
             || descriptor
                 .shape_contract

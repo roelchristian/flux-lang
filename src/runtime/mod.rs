@@ -69,6 +69,7 @@ use arithmetic::{
 #[cfg(feature = "backend-audit")]
 #[doc(hidden)]
 pub use engine::with_backend_audit_route;
+pub(crate) use engine::VmPlanCache;
 use engine::{
     error, fun_arg, inner_type, invariant, operation_arity, succeeded, Control, Eval, Failure, R,
 };
