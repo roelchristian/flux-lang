@@ -129,7 +129,7 @@ class AttributionTests(unittest.TestCase):
         keys = set(re.findall(r'"([a-z0-9_]+)"\s*:\s*metrics\.', base))
         keys.update(re.findall(r'"([a-z0-9_]+)",\s*metrics\.', extended))
         self.assertIn("ready_packed_committed", keys)
-        self.assertIn("strict_fold_vm_returns", keys)
+        self.assertIn("seeded_fold_published", keys)
         with TemporaryDirectory() as scratch:
             cases = list(corpus(Path(scratch)))
         for case in cases:
@@ -143,6 +143,44 @@ class AttributionTests(unittest.TestCase):
                         ["unavailable_specialized_evidence"])
         self.assertEqual(dict(witness(named[COMPOSED], 0).exact)["ready_packed_committed"], 0)
         self.assertEqual(dict(witness(named[COMPOSED], 1).exact)["ready_packed_committed"], 1)
+
+    def test_seeded_publications_attest_each_workload_without_legacy_returns(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixtures = {case.name: case for case in corpus(root)}
+            proof = root / "strict.jsonl"
+            for case, count in (("fold", 2), (COMPOSED, 1)):
+                for policy in (0, 1):
+                    with self.subTest(case=case, policy=policy):
+                        contract = witness(fixtures[case], policy)
+                        self.assertEqual(dict(contract.exact)["seeded_fold_published"], count)
+                        self.assertNotIn("strict_fold_vm_returns", contract.positive)
+                        self.assertTrue(witness_summary(contract)["unavailable_specialized_evidence"])
+                        valid = record("phases", "vm")
+                        valid["paths"].update(dict.fromkeys(contract.positive, 1))
+                        valid["paths"].update(contract.exact)
+                        valid["paths"].update(strict_fold_vm_returns=0, strict_fold_stage_resumes=0)
+
+                        def encoded(row):
+                            return (json.dumps(row) + "\n").encode("ascii")
+
+                        proof.write_bytes(encoded(valid))
+                        self.assertEqual(ownership(proof, "phases", "vm", contract), valid)
+                        missing = {k: v for k, v in valid["paths"].items() if k != "seeded_fold_published"}
+                        legacy_only = {**missing, "strict_fold_vm_returns": count, "strict_fold_stage_resumes": count}
+                        for events in [missing, legacy_only,
+                                       {**valid["paths"], "seeded_fold_published": count - 1},
+                                       {**valid["paths"], "seeded_fold_published": count + 1}]:
+                            proof.write_bytes(encoded({**valid, "paths": events}))
+                            with self.assertRaisesRegex(ValueError, f"exactly {count} seeded_fold_published"):
+                                ownership(proof, "phases", "vm", contract)
+                        mixed = {**valid, "backend": "mixed", "hir_eval_entries": 1}
+                        proof.write_bytes(encoded(mixed))
+                        with self.assertRaisesRegex(ValueError, "not VM-only"):
+                            ownership(proof, "phases", "vm", contract)
+                        proof.write_bytes(encoded(valid)[:-1])
+                        with self.assertRaisesRegex(ValueError, "incomplete"):
+                            ownership(proof, "phases", "vm", contract)
 
     def test_absent_exact_zero_and_missing_positive_workload_counts_refuse(self):
         with TemporaryDirectory() as directory:

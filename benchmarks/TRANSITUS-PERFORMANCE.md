@@ -39,12 +39,17 @@ with latency explicitly unqualified.
   fixture output, and the ordinary and profile commands also check the
   authored action status. `phases` discards that status by design.
 * Required operation witnesses come from the current strict schema-2
-  emitter, not legacy labels. The composed workload checks exact callback
-  entries/returns and publications, and exactly one optimized staged packed
-  commit (zero without optimization). Where no specialized witness is
-  emitted, the row names that missing evidence explicitly. An end-to-end
-  attributable row alone does not certify a particular shape check, sort,
-  window, scan, map callback or standalone packed/fused fast path.
+  emitter, not legacy labels. The standalone fold requires exactly two
+  verified seeded publications (one nonempty fold and one empty fold).
+  The composed workload requires one seeded publication, exact query and
+  stream callback entries/returns and publications, and exactly one
+  optimized packed commit (zero without optimization), with no replay.
+  The old `strict_fold_vm_returns` counter observes a different bridge,
+  not the verified seeded continuation. Publication is not a per-stage
+  counter; the report lists reducer prefix/element entries and returns
+  as unavailable evidence. An end-to-end attributable row alone does not
+  certify a particular shape check, sort, window, scan, map callback or
+  standalone packed/fused fast path.
 * The untimed profiles must agree on logical work and I/O counters.
   Tracked peak bytes and the other counters are retained; they are not
   physical process RSS. Sidecar and profile work is never included in a

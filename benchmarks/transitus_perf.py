@@ -51,7 +51,7 @@ TRANSITUS_WITNESSES = {
     "closed-root": ("root_action_constructed", "root_action_forced"),
     "controller": ("direct_call", "tail_transfer"),
     "closures": ("closure_capture",),
-    "fold": ("strict_fold_vm_returns", "seeded_fold_published"),
+    "fold": (),  # Exact seeded publication count below.
     "structure": ("dense_vm_native_dispatch",),
     "ordinary-suspension": ("nested_action_constructed", "nested_action_entered", "nested_action_returned"),
     "stream": ("stream_owned", "stream_published"),
@@ -70,7 +70,10 @@ COMPOSED_COUNTS = {
     "stream_callback_returned": 2, "stream_published": 1, "seeded_fold_published": 1,
     "ready_packed_replayed": 0,
 }
+SEEDED_STAGE_UNAVAILABLE = ("individual seeded reducer prefix/element callback entries and returns",)
 SPECIALIZED_UNAVAILABLE = {
+    "fold": SEEDED_STAGE_UNAVAILABLE,
+    COMPOSED: SEEDED_STAGE_UNAVAILABLE,
     "closures": ("generic structural-map callback dispatch",),
     "structure": ("individual shape obligation", "particular generic contraction"),
     "stream": ("window/scan stage-level demand",),
@@ -176,7 +179,7 @@ def corpus(scratch):
         COMPOSED,
         (str(BENCH / "nucleus_ii" / "ready-in-query.flx"),),
         b"before\n[{id := 1}]\nafter\n",
-        paths=("query_vm_native_dispatch", "stream_vm_native_dispatch", "strict_fold_vm_returns"),
+        paths=("query_vm_native_dispatch", "stream_vm_native_dispatch"),
     )
     for case in workloads():
         if case.name in NUMERIC_WITNESSES:
@@ -190,7 +193,11 @@ def corpus(scratch):
 def witness(case, policy):
     paths = case.paths
     exact = {}
-    if case.name == COMPOSED:
+    if case.name == "fold":
+        # One six-element fold and one empty fold. Both publish through the
+        # verified seeded instruction, not the older strict fold bridge.
+        exact = {"seeded_fold_published": 2}
+    elif case.name == COMPOSED:
         exact = {**COMPOSED_COUNTS, "ready_packed_committed": policy}
     elif case.name == "packed-contraction" and policy == 1:
         # This event is backend-independent by itself; here it is a
