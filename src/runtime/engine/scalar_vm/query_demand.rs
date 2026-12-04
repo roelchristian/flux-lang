@@ -80,7 +80,12 @@ impl Machine<'_> {
         // Same terminal admission before stack reservation and first source.
         eval.tick(span)?;
         eval.record(Event::VmOwnedQueryMaterialize);
-        let step = query_step(ticket.open(span)?.step(eval)?)?;
+        let cursor = if eval.backend == ExecutionBackend::Vm {
+            ticket.open_compact_owned(span)?
+        } else {
+            ticket.open(span)?
+        };
+        let step = query_step(cursor.step(eval)?)?;
         self.advance_native(eval, destination, NativeFamily::Query, step, None, span)
     }
 }
