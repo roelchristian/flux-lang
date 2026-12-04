@@ -13,6 +13,8 @@ transition-dependent retirement remain outstanding.
 | --- | --- |
 | Tier I gates at the initial `b174e44` baseline | Preserved by the initial tranche, with census tooling unit checks added; the integration of PR #350 adopts its reorganised oracle and qualification commands |
 | Complete examples execution matrix | Exact ignored corpus test, weekly/manual/high-risk Tier II and every Tier III Concordia platform job |
+| Admission of 2,048 independent generic definitions without a cumulative quota | Original exact fixture retained as ignored scale qualification, weekly/manual/high-risk Tier II and every Tier III platform; fast aggregate-over-limit law remains mandatory in Tier I |
+| 100,000-step curried fold and mutual-tail execution; both 120,000-step callback frame/work/memory witnesses | Original exact fixtures and assertions retained as ignored scale qualification, weekly/manual/high-risk Tier II and every Tier III platform; bounded laws and all critical ordinary resource/fault guards remain in Tier I |
 | Numerical equivalence smoke (`--cases 2`) | Retained in Tier I; 32 generated sets additionally run in Tier II |
 | Algebra, spectrum and exact residual oracles | Retained in Tier I |
 | Relational/interchange smoke (`--cases 2 --exchange`) | Retained in Tier I; 32 generated sets plus interchange additionally run in Tier II |
@@ -27,15 +29,36 @@ compiler/data/language tests, shared fixture and example harnesses, examples,
 use `tests/oracles/numerical_equivalence.py` and
 `tests/oracles/tabula_ii_oracle.py`, with their existing `--cases` and `--report`
 interfaces and the latter's `--exchange` coverage.
-Its schedule keeps the complete corpus matrix active even without matching PRs.
-Both added execution sites first list and verify the exact ignored test name,
-so an older candidate with zero matching tests cannot silently pass.
+Its schedule keeps the complete corpus matrix and independent-definition scale
+qualification active even without matching PRs. Both workflows first list and
+verify each exact ignored test name, so an older candidate with zero matching
+tests cannot silently pass. The type-admission name is
+`type_admission::many_independent_generic_definitions_do_not_share_a_cumulative_type_quota`.
+Tier I retains the noncumulative-quota law over 64 independently typed identities
+of tuple width 128, together with forged-HIR and illegal-expansion rejections.
+The scale case's 2,048-definition acceptance criterion is unchanged.
 
-Tier II archives revision/compiler identity, raw example output and independent
-oracle JSON records. Tier III stores the extra example logs in separate
+The workflows also name these four data scale tests explicitly:
+
+- `urgent_callback_frames::a_hundred_thousand_curried_fold_steps_fit_the_default_work_budget`
+- `tail_execution::checked_tail_calls_reuse_scalar_activations_through_lexical_closures_and_tuple_apply`
+- `tail_execution::synchronous_callbacks_do_not_pin_locally_promoted_call_frames`
+- `tail_execution::synchronous_callback_frames_stay_bounded_without_reducing_logical_work`
+
+Each retains its original input size, output, work, frame and memory assertions.
+Tier I keeps the 10/1,000-step fold/scan/reduce exact-work law, the 1,024-step
+mutual-tail law, and 100/1,024-step callback work/frame/memory laws, including a
+16-frame ceiling witness. Ordinary quota, frame, memory, cancellation and
+first-fault checks remain mandatory. The data-scale step reuses one test binary
+and checks each exact name before running it; this is four selected cases, not
+a new broad parameter matrix. Log filenames replace Rust's `::` separator so
+the evidence can also be written on Windows.
+
+Tier II archives revision/compiler identity, raw example, compiler and data scale
+output, and independent oracle JSON records. Tier III stores the extra logs in separate
 `probatio-candidate-*` artifacts; the existing Concordia artifact schema and
 reducer remain unchanged. Existing candidate target directories are reused for
-the extra example test, preserving the collector's separate release builds.
+the extra example, compiler and data tests, preserving the collector's separate release builds.
 These extra logs are supporting workflow evidence, not a new cryptographic
 attestation or a release-qualification receipt. Archive all relevant artifacts
 for the same candidate, run and attempt.
@@ -60,3 +83,20 @@ and current policy commands use the moved oracle/harness paths. YAML and shell
 syntax were rechecked, and both moved oracle CLIs still expose `--cases` and
 `--report` (`--exchange` remains available for relational checks). Historical
 baseline and measurement records retain the paths they actually executed.
+
+The second tranche adds the retained independent-definition scale case to both
+workflows with its own exact-name guard and log/listing artifacts. Tier II reuses
+the release dependency cache; Tier III reuses the candidate's compiler-test
+cache. Hosted timing is not used to replace this scale acceptance check or any
+controlled performance gate.
+
+The four data scale tests use the same guarded execution and artifact policy on
+the schedule, relevant PRs, manual runs and all candidate platforms. Their
+large-input acceptance criteria are preserved separately from the fast laws.
+
+The Concordia probe-path audit confirms that PR #350 deliberately retains its
+`benchmarks/nucleus_ii/` inputs and `benchmarks/transitus/closed-root.flx`; these
+are valid tracked fixtures, not stale references. A new actual-checkout test
+checks that every configured collector input remains a regular tracked file,
+covering the migration gap that synthetic receipts cannot detect. All 18
+Concordia tooling tests pass after this addition.

@@ -1,9 +1,7 @@
 //! Variable-width data consumes deterministic logical work, independent of
 //! host hash probing, sorting internals or the representation selected.
-use super::{
-    script::Script,
-    specialised_arrays::{equivalent, equivalent_policies, Outcome},
-};
+use super::script::Script;
+use crate::support::semantic::{equivalent, equivalent_policies, Outcome};
 
 #[test]
 fn text_equality_and_unicode_conversion_spend_bytes_not_only_calls() {

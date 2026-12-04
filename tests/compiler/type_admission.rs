@@ -345,6 +345,43 @@ get(x:.{ value:~a, | ~r }):~a := .value x
 }
 
 #[test]
+fn independent_polymorphic_types_do_not_share_an_admission_budget() {
+    const DEFINITIONS: usize = 64;
+    const WIDTH: usize = 128;
+    // Every function tree has 1 + 2 * (1 + WIDTH) = 259 nodes and depth two.
+    // Together the independent trees exceed the 16,384-node per-type ceiling.
+    // A compilation-wide quota therefore rejects this otherwise modest family.
+    let tuple = std::iter::repeat("~a")
+        .take(WIDTH)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut source = String::new();
+    for index in 0..DEFINITIONS {
+        source.push_str(&format!("identity{index}(x:({tuple})):({tuple}) := x\n"));
+    }
+    // Check both ends of the independent declaration family at different
+    // scalar types, preserving polymorphic instantiation and lexical scoping.
+    for (name, index, scalar, value) in [
+        ("integers", 0, "z", "7z"),
+        ("strings", DEFINITIONS - 1, "s", "\"ok\""),
+    ] {
+        let annotation = std::iter::repeat(scalar)
+            .take(WIDTH)
+            .collect::<Vec<_>>()
+            .join(",");
+        let values = std::iter::repeat(value)
+            .take(WIDTH)
+            .collect::<Vec<_>>()
+            .join(",");
+        source.push_str(&format!(
+            "{name} : ({annotation}) := identity{index} ({values})\n"
+        ));
+    }
+    flux_lang::check_source(&source).expect("each independent type has its own admission budget");
+}
+
+#[test]
+#[ignore = "scale qualification: runs in extended and cross-platform candidate validation"]
 fn many_independent_generic_definitions_do_not_share_a_cumulative_type_quota() {
     let mut source = String::new();
     for index in 0..2_048 {

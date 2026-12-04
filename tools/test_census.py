@@ -9,12 +9,14 @@ import ast
 from collections import Counter
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from transitus_census import tokens
@@ -217,7 +219,125 @@ def repository_provenance(root, declared_revision=None):
     return result
 
 
-def measure(command, cwd, trace_exec=False, trace_seccomp_bpf=False):
+def process_tree_snapshot(root_pid, proc_root=Path("/proc"), root_start_time=None):
+    """Sample one descendant graph; this is not an atomic process-tree snapshot."""
+    processes = {}
+    unreadable_stat = 0
+    for directory in proc_root.iterdir():
+        if not directory.name.isdecimal():
+            continue
+        try:
+            stat = (directory / "stat").read_text()
+            # comm may itself contain spaces and parentheses. Fields following
+            # its final ')' start with state, ppid and eventually starttime.
+            fields = stat[stat.rindex(")") + 1:].split()
+            processes[int(directory.name)] = (int(fields[1]), int(fields[19]))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except (OSError, ValueError, IndexError):
+            unreadable_stat += 1
+    root = processes.get(root_pid)
+    result = {"root_present": root is not None, "rss_kib": 0, "processes": 0,
+              "unreadable_stat_entries": unreadable_stat, "unreadable_rss_entries": 0}
+    if root is None or (root_start_time is not None and root[1] != root_start_time):
+        result["root_present"] = False
+        return result
+    result["root_start_time"] = root[1]
+    children = {}
+    for pid, (ppid, _) in processes.items():
+        children.setdefault(ppid, []).append(pid)
+    selected = set()
+    pending = [root_pid]
+    while pending:
+        pid = pending.pop()
+        if pid in selected:
+            continue
+        selected.add(pid)
+        pending.extend(children.get(pid, []))
+    result["processes"] = len(selected)
+    for pid in selected:
+        try:
+            status = (proc_root / str(pid) / "status").read_text()
+            rss = re.search(r"^VmRSS:\s+(\d+)\s+kB\s*$", status, re.M)
+            # A zombie has a readable status but no resident address space.
+            if rss:
+                result["rss_kib"] += int(rss[1])
+        except (OSError, ValueError):
+            # Processes may disappear between graph discovery and status reads.
+            result["unreadable_rss_entries"] += 1
+    return result
+
+
+class ProcessTreeMemory:
+    """Opt-in Linux VmRSS sampler; stop/join before consuming its receipt."""
+
+    def __init__(self, root_pid, interval):
+        self.root_pid = root_pid
+        self.interval = interval
+        self.stop_requested = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="flux-census-rss", daemon=True)
+        self.report = {
+            "method": "linux-proc-sampled-sum-vmrss",
+            "requested_interval_seconds": interval,
+            "sample_attempts": 0,
+            "samples_with_root": 0,
+            "sampled_max_aggregate_rss_kib": None,
+            "maximum_observed_processes": 0,
+            "scan_wall_seconds": 0.0,
+            "longest_scan_wall_seconds": 0.0,
+            "sampler_thread_cpu_seconds": 0.0,
+            "unreadable_stat_entries": 0,
+            "unreadable_rss_entries": 0,
+            "sampler_error": None,
+            "limitations": [
+                "sampled maximum, not a true peak; short-lived descendants and allocation spikes may be missed",
+                "VmRSS sums double-count shared pages; this is not PSS or physical-memory consumption",
+                "graph and RSS reads are not atomic; exited or reparented descendants may be missed",
+                "interval is the wait after each scan; scans and scheduling add overhead and sampling gaps",
+                "includes command root and descendants (including strace when tracing), excludes census sampler process",
+            ],
+        }
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stop_requested.set()
+        self.thread.join()
+        return self.report
+
+    def _run(self):
+        cpu_started = time.thread_time()
+        root_start_time = None
+        try:
+            while not self.stop_requested.is_set():
+                started = time.monotonic()
+                snapshot = process_tree_snapshot(self.root_pid, root_start_time=root_start_time)
+                elapsed = time.monotonic() - started
+                self.report["sample_attempts"] += 1
+                self.report["scan_wall_seconds"] += elapsed
+                self.report["longest_scan_wall_seconds"] = max(self.report["longest_scan_wall_seconds"], elapsed)
+                for key in ("unreadable_stat_entries", "unreadable_rss_entries"):
+                    self.report[key] += snapshot[key]
+                if snapshot["root_present"]:
+                    root_start_time = snapshot["root_start_time"]
+                    self.report["samples_with_root"] += 1
+                    self.report["sampled_max_aggregate_rss_kib"] = max(
+                        self.report["sampled_max_aggregate_rss_kib"] or 0, snapshot["rss_kib"])
+                    self.report["maximum_observed_processes"] = max(
+                        self.report["maximum_observed_processes"], snapshot["processes"])
+                if self.stop_requested.wait(self.interval):
+                    break
+        except Exception as error:
+            # Preserve the executed command's result and make missing evidence
+            # explicit instead of silently publishing a zero-memory sample.
+            self.report["sampler_error"] = f"{type(error).__name__}: {error}"
+        finally:
+            self.report["sampler_thread_cpu_seconds"] = time.thread_time() - cpu_started
+
+
+def measure(command, cwd, trace_exec=False, trace_seccomp_bpf=False,
+            process_tree_memory=False, memory_sample_interval=0.05):
     """Wait for this child, never reuse process-wide cumulative rusage."""
     if not hasattr(os, "wait4"):
         raise ValueError("measurement requires Unix wait4 (source census is portable)")
@@ -228,19 +348,30 @@ def measure(command, cwd, trace_exec=False, trace_seccomp_bpf=False):
                       + (["--seccomp-bpf"] if trace_seccomp_bpf else []) + ["--"]
                       if trace_exec else []) + command
         started = time.monotonic()
+        memory_report = None
         with output.open("wb") as stream:
             child = subprocess.Popen(invocation, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT)
-            _, status, usage = os.wait4(child.pid, 0)
-            child.returncode = os.waitstatus_to_exitcode(status)
+            sampler = ProcessTreeMemory(child.pid, memory_sample_interval) if process_tree_memory else None
+            try:
+                if sampler:
+                    sampler.start()
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                finished = time.monotonic()
+            finally:
+                if sampler and sampler.thread.ident is not None:
+                    memory_report = sampler.stop()
         result = {
             "command": command,
             "exit_code": child.returncode,
-            "wall_seconds": time.monotonic() - started,
+            "wall_seconds": finished - started,
             "peak_rss_kib": usage.ru_maxrss if sys.platform != "darwin" else usage.ru_maxrss / 1024,
             "user_seconds": usage.ru_utime,
             "system_seconds": usage.ru_stime,
         }
         diagnostics = output.read_text(errors="replace")
+        if process_tree_memory:
+            result["process_tree_memory"] = memory_report
         if trace_exec:
             result.update(trace_summary(trace.read_text() if trace.exists() else "", diagnostics))
         return result, diagnostics
@@ -269,6 +400,8 @@ def main(argv=None):
     run.add_argument("--samples", type=int, default=1)
     run.add_argument("--trace-exec", action="store_true", help="count successful execve using strace; tracing affects timings")
     run.add_argument("--trace-seccomp-bpf", action="store_true", help="Linux only: ask strace to filter unrelated syscalls in the kernel; requires --trace-exec")
+    run.add_argument("--process-tree-memory", action="store_true", help="Linux only: sample aggregate VmRSS of command root and descendants; adds measurement overhead")
+    run.add_argument("--memory-sample-interval", type=float, help="seconds to wait after each process-tree scan (default 0.05); requires --process-tree-memory")
     run.add_argument("--libtest", action="store_true", help="discover a Rust test executable with --list, then time each test serially")
     run.add_argument("--output", type=Path)
     run.add_argument("command", nargs=argparse.REMAINDER)
@@ -287,6 +420,13 @@ def main(argv=None):
             parser.error("--trace-seccomp-bpf requires --trace-exec")
         if args.trace_seccomp_bpf and not sys.platform.startswith("linux"):
             parser.error("--trace-seccomp-bpf requires Linux")
+        if args.memory_sample_interval is not None and not args.process_tree_memory:
+            parser.error("--memory-sample-interval requires --process-tree-memory")
+        if args.process_tree_memory and not sys.platform.startswith("linux"):
+            parser.error("--process-tree-memory requires Linux")
+        memory_interval = args.memory_sample_interval if args.memory_sample_interval is not None else 0.05
+        if not math.isfinite(memory_interval) or memory_interval <= 0:
+            parser.error("--memory-sample-interval must be finite and greater than zero")
         commands_to_run = [(None, command)]
         if args.libtest:
             listed = subprocess.check_output(command + ["--list", "--format", "terse"], cwd=root, text=True)
@@ -297,6 +437,7 @@ def main(argv=None):
         report = {"schema_version": 1, "kind": "measured-command-cost", "label": args.label,
                   "platform": sys.platform, "trace_exec": args.trace_exec,
                   "trace_seccomp_bpf": args.trace_seccomp_bpf,
+                  "process_tree_memory": args.process_tree_memory,
                   "machine": dict(zip(("system", "node", "release", "version", "architecture"), os.uname())),
                   "working_directory": str(root),
                   "source": repository_provenance(root, args.revision),
@@ -310,7 +451,8 @@ def main(argv=None):
         failed = False
         for name, invocation in commands_to_run:
             for sample in range(args.samples):
-                measurement, log = measure(invocation, root, args.trace_exec, args.trace_seccomp_bpf)
+                measurement, log = measure(invocation, root, args.trace_exec, args.trace_seccomp_bpf,
+                                           args.process_tree_memory, memory_interval)
                 measurement.update(sample=sample + 1, test=name)
                 report["measurements"].append(measurement)
                 # Preserve full diagnostics in the receipt; do not hide failed tests.

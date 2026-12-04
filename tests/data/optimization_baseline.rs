@@ -1,5 +1,5 @@
 //! Observable semantics at the boundaries targeted by the next dense kernels.
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 #[test]
 fn range_form_preserves_domains_and_distinguishes_empty_from_rank_zero() {

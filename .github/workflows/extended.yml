@@ -28,11 +28,12 @@ concurrency:
 
 jobs:
   extended:
-    name: Tier II / examples and expanded independent oracles
+    name: Tier II / compiler scale, examples and independent oracles
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       EXAMPLE_TEST: corpus::every_public_example_preserves_its_contract_across_execution_routes
+      TYPE_ADMISSION_TEST: type_admission::many_independent_generic_definitions_do_not_share_a_cumulative_type_quota
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +52,29 @@ jobs:
           cargo +1.85.0 test --locked --release --test examples "$EXAMPLE_TEST" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-extended/examples-list.txt"
           grep -Fx "$EXAMPLE_TEST: test" "$RUNNER_TEMP/probatio-extended/examples-list.txt"
           cargo +1.85.0 test --locked --release --test examples "$EXAMPLE_TEST" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-extended/examples.log"
+      - name: Independent generic-definition scale qualification
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +1.85.0 test --locked --release --test compiler "$TYPE_ADMISSION_TEST" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-extended/type-admission-list.txt"
+          grep -Fx "$TYPE_ADMISSION_TEST: test" "$RUNNER_TEMP/probatio-extended/type-admission-list.txt"
+          cargo +1.85.0 test --locked --release --test compiler "$TYPE_ADMISSION_TEST" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-extended/type-admission.log"
+      - name: Tail and callback scale qualification
+        shell: bash
+        run: |
+          set -o pipefail
+          scale_tests=(
+            urgent_callback_frames::a_hundred_thousand_curried_fold_steps_fit_the_default_work_budget
+            tail_execution::checked_tail_calls_reuse_scalar_activations_through_lexical_closures_and_tuple_apply
+            tail_execution::synchronous_callbacks_do_not_pin_locally_promoted_call_frames
+            tail_execution::synchronous_callback_frames_stay_bounded_without_reducing_logical_work
+          )
+          for scale_test in "${scale_tests[@]}"; do
+            log_name="${scale_test//::/-}"
+            cargo +1.85.0 test --locked --release --test data "$scale_test" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-extended/$log_name-list.txt"
+            grep -Fx "$scale_test: test" "$RUNNER_TEMP/probatio-extended/$log_name-list.txt"
+            cargo +1.85.0 test --locked --release --test data "$scale_test" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-extended/$log_name.log"
+          done
       - name: Expanded numerical and relational oracles
         run: |
           cargo +1.85.0 build --locked --release --bin flux

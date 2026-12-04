@@ -1,6 +1,6 @@
-//! Run the same admitted HIR via both CLI paths and execution policies. A
+//! Run admitted HIR through prepared and independent entry points and policies. A
 //! process abort (e.g. host stack exhaustion) is not a resource diagnostic.
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 const LOOP_POLICY: &[(&str, &str)] = &[
     ("FLUX_MAX_DEPTH", "12"),
@@ -8,10 +8,7 @@ const LOOP_POLICY: &[(&str, &str)] = &[
     ("FLUX_MAX_WORK", "3500000"),
 ];
 
-#[test]
-fn checked_tail_calls_reuse_scalar_activations_through_lexical_closures_and_tuple_apply() {
-    equivalent(
-        r#"
+const MUTUAL_TAIL: &str = r#"
 run(limit:n):n :=
     left(n:n, v:n):n := ? =>
         = n 0n : v
@@ -22,12 +19,25 @@ run(limit:n):n :=
             - n 1n
             @ (@ &left $) (+ v 1n)
     left limit 0n
-!^ =>
-    ! print run 100000n
-"#,
-        Outcome::Ok("100000\n"),
+"#;
+
+fn mutual_tail_law(n: usize) {
+    equivalent(
+        &format!("{MUTUAL_TAIL}!^ =>\n    ! print run {n}n\n"),
+        Outcome::Ok(&format!("{n}\n")),
         LOOP_POLICY,
     );
+}
+
+#[test]
+fn checked_tail_calls_reuse_scalar_activations_under_tight_limits() {
+    mutual_tail_law(1_024);
+}
+
+#[test]
+#[ignore = "scale qualification: Tier II and release validation"]
+fn checked_tail_calls_reuse_scalar_activations_through_lexical_closures_and_tuple_apply() {
+    mutual_tail_law(100_000);
 }
 
 #[test]
@@ -197,16 +207,15 @@ advance(a:n, item:n):n :=
     local 0n
 "#;
 
-#[test]
-fn synchronous_callbacks_do_not_pin_locally_promoted_call_frames() {
+fn callback_frame_budget(n: usize) {
     // The input sequence must fit, but retaining even one activation per
     // callback would exceed this budget. Each callback makes a lexical
     // tail call that temporarily promotes the trampoline's protected mark.
     equivalent(
-        &format!("{FOLD}\n!^ =>\n    ! print (/: &advance 0n (.. 1n 120000n))\n"),
-        Outcome::Ok("120000\n"),
+        &format!("{FOLD}\n!^ =>\n    ! print (/: &advance 0n (.. 1n {n}n))\n"),
+        Outcome::Ok(&format!("{n}\n")),
         &[
-            ("FLUX_MAX_ELEMENTS", "120000"),
+            ("FLUX_MAX_ELEMENTS", &n.to_string()),
             ("FLUX_MAX_FRAMES", "16"),
             ("FLUX_MAX_MEMORY", "10000000"),
             ("FLUX_MAX_WORK", "5000000"),
@@ -215,48 +224,72 @@ fn synchronous_callbacks_do_not_pin_locally_promoted_call_frames() {
 }
 
 #[test]
-fn synchronous_callback_frames_stay_bounded_without_reducing_logical_work() {
+fn synchronous_callbacks_release_promoted_frames_under_tight_limits() {
+    callback_frame_budget(1_024);
+}
+
+#[test]
+#[ignore = "scale qualification: Tier II and release validation"]
+fn synchronous_callbacks_do_not_pin_locally_promoted_call_frames() {
+    callback_frame_budget(120_000);
+}
+
+fn callback_profiles(n: usize) -> [flux_lang::EvaluationStats; 2] {
     use flux_lang::{
         parser::parse,
         semantic::{prepare, Mode},
-        FsInput, ResourcePolicy, RuntimeOptions,
+        ExecutionBackend, FsInput, ResourcePolicy, RuntimeOptions,
     };
 
-    let run = |n: usize, optimize: bool| {
-        let source = format!("{FOLD}\n! =>\n    /: &advance 0n (.. 1n {n}n)\n");
-        let program = parse(&source).unwrap();
-        let prepared = prepare(&program, Mode::Inspection).unwrap();
-        let measured = prepared
-            .view_timed_with_host_options(
-                &mut FsInput,
-                &mut std::io::empty(),
-                &[],
-                &mut Vec::new(),
-                RuntimeOptions {
-                    optimize,
-                    resources: ResourcePolicy {
-                        max_elements: n,
-                        max_memory: n * 48 + 16 * 1024,
-                        max_work: 5_000_000,
-                        ..ResourcePolicy::default()
+    let source = format!("{FOLD}\n! =>\n    /: &advance 0n (.. 1n {n}n)\n");
+    let program = parse(&source).unwrap();
+    let prepared = prepare(&program, Mode::Inspection).unwrap();
+    [false, true].map(|optimize| {
+        let measured = ExecutionBackend::Default
+            .during(|| {
+                prepared.view_timed_with_host_options(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut Vec::new(),
+                    RuntimeOptions {
+                        optimize,
+                        resources: ResourcePolicy {
+                            max_elements: n,
+                            max_memory: n * 48 + 16 * 1024,
+                            max_work: 5_000_000,
+                            ..ResourcePolicy::default()
+                        },
                     },
-                },
-            )
+                )
+            })
             .unwrap();
         assert_eq!(measured.value, n.to_string());
         measured.stats
-    };
-    let small = 100;
-    let large = 120_000;
-    for optimize in [false, true] {
-        let a = run(small, optimize);
-        let b = run(large, optimize);
+    })
+}
+
+fn callback_resource_law(small: usize, large: usize) {
+    let small_profiles = callback_profiles(small);
+    let large_profiles = callback_profiles(large);
+    for (a, b) in small_profiles.into_iter().zip(large_profiles) {
         assert_eq!(b.work_used - a.work_used, (large - small) * 15);
         assert_eq!(a.frames, b.frames);
         assert!(b.frames <= 3, "retained frames: {}", b.frames);
         let extra = b.tracked_peak_bytes.unwrap() - a.tracked_peak_bytes.unwrap();
         assert!(extra <= (large - small) * 48 + 16 * 1024, "{extra}");
     }
+}
+
+#[test]
+fn synchronous_callback_resource_law_is_bounded_at_commit_scale() {
+    callback_resource_law(100, 1_024);
+}
+
+#[test]
+#[ignore = "scale qualification: Tier II and release validation"]
+fn synchronous_callback_frames_stay_bounded_without_reducing_logical_work() {
+    callback_resource_law(100, 120_000);
 }
 
 #[test]

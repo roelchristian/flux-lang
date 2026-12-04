@@ -306,7 +306,7 @@ derive/1:[q]->[q] => @. poly.deriv .
 
 #[test]
 fn square_root_lifts_one_level_with_the_scalar_domain_and_failure_policy() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use crate::support::semantic::{equivalent, Outcome};
 
     equivalent(
         r#"
@@ -344,7 +344,7 @@ empty : [q] := []
 
 #[test]
 fn role_aligned_regression_and_mean_interval_support_configured_references() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use crate::support::semantic::{equivalent, Outcome};
 
     equivalent(
         r#"
@@ -381,7 +381,7 @@ fits := ^ =>
 }
 #[test]
 fn polynomium_horner_preserves_point_carriers_and_dense_view_order() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use crate::support::semantic::{equivalent, Outcome};
     equivalent(
         r#"
 << poly
@@ -415,7 +415,7 @@ rank3 := form [2n 1n 2n] [2z 3z 4z 5z]
 
 #[test]
 fn polynomium_dense_coefficients_share_the_exact_full_convolution_and_calculus() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use crate::support::semantic::{equivalent, Outcome};
     equivalent(
         r#"
 << poly
@@ -452,7 +452,7 @@ ordered := poly.mul left right
 
 #[test]
 fn polynomium_horner_preserves_widening_nonfused_arithmetic_and_the_first_fault() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use crate::support::semantic::{equivalent, Outcome};
     equivalent(
         r#"
 << poly

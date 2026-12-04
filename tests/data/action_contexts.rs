@@ -1,6 +1,6 @@
 //! Observable contracts for raw and nominal action contexts: application,
 //! traversal, recovery, replay, cancellation and typed failure boundaries.
-use super::specialised_arrays::{equivalent_canonical, Outcome};
+use crate::support::semantic::{equivalent_canonical, Outcome};
 use flux_lang::{
     hir_eval,
     parser::parse,

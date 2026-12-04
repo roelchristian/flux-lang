@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn complexa_ii_matches_an_authored_hermitian_fold_and_matrix_composition() {

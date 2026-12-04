@@ -76,6 +76,36 @@ jobs:
           cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test examples "$EXAMPLE_TEST" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-candidate/examples-list.txt"
           grep -Fx "$EXAMPLE_TEST: test" "$RUNNER_TEMP/probatio-candidate/examples-list.txt"
           cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test examples "$EXAMPLE_TEST" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-candidate/examples.log"
+      - name: Candidate generic-definition scale qualification
+        shell: bash
+        env:
+          EVIDENCE_TARGET: ${{ matrix.target }}
+          EVIDENCE_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
+          TYPE_ADMISSION_TEST: type_admission::many_independent_generic_definitions_do_not_share_a_cumulative_type_quota
+        run: |
+          set -o pipefail
+          cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test compiler "$TYPE_ADMISSION_TEST" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-candidate/type-admission-list.txt"
+          grep -Fx "$TYPE_ADMISSION_TEST: test" "$RUNNER_TEMP/probatio-candidate/type-admission-list.txt"
+          cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test compiler "$TYPE_ADMISSION_TEST" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-candidate/type-admission.log"
+      - name: Candidate tail and callback scale qualification
+        shell: bash
+        env:
+          EVIDENCE_TARGET: ${{ matrix.target }}
+          EVIDENCE_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
+        run: |
+          set -o pipefail
+          scale_tests=(
+            urgent_callback_frames::a_hundred_thousand_curried_fold_steps_fit_the_default_work_budget
+            tail_execution::checked_tail_calls_reuse_scalar_activations_through_lexical_closures_and_tuple_apply
+            tail_execution::synchronous_callbacks_do_not_pin_locally_promoted_call_frames
+            tail_execution::synchronous_callback_frames_stay_bounded_without_reducing_logical_work
+          )
+          for scale_test in "${scale_tests[@]}"; do
+            log_name="${scale_test//::/-}"
+            cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test data "$scale_test" -- --ignored --exact --list > "$RUNNER_TEMP/probatio-candidate/$log_name-list.txt"
+            grep -Fx "$scale_test: test" "$RUNNER_TEMP/probatio-candidate/$log_name-list.txt"
+            cargo +1.85.0 test --locked --no-default-features --target "$EVIDENCE_TARGET" --target-dir "target/concordia-$EVIDENCE_RUN" --test data "$scale_test" -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/probatio-candidate/$log_name.log"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

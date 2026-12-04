@@ -18,21 +18,7 @@ fn printing(expressions: &[&str]) -> String {
 }
 
 fn strict(f: &Script, expected: &str) {
-    let check = f.run(Some("check"));
-    assert!(
-        check.status.success() && check.stdout.is_empty(),
-        "check: {}",
-        String::from_utf8_lossy(&check.stderr)
-    );
-    for mode in [Some("run-hir"), None] {
-        let out = f.run(mode);
-        assert!(
-            out.status.success(),
-            "{mode:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{mode:?}");
-    }
+    f.accepts(expected);
 }
 
 #[test]
@@ -272,7 +258,7 @@ fn decimal_does_not_hide_approximation_or_inexact_scale_types() {
 
 #[test]
 fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
-    use super::specialised_arrays::{equivalent, equivalent_policies, Outcome};
+    use crate::support::semantic::{equivalent, equivalent_policies, Outcome};
 
     // Construct the operands directly to isolate ownership from the
     // separately admitted scratch space of an exponentiation.
@@ -316,7 +302,7 @@ fn wide_values_keep_a_persistent_host_reservation_but_aliases_share() {
 
 #[test]
 fn a_checked_division_cannot_recover_host_memory_exhaustion() {
-    use super::specialised_arrays::{equivalent_policies, Outcome};
+    use crate::support::semantic::{equivalent_policies, Outcome};
 
     let source = format!(
         r#"<< "math"
@@ -347,7 +333,7 @@ fn a_checked_division_cannot_recover_host_memory_exhaustion() {
 
 #[test]
 fn weighted_wide_operations_use_the_same_fuel_across_checked_entry_points() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use crate::support::semantic::{equivalent, Outcome};
 
     let setup = format!(
         "<< \"math\"\nwide_small := {}z\nwide_large := {}z\n",
@@ -437,7 +423,7 @@ fn weighted_wide_operations_use_the_same_fuel_across_checked_entry_points() {
 
 #[test]
 fn checked_wide_division_keeps_domain_errors_but_not_host_fuel_recoverable() {
-    use super::specialised_arrays::{equivalent, Outcome};
+    use crate::support::semantic::{equivalent, Outcome};
 
     let make = |divisor: &str| {
         format!(

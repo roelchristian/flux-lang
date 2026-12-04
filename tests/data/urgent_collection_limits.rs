@@ -1,6 +1,6 @@
 //! Number-theory collection results obey the active host ceiling before
 //! reserving their output, including when nested inside mapped collections.
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 #[test]
 fn scalar_referenced_and_mapped_number_theory_results_obey_the_host_ceiling() {

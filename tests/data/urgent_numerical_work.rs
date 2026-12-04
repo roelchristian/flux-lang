@@ -1,6 +1,6 @@
 //! Native arithmetic must spend the host's allowance across calls as well as
 //! respecting each operation's own bound.
-use super::specialised_arrays::{equivalent, equivalent_policies, Outcome};
+use crate::support::semantic::{equivalent, equivalent_policies, Outcome};
 
 /// Keep each expression in its own process and retain its precise diagnostic.
 fn isolated_math_fault(expression: &str, diagnostic: &[&str], limit: (&str, &str)) {

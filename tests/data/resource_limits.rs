@@ -1,5 +1,6 @@
 use super::script::Script;
-use super::specialised_arrays::{equivalent, equivalent_policies, Outcome};
+use crate::support::semantic::{equivalent, equivalent_policies, Outcome};
+use crate::support::semantic::{equivalent_cli, equivalent_policies_cli};
 
 #[test]
 fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
@@ -9,7 +10,7 @@ fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
     m := form [4n 5n] (.. 1z 20z)
     ! print (# m, dim m)
 "#;
-    equivalent_policies(
+    equivalent_policies_cli(
         source,
         &[
             (Outcome::Ok("before\n(20, [4 5])\n"), &[]),
@@ -20,7 +21,7 @@ fn host_element_policy_can_lower_and_raise_the_collection_ceiling() {
         ],
     );
     // The same override must permit both the source range and the dense form.
-    equivalent(
+    equivalent_cli(
         r#"!^ =>
     ! print (# (form [100001n] (.. 1z 100001z)))"#,
         Outcome::Ok("100001\n"),
@@ -36,7 +37,7 @@ a := form [2n 0n 3n] empty
 !^ =>
     ! print (dim a, # a)
 "#;
-    equivalent_policies(
+    equivalent_policies_cli(
         source,
         &[
             (Outcome::Ok("([2 0 3], 0)\n"), &[]),
@@ -53,7 +54,7 @@ a := form [2n 0n 3n] empty
 
 #[test]
 fn memory_and_work_limits_fault_before_executing_later_statements() {
-    equivalent(
+    equivalent_cli(
         r#"
 !^ =>
     ! print "before"
@@ -66,7 +67,7 @@ fn memory_and_work_limits_fault_before_executing_later_statements() {
         },
         &[("FLUX_MAX_MEMORY", "4096")],
     );
-    equivalent(
+    equivalent_cli(
         r#"
 << "arr"
 m := form [8n 8n] (.. 1z 64z)
@@ -124,7 +125,7 @@ fn tracked_memory_admission_depends_on_physical_layout() {
 
 #[test]
 fn exact_arithmetic_does_not_escape_the_host_bit_budget_on_a_packed_path() {
-    equivalent(
+    equivalent_cli(
         r#"
 a := form [2n] [9223372036854775807z 1z]
 !^ =>
@@ -200,7 +201,7 @@ square(x:r):r := * x x
     )
     ! print answer
 "#;
-    equivalent_policies(
+    equivalent_policies_cli(
         source,
         &[
             (Outcome::Ok("before\n4\n"), &[]),
@@ -223,7 +224,7 @@ recur(x:n):n := (? =>
     ! print "before"
     ! print (recur 8n)
 "#;
-    equivalent_policies(
+    equivalent_policies_cli(
         source,
         &[
             (Outcome::Ok("before\n8\n"), &[]),
@@ -359,7 +360,7 @@ next(x:z):z := + x 1z
     ! print "entered"
     ! print next 7z
 "#;
-    equivalent(
+    equivalent_cli(
         src,
         Outcome::Fault {
             stdout: "entered\n",
@@ -367,7 +368,7 @@ next(x:z):z := + x 1z
         },
         &[("FLUX_MAX_FRAMES", "3")],
     );
-    equivalent(
+    equivalent_cli(
         src,
         Outcome::Ok("entered\n8\n"),
         &[("FLUX_MAX_FRAMES", "4")],

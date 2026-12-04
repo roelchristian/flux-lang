@@ -13,7 +13,7 @@ directory only when the test requests `path`, `write` or `cli`.
 | HIR debug rendering and canonical source interpretation | Existing syntax-policy parity witness still compares complete HIR dump line multisets and checks REPL interpretation |
 | Fixture source and dependency files, cwd-sensitive behavior | Materialized fixtures retain the complete original `check`/`hir`/`run-hir`/default CLI matrix |
 | Budget, optimizer and runtime-fault route guarantees | `canonical_admitted`, `canonical_execution_matrix`, `assert_canonical_runtime_success` and `assert_canonical_runtime_fault` are unchanged |
-| Rejection diagnostic fragments and file spans | `rejects` and `rejects_canonical` still use CLI `check` |
+| Rejection diagnostic fragments and file spans | Source-only `rejects` and `rejects_canonical` preserve each fragment and render the structured frontend error against `main.flx`; path-dependent rejections retain CLI `check` |
 
 In-memory execution injects console input and captures console output. It uses an
 explicit production-default backend scope and the embedding API's default
@@ -39,3 +39,27 @@ module graphs and public interface contracts. It does not retire HIR/VM
 qualification, resource-accounting, optimizer-equivalence or allocation tests.
 Measured subprocess and timing reductions belong in the census receipts; source
 call-site counts alone cannot establish the number of executed fixtures.
+
+Ordinary negative source fixtures also avoid temporary files and CLI startup.
+The shared `support::semantic::source_rejection` helper calls the same lexical
+import discovery pass used by the module loader. Both language and data fixtures
+use this single admission classifier. If discovery itself fails, that shared frontend error is authoritative:
+the loader has not started resolving any imports. Otherwise the source path is
+used only when every import is a native module found in the public builtin
+registry. Local relative imports, missing or unknown modules and invalid source
+import paths and explicit module-export interfaces retain CLI admission;
+materialized fixtures retain it as well.
+This classification uses parsed imports rather than matching strings or
+maintaining a second list of builtin module names.
+
+Source-only rejections parse and prepare in Script mode without execution,
+retain the actual structured `Error` and render its complete diagnostic against
+`main.flx` before checking the original expected fragments. The existing tooling
+type-error witness compares path and CLI rendering exactly, and compares source
+rendering after accounting only for the known root binding qualification
+`bad` → `main.bad`. All other spans, categories and diagnostic details must
+agree; the check requires status 1 with no output. The focused
+`syntax_and_type_rejections_match_source_diagnostics_without_prior_effects`
+witness covers syntax and type failures after an earlier suspended print,
+requiring identical diagnostics, status 1 and no effects. REPL diagnostic
+qualification remains in the existing type-error witness.

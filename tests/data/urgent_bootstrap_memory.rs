@@ -1,5 +1,5 @@
 //! Bootstrap retains one callback sample and the replicate estimates.
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 use flux_lang::{
     parser::parse,
     semantic::{prepare, Mode},

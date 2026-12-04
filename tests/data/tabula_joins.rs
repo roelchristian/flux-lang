@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 #[test]
 fn right_full_and_cross_preserve_authored_order_and_optional_keys() {

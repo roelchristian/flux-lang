@@ -1,6 +1,6 @@
 //! Observable checks, not proof that a plan was selected. Checked-plan
 //! construction and path selection need their own white-box kernel tests.
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 #[test]
 fn pure_unary_chains_preserve_signed_zero_and_strided_output() {

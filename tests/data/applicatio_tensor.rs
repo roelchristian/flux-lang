@@ -1,5 +1,5 @@
 //! Direct N-ary tensor application, with independently known fixture outputs.
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn rank_frames_broadcast_without_stacking_and_keep_rank_zero_cells() {
