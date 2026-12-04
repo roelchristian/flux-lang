@@ -291,14 +291,14 @@ struct StageDemand {
     resume: StageReturn,
 }
 
-struct StageReturn {
+struct StageReturn<Delivered = Option<Option<V>>> {
     owner: Rc<Plan>,
     index: usize,
     kept: Option<V>,
-    delivered: Option<Option<V>>,
+    delivered: Delivered,
 }
 
-impl StageReturn {
+impl<Delivered> StageReturn<Delivered> {
     fn callback(&self) -> R<(&V, &Type)> {
         let node = self.owner.node();
         match &node.kind {
@@ -322,6 +322,17 @@ impl StageReturn {
         }
     }
 
+    fn with_delivery<Next>(self, delivered: Next) -> StageReturn<Next> {
+        StageReturn {
+            owner: self.owner,
+            index: self.index,
+            kept: self.kept,
+            delivered,
+        }
+    }
+}
+
+impl StageReturn {
     fn accept(self, cursor: &mut Cursor, result: V) -> R<PullInput> {
         let span = self.owner.node().span;
         if cursor
@@ -698,10 +709,13 @@ pub(in crate::hir_eval) enum CollectStep {
     },
 }
 
-pub(in crate::hir_eval) struct PendingCollect {
+pub(in crate::hir_eval) struct PendingCollect<Delivered = ()> {
     cursor: CollectCursor,
-    resume: StageReturn,
+    resume: StageReturn<Delivered>,
 }
+
+// Layout used for the pre-ticket return packet's existing resource charge.
+pub(in crate::hir_eval) type OriginalCollectLayout = PendingCollect<Option<Option<V>>>;
 
 impl CollectCursor {
     /// Validate the entire immutable plan, including undemanded stages,
@@ -711,10 +725,10 @@ impl CollectCursor {
         plan: &Rc<Plan>,
         eval: &mut Eval<'_>,
         span: Span,
-        mut admit: impl FnMut(Option<(&V, &Type, Span)>) -> R<()>,
+        mut admit: impl FnMut(Option<(usize, &V, &Type, Span)>) -> R<()>,
     ) -> R<Self> {
         let mut current = plan;
-        for _ in 0..=STAGES {
+        for ordinal in 0..=STAGES {
             let node = current.node();
             match &node.kind {
                 Kind::Sequence(_) | Kind::Range { .. } | Kind::Repeat(_) => {
@@ -740,7 +754,7 @@ impl CollectCursor {
                         | Step::TakeWhile {
                             callback,
                             signature,
-                        } => admit(Some((callback, signature, node.span)))?,
+                        } => admit(Some((ordinal, callback, signature, node.span)))?,
                         Step::Take(_) | Step::Drop(_) => {}
                         _ => return Err(invariant(node.span, "non-owned stream stage")),
                     }
@@ -778,11 +792,20 @@ impl CollectCursor {
                     ))
                 }
                 PullStep::Callback(StageDemand { argument, resume }) => {
+                    // Owned collect excludes general source delivery before
+                    // opening its cursor. Reuse this unreachable payload's
+                    // space in the native envelope for closed stage tickets.
+                    if resume.delivered.is_some() {
+                        return Err(invariant(
+                            self.span,
+                            "owned stream requested source delivery",
+                        ));
+                    }
                     return Ok(CollectStep::Call {
                         argument,
                         pending: PendingCollect {
                             cursor: self,
-                            resume,
+                            resume: resume.with_delivery(()),
                         },
                     });
                 }
@@ -792,13 +815,33 @@ impl CollectCursor {
 }
 
 impl PendingCollect {
+    /// Same outer-to-inner ordinal as preflight; prove the pending stage
+    /// still belongs to this exact, unmodified cursor before using a ticket.
+    pub(in crate::hir_eval) fn verified_stage(&self) -> R<(usize, Span)> {
+        let stages = &self.cursor.reader.stages;
+        let index = self.resume.index;
+        if stages
+            .get(index)
+            .is_none_or(|stage| !Rc::ptr_eq(&stage.plan, &self.resume.owner))
+        {
+            return Err(invariant(
+                self.resume.owner.node().span,
+                "stream callback reaches a foreign stage",
+            ));
+        }
+        Ok((stages.len() - 1 - index, self.resume.owner.node().span))
+    }
+
     pub(in crate::hir_eval) fn callback(&self) -> R<(&V, &Type, Span)> {
         let (callback, signature) = self.resume.callback()?;
         Ok((callback, signature, self.resume.owner.node().span))
     }
 
     pub(in crate::hir_eval) fn accept(mut self, eval: &mut Eval<'_>, result: V) -> R<CollectStep> {
-        let input = self.resume.accept(&mut self.cursor.reader, result)?;
+        let input = self
+            .resume
+            .with_delivery(None)
+            .accept(&mut self.cursor.reader, result)?;
         self.cursor.advance(eval, input)
     }
 }

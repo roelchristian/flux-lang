@@ -239,6 +239,14 @@ impl Drop for Observation<'_> {
                     "stream_callback_returned",
                     metrics.vm_stream_callback_returns,
                 ),
+                (
+                    "stream_callback_ticket_bound",
+                    metrics.vm_stream_callback_ticket_binds,
+                ),
+                (
+                    "stream_callback_ticket_entered",
+                    metrics.vm_stream_callback_ticket_entries,
+                ),
                 ("stream_published", metrics.vm_stream_publications),
                 (
                     "sequence_traversal_owned",

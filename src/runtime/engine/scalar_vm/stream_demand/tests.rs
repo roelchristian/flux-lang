@@ -1310,3 +1310,64 @@ fn strict_composed_local_return_owns_startup_and_demand_without_widening_preview
         }
     }
 }
+
+#[test]
+fn stream_tickets_bind_once_per_stage_per_execution_and_never_on_preview() {
+    use super::ExecutionBackend;
+
+    for (source, callbacks, work) in [
+        (
+            include_str!("../../../../../benchmarks/transitus_c/callback-tickets/8000.local.flx"),
+            16_000,
+            112_023,
+        ),
+        (
+            include_str!("../../../../../benchmarks/transitus_c/callback-tickets/64000.local.flx"),
+            128_000,
+            896_023,
+        ),
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let ready = prepare(&syntax, Mode::Script).unwrap();
+        for (backend, optimize) in [
+            (ExecutionBackend::Vm, false),
+            (ExecutionBackend::Vm, true),
+            (ExecutionBackend::Preview, true),
+            (ExecutionBackend::Hir, true),
+        ] {
+            backend.during(|| {
+                let mut output = Vec::new();
+                let (exit, metrics, stats) = ready
+                    .run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..Default::default()
+                        },
+                        true,
+                    )
+                    .unwrap();
+                assert_eq!(exit.status, 0);
+                assert!(output.is_empty());
+                assert_eq!(stats.unwrap().work_units, work);
+                if backend == ExecutionBackend::Vm {
+                    assert_eq!(metrics.vm_owned_stream_collects, 1);
+                    assert_eq!(metrics.vm_stream_publications, 1);
+                    assert_eq!(metrics.vm_stream_callback_entries, callbacks);
+                    assert_eq!(metrics.vm_stream_callback_returns, callbacks);
+                    assert_eq!(metrics.vm_stream_callback_ticket_binds, 2);
+                    assert_eq!(metrics.vm_stream_callback_ticket_entries, callbacks);
+                    assert_eq!(metrics.hir_dispatches, 0);
+                    assert_eq!(metrics.hir_fallback_dispatches, 0);
+                    assert_eq!(metrics.hir_root_action_entries, 0);
+                } else {
+                    assert_eq!(metrics.vm_stream_callback_ticket_binds, 0);
+                    assert_eq!(metrics.vm_stream_callback_ticket_entries, 0);
+                }
+            });
+        }
+    }
+}

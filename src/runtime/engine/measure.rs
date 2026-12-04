@@ -83,6 +83,8 @@ counters! {
     vm_owned_stream_collects: VmOwnedStreamCollect,
     vm_stream_callback_entries: VmStreamCallbackEnter,
     vm_stream_callback_returns: VmStreamCallbackReturn,
+    vm_stream_callback_ticket_binds: VmStreamCallbackTicketBind,
+    vm_stream_callback_ticket_entries: VmStreamCallbackTicketEnter,
     vm_stream_publications: VmStreamPublication,
     vm_host_leaf_entered: VmHostLeafEntered,
     vm_host_leaf_returned: VmHostLeafReturned,

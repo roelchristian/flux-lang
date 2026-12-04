@@ -1,0 +1,8 @@
+<< "stream"
+small(x:n):b := < x 64001n
+plus(x:n):n := + x 1n
+load(limit:n):[n] := stream.collect (stream.take limit (stream.map &plus (stream.takewhile &small (stream.range 1n 64001n))))
+score(a:n,x:n):n := + a x
+! =>
+    loaded := load 8000n
+    0n
