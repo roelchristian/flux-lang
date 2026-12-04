@@ -1,5 +1,0 @@
-original := .{customer := .{name := "Ada", active := 1b}, amount := 5z}
-closed := .= .customer.active 0b original
-updated := .= .amount 8z closed
-!^ =>
-    ! print (.customer.name updated, .customer.active updated, .amount updated, .amount original)

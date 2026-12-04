@@ -293,7 +293,7 @@ skipped := stream.drop 20000n scanned
             FsInput, RuntimeOptions,
         };
 
-        let source = include_str!("../../benchmarks/pondus/order.flx");
+        let source = include_str!("../../tests/fixtures/sorting/cancellation-order.flx");
         let parsed = parse(source).unwrap();
         let program = prepare(&parsed, Mode::Script).unwrap();
         let run = |vm, cutoff| {
@@ -430,7 +430,7 @@ loop(n:n, acc:n):n := ? =>
         };
         let false_arm = "! =>\n    base := 42n\n    ? (= base 41n) (// 1n 0n) base\n";
         for source in [
-            include_str!("../../benchmarks/transitus/root-branch.flx"),
+            include_str!("../../benchmarks/qualification/transitus/root-branch.flx"),
             false_arm,
         ] {
             let parsed = crate::parser::parse(source).unwrap();
@@ -493,7 +493,8 @@ loop(n:n, acc:n):n := ? =>
             semantic::{prepare, Mode},
             FsInput, RuntimeOptions,
         };
-        let source = include_str!("../../benchmarks/transitus/ordinary-suspension.flx");
+        let source =
+            include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
         let parsed = crate::parser::parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         let execute = |enabled, cutoff| {
@@ -543,7 +544,7 @@ loop(n:n, acc:n):n := ? =>
             FsInput, RuntimeOptions,
         };
         let inputs = [
-            include_str!("../../benchmarks/transitus/root-recovery.flx"),
+            include_str!("../../benchmarks/qualification/transitus/root-recovery.flx"),
             "! =>\n    wrapped:n^n := ^1 42n\n    ^= wrapped =>\n        _ : // 1n 0n\n",
         ];
         let mut polls = Vec::new();

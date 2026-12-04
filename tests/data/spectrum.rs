@@ -237,7 +237,7 @@ crossing := ^= lin.eigh_range 2n 3n a =>
 #[test]
 fn coupled_hamiltonian_checks_discrete_spectrum_and_the_original_stencil() {
     // Independent standard-library Jacobi reference:
-    // python3 -B benchmarks/spectrum_oracle.py --reference-only
+    // python3 -B tests/oracles/spectrum_oracle.py --reference-only
     let expected = [
         0.989_075_006_927,
         1.171_645_852_980,
@@ -273,7 +273,7 @@ fn coupled_hamiltonian_checks_discrete_spectrum_and_the_original_stencil() {
             .collect::<Vec<_>>()
     };
     across_routes(
-        include_str!("../../benchmarks/spectrum/coupled-hamiltonian.flx"),
+        include_str!("../../tests/fixtures/numerical/coupled-hamiltonian.flx"),
         &[],
         |arm, result| {
             let output = stdout(arm, result);

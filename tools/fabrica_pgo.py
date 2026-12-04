@@ -18,7 +18,7 @@ import tomllib
 PIN = "1.85.0"
 SPLITS = ("training", "tuning", "held_out")
 SOURCE = Path(__file__).resolve().parents[1]
-CORPUS = SOURCE / "benchmarks/fabrica_pgo/corpus.json"
+CORPUS = SOURCE / "benchmarks/pgo/corpus.json"
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,47}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 PROFILE_ERROR = re.compile(

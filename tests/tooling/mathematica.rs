@@ -1,7 +1,6 @@
 use flux_lang::{
     builtin_documentation,
     builtins::{self, Availability, Builtin, REGISTRY},
-    lexer,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,18 +109,4 @@ fn mathematica_compatibility_identity_is_not_a_successor_claim() {
     ] {
         assert_ne!(entries[old].0.op, entries[new].0.op, "{old} / {new}");
     }
-}
-
-#[test]
-fn mathematica_source_footprint() {
-    // The canonical lexer counts authored tokens, not virtual layout markers.
-    let source = include_str!("../../examples/mathematics/checked-composition.flx");
-    let tokens = lexer::lex(source).expect("canonical mathematical example");
-    println!("source\tbytes\tlines\tauthored_tokens");
-    println!(
-        "examples/mathematics/checked-composition.flx\t{}\t{}\t{}",
-        source.len(),
-        source.lines().count(),
-        tokens.len()
-    );
 }

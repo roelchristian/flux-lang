@@ -10,10 +10,10 @@ use flux_lang::{
 };
 use std::io;
 
-const PATTERN: &str = include_str!("../../benchmarks/exceptio_ii/pattern_tail.flx");
-const REPLACED: &str = include_str!("../../benchmarks/exceptio_ii/replaced_raise.flx");
-const FATAL: &str = include_str!("../../benchmarks/exceptio_ii/fatal_payload.flx");
-const SUCCESS: &str = include_str!("../../benchmarks/exceptio_ii/success_restore.flx");
+const PATTERN: &str = include_str!("../../tests/fixtures/effects/exceptions/pattern_tail.flx");
+const REPLACED: &str = include_str!("../../tests/fixtures/effects/exceptions/replaced_raise.flx");
+const FATAL: &str = include_str!("../../tests/fixtures/effects/exceptions/fatal_payload.flx");
+const SUCCESS: &str = include_str!("../../tests/fixtures/effects/exceptions/success_restore.flx");
 
 fn span(source: &str, fragment: &str) -> Span {
     let mut matches = source.match_indices(fragment);

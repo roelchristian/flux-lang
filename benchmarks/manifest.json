@@ -1,0 +1,249 @@
+{
+  "schema": "flux-ferrum-corpus-v1",
+  "scaled": [
+    {
+      "family": "scalar-wide",
+      "sizes": [
+        8,
+        128,
+        1024
+      ],
+      "unit": "exact additions",
+      "group": "scalar"
+    },
+    {
+      "family": "real-arithmetic",
+      "sizes": [
+        31,
+        512,
+        4095
+      ],
+      "unit": "real iterations",
+      "group": "scalar"
+    },
+    {
+      "family": "complex-arithmetic",
+      "sizes": [
+        31,
+        257,
+        1023
+      ],
+      "unit": "complex products",
+      "group": "scalar"
+    },
+    {
+      "family": "tail-recursion",
+      "sizes": [
+        32,
+        512,
+        8192
+      ],
+      "unit": "recursive calls",
+      "group": "calls"
+    },
+    {
+      "family": "monomorphic",
+      "sizes": [
+        32,
+        512,
+        4096
+      ],
+      "unit": "direct scalar calls",
+      "group": "calls"
+    },
+    {
+      "family": "polymorphic",
+      "sizes": [
+        32,
+        512,
+        4096
+      ],
+      "unit": "polymorphic callbacks",
+      "group": "calls"
+    },
+    {
+      "family": "callbacks",
+      "sizes": [
+        32,
+        512,
+        4096
+      ],
+      "unit": "indirect callback calls",
+      "group": "calls"
+    },
+    {
+      "family": "escaping-closures",
+      "sizes": [
+        16,
+        256,
+        2048
+      ],
+      "unit": "escaping closures applied",
+      "group": "calls"
+    },
+    {
+      "family": "dense-pointwise",
+      "sizes": [
+        128,
+        4096,
+        32768
+      ],
+      "unit": "dense elements",
+      "group": "arrays"
+    },
+    {
+      "family": "strided-tensor",
+      "sizes": [
+        8,
+        32,
+        64
+      ],
+      "unit": "dense elements",
+      "exponent": 2,
+      "group": "tensor"
+    },
+    {
+      "family": "matrix-contraction",
+      "sizes": [
+        8,
+        24,
+        48
+      ],
+      "unit": "matrix product terms",
+      "exponent": 3,
+      "group": "tensor"
+    },
+    {
+      "family": "sorting-grading",
+      "sizes": [
+        32,
+        512,
+        4096
+      ],
+      "unit": "rows graded",
+      "group": "sorting"
+    },
+    {
+      "family": "joins-grouping",
+      "sizes": [
+        32,
+        256,
+        2048
+      ],
+      "unit": "ledger rows",
+      "group": "relational"
+    },
+    {
+      "family": "exact-finance",
+      "sizes": [
+        32,
+        256,
+        2048
+      ],
+      "unit": "exact decimal/rational entries",
+      "group": "exact"
+    },
+    {
+      "family": "streaming",
+      "sizes": [
+        32,
+        512,
+        4096
+      ],
+      "unit": "elements demanded",
+      "group": "streams"
+    },
+    {
+      "family": "effects-recovery",
+      "sizes": [
+        8,
+        64,
+        512
+      ],
+      "unit": "suspensions forced",
+      "group": "effects"
+    },
+    {
+      "family": "module-loading",
+      "sizes": [
+        16,
+        128,
+        1024
+      ],
+      "unit": "module declarations",
+      "group": "startup"
+    }
+  ],
+  "static": [
+    {
+      "family": "composite-mathematics",
+      "group": "numerical",
+      "source": "benchmarks/workloads/composite/mathematics.flx",
+      "expected": "benchmarks/workloads/composite/expected/mathematics.stdout",
+      "oracle": "tests/oracles/composite.py"
+    },
+    {
+      "family": "composite-streaming",
+      "group": "streams",
+      "source": "benchmarks/workloads/composite/streaming.flx",
+      "expected": "benchmarks/workloads/composite/expected/streaming.stdout",
+      "oracle": "tests/oracles/composite.py"
+    },
+    {
+      "family": "composite-settlement",
+      "group": "effects",
+      "source": "benchmarks/workloads/composite/settlement.flx",
+      "expected": "benchmarks/workloads/composite/expected/settlement.stdout",
+      "oracle": "tests/oracles/composite.py"
+    },
+    {
+      "family": "composite-reconciliation",
+      "group": "relational",
+      "source": "benchmarks/workloads/composite/reconciliation.flx",
+      "expected": "benchmarks/workloads/composite/expected/reconciliation.stdout",
+      "oracle": "tests/oracles/composite.py"
+    },
+    {
+      "family": "symbolic-control",
+      "group": "calls",
+      "source": "benchmarks/workloads/composite/symbolic-control.flx",
+      "expected": "benchmarks/workloads/composite/expected/symbolic-control.stdout",
+      "oracle": "tests/oracles/composite.py"
+    },
+    {
+      "family": "demand-control",
+      "group": "streams",
+      "source": "benchmarks/workloads/composite/demand-control.flx",
+      "expected": "benchmarks/workloads/composite/expected/demand-control.stdout",
+      "oracle": "tests/oracles/composite.py"
+    },
+    {
+      "family": "aligned-reconciliation",
+      "group": "relational",
+      "source": "benchmarks/workloads/composite/aligned-reconciliation.flx",
+      "expected": "benchmarks/workloads/composite/expected/aligned-reconciliation.stdout",
+      "oracle": "tests/oracles/composite.py"
+    },
+    {
+      "family": "optional-reconciliation",
+      "group": "relational",
+      "source": "benchmarks/workloads/composite/optional-reconciliation.flx",
+      "expected": "benchmarks/workloads/composite/expected/optional-reconciliation.stdout",
+      "oracle": "tests/oracles/reconciliation.py"
+    },
+    {
+      "family": "exact-linear-system",
+      "group": "numerical",
+      "source": "benchmarks/workloads/numerical/exact-linear-system.flx",
+      "expected": "benchmarks/workloads/numerical/expected/exact-linear-system.stdout",
+      "oracle": "tests/oracles/numerical_workloads.py"
+    },
+    {
+      "family": "retained-lu",
+      "group": "numerical",
+      "source": "benchmarks/workloads/numerical/retained-lu.flx",
+      "expected": "benchmarks/workloads/numerical/expected/retained-lu.stdout",
+      "oracle": "tests/oracles/numerical_workloads.py"
+    }
+  ]
+}

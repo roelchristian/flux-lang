@@ -986,7 +986,9 @@ fn registrum_declines_unsupported_cohorts_and_keeps_unselected_atoms_lazy() {
 
 #[test]
 fn captura_reclaims_unrelated_locals_of_escaping_named_callables() {
-    let file = script(include_str!("../../benchmarks/memoria/captura.flx"));
+    let file = script(include_str!(
+        "../../tests/fixtures/embedding/captured-callback.flx"
+    ));
     let measured = |optimize, frames| {
         flux()
             .env("FLUX_OPTIMIZE", optimize)
@@ -1100,7 +1102,9 @@ unbox(b:box):z := ?= b =>
 
 #[test]
 fn vocatio_matches_partial_captures_and_elides_wide_argument_buffers() {
-    let file = script(include_str!("../../benchmarks/vocatio.flx"));
+    let file = script(include_str!(
+        "../../tests/fixtures/functions/indirect-calls.flx"
+    ));
     let metric = |output: &Output, key| {
         text(&output.stderr)
             .lines()

@@ -1,8 +1,0 @@
-<< stat
-
--- The five order statistics below need just one ordered workspace.
-sample := form [500n] (.. 1z 500z)
-summary := stat.describe sample
-
-!^ =>
-    ! print (.count summary, .mean summary, .variance summary, .sd summary, .min summary, .max summary, .q1 summary, .median summary, .q3 summary)

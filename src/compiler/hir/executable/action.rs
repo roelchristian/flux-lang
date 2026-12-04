@@ -406,7 +406,8 @@ mod tests {
         semantic::{prepare, Mode},
     };
 
-    const SOURCE: &str = include_str!("../../../../benchmarks/actio_iii/local-factory-force.flx");
+    const SOURCE: &str =
+        include_str!("../../../../tests/fixtures/effects/control/local-factory-force.flx");
 
     #[test]
     fn factory_force_rejects_equal_typed_sibling_owner_and_forged_edges() {

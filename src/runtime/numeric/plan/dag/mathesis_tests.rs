@@ -11,7 +11,7 @@ use crate::{
 
 #[test]
 fn gaussian_fuses_one_packed_result_and_debits_exact_work() {
-    let source = include_str!("../../../../../benchmarks/mathesis_ii/gaussian.flx");
+    let source = include_str!("../../../../../tests/fixtures/numerical/gaussian.flx");
     let p = program(source);
     let signal = root(&p, CoreOp::Mul);
     let x = packed(&[8192], &[0.0; 8192]);

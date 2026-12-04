@@ -1,7 +1,7 @@
 use super::script::Script;
 use crate::support::configure_execution;
 
-const REPEATED: &str = include_str!("../../benchmarks/factorisatio/repeated.flx");
+const REPEATED: &str = include_str!("../../tests/fixtures/numerical/retained-lu.flx");
 
 fn check_cli(source: &str, check: impl Fn(&str)) {
     let script = Script::canonical("flux-factorisatio", "test.flx", source);

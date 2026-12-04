@@ -283,7 +283,7 @@ fn embedding_child() {
 #[test]
 fn continuatio_witnesses_only_the_executed_scalar_fragments() {
     let dir = TempDir::new("backend-audit-continuatio");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/continuatio");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/effects/continuatio");
     for (name, paths) in [
         ("match_scalar", &[("selected_match_arm_body", 3u64)][..]),
         ("boundaries", &[("selected_recovery_arm_body", 1)][..]),
@@ -298,7 +298,12 @@ fn continuatio_witnesses_only_the_executed_scalar_fragments() {
         for optimized in ["0", "1"] {
             let file = dir.join(format!("{name}-{optimized}.jsonl"));
             let result = flux()
-                .arg(root.join(format!("{name}.flx")))
+                .arg(if name == "fold" {
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("benchmarks/qualification/transitus/fold.flx")
+                } else {
+                    root.join(format!("{name}.flx"))
+                })
                 .env("FLUX_OPTIMIZE", optimized)
                 .env("FLUX_REGISTRUM", "1")
                 .env("FLUX_BACKEND_AUDIT", &file)
@@ -808,7 +813,7 @@ fn roots_claim_admitted_authored_depth_and_decline_over_the_image_bound() {
     }
 }
 
-const ROOT_BRANCH: &str = include_str!("../../benchmarks/transitus/root-branch.flx");
+const ROOT_BRANCH: &str = include_str!("../../benchmarks/qualification/transitus/root-branch.flx");
 const ROOT_BRANCH_FALSE: &str = "! =>\n    base := 42n\n    ? (= base 41n) (// 1n 0n) base\n";
 
 const ROOT_BRANCH_NESTED: &str =
@@ -949,7 +954,7 @@ fn closed_root_local_tail_preserves_chosen_failure_and_budget_order() {
 }
 
 const ORDINARY_SUSPENSION: &str =
-    include_str!("../../benchmarks/transitus/ordinary-suspension.flx");
+    include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNUSED_SUSPENSION: &str = "! =>\n    step := ! =>\n        // 1n 0n\n    42n\n";
 const FAILING_SUSPENSION: &str = "! =>\n    step := ! =>\n        // 1n 0n\n    ! step\n";
 
@@ -1106,7 +1111,8 @@ fn ordinary_suspension_preserves_work_frame_and_authored_failure_order() {
     }
 }
 
-const ROOT_RECOVERY_TYPED: &str = include_str!("../../benchmarks/transitus/root-recovery.flx");
+const ROOT_RECOVERY_TYPED: &str =
+    include_str!("../../benchmarks/qualification/transitus/root-recovery.flx");
 const ROOT_RECOVERY_SUCCESS: &str =
     "! =>\n    wrapped:n^n := ^1 42n\n    ^= wrapped =>\n        _ : // 1n 0n\n";
 const ROOT_RECOVERY_FATAL: &str =
@@ -1253,7 +1259,7 @@ fn suspensions_resume_before_typed_wrapping_and_never_recover_fatal_force() {
 #[cfg(feature = "backend-audit")]
 #[test]
 fn reditus_witnesses_vm_calls_while_the_block_lease_is_pending() {
-    let source = include_str!("../../benchmarks/transitus/reditus.flx");
+    let source = include_str!("../../benchmarks/qualification/transitus/reditus.flx");
     let fatal = source
         .replace("inc(x:n):n := + x 1n", "inc(x:n):n := // x (- x 4n)")
         .replace("early := plus3 2n", "early := 3n");

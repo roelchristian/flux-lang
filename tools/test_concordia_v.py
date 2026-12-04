@@ -85,7 +85,7 @@ def synthetic(root, platform):
                 for backend in ("hir", "vm"):
                     name = probe_id(feature, optimize, probe, backend)
                     steps[name]["source_sha256"] = (
-                        INPUTS[f"benchmarks/{probe.source}"] if probe.source else None
+                        INPUTS[probe.source] if probe.source else None
                     )
                     steps[name]["stdin_sha256"] = sha256(probe.stdin).hexdigest()
                     log(name, "stdout", probe.output)

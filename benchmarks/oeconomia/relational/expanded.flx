@@ -1,8 +1,0 @@
-ledger := #[.{id := 1z, amount := 8z} .{id := 2z, amount := 5z} .{id := 1z, amount := 3z}]
-accounts := #[.{id := 2z, name := "silver"} .{id := 1z, name := "gold"}]
-joined := *= &.id &.id ledger accounts
-amount(row:(.{id:z, amount:z}, .{id:z, name:s})):z := .amount (.1 row)
-name(row:(.{id:z, amount:z}, .{id:z, name:s})):s := .name (.2 row)
-report := >: &amount joined
-!^ =>
-    ! print (@: &name report, @: &amount report)

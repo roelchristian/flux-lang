@@ -191,7 +191,7 @@ mod tests {
     use crate::hir::executable::{lower, verify, Callee, ExecutableModule, VerifiedStartup};
     use crate::{parser, semantic};
 
-    const FROZEN: &str = include_str!("../../../../../benchmarks/probatio_v/opaque.flx");
+    const FROZEN: &str = include_str!("../../../../../tests/fixtures/streams/opaque.flx");
 
     #[test]
     fn startup_stream_attachment_rejects_changed_root_slots_and_terminal_demand() {

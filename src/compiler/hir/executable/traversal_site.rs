@@ -66,7 +66,7 @@ impl TraversalSite {
 mod tests {
     use super::*;
 
-    const SOURCE: &str = include_str!("../../../../benchmarks/traversatio_v/owned-contextual.flx");
+    const SOURCE: &str = include_str!("../../../../tests/fixtures/traversal/owned-contextual.flx");
 
     #[test]
     fn proof_owns_checked_carrier_callback_and_completion() {

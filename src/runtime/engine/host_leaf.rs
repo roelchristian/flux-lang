@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn arguments_leaf_uses_fresh_injected_values_and_checks_force_time_grants() {
-        let source = include_str!("../../../benchmarks/actio_iii/host-arguments.flx");
+        let source = include_str!("../../../tests/fixtures/effects/control/host-arguments.flx");
         let parsed = parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         let ir = ExecutionIr::admit(prepared.hir()).unwrap();
@@ -385,7 +385,7 @@ mod tests {
             }
         }
 
-        let source = include_str!("../../../benchmarks/actio_iii/host-clock-now.flx");
+        let source = include_str!("../../../tests/fixtures/effects/control/host-clock-now.flx");
         let parsed = parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         let ir = ExecutionIr::admit(prepared.hir()).unwrap();

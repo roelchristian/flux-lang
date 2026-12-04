@@ -1,6 +1,6 @@
 use super::*;
 
-const SOURCE: &str = include_str!("../../../../benchmarks/continuatio_ii/vm-staged.flx");
+const SOURCE: &str = include_str!("../../../../tests/fixtures/streams/seeded/vm-staged.flx");
 
 #[test]
 fn seeded_verifier_rejects_swapped_mode_target_window_and_finish() {
@@ -74,7 +74,7 @@ fn seeded_verifier_rejects_swapped_mode_target_window_and_finish() {
     assert!(verify::module(ir, &image).is_err());
 }
 
-const DYNAMIC: &str = include_str!("../../../../benchmarks/traversatio_vi/dynamic-seeded.flx");
+const DYNAMIC: &str = include_str!("../../../../tests/fixtures/traversal/dynamic-seeded.flx");
 
 #[test]
 fn dynamic_seeded_verifier_rejects_missing_reordered_or_crossed_stage_owners() {

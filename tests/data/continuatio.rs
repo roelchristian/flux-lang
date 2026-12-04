@@ -142,17 +142,17 @@ fn continuatio_cancellation_during_forced_read_never_recovers_or_replays() {
 fn continuatio_positive_routes_run_actual_fold_and_selected_arm_bodies() {
     let cases = [
         (
-            include_str!("../../benchmarks/continuatio/fold.flx"),
+            include_str!("../../benchmarks/qualification/transitus/fold.flx"),
             b"(123456, 77)\n".as_slice(),
             [12, 6, 0, 0],
         ),
         (
-            include_str!("../../benchmarks/continuatio/match_scalar.flx"),
+            include_str!("../../tests/fixtures/effects/continuatio/match_scalar.flx"),
             b"(7, 10, 18)\n".as_slice(),
             [0, 0, 3, 0],
         ),
         (
-            include_str!("../../benchmarks/continuatio/boundaries.flx"),
+            include_str!("../../tests/fixtures/effects/continuatio/boundaries.flx"),
             b"(ok 20, ok 11)\n".as_slice(),
             [0, 0, 0, 1],
         ),
@@ -197,12 +197,12 @@ fn continuatio_positive_routes_run_actual_fold_and_selected_arm_bodies() {
 fn continuatio_fold_keeps_prepared_frames_live_across_callback_tail_transfers() {
     for (source, cap, authored_call) in [
         (
-            include_str!("../../benchmarks/continuatio/fold_tail_root.flx"),
+            include_str!("../../tests/fixtures/effects/continuatio/fold_tail_root.flx"),
             4,
             "next (+ acc x)",
         ),
         (
-            include_str!("../../benchmarks/continuatio/fold_tail_captured.flx"),
+            include_str!("../../tests/fixtures/effects/continuatio/fold_tail_captured.flx"),
             6,
             "next (+ shifted x)",
         ),

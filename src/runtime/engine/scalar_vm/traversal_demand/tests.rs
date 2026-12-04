@@ -6,7 +6,7 @@ use crate::{
     FsInput, RuntimeOptions,
 };
 
-const SOURCE: &str = include_str!("../../../../../benchmarks/traversatio_v/owned-contextual.flx");
+const SOURCE: &str = include_str!("../../../../../tests/fixtures/traversal/owned-contextual.flx");
 const OUTPUT: &[u8] = b"?1 []\n?1 [2 4]\n?0\nok []\nok [2 4]\nerr 44\n";
 
 #[test]

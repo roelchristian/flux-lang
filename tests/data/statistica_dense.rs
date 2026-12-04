@@ -86,7 +86,7 @@ b := {matrix}
 #[test]
 fn covariance_of_one_dense_alias_does_not_admit_two_boxed_input_buffers() {
     equivalent(
-        include_str!("../../benchmarks/statistica_ii/dense-covariance.flx"),
+        include_str!("../../tests/fixtures/statistics/dense-covariance.flx"),
         Outcome::Ok(
             "?1 5333333/4
 ",

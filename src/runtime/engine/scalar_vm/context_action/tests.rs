@@ -7,7 +7,7 @@ use crate::{
 };
 
 const MAPPED_BIND: &str =
-    include_str!("../../../../../benchmarks/transitus/actio-iii/mapped-bind.flx");
+    include_str!("../../../../../benchmarks/qualification/transitus/actio-iii/mapped-bind.flx");
 
 #[test]
 fn native_context_map_and_bind_return_through_the_same_machine_and_force_time_grants() {
@@ -147,7 +147,9 @@ wrap(child:!n):!n := act.map &f child
 
 #[test]
 fn ordinary_bind_runs_typed_settlement_twice_without_memoizing_a_host_child() {
-    let source = include_str!("../../../../../benchmarks/transitus/actio-iii/typed-replay.flx");
+    let source = include_str!(
+        "../../../../../benchmarks/qualification/transitus/actio-iii/typed-replay.flx"
+    );
     let parsed = parse(source).unwrap();
     let checked = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {
@@ -268,7 +270,7 @@ fn guarded_cleanup_success_and_cancel_cannot_enter_the_recursive_evaluator() {
         }
     }
 
-    let source = include_str!("../../../../../benchmarks/actio_iii/owned-cleanup.flx");
+    let source = include_str!("../../../../../tests/fixtures/effects/control/owned-cleanup.flx");
     let parsed = parse(source).unwrap();
     let checked = prepare(&parsed, Mode::Script).unwrap();
     assert!(ExecutableModule::admit_actions(checked.execution_ir())

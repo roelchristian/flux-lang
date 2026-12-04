@@ -80,7 +80,7 @@ codec row limits still apply. The row limit also counts decoded but
 unselected rows in the final frame.
 Bounded demand does not imply bounded state for an arbitrary witness.
 
-The [settlement specimen](../../../benchmarks/exteriora/settlement.flx)
+The [settlement specimen](../../../tests/fixtures/effects/settlement.flx)
 uses one order-sensitive witness over an eager sequence, lazy stream,
 and external batches. The Rust test generates actual stream frames.
 It checks different partitioning, mid-batch stopping, zero demand,

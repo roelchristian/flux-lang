@@ -7,7 +7,7 @@ use crate::{
 };
 
 const SOURCE: &str =
-    include_str!("../../../../../benchmarks/traversatio_v/query-nested-stream.flx");
+    include_str!("../../../../../tests/fixtures/traversal/query-nested-stream.flx");
 
 #[test]
 fn query_callback_parks_under_linear_stream_and_seeded_fold_without_reentry() {
@@ -227,7 +227,8 @@ fn borrowed_native_unary_matches_the_exact_live_descriptor_and_instance() {
 
 #[test]
 fn borrowed_native_unary_window_enters_the_same_work_and_uses_no_owned_type_bundle() {
-    const WINDOW: &str = include_str!("../../../../../benchmarks/query_window/direct.flx");
+    const WINDOW: &str =
+        include_str!("../../../../../tests/fixtures/relations/query-window/direct.flx");
     let syntax = parser::parse(WINDOW).unwrap();
     let ready = prepare(&syntax, Mode::Script).unwrap();
     for optimize in [false, true] {
@@ -269,7 +270,7 @@ fn borrowed_native_unary_window_enters_the_same_work_and_uses_no_owned_type_bund
 }
 
 const STORED_RETURN_AND_RESHAPE: &str =
-    include_str!("../../../../../benchmarks/traversatio_v/stored-return-and-reshape.flx");
+    include_str!("../../../../../tests/fixtures/traversal/stored-return-and-reshape.flx");
 
 #[test]
 fn stored_return_and_reshape_share_one_strict_action_with_verified_table_startup() {

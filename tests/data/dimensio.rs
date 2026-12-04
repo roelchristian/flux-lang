@@ -7,8 +7,8 @@ use crate::support::configure_execution;
 
 const MODULE: &str = include_str!("../../examples/mathematics/batched/batch.flx");
 const DEMO: &str = include_str!("../../examples/mathematics/batched/demo.flx");
-const EMPTY: &str = include_str!("../../benchmarks/dimensio/empty.flx");
-const FIRST_FAULT: &str = include_str!("../../benchmarks/dimensio/first-fault.flx");
+const EMPTY: &str = include_str!("../../tests/fixtures/numerical/batched-empty.flx");
+const FIRST_FAULT: &str = include_str!("../../tests/fixtures/numerical/batched-first-fault.flx");
 const DEMO_OUTPUT: &str = concat!(
     "([?1 2 ?1 5], [?1 5/2 ?1 7/2 ?1 9/2], [ok 8 ok 1])\n",
     "ok array [2 2 2] [1/2 0 0 1/4 1 0 0 1]\n",
@@ -18,7 +18,7 @@ const DEMO_OUTPUT: &str = concat!(
 
 fn matrix(source: &str, limits: &[(&str, &str)], expected: Outcome<'_>) {
     let source = source.replace(
-        "../../examples/mathematics/batched/batch.flx",
+        "../../../examples/mathematics/batched/batch.flx",
         "./batch.flx",
     );
     let script = Script::canonical("flux-dimensio", "test.flx", &source);
