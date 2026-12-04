@@ -26,6 +26,7 @@ use std::rc::Rc;
 /// input/output types or copying a specialized `Fun` for application.
 /// This does not establish that an image owns the body: the machine checks
 /// that separately, immediately before taking the ordinary frame lease.
+#[derive(Clone)]
 pub(super) struct ClosedNativeUnary(Rc<Fun>);
 
 impl ClosedNativeUnary {

@@ -1,21 +1,57 @@
 //! Source-owned linear stream terminal and its shared stage adapter.
 use super::super::call_args::CallArgs;
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{
+        NativeFamily, NativePending, NativeRequest, NativeStep, VerifiedStreamCallback,
+    },
     *,
 };
 use crate::{
     hir::{executable::StreamSite, CoreOp},
-    hir_eval::streams::{CollectCursor, CollectStep},
+    hir_eval::streams::{CollectCursor, CollectStep, PendingCollect},
 };
 
-pub(super) fn stream_step(step: CollectStep, backend: ExecutionBackend) -> R<NativeStep> {
+/// Keep the exact common two-stage cohort inline in the existing return
+/// envelope. Extra eligible stages retain the original checked request.
+type Tickets = [Option<VerifiedStreamCallback>; 2];
+
+pub(super) struct StreamPending {
+    pending: PendingCollect,
+    tickets: Tickets,
+}
+
+impl StreamPending {
+    pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        let next = self.pending.accept(eval, value)?;
+        stream_step(next, self.tickets, eval.backend)
+    }
+}
+
+fn stream_step(step: CollectStep, tickets: Tickets, backend: ExecutionBackend) -> R<NativeStep> {
     Ok(match step {
         CollectStep::Done(value) => NativeStep::Done(value),
         CollectStep::Call { argument, pending } => {
-            let (callback, signature, span) = pending.callback()?;
-            let request = NativeRequest::checked(callback, signature, argument, span, backend)?;
-            NativeStep::Call(request, NativePending::Stream(pending))
+            let ticket = if tickets[0].is_some() {
+                let (ordinal, span) = pending.verified_stage()?;
+                tickets
+                    .iter()
+                    .flatten()
+                    .find(|ticket| usize::from(ticket.ordinal) == ordinal)
+                    .map(|ticket| (ticket, span))
+            } else {
+                None
+            };
+            let request = match ticket {
+                Some((ticket, span)) => NativeRequest::verified_stream(ticket, argument, span),
+                None => {
+                    let (callback, signature, span) = pending.callback()?;
+                    NativeRequest::checked(callback, signature, argument, span, backend)?
+                }
+            };
+            NativeStep::Call(
+                request,
+                NativePending::Stream(StreamPending { pending, tickets }),
+            )
         }
     })
 }
@@ -64,19 +100,29 @@ impl Machine<'_> {
         // a cursor. The whole immutable plan is checked before the first pull.
         eval.tick(span)?;
         let mut expected = site.stored.then_some(site.callback);
+        let mut tickets: Tickets = [None, None];
+        let explicit_vm = eval.backend == ExecutionBackend::Vm;
         let reader = CollectCursor::open(&plan, eval, span, |callback| {
-            if let Some((f, ty, at)) = callback {
+            if let Some((ordinal, f, ty, at)) = callback {
                 let owner = self.native_callback(f, ty, at)?;
                 if site.stored && expected.take() != Some(Some(owner)) {
                     return Err(invariant(at, "stored stream reaches a foreign callback"));
+                }
+                if explicit_vm {
+                    if let Some(slot) = tickets.iter_mut().find(|slot| slot.is_none()) {
+                        *slot = self.stream_callback_ticket(f, ty, owner, ordinal);
+                    }
                 }
             } else if matches!(expected, Some(Some(_))) {
                 return Err(invariant(span, "stored stream lost its verified callback"));
             }
             Ok(())
         })?;
+        for _ in tickets.iter().flatten() {
+            eval.record(Event::VmStreamCallbackTicketBind);
+        }
         eval.record(Event::VmOwnedStreamCollect);
-        let step = stream_step(reader.step(eval)?, eval.backend)?;
+        let step = stream_step(reader.step(eval)?, tickets, eval.backend)?;
         self.advance_native(eval, destination, NativeFamily::Stream, step, None, span)
     }
 }

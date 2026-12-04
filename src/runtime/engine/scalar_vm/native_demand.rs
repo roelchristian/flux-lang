@@ -4,7 +4,7 @@
 use super::super::{application::ClosedNativeUnary, call_args::CallArgs};
 use super::{spectral_demand::SpectralPending, traversal_demand::TraversalPending, *};
 use crate::hir_eval::{
-    relational::query::demand::Pending as PendingQuery, resources, streams::PendingCollect,
+    relational::query::demand::Pending as PendingQuery, resources, streams::OriginalCollectLayout,
 };
 
 #[derive(Clone, Copy)]
@@ -45,7 +45,7 @@ impl NativeFamily {
 // Pending storage belongs to the already tracked return envelope.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum NativePending {
-    Stream(PendingCollect),
+    Stream(super::stream_demand::StreamPending),
     Query(PendingQuery),
     Traversal(TraversalPending),
     Spectral(SpectralPending),
@@ -55,9 +55,7 @@ impl NativePending {
     fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         let backend = eval.backend;
         match self {
-            Self::Stream(pending) => {
-                super::stream_demand::stream_step(pending.accept(eval, value)?, backend)
-            }
+            Self::Stream(pending) => pending.accept(eval, value),
             Self::Query(pending) => {
                 super::query_demand::query_step(pending.accept(eval, value)?, backend)
             }
@@ -77,11 +75,21 @@ pub(super) enum NativeStep {
 
 enum NativeCallable {
     Closed(ClosedNativeUnary),
+    StreamTicket(VerifiedStreamCallback),
     Generic {
         callback: V,
         input: Type,
         output: Type,
     },
+}
+
+/// Minted only by the owning machine while preflighting one live
+/// immutable stream stage. Never lives in an executable image or a plan.
+#[derive(Clone)]
+pub(super) struct VerifiedStreamCallback {
+    callback: ClosedNativeUnary,
+    target: FunctionId,
+    pub(super) ordinal: u8,
 }
 
 pub(super) struct NativeRequest {
@@ -91,6 +99,18 @@ pub(super) struct NativeRequest {
 }
 
 impl NativeRequest {
+    pub(super) fn verified_stream(
+        ticket: &VerifiedStreamCallback,
+        argument: V,
+        span: Span,
+    ) -> Self {
+        Self {
+            callable: NativeCallable::StreamTicket(ticket.clone()),
+            argument,
+            span,
+        }
+    }
+
     pub(super) fn checked(
         callback: &V,
         signature: &Type,
@@ -126,13 +146,26 @@ impl NativeRequest {
     }
 }
 
-pub(super) struct NativeReturn {
+// Preserve the existing tracked-byte admission exactly for all native
+// families. The ticket-bearing return fits in the pre-ticket charge.
+#[allow(dead_code, clippy::large_enum_variant)]
+enum OriginalNativePending {
+    Stream(OriginalCollectLayout),
+    Query(PendingQuery),
+    Traversal(TraversalPending),
+    Spectral(SpectralPending),
+}
+
+pub(super) struct NativeReturn<Pending = NativePending> {
     destination: ReturnSite,
     family: NativeFamily,
     site_span: Span,
-    awaiting: Option<(Activation, NativePending, CallbackLease)>,
+    awaiting: Option<(Activation, Pending, CallbackLease)>,
     _storage: resources::MemoryReservation,
 }
+
+const NATIVE_RETURN_CHARGE: usize = std::mem::size_of::<NativeReturn<OriginalNativePending>>();
+const _: () = assert!(std::mem::size_of::<NativeReturn>() <= NATIVE_RETURN_CHARGE);
 
 #[cfg(feature = "backend-audit")]
 impl NativeReturn {
@@ -184,6 +217,23 @@ impl Machine<'_> {
         self.native_callback_owner(descriptor.body, at)
     }
 
+    /// The caller has just validated this exact callback and signature
+    /// against the same image to obtain `target`. No source admission change.
+    pub(super) fn stream_callback_ticket(
+        &self,
+        callback: &V,
+        signature: &Type,
+        target: FunctionId,
+        ordinal: usize,
+    ) -> Option<VerifiedStreamCallback> {
+        let ordinal = u8::try_from(ordinal).ok()?;
+        ClosedNativeUnary::capture(callback, signature).map(|callback| VerifiedStreamCallback {
+            callback,
+            target,
+            ordinal,
+        })
+    }
+
     fn native_callback_owner(&self, body: ExprId, at: Span) -> R<FunctionId> {
         self.image
             .body(body)
@@ -218,7 +268,13 @@ impl Machine<'_> {
                     span,
                 } = request;
                 let mark = eval.frames.len();
-                let (target, body, env, frame_free) = match callable {
+                let (target, body, env, frame_free, verify_body) = match callable {
+                    NativeCallable::StreamTicket(ticket) => {
+                        let body = ticket.callback.body();
+                        let (env, frame_free) =
+                            eval.prepare_closed_native_unary(&ticket.callback, argument, span)?;
+                        (ticket.target, body, env, frame_free, false)
+                    }
                     NativeCallable::Closed(callback) => {
                         // The demand packet already bound the borrowed signature
                         // to this *same* immutable live closure. Scope, authority
@@ -228,7 +284,7 @@ impl Machine<'_> {
                         let target = self.native_callback_owner(body, span)?;
                         let (env, frame_free) =
                             eval.prepare_closed_native_unary(&callback, argument, span)?;
-                        (target, body, env, frame_free)
+                        (target, body, env, frame_free, true)
                     }
                     NativeCallable::Generic {
                         callback,
@@ -252,10 +308,10 @@ impl Machine<'_> {
                         else {
                             return Err(invariant(span, "native demand callback left its phase"));
                         };
-                        (target, body, env, frame_free)
+                        (target, body, env, frame_free, true)
                     }
                 };
-                if self.image.body(body) != Some(target) {
+                if verify_body && self.image.body(body) != Some(target) {
                     return Err(invariant(
                         span,
                         "native demand callback resolved to a different body",
@@ -271,7 +327,7 @@ impl Machine<'_> {
                         family,
                         site_span,
                         awaiting: None,
-                        _storage: resources::reserve_for::<NativeReturn>(1)
+                        _storage: resources::reserve(NATIVE_RETURN_CHARGE)
                             .map_err(|why| error(span, why))?,
                     }),
                 };
@@ -290,6 +346,9 @@ impl Machine<'_> {
                 ));
                 self.entering_mark = Some(eval.frames.len());
                 self.returns.push_demand(packet, span)?;
+                if !verify_body {
+                    eval.record(Event::VmStreamCallbackTicketEnter);
+                }
                 eval.record(family.entered());
                 Ok(())
             }
