@@ -31,3 +31,30 @@ execution. Retained image metadata lives with the admitted graph rather
 than in its per-run budget; measure peak process memory and retention as
 well as elapsed time. The regressions establish reuse and semantics, not
 a speedup or a production performance gate.
+
+## T.C.04: ready-entry coordinates, not runtime eligibility
+
+After verification, each physical image records the ready named bodies and
+startup comparisons it already owns, indexed by its function and exact entry
+PC. The record contains the authored root, destination and `Finish`; it has no
+runtime values, shape, fuel decision, numerical candidate or result. An empty
+image index allocates no backing. Re-admission rebuilds the image and its index
+as one unit. Preview and strict VM keep their original eligibility rules.
+
+Use [the repeated two-cell comparison](ready-entry-short.flx) to isolate
+entry overhead from large array kernels. For each exact baseline and candidate
+release binary, run this diagnostic check separately from uninstrumented,
+alternating timing pairs:
+
+```sh
+FLUX_OPTIMIZE=1 FLUX_EXECUTION_METRICS=1 FLUX_MACHINA_METRICS=1 \
+  flux --backend vm phases benchmarks/transitus/ready-entry-short.flx
+```
+
+Expected output is `[1b 0b]`; strict VM owns 256 ready commits, has no HIR
+entries, and uses the same 6,670 logical work units as HIR. With optimisation
+off the ordinary path has zero commits and the same output and work. Record
+cold executable admission as well as evaluation, including a scalar-only
+no-ready control; the index shifts checking to admission. Retain the existing
+8,000-cell eager comparison and its headroom-miss control to distinguish this
+entry change from packed numerical costs. These probes are not speedup claims.

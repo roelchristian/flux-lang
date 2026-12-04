@@ -1,0 +1,11 @@
+ready(a:array[r]):array[b] := <= (-: a) a
+sample := form [2n] [-0.0r -1r]
+
+repeat(a:array[r], remaining:n):array[b] := ? =>
+    = remaining 1n : ready a
+    _ : =>
+        transient := ready a
+        repeat a (- remaining 1n)
+
+!^ =>
+    ! print (,. (repeat sample 256n))

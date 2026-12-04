@@ -13,6 +13,7 @@ mod lower;
 pub(crate) mod ownership;
 mod query_site;
 mod ready_packed;
+pub(crate) use ready_packed::ReadyPackedEntry;
 mod seeded_graph;
 mod shape_call;
 mod spectral_site;
