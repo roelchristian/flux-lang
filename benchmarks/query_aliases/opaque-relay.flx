@@ -1,0 +1,15 @@
+<< query
+rows := #: .{ id := [1z 2z] }
+build(gate: z, input:#.{ id: z }): query[.{ id: z }] :=
+    checked(t:#.{ id: z }):#.{ id: z } :=
+        proof := // 1z gate
+        t
+    query.limit 1n (query.reshape &checked (query.from input))
+relay(q: query[.{ id: z }]): query[.{ id: z }] := q
+run(input:#.{ id: z }):#.{ id: z } :=
+    saved := relay (build 1z input)
+    query.run saved
+!^ =>
+    ! print "before"
+    ! print (:# run rows)
+    ! print "after"
