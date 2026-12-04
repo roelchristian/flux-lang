@@ -16,20 +16,35 @@ construction, before any lifted arithmetic.
 
 The unchanged `benchmarks/nucleus_ii/staged-once.flx` is the combined
 late-operand witness. The action produces its array, the caller propagates
-and transposes the returned value, and then three unary negations run
-separately. These calls have a distinct ordinary dense descriptor, admitted
+and transposes the returned value, and then three authored unary
+negations run. These calls have a distinct ordinary dense descriptor, admitted
 only for the exact real-array `LeftArray`/numeric contract inside a verified
 action image. The verifier rederives this mode, source and operand window.
-The existing ready-fork proof retains priority where applicable. There is
-no new ready attempt, staged activation, producer replay or syntax.
+The existing ready-fork proof retains priority where applicable.
+The generic path has no ready attempt, staged activation or producer
+replay.
 
 The full HIR witness takes 59 work units with either policy and prints
 `staged input` once, then `array [3 2] [0 -0 -1 -3 2 4]`. The strict
-regression requires those exact observations through VM, five ordinary
-array dispatches and zero ready commits/replays or reference entries.
+regression requires those exact observations through the VM, five ordinary
+array dispatches with optimization off, and zero ready commits/replays
+or reference entries under both policies.
 Competing input-volume and view-permutation errors preserve the earlier
 producer error; the full work sweep preserves the three original
 innermost-to-outermost negation spans.
+
+## Nucleus IV: checked value-only activation
+
+For this exact checked action suffix, the optimized VM can retain the
+result of the completed packed inner negation. The two later real
+negations are an involution for every finite binary64 value, including
+either sign of zero. The VM preserves both authored work charges and the
+middle and outer scope settlement; it cannot revisit the producer or
+publish a partial result. The optimized witness makes three actual array
+dispatches and records one staged activation, not a ready-plan commit.
+Controlled runs, nonpacked values and a tight memory allowance retain
+the ordinary verified suffix. Post-commit failures propagate without
+replay. This is not a general activation claim for arbitrary operators.
 
 The repaired Compositio reference, under both optimization policies,
 produces the following output at 35 work units:
@@ -57,3 +72,16 @@ cargo test --locked --lib -- action_form_tests ordinary_negate_tests
 cargo test --locked --features backend-audit --test tooling nucleus_iii
 python3 -B tools/transitus_census.py
 ```
+
+`action-dense-read.flx` keeps the producer entirely inside the root. It forces
+one local action, transposes its array, and then inspects `dim` and `,.` on
+the same completed view. There are no eager initializers. The strictly
+admitted ordinary reads preserve the shape `[3 2]`, flatten in logical
+row-major order to `[-0 0 1 3 -2 -4]`, and retain the producer's single
+printed line, signed zero, and the existing kernel charges. The reference
+profile takes 48 work units. Exact metadata and operand windows are
+re-derived by the verifier; sequence Flatten, other VM owner cohorts and
+Preview keep their previous routes. Rank-zero and empty-axis controls,
+an earlier producer failure, and resource limits exercise the same paths.
+This fixture does not qualify the separate structure benchmark's eager
+startup or its shaped named call.

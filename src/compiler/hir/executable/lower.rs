@@ -120,6 +120,7 @@ impl<'a> Lower<'a> {
                 functions: Vec::new(),
                 groups: Vec::new(),
                 islands,
+                startup_matmul: None,
                 action_imports: Vec::new(),
                 factory_forces: Vec::new(),
                 globals: Vec::new(),
@@ -505,7 +506,12 @@ impl<'a> Lower<'a> {
             matches!(owner, Origin::Initializer { .. }).then_some(*owner)
         });
         if initializer.is_some_and(|owner| {
-            !startup::may_evaluate(ExecutionIr::from_prepared(self.source), owner, id)
+            !startup::may_evaluate(
+                ExecutionIr::from_prepared(self.source),
+                owner,
+                id,
+                self.image.startup_matmul,
+            )
         }) {
             return None;
         }
@@ -864,9 +870,11 @@ impl<'a> Lower<'a> {
                         Callee::Scalar(*op)
                     }
                     Target::Builtin(_) if initializer.is_some() => {
-                        Callee::Native(super::super::NativeKernelSite::admit_initializer(
+                        Callee::Native(startup::initializer_kernel(
                             ExecutionIr::from_prepared(self.source),
+                            initializer?,
                             id,
+                            self.image.startup_matmul,
                         )?)
                     }
                     Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
@@ -1158,16 +1166,31 @@ impl<'a> Lower<'a> {
 // does not prevent a scalar closure born inside it from running; a match or
 // typed recovery can enter a compiled arm after the reference evaluator selects it.
 pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    island_image(ir, true).or_else(|| island_image(ir, false))
+    island_image(ir, true, None).or_else(|| island_image(ir, false, None))
 }
 
-fn island_image(ir: ExecutionIr<'_>, startup: bool) -> Option<ExecutableModule> {
+pub(super) fn islands_eager_matmul(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    let proof = startup::MatmulStartup::derive(ir)?;
+    let image = island_image(ir, true, Some(proof))?;
+    image
+        .functions
+        .iter()
+        .any(|function| function.origin == proof.owner)
+        .then_some(image)
+}
+
+fn island_image(
+    ir: ExecutionIr<'_>,
+    startup: bool,
+    matmul: Option<startup::MatmulStartup>,
+) -> Option<ExecutableModule> {
     use crate::hir::Step;
     let source = ir.program();
     if source.arena.len() > MAX_NODES || source.groups.len() > MAX_NODES {
         return None;
     }
     let mut lower = Lower::new(source, true);
+    lower.image.startup_matmul = matmul;
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
             let (group, slot) = (group as u32, slot as u32);
@@ -1340,7 +1363,12 @@ impl<'a> Lower<'a> {
             || !def.scheme.constraints.is_empty()
             || !def.scheme.row_lacks.is_empty()
             || def.scheme.ty != self.source.node(def.body).ty
-            || !startup::may_evaluate(ExecutionIr::from_prepared(self.source), origin, def.body)
+            || !startup::may_evaluate(
+                ExecutionIr::from_prepared(self.source),
+                origin,
+                def.body,
+                self.image.startup_matmul,
+            )
         {
             return None;
         }

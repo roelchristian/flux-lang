@@ -182,6 +182,50 @@ impl NativeKernelSite {
             })
     }
 
+    /// Exact reads of a checked dense value, not the sequence overload or a
+    /// claim about any code that produces the operand. The action verifier
+    /// checks the authored operand register before the existing native call.
+    pub(crate) fn admit_action_dense_read(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::builtins::{Availability, Effect};
+
+        let call = ir.kernel_call(origin)?;
+        let [operand] = call.operands() else {
+            return None;
+        };
+        let operation = call.operation();
+        let input = &ir.program().node(*operand).ty;
+        let element @ Type::Prim(_) = input.array_element()? else {
+            return None;
+        };
+        let Type::Seq(output) = call.result() else {
+            return None;
+        };
+        let result_matches = match (operation, output.as_ref()) {
+            (CoreOp::ArrayShape, Type::Prim(Prim::N)) => true,
+            (CoreOp::Flatten, item) => item == element,
+            _ => false,
+        };
+        let spec = crate::builtins::for_operation(operation)?;
+        // These two dense branches never call Flux code. In particular the
+        // overloaded Flatten is selected by the admitted operand type, not
+        // by a value tag or by the global callback classification.
+        (spec.effect == Effect::Pure
+            && spec.availability == Availability::Runtime
+            && spec.arity == 1
+            && call.lift().is_none()
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && call.result() == &call.source.ty
+            && result_matches
+            && matches!(&call.source.evidence, Some(Operation::Builtin(name))
+                if name == spec.canonical))
+        .then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::OrdinaryDenseUnary,
+        })
+    }
+
     /// Ordinary post-operand negation, without a producer or replay claim.
     /// Each authored operator still enters, invokes its checked kernel and
     /// finishes separately. This proof intentionally covers only real arrays.
