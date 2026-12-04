@@ -48,6 +48,7 @@ mod native_demand;
 mod query_demand;
 mod seeded;
 mod spectral_demand;
+mod staged_packed;
 mod staged_tuple;
 mod stream_demand;
 mod traversal_demand;
@@ -1586,6 +1587,13 @@ impl<'a> Machine<'a> {
                         .ok_or_else(|| {
                             invariant(span, "missing verified program call ownership")
                         })?;
+                    if matches!(call.callee, Callee::Native(native)
+                        if native.operation == CoreOp::Negate
+                            && native.family == KernelFamily::OrdinaryDenseUnary)
+                        && self.attempt_staged_packed(eval, at, span)?
+                    {
+                        continue;
+                    }
                     if let Callee::Direct(function) = call.callee {
                         if !self.image.code.islands()
                             && call.operands.len() > 2

@@ -340,9 +340,10 @@ fn original_staged_operands_and_each_negation_keep_strict_vm_ownership() {
             ("vm_nested_action_entered", 1),
             ("vm_nested_action_returned", 1),
             ("vm_host_leaf_returned", 2),
-            // The form, the view and each *separate* negation invoke a native
-            // kernel; no staged activation or ready fork ran.
-            ("nucleus_array_calls", 5),
+            // Form, view, and the first checked negation always run.
+            // Optimized execution cancels only the two later involutions.
+            ("nucleus_array_calls", if generic { 5 } else { 3 }),
+            ("vm_staged_packed_commits", usize::from(!generic)),
             ("vm_ready_packed_commits", 0),
             ("vm_ready_packed_replays", 0),
         ] {

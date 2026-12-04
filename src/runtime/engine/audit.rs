@@ -232,6 +232,7 @@ impl Drop for Observation<'_> {
                 ("traversal_published", metrics.vm_traversal_publications),
                 ("seeded_fold_published", metrics.vm_seeded_fold_publications),
                 ("ready_packed_committed", metrics.vm_ready_packed_commits),
+                ("staged_packed_committed", metrics.vm_staged_packed_commits),
                 ("ready_packed_replayed", metrics.vm_ready_packed_replays),
             ] {
                 witness["paths"][path] = json!(count);
