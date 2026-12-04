@@ -109,17 +109,37 @@ cargo +1.85.0 clippy --locked --all-targets -- -D warnings
 Use the workflow for the complete Python/oracle command list. Run the relevant
 family while editing, then the required gates before merging.
 
-### Tier II: weekly, manually and on high-risk PRs
+PR CI runs formatting/Python contracts, default Rust tests and Clippy, backend
+audit, and release qualification in parallel. The final
+`Rust 1.85 / ubuntu-latest` check retains its existing status name for repository
+rules, but all lanes use pinned Ubuntu 24.04. It fails unless every lane succeeds,
+including qualification. Superseded PR runs are cancelled; pushes to main are
+not cancelled by a newer push.
 
-`.github/workflows/extended.yml` runs every Tuesday at 03:17 UTC and accepts
-manual dispatch. Changes under `src/`, Cargo inputs, compiler/data/language tests,
-shared fixture helpers, examples, `tests/oracles/` or `benchmarks/harness/` trigger
-it on PRs. It runs the complete examples route/optimisation matrix, the original
+Rust 1.85 remains pinned. CI omits development/test debug symbols and incremental
+compilation; debug assertions and overflow checks retain their normal settings.
+The shared setup action restores compatible dependency caches by lane, platform,
+toolchain, Cargo inputs and build environment. Only successful pushes to main
+save shared caches; PRs restore them and still execute every check. Workspace
+crates are rebuilt. Cache hits do not stand in for test evidence.
+
+All Python tools, measurement and qualification contract suites run on every
+PR, including Fabrica driver/ELF and Concordia receipt negative cases. The
+focused benchmark and Fabrica workflows remain available for manual diagnosis.
+Their Linux tool prerequisites are checked before discovery, so missing ELF
+tools cannot silently turn those checks into skips.
+
+### Tier II: every PR, weekly and manually
+
+`.github/workflows/qualification.yml` runs once from the main CI workflow on
+**every PR and push to main**, sharing one release build with Tier I's release
+checks. `.github/workflows/extended.yml` calls the same workflow every Tuesday
+at 03:17 UTC and on manual dispatch. There are no PR path filters to maintain.
+It runs the complete examples route/optimisation matrix, the original
 2,048-definition type-admission scale test, four original large tail/callback
 witnesses, and 32 generated sets of the independent numerical and relational
-oracles, including interchange. Adding another compiler,
-optimiser, VM, memory-accounting or native-kernel location requires extending
-the path filters. Relevant new high-risk validation belongs in this tier.
+oracles, including interchange. Relevant new high-risk validation belongs in
+this shared qualification workflow.
 
 ```sh
 cargo +1.85.0 test --locked --release --test examples corpus::every_public_example_preserves_its_contract_across_execution_routes -- --ignored --exact

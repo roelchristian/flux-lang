@@ -12,9 +12,9 @@ transition-dependent retirement remain outstanding.
 | Baseline gate | Surviving gate |
 | --- | --- |
 | Tier I gates at the initial `b174e44` baseline | Preserved by the initial tranche, with census tooling unit checks added; the integration of PR #350 adopts its reorganised oracle and qualification commands |
-| Complete examples execution matrix | Exact ignored corpus test, weekly/manual/high-risk Tier II and every Tier III Concordia platform job |
-| Admission of 2,048 independent generic definitions without a cumulative quota | Original exact fixture retained as ignored scale qualification, weekly/manual/high-risk Tier II and every Tier III platform; fast aggregate-over-limit law remains mandatory in Tier I |
-| 100,000-step curried fold and mutual-tail execution; both 120,000-step callback frame/work/memory witnesses | Original exact fixtures and assertions retained as ignored scale qualification, weekly/manual/high-risk Tier II and every Tier III platform; bounded laws and all critical ordinary resource/fault guards remain in Tier I |
+| Complete examples execution matrix | Exact ignored corpus test, every-PR/weekly/manual Tier II and every Tier III Concordia platform job |
+| Admission of 2,048 independent generic definitions without a cumulative quota | Original exact fixture retained as ignored scale qualification, every-PR/weekly/manual Tier II and every Tier III platform; fast aggregate-over-limit law remains mandatory in Tier I |
+| 100,000-step curried fold and mutual-tail execution; both 120,000-step callback frame/work/memory witnesses | Original exact fixtures and assertions retained as ignored scale qualification, every-PR/weekly/manual Tier II and every Tier III platform; bounded laws and all critical ordinary resource/fault guards remain in Tier I |
 | Numerical equivalence smoke (`--cases 2`) | Retained in Tier I; 32 generated sets additionally run in Tier II |
 | Algebra, spectrum and exact residual oracles | Retained in Tier I |
 | Relational/interchange smoke (`--cases 2 --exchange`) | Retained in Tier I; 32 generated sets plus interchange additionally run in Tier II |
@@ -23,16 +23,12 @@ transition-dependent retirement remain outstanding.
 | Concordia candidate collection/reconciliation | Retained; additional examples failure contributes to actual platform matrix failure |
 | Controlled release performance and VM closure acceptance | Still required separately; no hosted runner timing or same-build calibration is substituted |
 
-The extended workflow uses PR path filters for production source, Cargo inputs,
-compiler/data/language tests, shared fixture and example harnesses, examples,
-`tests/oracles/` and `benchmarks/harness/`. The numerical and relational commands
-use `tests/oracles/numerical_equivalence.py` and
-`tests/oracles/tabula_ii_oracle.py`, with their existing `--cases` and `--report`
-interfaces and the latter's `--exchange` coverage.
-Its schedule keeps the complete corpus matrix and independent-definition scale
-qualification active even without matching PRs. Both workflows first list and
-verify each exact ignored test name, so an older candidate with zero matching
-tests cannot silently pass. The type-admission name is
+The shared qualification workflow now runs on every PR and push to main from
+`ci.yml`, and weekly/manually from `extended.yml`. One release build serves both
+Tier I release checks and the larger qualification cases. The numerical and
+relational commands retain their existing `--cases`, `--report` and `--exchange`
+interfaces. All callers list and verify each exact ignored test name, so zero
+matching tests cannot silently pass. The type-admission name is
 `type_admission::many_independent_generic_definitions_do_not_share_a_cumulative_type_quota`.
 Tier I retains the noncumulative-quota law over 64 independently typed identities
 of tuple width 128, together with forged-HIR and illegal-expansion rejections.
@@ -100,3 +96,11 @@ are valid tracked fixtures, not stale references. A new actual-checkout test
 checks that every configured collector input remains a regular tracked file,
 covering the migration gap that synthetic receipts cannot detect. All 18
 Concordia tooling tests pass after this addition.
+
+## PR CI build consolidation
+
+See [CI optimisation](ci-optimisation.md) for the measured hosted baseline,
+parallel gate graph, dependency-cache policy and post-change run evidence.
+Default and backend-audit configurations remain separately checked, and all
+six ignored qualification cases now run on every PR. Concordia's fresh,
+immutable candidate builds and receipt policy remain authoritative for releases.

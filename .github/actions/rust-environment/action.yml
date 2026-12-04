@@ -1,0 +1,41 @@
+name: Pinned Rust environment
+description: Install Rust 1.85 and restore a dependency cache for one validation role.
+
+inputs:
+  cache-key:
+    description: Validation role (quality, default, audit or qualification).
+    required: true
+  cache:
+    description: Restore dependencies for lanes that compile Rust.
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Rust
+      shell: bash
+      run: rustup toolchain install 1.85.0 --profile minimal --component rustfmt --component clippy
+    - name: Restore Rust dependencies
+      if: ${{ inputs.cache == 'true' }}
+      # v2.9.3: verified the annotated v2 tag resolves to this commit.
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      env:
+        # Cache metadata must use the same Cargo as the validation commands.
+        RUSTUP_TOOLCHAIN: 1.85.0
+      with:
+        prefix-key: flux-rust-v1
+        # Share only the same role across workflows; avoid concurrent role writers.
+        # The action also hashes OS/architecture, Rust, manifests/lock and build env.
+        shared-key: ${{ inputs.cache-key }}
+        add-rust-environment-hash-key: 'true'
+        # Retain the action's default prefixes, including profile flags under CARGO.
+        env-vars: CARGO CC CFLAGS CXX CMAKE RUST
+        cache-targets: 'true'
+        cache-all-crates: 'false'
+        cache-workspace-crates: 'false'
+        cache-bin: 'false'
+        # The action strips incremental artifacts and disables incremental builds.
+        # PRs/scheduled/manual runs restore only; failed jobs do not persist caches.
+        cache-on-failure: 'false'
+        # Job success is enforced by cache-on-failure at post-job time.
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}

@@ -8,89 +8,103 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+concurrency:
+  group: rust-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  rust:
-    name: Rust 1.85 / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
+  quality:
+    name: Formatting and Python contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Check execution ownership census
-        run: |
-          python3 -B tools/transitus_census.py
-          python3 -B -m unittest discover -s tools -p test_transitus_census.py
-      - name: Check test census tooling
-        run: python3 -B -m unittest discover -s tools -p test_test_census.py
-      - name: Install pinned Rust
-        run: rustup toolchain install 1.85.0 --profile minimal --component rustfmt --component clippy
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-environment
+        with:
+          cache-key: quality
+          cache: 'false'
       - name: Formatting
         run: cargo +1.85.0 fmt --all -- --check
+      - name: Verify Linux ELF fixture tools
+        run: |
+          test "$(uname -sm)" = "Linux x86_64"
+          for tool in gcc readelf strip; do
+            command -v "$tool" || exit 1
+          done
+      - name: Execution ownership and all Python contracts
+        run: |
+          python3 -B tools/transitus_census.py
+          python3 -B -m unittest discover -s tools -p 'test_*.py' -v
+          python3 -B -m unittest discover -s benchmarks/harness -p 'test_*.py' -v
+          python3 -B -m unittest discover -s benchmarks/qualification -p '*_test.py' -v
+          python3 -B -m unittest discover -s benchmarks/qualification/transitus_c -p 'test_*.py' -v
+
+  default:
+    name: Default tests and Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-environment
+        with:
+          cache-key: default
       - name: Tests
         run: cargo +1.85.0 test --locked --all-targets
       - name: Clippy
         run: cargo +1.85.0 clippy --locked --all-targets -- -D warnings
+
+  audit:
+    name: Backend audit tests and Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-environment
+        with:
+          cache-key: audit
+      - name: Backend audit Clippy
+        run: cargo +1.85.0 clippy --locked --all-targets --features backend-audit -- -D warnings
+      - name: Build backend audit test targets
+        run: cargo +1.85.0 test --locked --features backend-audit --no-run --lib --test tooling
       - name: Developer backend audit
-        if: matrix.os == 'ubuntu-latest'
         run: |
-          cargo +1.85.0 clippy --locked --all-targets --features backend-audit -- -D warnings
           cargo +1.85.0 test --locked --features backend-audit --test tooling backend_audit
           cargo +1.85.0 test --locked --features backend-audit --lib transitus_b14_injected_reference_bridge
-      - name: Release build
-        run: cargo +1.85.0 build --locked --release
-      - name: Numerical execution equivalence smoke
-        if: matrix.os == 'ubuntu-latest'
-        run: python3 tests/oracles/numerical_equivalence.py target/release/flux target/release/flux --cases 2
-      - name: Transitus preview and fail-closed gate
-        if: matrix.os == 'ubuntu-latest'
+
+  qualification:
+    name: Release and extended qualification
+    uses: ./.github/workflows/qualification.yml
+
+  rust:
+    name: Rust 1.85 / ubuntu-latest
+    if: ${{ always() }}
+    needs: [quality, default, audit, qualification]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation lane
+        env:
+          LANES: ${{ toJSON(needs) }}
         run: |
-          python3 -B benchmarks/qualification/transitus_test.py
-          python3 -B benchmarks/qualification/transitus_routes_test.py
-          python3 -B benchmarks/qualification/transitus_closure_test.py
-          flux=target/release/flux
-          preview="$RUNNER_TEMP/transitus-preview.json"
-          blocked="$RUNNER_TEMP/transitus-blocked.log"
-          # Compare the same build with and without the opt-in VM. This is
-          # calibration, not the independent release cutover.
-          python3 -B benchmarks/qualification/transitus.py "$flux" "$flux" --registrum-preview --skip-perf > "$preview" || {
-            cat "$preview"
-            exit 1
-          }
-          python3 - "$preview" <<'PYTHON'
+          python3 - <<'PYTHON'
           import json
-          import sys
+          import os
 
-          with open(sys.argv[1], encoding="utf-8") as source:
-              report = json.load(source)
-          if (report.get("mode") != "calibration" or report.get("cutover_eligible") is not False
-                  or not report.get("comparisons") or report.get("blockers") != []):
-              raise SystemExit("Expected successful non-certifying Transitus calibration")
-          print(f"Transitus calibration: {len(report['comparisons'])} comparisons")
+          results = json.loads(os.environ["LANES"])
+          required = ("quality", "default", "audit", "qualification")
+          failed = [name for name in required if results.get(name, {}).get("result") != "success"]
+          if failed:
+              raise SystemExit("Required validation lanes did not succeed: " + ", ".join(failed))
+          print("All four validation lanes passed.")
           PYTHON
-
-          status=0
-          python3 -B benchmarks/qualification/transitus.py "$flux" "$flux" --cutover > "$blocked" 2>&1 || status=$?
-          if [ "$status" -ne 2 ] || ! grep -Fq "cutover needs a receipt" "$blocked"; then
-            cat "$blocked"
-            echo "Expected the cutover request without a release receipt to be rejected"
-            exit 1
-          fi
-      - name: Exact systems and decomposition residuals
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          python3 tests/oracles/algebra_oracle.py target/release/flux
-          python3 -B tests/oracles/spectrum_oracle.py target/release/flux
-          python3 -B tests/oracles/exactitudo.py target/release/flux --rows 32
-      - name: Typed relational and interchange smoke
-        if: matrix.os == 'ubuntu-latest'
-        run: python3 -B tests/oracles/tabula_ii_oracle.py target/release/flux --cases 2 --exchange
-      - name: Mensura calibration oracle
-        if: matrix.os == 'ubuntu-latest'
-        run: python3 -B tests/oracles/calibration.py target/release/flux
-      - name: Linux process quota contract
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          python3 -B -m unittest discover -s tools -p test_flux_quota.py
-          test "$(python3 -B tools/flux_quota.py --flux target/release/flux examples/basics/hello.flx)" = "Salve, munde."
