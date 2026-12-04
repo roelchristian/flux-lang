@@ -1,12 +1,12 @@
 //! Exact HIR-origin proof for one query barrier and its strict terminal.
 //! Owned terminals accept an inline producer, a checked same-frame alias,
-//! or the exact return of a narrowly verified Window or Reshape donor in strict VM.
+//! an exact callback-free Distinct chain, or a narrowly verified donor return.
 //! Neither a result type nor storage proves an executable plan.
 use super::super::kernel_call::{
     native_closed_record_row, native_whole_type, KernelCallDescriptor,
 };
 use super::*;
-use crate::hir::{DirectSlot, EvidencePlan};
+use crate::hir::{DirectSlot, EvidencePlan, TableSchema};
 
 pub(crate) const QUERY_DEMAND_PLAN_LIMIT: usize = 24;
 const QUERY_LOCAL_ALIAS_LIMIT: u8 = 32;
@@ -64,6 +64,7 @@ fn limit_input(source: &HirProgram, call: &KernelCallDescriptor<'_>) -> Option<E
 #[derive(Clone, Copy, PartialEq)]
 enum Plan {
     LocalReshape,
+    LocalDistinct,
     InlineBeforeWindow,
     InlineWindow,
 }
@@ -98,12 +99,17 @@ pub(crate) struct QuerySite {
     /// a returned-query terminal. Other terminals derive bounded native
     /// demand from the plan without adding such a single-callback constraint.
     pub(crate) callback: Option<FunctionId>,
+    pub(crate) distinct_terminal: bool,
 }
 
 impl QuerySite {
     pub(super) fn can_stage(op: CoreOp, window_lane: bool) -> bool {
         matches!(op, CoreOp::QueryReshape | CoreOp::QueryMaterialize)
-            || window_lane && matches!(op, CoreOp::QueryWindow | CoreOp::QueryLimit)
+            || window_lane
+                && matches!(
+                    op,
+                    CoreOp::QueryWindow | CoreOp::QueryLimit | CoreOp::QueryDistinct
+                )
     }
 
     fn barrier_callback(
@@ -162,10 +168,11 @@ impl QuerySite {
         let mut stages = QUERY_DEMAND_PLAN_LIMIT;
         let mut aliases = QUERY_LOCAL_ALIAS_LIMIT;
         let mut need_window = plan == Plan::InlineWindow;
+        let mut need_distinct = plan == Plan::LocalDistinct;
         loop {
             let node = source.arena.get(id.0)?;
             if let ExprKind::Load(symbol) = &node.kind {
-                if plan != Plan::LocalReshape {
+                if !matches!(plan, Plan::LocalReshape | Plan::LocalDistinct) {
                     return None;
                 }
                 aliases = aliases.checked_sub(1)?;
@@ -197,15 +204,31 @@ impl QuerySite {
                 return None;
             }
             let row = call.result().query_row()?;
+            if plan == Plan::LocalDistinct {
+                let Type::Record(record) = row else {
+                    return None;
+                };
+                if !matches!(call.schema()?.as_ref(), TableSchema::Named(fields) if fields == &record.fields)
+                {
+                    return None;
+                }
+            }
             match (call.operation(), call.operands()) {
-                (CoreOp::QueryFrom, [input]) if !need_window => {
+                (CoreOp::QueryFrom, [input]) if !need_window && !need_distinct => {
                     let Type::Table(input_row) = &source.arena.get(input.0)?.ty else {
                         return None;
                     };
                     return (input_row.as_ref() == row).then_some(());
                 }
                 (CoreOp::QueryLimit, _) => id = limit_input(source, &call)?,
-                (CoreOp::QueryReshape, _) if !need_window => {
+                (CoreOp::QueryDistinct, [child]) if plan == Plan::LocalDistinct => {
+                    if &source.node(*child).ty != call.result() {
+                        return None;
+                    }
+                    id = *child;
+                    need_distinct = false;
+                }
+                (CoreOp::QueryReshape, _) if !need_window && plan != Plan::LocalDistinct => {
                     let (_, child) = Self::barrier_callback(source, &call, bindings, owner)?;
                     id = child;
                 }
@@ -373,6 +396,7 @@ impl QuerySite {
         if call.lift().is_some() || !Self::can_stage(call.operation(), window_lane) {
             return None;
         }
+        let mut distinct_terminal = false;
         let callback = match (call.operation(), call.operands()) {
             (CoreOp::QueryMaterialize, [input]) => {
                 let Type::Table(row) = call.result() else {
@@ -389,6 +413,13 @@ impl QuerySite {
                     return None;
                 };
                 if Self::owned_plan(source, *input, bindings, &owner, inline).is_some() {
+                    None
+                } else if window_lane
+                    && inline == Plan::LocalReshape
+                    && Self::owned_plan(source, *input, bindings, &owner, Plan::LocalDistinct)
+                        .is_some()
+                {
+                    distinct_terminal = true;
                     None
                 } else if window_lane {
                     // The same startup-verified composed lane gates both
@@ -408,6 +439,10 @@ impl QuerySite {
                 Self::owned_plan(source, child, bindings, &owner, Plan::InlineBeforeWindow)?;
                 Some(callback)
             }
+            (CoreOp::QueryDistinct, _) => {
+                Self::owned_plan(source, origin, bindings, &owner, Plan::LocalDistinct)?;
+                None
+            }
             (CoreOp::QueryLimit, _) if positional_layout(&call).is_some() => {
                 Self::owned_plan(source, origin, bindings, &owner, Plan::InlineWindow)?;
                 None
@@ -418,6 +453,7 @@ impl QuerySite {
             origin,
             operation: call.operation(),
             callback,
+            distinct_terminal,
         })
     }
 }
@@ -582,6 +618,47 @@ mod window_tests {
     const DIRECT: &str = include_str!("../../../../benchmarks/query_window/direct.flx");
     const LENGTH_FAULT: &str = include_str!("../../../../benchmarks/query_window/length-fault.flx");
     const RETURNED: &str = include_str!("../../../../benchmarks/query_window/opaque-returned.flx");
+
+    #[test]
+    fn distinct_terminal_requires_its_exact_composed_plan_proof() {
+        let source = include_str!("../../../../benchmarks/query_aliases/owned-distinct.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let island = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        let selected = ownership::select_startup(ir, [None, Some(&island)]).unwrap();
+        let startup = selected.plan().unwrap();
+        let mut image = ExecutableModule::admit_composed_actions(ir, startup)
+            .unwrap()
+            .expect("strict Distinct must have a composed image");
+        let (index, terminal) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::Query(query) if query.operation == CoreOp::QueryMaterialize => {
+                    Some((index, query))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(terminal.distinct_terminal);
+        assert_eq!(terminal.callback, None);
+        let verify =
+            |image: &ExecutableModule| verify::module_with_startup(ir, image, Some(startup));
+        verify(&image).unwrap();
+        image.sites[index].callee = Callee::Query(QuerySite {
+            distinct_terminal: false,
+            ..terminal
+        });
+        assert!(
+            verify(&image).is_err(),
+            "not interchangeable with a barrier terminal"
+        );
+        image.sites[index].callee = Callee::Query(terminal);
+        assert!(verify::module(ir, &image).is_err(), "strict startup only");
+        verify(&image).unwrap();
+    }
 
     #[test]
     fn returned_window_requires_the_authoritative_return_and_callback() {

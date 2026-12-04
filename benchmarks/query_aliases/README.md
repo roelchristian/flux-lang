@@ -14,7 +14,9 @@ lexical callback is used by a `Limit(Reshape(callback, Source(formal)))`
 return. A verified returned terminal checks the one live callback against
 the specific independently admitted function on each demand. The authored
 call, its captures, and the demand/publication order are unchanged. Preview
-keeps its earlier ownership boundary.
+keeps its earlier ownership boundary. The strict lane also admits exact
+callback-free Source/Limit/Distinct chains over closed named primitive rows;
+Distinct shares the original stable row-set kernel and keeps the input layout.
 
 | Case | Contract |
 | --- | --- |
@@ -25,6 +27,7 @@ keeps its earlier ownership boundary.
 | `opaque-formal.flx` | Preserve reference semantics, but do not infer a verified producer from the formal's query type. |
 | `opaque-returned.flx` | The retained historical boundary fixture now has a strict proof for its named donor; its deferred callback keeps the exact gate after the donor returns. |
 | `returned-capture-isolation.flx` | Two outstanding plans use different captures of the same callback body. The first publishes normally; the second fails at its own callback, after one `between` output. |
+| `owned-distinct.flx` | Repeated demands preserve first occurrence and decimal representation; moving Limit across Distinct changes the result as authored, and a zero-row stage stays empty. |
 | `opaque-relay.flx` | Routing the same proven plan through an unrelated identity function with the same schema is not proof of its returned origin; strict VM refuses before `before`. |
 
 The empty fixture also distinguishes reference-owned table column projection

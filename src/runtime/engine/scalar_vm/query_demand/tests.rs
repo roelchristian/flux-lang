@@ -206,6 +206,74 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
 }
 
 #[test]
+fn query_distinct_preserves_first_rows_limit_order_and_repeated_demand() {
+    let source = include_str!("../../../../../benchmarks/query_aliases/owned-distinct.flx");
+    let syntax = parser::parse(source).unwrap();
+    let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+    let full = "[{id := 3; amount := 3.0} {id := 1; amount := 1.0} {id := 2; amount := 2.0}]";
+    let limited = "[{id := 3; amount := 3.0} {id := 1; amount := 1.0}]";
+    let expected = format!("before\n{full}\n{full}\n{full}\n{limited}\n[]\nafter\n");
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend, resources| {
+            backend.during(|| {
+                let execute = || {
+                    let mut stdout = Vec::new();
+                    let result = prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            resources,
+                        },
+                        true,
+                    );
+                    (result, stdout)
+                };
+                if backend == ExecutionBackend::Vm {
+                    watch::during(execute)
+                } else {
+                    execute()
+                }
+            })
+        };
+        let resources = ResourcePolicy::default();
+        let (reference, reference_stdout) = run(ExecutionBackend::Hir, resources);
+        let (actual, actual_stdout) = run(ExecutionBackend::Vm, resources);
+        let (preview, preview_stdout) = run(ExecutionBackend::Preview, resources);
+        assert_eq!(reference_stdout, expected.as_bytes());
+        assert_eq!(actual_stdout, reference_stdout);
+        assert_eq!(preview_stdout, reference_stdout);
+        let (_, counts, work) = actual.unwrap();
+        assert_eq!(counts.hir_dispatches, 0);
+        assert_eq!(counts.hir_fallback_dispatches, 0);
+        assert_eq!(counts.hir_root_action_entries, 0);
+        assert_eq!(counts.vm_owned_query_materialize, 5);
+        assert_eq!(counts.vm_query_publications, 5);
+        assert_eq!(counts.vm_query_callback_entries, 0);
+        assert_eq!(counts.vm_query_callback_returns, 0);
+        assert_eq!(preview.unwrap().1.vm_owned_query_materialize, 0);
+        let work = work.unwrap().work_units;
+        assert_eq!(work, reference.unwrap().2.unwrap().work_units);
+        for max_work in 1..work {
+            let limits = ResourcePolicy {
+                max_work,
+                ..resources
+            };
+            let (reference, reference_stdout) = run(ExecutionBackend::Hir, limits);
+            let (actual, actual_stdout) = run(ExecutionBackend::Vm, limits);
+            assert_eq!(actual_stdout, reference_stdout, "work={max_work}");
+            assert_eq!(
+                actual.unwrap_err(),
+                reference.unwrap_err(),
+                "work={max_work}"
+            );
+        }
+    }
+}
+
+#[test]
 fn query_returned_captures_stay_distinct_through_the_second_demand() {
     let syntax = parser::parse(ISOLATION).unwrap();
     let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
