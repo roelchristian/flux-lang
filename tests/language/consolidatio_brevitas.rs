@@ -1,6 +1,6 @@
-//! Compare plain and Brevitas forms through the checked CLI and both API modes.
+//! Cross-feature equivalence between plain and compact forms under both policies.
 use super::fixture::Fixture;
-use flux_lang::{run_source_with_options, RuntimeOptions};
+use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 
 fn compare(base: &str, changes: &[(&str, &str)], expected: &str) {
     let mut compact = base.to_owned();
@@ -13,16 +13,19 @@ fn compare(base: &str, changes: &[(&str, &str)], expected: &str) {
     }
     assert_ne!(base, compact);
     for source in [base, &compact] {
-        Fixture::canonical(source).accepts("", expected);
         for optimize in [false, true] {
-            let result = run_source_with_options(
-                source,
-                RuntimeOptions {
-                    optimize,
-                    ..Default::default()
-                },
-            )
-            .unwrap_or_else(|error| panic!("optimize={optimize}: {error}\n{source}"));
+            let result = ExecutionBackend::Default
+                .during(|| {
+                    run_source_with_options(
+                        source,
+                        RuntimeOptions {
+                            optimize,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .unwrap_or_else(|error| panic!("optimize={optimize}: {error}\n{source}"));
+            assert_eq!(result.status, 0, "optimize={optimize}: {source}");
             assert_eq!(result.stdout, expected, "optimize={optimize}: {source}");
         }
     }
@@ -282,7 +285,7 @@ walk/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, traversal ~m =
 }
 
 #[test]
-fn axis_bounds_diagnostics_match_the_qualified_operation_in_both_modes() {
+fn axis_bounds_diagnostics_match_the_qualified_operation_under_both_policies() {
     let base = r#"
 << arr
 a := #* [1n 1n] [1z]

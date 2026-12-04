@@ -37,7 +37,7 @@ successors. For example, `stats.mean`, `statistics.mean` and `stat.avg` all
 select `avg`. `stat.mean` is a different operation. `stats.cor` and
 `statistics.cor` are recognized but not executable; `stat.cor` is the
 checked Pearson operation. See the existing
-[statistical compatibility witness](../tests/data/statistica.rs) for the
+[statistical compatibility witness](../tests/data/statistics.rs) for the
 different answers from old and new standard deviation on the same binary64
 sample. Do not bulk-rewrite the compatibility namespaces or count their
 spellings as new mathematical kernels.

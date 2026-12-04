@@ -2,6 +2,7 @@
 mod support;
 
 mod builtin_coverage;
+mod builtin_witnesses;
 mod execution_ir;
 mod forma;
 mod generic_records;

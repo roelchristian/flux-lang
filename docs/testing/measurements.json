@@ -1,0 +1,1475 @@
+{
+  "baseline_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+  "candidate": "dirty working tree based on the baseline; see source hashes in receipts",
+  "date": "2026-12-04",
+  "limitations": [
+    "Single-machine exploratory samples, not controlled release-performance evidence.",
+    "Peak RSS is the largest individual process, not concurrent process-tree memory.",
+    "Traced timings are excluded from speed comparisons; tracing modes differ.",
+    "Revised cold-target build overlapped baseline tracing and source editing; excluded from compile-performance comparisons.",
+    "Baseline cold build reported 147 seconds in Cargo output; no baseline cold-build RSS receipt was captured.",
+    "Earlier validation/rebuild/overlapping samples are excluded from the warm comparison.",
+    "Individual timings profile only the examples target, run serially with per-test startup. Ignored tests remain ignored in that profile."
+  ],
+  "receipts": [
+    {
+      "kind": "measured-command-cost",
+      "label": "baseline-warm-all",
+      "measurements": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "--all-targets"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "39ee8e5895ff6226187b96a3b910d75c2d50e4443c27ff08fb68ae4733eaca7c",
+          "peak_rss_kib": 64880,
+          "sample": 1,
+          "system_seconds": 47.419807,
+          "test": null,
+          "test_results": [
+            "test result: ok. 899 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.48s",
+            "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+            "test result: ok. 198 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.08s",
+            "test result: ok. 546 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.02s",
+            "test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.63s",
+            "test result: ok. 583 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.00s",
+            "test result: ok. 178 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.83s"
+          ],
+          "user_seconds": 199.51202,
+          "wall_seconds": 85.47169984800001
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "timings are untraced",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "raw_receipt": "/tmp/flux-baseline-warm.json",
+      "schema_version": 1,
+      "trace_exec": false
+    },
+    {
+      "declared_toolchain": "rustc 1.85.0 (4d91de4e4 2025-02-17), debug",
+      "kind": "measured-command-cost",
+      "label": "revised-isolated-warm-all",
+      "machine": {
+        "architecture": "x86_64",
+        "node": "e678fe1f384d",
+        "release": "6.18.64",
+        "system": "Linux",
+        "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026"
+      },
+      "measurements": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "--all-targets"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "b01ba82d8e3c268f6cba2f6b03d017298febe9a588dd151269f9c563812ab51c",
+          "peak_rss_kib": 64936,
+          "sample": 1,
+          "system_seconds": 44.291729,
+          "test": null,
+          "test_results": [
+            "test result: ok. 899 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 9.22s",
+            "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s",
+            "test result: ok. 198 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.80s",
+            "test result: ok. 546 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.50s",
+            "test result: ok. 25 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.95s",
+            "test result: ok. 583 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.92s",
+            "test result: ok. 178 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.53s"
+          ],
+          "user_seconds": 188.357826,
+          "wall_seconds": 71.29076828700022
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "timings are untraced",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "raw_receipt": "/tmp/flux-revised-isolated.json",
+      "runner_build_environment": {
+        "CARGO_BUILD_JOBS": null,
+        "CARGO_TARGET_DIR": null,
+        "RUSTC_WRAPPER": null,
+        "RUSTFLAGS": null,
+        "RUSTUP_TOOLCHAIN": null
+      },
+      "schema_version": 1,
+      "source": {
+        "declared_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "declared_revision_matches_head": true,
+        "git_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "tracked_diff_sha256": "672dff36d8cac6348dc2a90cdb7248db18f6ccb8c9a90631993b20f19772cd74",
+        "untracked_source_files": 21,
+        "untracked_source_sha256": "f77099ae1fd61de36cb8f09efe7aa4f31a48db6af8d08e53b724fe314578ef31",
+        "working_tree_dirty": true
+      },
+      "trace_exec": false,
+      "trace_seccomp_bpf": false,
+      "working_directory": "/workspace/flux-lang"
+    },
+    {
+      "kind": "measured-command-cost",
+      "label": "baseline-traced-all",
+      "machine": {
+        "architecture": "x86_64",
+        "node": "e678fe1f384d",
+        "release": "6.18.64",
+        "system": "Linux",
+        "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026"
+      },
+      "measurements": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "--all-targets"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "4dfeeb7c45d20956d48fe1d1f4198eb0015e5d4681e1df712f4a1c1805f89e77",
+          "peak_rss_kib": 76352,
+          "sample": 1,
+          "successful_execve_by_path": {
+            "/tmp/flux-baseline/target/debug/deps/compiler-57d77103dea96137": 1,
+            "/tmp/flux-baseline/target/debug/deps/data-3897d0c94a395619": 2,
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624": 1,
+            "/tmp/flux-baseline/target/debug/deps/flux-08d347e9528f1187": 1,
+            "/tmp/flux-baseline/target/debug/deps/flux_lang-61cee06c6fcc8fa4": 1,
+            "/tmp/flux-baseline/target/debug/deps/language-f32f249a9347e42c": 1,
+            "/tmp/flux-baseline/target/debug/deps/tooling-41965f359e5298ed": 1,
+            "/tmp/flux-baseline/target/debug/flux": 12187,
+            "/tmp/flux-cargo/bin/cargo": 1,
+            "/tmp/flux-rustup/toolchains/1.85.0-x86_64-unknown-linux-gnu/bin/cargo": 1
+          },
+          "system_seconds": 235.776396,
+          "test": null,
+          "test_results": [
+            "test result: ok. 899 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 23.94s",
+            "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s",
+            "test result: ok. 198 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.01s",
+            "test result: ok. 546 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 109.87s",
+            "test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 63.86s",
+            "test result: ok. 583 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 102.80s",
+            "test result: ok. 178 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.25s"
+          ],
+          "trace_valid": true,
+          "user_seconds": 253.061113,
+          "wall_seconds": 366.34131086799994
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "traced timings include strace overhead",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "raw_receipt": "/tmp/flux-baseline-traced.json",
+      "schema_version": 1,
+      "trace_exec": true,
+      "working_directory": "/tmp/flux-baseline"
+    },
+    {
+      "declared_toolchain": "rustc 1.85.0, debug",
+      "kind": "measured-command-cost",
+      "label": "revised-traced-all",
+      "machine": {
+        "architecture": "x86_64",
+        "node": "e678fe1f384d",
+        "release": "6.18.64",
+        "system": "Linux",
+        "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026"
+      },
+      "measurements": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "--all-targets"
+          ],
+          "compiled_flux_during_run": true,
+          "exit_code": 0,
+          "output_sha256": "91582d4d40dc9c2cfda04e8a3283dbb851e1648501c0e5c0304650bb0cf3cbaf",
+          "peak_rss_kib": 716348,
+          "sample": 1,
+          "successful_execve_by_path": {
+            "/tmp/flux-cargo/bin/cargo": 1,
+            "/tmp/flux-rustup/toolchains/1.85.0-x86_64-unknown-linux-gnu/bin/cargo": 1,
+            "/tmp/flux-rustup/toolchains/1.85.0-x86_64-unknown-linux-gnu/bin/rustc": 1,
+            "/usr/bin/cc": 1,
+            "/usr/bin/ld": 1,
+            "/usr/libexec/gcc/x86_64-linux-gnu/14/collect2": 1,
+            "/workspace/flux-lang/target/debug/deps/compiler-57d77103dea96137": 1,
+            "/workspace/flux-lang/target/debug/deps/data-3897d0c94a395619": 2,
+            "/workspace/flux-lang/target/debug/deps/examples-fa61d9fee2d39624": 1,
+            "/workspace/flux-lang/target/debug/deps/flux-08d347e9528f1187": 1,
+            "/workspace/flux-lang/target/debug/deps/flux_lang-61cee06c6fcc8fa4": 1,
+            "/workspace/flux-lang/target/debug/deps/language-f32f249a9347e42c": 1,
+            "/workspace/flux-lang/target/debug/deps/tooling-41965f359e5298ed": 1,
+            "/workspace/flux-lang/target/debug/flux": 10105
+          },
+          "system_seconds": 88.486501,
+          "test": null,
+          "test_results": [
+            "test result: ok. 899 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.05s",
+            "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+            "test result: ok. 198 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.39s",
+            "test result: ok. 546 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.87s",
+            "test result: ok. 25 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 17.31s",
+            "test result: ok. 583 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.83s",
+            "test result: ok. 178 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.15s"
+          ],
+          "trace_diagnostics": [],
+          "trace_valid": true,
+          "user_seconds": 203.560614,
+          "wall_seconds": 116.09065928899986
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "traced timings include strace overhead",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "raw_receipt": "/tmp/flux-revised-traced.json",
+      "runner_build_environment": {
+        "CARGO_BUILD_JOBS": null,
+        "CARGO_TARGET_DIR": null,
+        "RUSTC_WRAPPER": null,
+        "RUSTFLAGS": null,
+        "RUSTUP_TOOLCHAIN": null
+      },
+      "schema_version": 1,
+      "source": {
+        "declared_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "declared_revision_matches_head": true,
+        "git_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "tracked_diff_sha256": "672dff36d8cac6348dc2a90cdb7248db18f6ccb8c9a90631993b20f19772cd74",
+        "untracked_source_files": 21,
+        "untracked_source_sha256": "8d078190021a579e648888fc1098834923413b46c19bb43737a951cdca4b8f79",
+        "working_tree_dirty": true
+      },
+      "trace_exec": true,
+      "trace_seccomp_bpf": true,
+      "working_directory": "/workspace/flux-lang"
+    },
+    {
+      "kind": "measured-command-cost",
+      "label": "revised-cold-build",
+      "machine": {
+        "architecture": "x86_64",
+        "node": "e678fe1f384d",
+        "release": "6.18.64",
+        "system": "Linux",
+        "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026"
+      },
+      "measurements": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "--all-targets",
+            "--no-run"
+          ],
+          "compiled_flux_during_run": true,
+          "exit_code": 0,
+          "output_sha256": "564f630e07b00a8ec21a9ed4d303e6fa477d1640ceba7ceae07451cd223ca1ca",
+          "peak_rss_kib": 2080400,
+          "sample": 1,
+          "system_seconds": 83.219172,
+          "test": null,
+          "test_results": [],
+          "user_seconds": 367.046962,
+          "wall_seconds": 197.365205715
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "timings are untraced",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "raw_receipt": "/tmp/flux-revised-build.json",
+      "schema_version": 1,
+      "trace_exec": false,
+      "working_directory": "/workspace/flux-lang"
+    },
+    {
+      "declared_toolchain": "rustc 1.85.0, debug",
+      "kind": "measured-command-cost",
+      "label": "baseline-examples-individual",
+      "machine": {
+        "architecture": "x86_64",
+        "node": "e678fe1f384d",
+        "release": "6.18.64",
+        "system": "Linux",
+        "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026"
+      },
+      "measurements": [
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "corpus::calibration_checks_shape_statically_and_runtime_inputs_before_output",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "cab4fa8c7121362c3576c0adaf642b909d8aa9504d6509ea95b0789e80039664",
+          "peak_rss_kib": 28084,
+          "sample": 1,
+          "system_seconds": 0.087493,
+          "test": "corpus::calibration_checks_shape_statically_and_runtime_inputs_before_output",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.29s"
+          ],
+          "user_seconds": 0.203402,
+          "wall_seconds": 0.29429388900007325
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "corpus::every_public_example_checks_and_runs_with_its_manifest_contract",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "bd469c21008295a50384850e2abe2b2a0cc7c0153f6cc67d1cc5e985b23063da",
+          "peak_rss_kib": 37416,
+          "sample": 1,
+          "system_seconds": 6.322881,
+          "test": "corpus::every_public_example_checks_and_runs_with_its_manifest_contract",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 23.20s"
+          ],
+          "user_seconds": 16.733851,
+          "wall_seconds": 23.203035670999952
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::applicatio::aligned_reconciliation_matches_explicit_pairing",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "8e0c231798d35e538d075e27487f9ebd27a9286d9841e23ce92ac69ea702791c",
+          "peak_rss_kib": 27096,
+          "sample": 1,
+          "system_seconds": 0.004235,
+          "test": "oeconomia::applicatio::aligned_reconciliation_matches_explicit_pairing",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.03s"
+          ],
+          "user_seconds": 0.022157,
+          "wall_seconds": 0.02899365200005377
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::composite_report_and_phase_accounting",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "59bb44b675d3221c0c2d8ff8db50c487b8344c13e9c9fc5a920a84d22bd0d8b1",
+          "peak_rss_kib": 14348,
+          "sample": 1,
+          "system_seconds": 0.003208,
+          "test": "oeconomia::composite::composite_report_and_phase_accounting",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.009812999999999999,
+          "wall_seconds": 0.013613348999797381
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::composite_sources_agree_in_checked_hir_and_both_execution_policies",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "5efca1837c98000443bd15530495b20507938d4dc539d7feaae01e36ff750a41",
+          "peak_rss_kib": 28504,
+          "sample": 1,
+          "system_seconds": 0.0029839999999999997,
+          "test": "oeconomia::composite::composite_sources_agree_in_checked_hir_and_both_execution_policies",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.11s"
+          ],
+          "user_seconds": 0.111315,
+          "wall_seconds": 0.11521334500002922
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::demanding_the_bad_stream_branch_is_a_real_failure",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "7e94667509dfb48bb062e6b98cc0145cf22797b72ebb36d5daaff5ccbdb0ad19",
+          "peak_rss_kib": 27128,
+          "sample": 1,
+          "system_seconds": 0.005945,
+          "test": "oeconomia::composite::demanding_the_bad_stream_branch_is_a_real_failure",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.02s"
+          ],
+          "user_seconds": 0.016595,
+          "wall_seconds": 0.025384492999819486
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::symbolic_names_are_one_token_each_in_this_control",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "36b32d06e6e1c6676ede611da2f2ad41dbcb92a461022ee2e289b2dac332df98",
+          "peak_rss_kib": 14208,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::composite::symbolic_names_are_one_token_each_in_this_control",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.002957,
+          "wall_seconds": 0.003891031999955885
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::metrics_ignore_comments_and_do_not_open_delimiters_in_literals",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "59a888a573b8fe122869711c66bce453a9fb2ab30ec2da2941017de99949d140",
+          "peak_rss_kib": 14208,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::metrics_ignore_comments_and_do_not_open_delimiters_in_literals",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.006437999999999999,
+          "wall_seconds": 0.009499323000000004
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_checked_declarations_preserve_selected_value_and_callable_contracts",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "6ab9ee9d69b8ed3483b5a96d7afd4d363a3ebd1a8bb5fb37f4583508af4fa86c",
+          "peak_rss_kib": 27664,
+          "sample": 1,
+          "system_seconds": 0.024092,
+          "test": "oeconomia::paired_checked_declarations_preserve_selected_value_and_callable_contracts",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.17s"
+          ],
+          "user_seconds": 0.15134899999999998,
+          "wall_seconds": 0.17940905299997212
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_checked_module_exports_retain_explicit_shape_and_effect_evidence",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "2cacee029e28cfd61af1709c5fcc941b0a1d0218cf10bc85d0e05eeb936241c1",
+          "peak_rss_kib": 26448,
+          "sample": 1,
+          "system_seconds": 0.00724,
+          "test": "oeconomia::paired_checked_module_exports_retain_explicit_shape_and_effect_evidence",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.007231,
+          "wall_seconds": 0.014930918000118254
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_contractions_preserve_mapping_failure_precedence_and_effect_prefix",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "a074b8b5de27ed1d7ccc916e078d75b22ff6abd77462e4a9ced1182257463d77",
+          "peak_rss_kib": 26476,
+          "sample": 1,
+          "system_seconds": 0.0054789999999999995,
+          "test": "oeconomia::paired_contractions_preserve_mapping_failure_precedence_and_effect_prefix",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.03s"
+          ],
+          "user_seconds": 0.02307,
+          "wall_seconds": 0.03146118499989825
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_effectful_programs_preserve_completed_effects_when_host_cancels",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "b1426a9d06108d04a2ac90539bed423a8fe11a2cdeaeeed9caf007331bda8159",
+          "peak_rss_kib": 26136,
+          "sample": 1,
+          "system_seconds": 0.007585,
+          "test": "oeconomia::paired_effectful_programs_preserve_completed_effects_when_host_cancels",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.007149,
+          "wall_seconds": 0.017932362999999896
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_effectful_programs_stop_before_effects_under_host_cancellation_or_work_cap",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "8bdb64714369510fbab5ddcf008f603d821aa1e164a9fbd33e4f82440b3a27b3",
+          "peak_rss_kib": 26224,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::paired_effectful_programs_stop_before_effects_under_host_cancellation_or_work_cap",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.008893,
+          "wall_seconds": 0.010900443000082305
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_sources_agree_in_checked_hir_and_both_execution_policies",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "15c25910c15dad98795c8a4aa2f18f3498c4f105921e6b7e5787bdcb6c54d0c1",
+          "peak_rss_kib": 28400,
+          "sample": 1,
+          "system_seconds": 0.008938999999999999,
+          "test": "oeconomia::paired_sources_agree_in_checked_hir_and_both_execution_policies",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.08s"
+          ],
+          "user_seconds": 0.069425,
+          "wall_seconds": 0.0793841209999755
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::probatio_v::reconciliation_forms_preserve_values_order_and_effect_trace",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "e5554a1ff1b9b55a47fe94a8a3bd5f892bf6f8c473953cafcc9c902be0bc1178",
+          "peak_rss_kib": 28436,
+          "sample": 1,
+          "system_seconds": 0.010787,
+          "test": "oeconomia::probatio_v::reconciliation_forms_preserve_values_order_and_effect_trace",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.06s"
+          ],
+          "user_seconds": 0.049293,
+          "wall_seconds": 0.06360515000005762
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::probatio_v::report_composite_density_by_authored_phase",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "d9cf431cce664a1e694304bba5cf6b53592e03195755d0885e7554d5c2a5a2b8",
+          "peak_rss_kib": 14208,
+          "sample": 1,
+          "system_seconds": 0.002849,
+          "test": "oeconomia::probatio_v::report_composite_density_by_authored_phase",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.002884,
+          "wall_seconds": 0.008737849999988612
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::edges::projection_forms_preserve_empty_join_columns_and_checked_schema",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "3deb5045801e34d3846240cddc3e1f95a896db100ea0be5dac6adf3c5c532d05",
+          "peak_rss_kib": 27748,
+          "sample": 1,
+          "system_seconds": 0.009198,
+          "test": "oeconomia::projection::edges::projection_forms_preserve_empty_join_columns_and_checked_schema",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.08s"
+          ],
+          "user_seconds": 0.07137399999999999,
+          "wall_seconds": 0.08123724300003232
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::edges::projection_forms_preserve_join_multiplicity_stable_ties_and_column_types",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "30168b9192cd5968ac633663342e4bb26d02660ffa12ba06bc5ab31361db4008",
+          "peak_rss_kib": 27728,
+          "sample": 1,
+          "system_seconds": 0.010199999999999999,
+          "test": "oeconomia::projection::edges::projection_forms_preserve_join_multiplicity_stable_ties_and_column_types",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.02s"
+          ],
+          "user_seconds": 0.01466,
+          "wall_seconds": 0.026951464999910968
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::projection_report_isolates_the_join_bridge",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "d22c94a2448af0ee6d31f70ed9a5a76c4714ec9a17698e360278212fbe17702d",
+          "peak_rss_kib": 14208,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::projection::projection_report_isolates_the_join_bridge",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.012093999999999999,
+          "wall_seconds": 0.013258812000003672
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::projection_sources_agree_in_checked_hir_and_both_execution_policies",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "ffe9ba171c01522a13776b398cdf864408d9eb5c8fce1f15453fd36ae2c2481f",
+          "peak_rss_kib": 28324,
+          "sample": 1,
+          "system_seconds": 0.01022,
+          "test": "oeconomia::projection::projection_sources_agree_in_checked_hir_and_both_execution_policies",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.08s"
+          ],
+          "user_seconds": 0.067815,
+          "wall_seconds": 0.08175681600005191
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::report_matches_authored_source",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "4c5ab69d9494cfc8809e2884c303a959366999e7b0668e910769f36654467047",
+          "peak_rss_kib": 14208,
+          "sample": 1,
+          "system_seconds": 0.003405,
+          "test": "oeconomia::report_matches_authored_source",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.0,
+          "wall_seconds": 0.005761487999961901
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::representative_cli_routes_use_canonical_admission_and_the_same_effect_trace",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "fe8fdb9d0439b8dfcfcfd6748e32dfd1a498b266d71dc796748aafa039ed3ca7",
+          "peak_rss_kib": 26512,
+          "sample": 1,
+          "system_seconds": 0.004278,
+          "test": "oeconomia::representative_cli_routes_use_canonical_admission_and_the_same_effect_trace",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.03s"
+          ],
+          "user_seconds": 0.026277,
+          "wall_seconds": 0.030818778999901042
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "reference_links::canonical_reference_flux_blocks_are_complete_checked_sources",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "9a1cc4fff4ee56113fa7dc9d42cf142a8ce4805a225e219935bbe5e4e2795240",
+          "peak_rss_kib": 26344,
+          "sample": 1,
+          "system_seconds": 0.295614,
+          "test": "reference_links::canonical_reference_flux_blocks_are_complete_checked_sources",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.67s"
+          ],
+          "user_seconds": 0.376113,
+          "wall_seconds": 0.6794970440000725
+        },
+        {
+          "command": [
+            "/tmp/flux-baseline/target/debug/deps/examples-fa61d9fee2d39624",
+            "reference_links::canonical_reference_links_existing_registered_examples",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "6cfce8e2ed31f19e6b488e08aef089680136c29d32bb82e12e6e051d55b37ad9",
+          "peak_rss_kib": 14208,
+          "sample": 1,
+          "system_seconds": 0.009653,
+          "test": "reference_links::canonical_reference_links_existing_registered_examples",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.02s"
+          ],
+          "user_seconds": 0.0060999999999999995,
+          "wall_seconds": 0.026095811000004687
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "timings are untraced",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "raw_receipt": "/tmp/flux-baseline-individual.json",
+      "runner_build_environment": {
+        "CARGO_BUILD_JOBS": null,
+        "CARGO_TARGET_DIR": null,
+        "RUSTC_WRAPPER": null,
+        "RUSTFLAGS": null,
+        "RUSTUP_TOOLCHAIN": null
+      },
+      "schema_version": 1,
+      "source": {
+        "declared_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "declared_revision_matches_head": null,
+        "git_revision": null,
+        "working_tree_dirty": null
+      },
+      "trace_exec": false,
+      "trace_seccomp_bpf": false,
+      "working_directory": "/tmp/flux-baseline"
+    },
+    {
+      "declared_toolchain": "rustc 1.85.0, debug",
+      "kind": "measured-command-cost",
+      "label": "revised-examples-individual",
+      "machine": {
+        "architecture": "x86_64",
+        "node": "e678fe1f384d",
+        "release": "6.18.64",
+        "system": "Linux",
+        "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026"
+      },
+      "measurements": [
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "corpus::calibration_checks_shape_statically_and_runtime_inputs_before_output",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "86b4d31a768e4a1d7561d032e4d6a27f9538a93e86957ce917627994bee464aa",
+          "peak_rss_kib": 28260,
+          "sample": 1,
+          "system_seconds": 0.037651,
+          "test": "corpus::calibration_checks_shape_statically_and_runtime_inputs_before_output",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.17s"
+          ],
+          "user_seconds": 0.139353,
+          "wall_seconds": 0.18026945299993713
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "corpus::every_public_example_preserves_its_contract_across_execution_routes",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "e18b81a4e9c59f18b0009f8fc1eac6bd2b8489373d11e78995fa568727e23120",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.0033859999999999997,
+          "test": "corpus::every_public_example_preserves_its_contract_across_execution_routes",
+          "test_results": [
+            "test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.0,
+          "wall_seconds": 0.003979930000014065
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "corpus::every_public_example_runs_with_its_manifest_contract",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "b3f58b2bc8c370ddd64803b3d777d4e2923fc6cad96ad7b311b79792cac68efc",
+          "peak_rss_kib": 36620,
+          "sample": 1,
+          "system_seconds": 1.662185,
+          "test": "corpus::every_public_example_runs_with_its_manifest_contract",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 5.51s"
+          ],
+          "user_seconds": 3.860469,
+          "wall_seconds": 5.518750554999997
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "corpus::public_example_sources_are_canonically_formatted",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "153ec1df97c05f6cbd41e2d3cb584fb266508df8408f12f70762ae0ca0e76dde",
+          "peak_rss_kib": 25160,
+          "sample": 1,
+          "system_seconds": 0.01642,
+          "test": "corpus::public_example_sources_are_canonically_formatted",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.68s"
+          ],
+          "user_seconds": 0.662689,
+          "wall_seconds": 0.6800956479999059
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::applicatio::aligned_reconciliation_matches_explicit_pairing",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "d945fae103952fff1ebeaba927fdfa27cf68c92b2299d6d8c93dfd2cad780c88",
+          "peak_rss_kib": 26936,
+          "sample": 1,
+          "system_seconds": 0.00778,
+          "test": "oeconomia::applicatio::aligned_reconciliation_matches_explicit_pairing",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.02s"
+          ],
+          "user_seconds": 0.007784999999999999,
+          "wall_seconds": 0.021961549000025116
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::composite_report_and_phase_accounting",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "f8992737bb9a107c61526d27eb81c619da8cb2803ba40a9de4b402f013e679c9",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::composite::composite_report_and_phase_accounting",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.012055999999999999,
+          "wall_seconds": 0.01460844400003225
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::composite_sources_agree_in_checked_hir_and_both_execution_policies",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "74c95d46285d98a9813995b2100accd29aeba44ecf71f91d9b593cd5252267cd",
+          "peak_rss_kib": 28856,
+          "sample": 1,
+          "system_seconds": 0.004059,
+          "test": "oeconomia::composite::composite_sources_agree_in_checked_hir_and_both_execution_policies",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.09s"
+          ],
+          "user_seconds": 0.089388,
+          "wall_seconds": 0.09739677400011715
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::demanding_the_bad_stream_branch_is_a_real_failure",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "7ec1dfea13d0e76ca89711ed875aacab52318bbe845e87852ca2dc0d9cdf9041",
+          "peak_rss_kib": 26544,
+          "sample": 1,
+          "system_seconds": 0.0055379999999999995,
+          "test": "oeconomia::composite::demanding_the_bad_stream_branch_is_a_real_failure",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.008246,
+          "wall_seconds": 0.019032003000120312
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::composite::symbolic_names_are_one_token_each_in_this_control",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "22cbd557900df7479f533130e3e959781fb7080ffa160eab48e90619e08c5503",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.002849,
+          "test": "oeconomia::composite::symbolic_names_are_one_token_each_in_this_control",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.0,
+          "wall_seconds": 0.004440126999952554
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::metrics_ignore_comments_and_do_not_open_delimiters_in_literals",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "7d2e7e9280f3b0354290d9513cc887fe3b2ea4eab3d27ff5697994b1ea53256c",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::metrics_ignore_comments_and_do_not_open_delimiters_in_literals",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.0028209999999999997,
+          "wall_seconds": 0.0037386260000857874
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_checked_declarations_preserve_selected_value_and_callable_contracts",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "c06229c1b2cc702b2adc9b12b160b7ef55c6f2143337216612af2dd43565beb0",
+          "peak_rss_kib": 27384,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::paired_checked_declarations_preserve_selected_value_and_callable_contracts",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.11s"
+          ],
+          "user_seconds": 0.112304,
+          "wall_seconds": 0.11509715400006826
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_checked_module_exports_retain_explicit_shape_and_effect_evidence",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "cccfdd967d558b8593b1ba9c85bed2516b49e2fe0fccb937089f8f00421c9ee2",
+          "peak_rss_kib": 25924,
+          "sample": 1,
+          "system_seconds": 0.004219,
+          "test": "oeconomia::paired_checked_module_exports_retain_explicit_shape_and_effect_evidence",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.012563,
+          "wall_seconds": 0.020959273000016765
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_contractions_preserve_mapping_failure_precedence_and_effect_prefix",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "a4950ef0a1f85d800d52b797928bd4aa0d80159f7d94ca8e09640135dda82e9c",
+          "peak_rss_kib": 27008,
+          "sample": 1,
+          "system_seconds": 0.0037259999999999997,
+          "test": "oeconomia::paired_contractions_preserve_mapping_failure_precedence_and_effect_prefix",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.02s"
+          ],
+          "user_seconds": 0.011637999999999999,
+          "wall_seconds": 0.018199754000079338
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_effectful_programs_preserve_completed_effects_when_host_cancels",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "048eba02f8535f6afd931973c414ec4ed0553c266124bcb1b19bd2183d552a14",
+          "peak_rss_kib": 26324,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::paired_effectful_programs_preserve_completed_effects_when_host_cancels",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.008505,
+          "wall_seconds": 0.009483254000087982
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_effectful_programs_stop_before_effects_under_host_cancellation_or_work_cap",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "88d44839eeea39ff7555296771ff34ae253d2b287284155bc177eed7aaa5d510",
+          "peak_rss_kib": 26164,
+          "sample": 1,
+          "system_seconds": 0.003299,
+          "test": "oeconomia::paired_effectful_programs_stop_before_effects_under_host_cancellation_or_work_cap",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.003385,
+          "wall_seconds": 0.010250073999941378
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::paired_sources_agree_in_checked_hir_and_both_execution_policies",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "ab6c7eabc7664f97449139e065453d10190745423027b923323744aa8cc22590",
+          "peak_rss_kib": 28664,
+          "sample": 1,
+          "system_seconds": 0.004351,
+          "test": "oeconomia::paired_sources_agree_in_checked_hir_and_both_execution_policies",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.07s"
+          ],
+          "user_seconds": 0.067763,
+          "wall_seconds": 0.0752824060000421
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::probatio_v::reconciliation_forms_preserve_values_order_and_effect_trace",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "109af79d49317dd65c40cf1562fa5a8b1eef1c868c33070ab2db8e2f22847b46",
+          "peak_rss_kib": 28792,
+          "sample": 1,
+          "system_seconds": 0.004036,
+          "test": "oeconomia::probatio_v::reconciliation_forms_preserve_values_order_and_effect_trace",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.03s"
+          ],
+          "user_seconds": 0.02828,
+          "wall_seconds": 0.0357126869998865
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::probatio_v::report_composite_density_by_authored_phase",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "910e4a571aba820d88aa0841293769a2c6360a7ed25eaef09375ad29eaa6e67c",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.002986,
+          "test": "oeconomia::probatio_v::report_composite_density_by_authored_phase",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.002879,
+          "wall_seconds": 0.006788022999899113
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::edges::projection_forms_preserve_empty_join_columns_and_checked_schema",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "3d8ab5d448ecf3354264be1a0811b5dc6f41ac927c46d64f06c61a04935876e3",
+          "peak_rss_kib": 27716,
+          "sample": 1,
+          "system_seconds": 0.0041789999999999996,
+          "test": "oeconomia::projection::edges::projection_forms_preserve_empty_join_columns_and_checked_schema",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.06s"
+          ],
+          "user_seconds": 0.06294,
+          "wall_seconds": 0.06793169999991733
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::edges::projection_forms_preserve_join_multiplicity_stable_ties_and_column_types",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "7dde5b0e97d5d3749bc8747da6bf95711eb5c31fab7394753c90bdc766d8ea02",
+          "peak_rss_kib": 28028,
+          "sample": 1,
+          "system_seconds": 0.003894,
+          "test": "oeconomia::projection::edges::projection_forms_preserve_join_multiplicity_stable_ties_and_column_types",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.02s"
+          ],
+          "user_seconds": 0.018837,
+          "wall_seconds": 0.024551726000026974
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::projection_report_isolates_the_join_bridge",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "2437747b9ad8ddd4272a9494570933b77235a847b7a0ed8665b1c2bb4e386dae",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.0027919999999999998,
+          "test": "oeconomia::projection::projection_report_isolates_the_join_bridge",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.0027919999999999998,
+          "wall_seconds": 0.00638970199997857
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::projection::projection_sources_agree_in_checked_hir_and_both_execution_policies",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "09faf3a3e11a2a27e5ce98f4676640ac9e389fbb1a375e6ed3a2dab0cb9ab129",
+          "peak_rss_kib": 28028,
+          "sample": 1,
+          "system_seconds": 0.011701999999999999,
+          "test": "oeconomia::projection::projection_sources_agree_in_checked_hir_and_both_execution_policies",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.05s"
+          ],
+          "user_seconds": 0.043515,
+          "wall_seconds": 0.05563392799990652
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::report_matches_authored_source",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "12f51d7b25cde76130284deb6c171191f82c46467da5f4cd17c461b47159f142",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.0,
+          "test": "oeconomia::report_matches_authored_source",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s"
+          ],
+          "user_seconds": 0.002953,
+          "wall_seconds": 0.00558152999997219
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "oeconomia::representative_cli_routes_use_canonical_admission_and_the_same_effect_trace",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "fbdb335959032c22cf2c6711000c4f23ab8009bf68be682440f351e8a855f403",
+          "peak_rss_kib": 26748,
+          "sample": 1,
+          "system_seconds": 0.011257999999999999,
+          "test": "oeconomia::representative_cli_routes_use_canonical_admission_and_the_same_effect_trace",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.02s"
+          ],
+          "user_seconds": 0.014541,
+          "wall_seconds": 0.026008622000063042
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "reference_links::canonical_reference_flux_blocks_are_complete_checked_sources",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "93f5da1801800055d754dff06deab4d96eeb0a4b15f0efdd9eddafa498ebbab5",
+          "peak_rss_kib": 26664,
+          "sample": 1,
+          "system_seconds": 0.169592,
+          "test": "reference_links::canonical_reference_flux_blocks_are_complete_checked_sources",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.36s"
+          ],
+          "user_seconds": 0.191403,
+          "wall_seconds": 0.3605296260000159
+        },
+        {
+          "command": [
+            "target/debug/deps/examples-fa61d9fee2d39624",
+            "reference_links::canonical_reference_links_existing_registered_examples",
+            "--exact",
+            "--nocapture"
+          ],
+          "compiled_flux_during_run": false,
+          "exit_code": 0,
+          "output_sha256": "057b8c61c2f622b512221c8af8e1387839d5b4019c5a53913a30003530cf9236",
+          "peak_rss_kib": 14464,
+          "sample": 1,
+          "system_seconds": 0.0034939999999999997,
+          "test": "reference_links::canonical_reference_links_existing_registered_examples",
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 0.0017259999999999999,
+          "wall_seconds": 0.008995012000013958
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "timings are untraced",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "raw_receipt": "/tmp/flux-revised-individual.json",
+      "runner_build_environment": {
+        "CARGO_BUILD_JOBS": null,
+        "CARGO_TARGET_DIR": null,
+        "RUSTC_WRAPPER": null,
+        "RUSTFLAGS": null,
+        "RUSTUP_TOOLCHAIN": null
+      },
+      "schema_version": 1,
+      "source": {
+        "declared_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "declared_revision_matches_head": true,
+        "git_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "tracked_diff_sha256": "672dff36d8cac6348dc2a90cdb7248db18f6ccb8c9a90631993b20f19772cd74",
+        "untracked_source_files": 21,
+        "untracked_source_sha256": "f77099ae1fd61de36cb8f09efe7aa4f31a48db6af8d08e53b724fe314578ef31",
+        "working_tree_dirty": true
+      },
+      "trace_exec": false,
+      "trace_seccomp_bpf": false,
+      "working_directory": "/workspace/flux-lang"
+    },
+    {
+      "declared_toolchain": "rustc 1.85.0",
+      "kind": "measured-command-cost",
+      "label": "final-qualification-checks",
+      "machine": {
+        "architecture": "x86_64",
+        "node": "e678fe1f384d",
+        "release": "6.18.64",
+        "system": "Linux",
+        "version": "#1 SMP Fri Nov 20 00:21:14 UTC 2026"
+      },
+      "measurements": [
+        {
+          "command": [
+            "bash",
+            "-c",
+            "cargo clippy --locked --offline --all-targets -- -D warnings && cargo test --locked --offline --test examples corpus::every_public_example_preserves_its_contract_across_execution_routes -- --ignored --exact && FLUX_OPTIMIZE=0 cargo test --locked --offline --test compiler --test language && cargo clippy --locked --offline --all-targets --features backend-audit -- -D warnings && cargo test --locked --offline --features backend-audit --test tooling backend_audit && cargo test --locked --offline --features backend-audit --lib transitus_b14_injected_reference_bridge"
+          ],
+          "exit_code": 0,
+          "output_sha256": "fe939e183236802b1446e7af8b52a7d3e34d51b203ed6ef930c157657a8c1d6f",
+          "peak_rss_kib": 2213420,
+          "sample": 1,
+          "system_seconds": 61.787409,
+          "test": null,
+          "test_results": [
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 17.72s",
+            "test result: ok. 198 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.64s",
+            "test result: ok. 583 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.60s",
+            "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 187 filtered out; finished in 3.24s",
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 905 filtered out; finished in 0.01s"
+          ],
+          "user_seconds": 305.329019,
+          "wall_seconds": 202.383755758
+        }
+      ],
+      "notes": [
+        "peak_rss_kib is wait4's largest individual child-process RSS; not simultaneous process-tree memory",
+        "timings are untraced",
+        "libtest mode is serial per-test process timing, including startup; ignored tests remain ignored"
+      ],
+      "platform": "linux",
+      "purpose": "correctness validation; wall time includes compilation and is not performance evidence",
+      "raw_receipt": "/tmp/flux-qualification.json",
+      "runner_build_environment": {
+        "CARGO_BUILD_JOBS": null,
+        "CARGO_TARGET_DIR": null,
+        "RUSTC_WRAPPER": null,
+        "RUSTFLAGS": null,
+        "RUSTUP_TOOLCHAIN": null
+      },
+      "schema_version": 1,
+      "source": {
+        "declared_revision": null,
+        "declared_revision_matches_head": null,
+        "git_revision": "b174e44e76b60b4f2216bdaf46ddd76be99978f7",
+        "tracked_diff_sha256": "672dff36d8cac6348dc2a90cdb7248db18f6ccb8c9a90631993b20f19772cd74",
+        "untracked_source_files": 21,
+        "untracked_source_sha256": "f77099ae1fd61de36cb8f09efe7aa4f31a48db6af8d08e53b724fe314578ef31",
+        "working_tree_dirty": true
+      },
+      "trace_exec": false,
+      "trace_seccomp_bpf": false,
+      "working_directory": "/workspace/flux-lang"
+    }
+  ],
+  "source_counts": {
+    "baseline": {
+      "dedicated_rust_bytes": 2331495,
+      "dedicated_src_rust_files": 45,
+      "integration_assertion_macro_sites": 3301,
+      "integration_rust_files": 217,
+      "integration_test_attributes": 1561
+    },
+    "candidate": {
+      "dedicated_rust_bytes": 2338298,
+      "dedicated_src_rust_files": 45,
+      "integration_assertion_macro_sites": 3302,
+      "integration_rust_files": 209,
+      "integration_test_attributes": 1563
+    }
+  }
+}
