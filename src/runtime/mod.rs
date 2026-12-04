@@ -30,6 +30,7 @@ mod math;
 mod native;
 mod numeric;
 mod ordering;
+pub(crate) mod phase_detail;
 #[path = "../stdlib/records.rs"]
 mod records;
 #[path = "../stdlib/reduce.rs"]
@@ -51,6 +52,8 @@ use wide::Wide;
 mod effects;
 pub use crate::csv::{FsInput, OpenedInput, RuntimeInput};
 pub use io_budget::{IoLimits, IoMetrics};
+#[doc(hidden)]
+pub use phase_detail::RuntimePhaseDetail;
 pub use resources::{
     FrameLimit, ResourceAllocationEvents, ResourceMemoryBreakdown, ResourcePolicy, RuntimeOptions,
 };
@@ -74,15 +77,16 @@ use engine::{
     error, fun_arg, inner_type, invariant, operation_arity, succeeded, Control, Eval, Failure, R,
 };
 pub use engine::{
-    run, run_admitted_in_host, run_in_host, run_in_host_cancellation, run_with_host,
-    run_with_host_cancellation, run_with_host_options, run_with_host_resource_metrics, run_with_io,
-    run_with_options, run_with_output, view_entry, view_with_host, view_with_host_options,
-    view_with_io, view_with_options, view_with_output, EvaluationStats, NumericalMetrics,
-    PresentedOutput, ResourceMetrics, RuntimeLayouts, RuntimePhaseReport,
+    run, run_admitted_in_host, run_admitted_in_host_phase_detail, run_in_host,
+    run_in_host_cancellation, run_with_host, run_with_host_cancellation, run_with_host_options,
+    run_with_host_resource_metrics, run_with_io, run_with_options, run_with_output, view_entry,
+    view_with_host, view_with_host_options, view_with_io, view_with_options, view_with_output,
+    EvaluationStats, NumericalMetrics, PresentedOutput, ResourceMetrics, RuntimeLayouts,
+    RuntimePhaseReport,
 };
 pub(crate) use engine::{
     run_execution_measured_prevalidated, run_measured_prevalidated, run_options_prevalidated,
-    run_phase_measured_prevalidated, run_profiled_prevalidated,
+    run_phase_detail_prevalidated, run_phase_measured_prevalidated, run_profiled_prevalidated,
     run_with_host_cancellation_prevalidated, run_with_host_options_prevalidated,
     view_options_prevalidated, view_presented_with_host_options_prevalidated,
     view_timed_with_host_options_prevalidated, view_with_host_options_prevalidated,

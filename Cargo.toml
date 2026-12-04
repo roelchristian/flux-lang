@@ -35,3 +35,8 @@ serde_json = { version = "1.0.145", features = ["arbitrary_precision", "raw_valu
 unicode-normalization = "=0.1.25"
 unicode-segmentation = "=1.13.3"
 unicode-width = "=0.2.3"
+
+[[example]]
+name = "transitus-c-embedding"
+path = "benchmarks/transitus_c/embedding_probe.rs"
+required-features = ["backend-audit"]

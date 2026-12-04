@@ -3,7 +3,7 @@ use super::{array, Table, V};
 use crate::{
     hir::TableSchema,
     hir_eval::{
-        cancellation, error, invariant,
+        cancellation, error, invariant, phase_detail,
         resources::{self, SharedValues, TrackedVec, WorkBudget},
         wide::Wide,
         NumericResult, Span, R,
@@ -52,6 +52,10 @@ const INCLUDED_BYTES: usize = 64;
 /// Render only ordinary print output. Unlike repr, this expands at most one
 /// child at a time and never produces an intermediate String per container.
 pub(in crate::hir_eval) fn script_line(value: &V, maximum: usize, span: Span) -> R<ScriptLine> {
+    phase_detail::render(|| script_line_inner(value, maximum, span))
+}
+
+fn script_line_inner(value: &V, maximum: usize, span: Span) -> R<ScriptLine> {
     let mut printer = Printer::new(maximum, span);
     let mut cursors = TrackedVec::<Follow>::new();
     let mut next = Some((Child::Value(value.clone()), 0));

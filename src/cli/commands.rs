@@ -9,7 +9,11 @@ use flux_lang::{
     types::Type,
     ResourceMetrics, LANGUAGE_DRAFT, LANGUAGE_RELEASE,
 };
-use std::{io, path::Path, time::Instant};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 pub(super) fn cli() -> Result<u8, String> {
     const COMMANDS: &[&str] = &[
@@ -197,23 +201,43 @@ pub(super) fn cli() -> Result<u8, String> {
             let plan = loaded
                 .prepare_timed(SemanticMode::Script, &mut timing)
                 .map_err(diagnostic)?;
-            let detailed =
-                std::env::var_os("FLUX_TRANSITUS_PHASE_DETAIL").is_some_and(|value| value == "1");
+            let detail_version = std::env::var_os("FLUX_TRANSITUS_PHASE_DETAIL");
+            let detailed = detail_version.as_ref().is_some_and(|value| value == "2");
+            let legacy_detail = detail_version.as_ref().is_some_and(|value| value == "1");
+            let frontend = detailed.then(|| start.elapsed());
             let start = Instant::now();
             let measured =
                 std::env::var_os("FLUX_MACHINA_METRICS").is_some_and(|value| value == "1");
             let execution_measured =
                 std::env::var_os("FLUX_EXECUTION_METRICS").is_some_and(|value| value == "1");
-            let (counters, execution, phases) = if program.entry.is_none() {
+            let (counters, execution, phases, status) = if program.entry.is_none() {
                 (
                     measured.then(flux_lang::NumericalMetrics::default),
                     execution_measured.then(flux_lang::hir_eval::ExecutionMetrics::default),
                     None,
+                    0,
                 )
             } else {
                 let options = runtime_options()?;
                 execution_scope(backend, "phases", || {
                     if detailed {
+                        let (output, report) = plan
+                            .run_with_host_phase_detail(
+                                &mut flux_lang::FsInput,
+                                &mut io::stdin().lock(),
+                                &[],
+                                &mut io::stdout(),
+                                options,
+                                (execution_measured, measured),
+                            )
+                            .map_err(diagnostic)?;
+                        Ok((
+                            report.numerical,
+                            report.execution,
+                            Some(report),
+                            output.status,
+                        ))
+                    } else if legacy_detail {
                         let (_, report) = plan
                             .run_with_host_phase_metrics(
                                 &mut flux_lang::FsInput,
@@ -224,7 +248,7 @@ pub(super) fn cli() -> Result<u8, String> {
                                 (execution_measured, measured),
                             )
                             .map_err(diagnostic)?;
-                        Ok((report.numerical, report.execution, Some(report)))
+                        Ok((report.numerical, report.execution, Some(report), 0))
                     } else if execution_measured {
                         let (_, execution, counters) = plan
                             .run_with_host_execution_metrics(
@@ -236,7 +260,7 @@ pub(super) fn cli() -> Result<u8, String> {
                                 measured,
                             )
                             .map_err(diagnostic)?;
-                        Ok((counters, Some(execution), None))
+                        Ok((counters, Some(execution), None, 0))
                     } else if measured {
                         let (_, counters) = plan
                             .run_with_host_numerical_metrics(
@@ -247,7 +271,7 @@ pub(super) fn cli() -> Result<u8, String> {
                                 options,
                             )
                             .map_err(diagnostic)?;
-                        Ok((Some(counters), None, None))
+                        Ok((Some(counters), None, None, 0))
                     } else {
                         plan.run_with_host_options(
                             &mut flux_lang::FsInput,
@@ -257,7 +281,7 @@ pub(super) fn cli() -> Result<u8, String> {
                             options,
                         )
                         .map_err(diagnostic)?;
-                        Ok::<_, String>((None, None, None))
+                        Ok::<_, String>((None, None, None, 0))
                     }
                 })??
             };
@@ -275,12 +299,7 @@ eval_ns\t{}",
                 run.as_nanos()
             );
             if let Some(report) = phases {
-                eprintln!("runtime_phase_schema\t1");
-                if let Some(admission) = report.executable_admission {
-                    eprintln!("executable_admission_ns\t{}", admission.as_nanos());
-                }
-                eprintln!("runtime_startup_ns\t{}", report.runtime_startup.as_nanos());
-                eprintln!("root_execution_ns\t{}", report.root_execution.as_nanos());
+                show_runtime_phases(&report, frontend, run);
             }
             if let Some(execution) = execution {
                 eprint!("{}", execution.show());
@@ -297,6 +316,7 @@ eval_ns\t{}",
                     counters.fused_output_cells,
                 );
             }
+            return Ok(status);
         }
         _ => {
             if program.entry.is_none() {
@@ -335,6 +355,71 @@ eval_ns\t{}",
         }
     }
     Ok(0)
+}
+
+fn show_runtime_phases(
+    report: &flux_lang::hir_eval::RuntimePhaseReport,
+    frontend: Option<Duration>,
+    eval: Duration,
+) {
+    let version = if report.detail.is_some() { 2 } else { 1 };
+    eprintln!("runtime_phase_schema\t{version}");
+    if let Some(admission) = report.executable_admission {
+        eprintln!("executable_admission_ns\t{}", admission.as_nanos());
+    }
+    eprintln!("runtime_startup_ns\t{}", report.runtime_startup.as_nanos());
+    eprintln!("root_execution_ns\t{}", report.root_execution.as_nanos());
+    if let (Some(detail), Some(frontend)) = (report.detail, frontend) {
+        let accounted = report.executable_admission.unwrap_or_default()
+            + report.runtime_startup
+            + report.root_execution
+            + detail.runtime_settlement;
+        for (label, value) in [
+            ("frontend_prepare_ns", frontend.as_nanos()),
+            (
+                "executable_lowering_ns",
+                detail.executable_lowering.as_nanos(),
+            ),
+            (
+                "executable_verification_ns",
+                detail.executable_verification.as_nanos(),
+            ),
+            (
+                "executable_preparation_ns",
+                detail.executable_preparation.as_nanos(),
+            ),
+            (
+                "executable_lowering_attempts",
+                detail.executable_lowering_attempts as u128,
+            ),
+            (
+                "executable_verification_attempts",
+                detail.executable_verification_attempts as u128,
+            ),
+            (
+                "executable_cache_hits",
+                detail.executable_cache_hits as u128,
+            ),
+            (
+                "executable_cache_misses",
+                detail.executable_cache_misses as u128,
+            ),
+            ("startup_render_ns", detail.startup_render.as_nanos()),
+            ("startup_host_io_ns", detail.startup_host_io.as_nanos()),
+            ("root_render_ns", detail.root_render.as_nanos()),
+            ("root_host_io_ns", detail.root_host_io.as_nanos()),
+            (
+                "runtime_settlement_ns",
+                detail.runtime_settlement.as_nanos(),
+            ),
+            (
+                "runtime_other_ns",
+                eval.saturating_sub(accounted).as_nanos(),
+            ),
+        ] {
+            eprintln!("{label}\t{value}");
+        }
+    }
 }
 
 fn show_profile(metrics: &ResourceMetrics) {

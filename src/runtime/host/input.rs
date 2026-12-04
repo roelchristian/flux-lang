@@ -1,5 +1,8 @@
 use crate::{
-    hir_eval::io_budget::{self, MeteredRead, MeteredWrite},
+    hir_eval::{
+        io_budget::{self, MeteredRead, MeteredWrite},
+        phase_detail::host_io,
+    },
     host_fault::{FileFault, IoFault, IoKind},
 };
 use std::io::{Read, Write};
@@ -97,7 +100,7 @@ struct Release<F: FnOnce()>(Option<F>);
 impl<F: FnOnce()> Drop for Release<F> {
     fn drop(&mut self) {
         if let Some(release) = self.0.take() {
-            release();
+            host_io(release);
         }
     }
 }
@@ -170,7 +173,7 @@ pub(crate) fn read_text_with_input(
             format!("{label} input exceeds {max} bytes"),
         )
     };
-    let opened = input.open(path).map_err(io)?;
+    let opened = host_io(|| input.open(path)).map_err(io)?;
     if opened.byte_len.is_some_and(|len| len > max) {
         return Err(too_large().into());
     }
@@ -618,11 +621,13 @@ pub(crate) fn write_text(path: &str, text: &str, label: &str, max: u64) -> FileR
     }
     io_budget::check_output(text.len())?;
     let err = |error| FileFault::system(path, error, true);
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(err)?;
+    let file = host_io(|| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+    })
+    .map_err(err)?;
     let mut file = MeteredWrite::new(file);
     file.write_all(text.as_bytes())
         .and_then(|()| file.flush())

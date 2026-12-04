@@ -1,0 +1,178 @@
+{
+  "schema": "flux-transitus-c-manifest-v1",
+  "release": "T.C.01",
+  "prerequisite_revision": "67082c45c14e2d898df8e759f82d23f56c94017a",
+  "fixtures": [
+    {
+      "name": "fused-comparison",
+      "source": "benchmarks/initium_ii/eager-fused-comparison.flx",
+      "source_sha256": "aae175c0cf20a68f7ba242a23a2d2f9b7465745a3558b776224edf915a166d16",
+      "stdout": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": 0,
+      "latency_class": "long",
+      "roles": [
+        "numerical",
+        "startup",
+        "embedding"
+      ],
+      "vm_paths": [
+        "scalar"
+      ]
+    },
+    {
+      "name": "packed-expression",
+      "source": "benchmarks/initium_ii/eager-packed-expression.flx",
+      "source_sha256": "a35b28eed3c470c8cbc8e5d6fc105b4f424944aceb6d471b6e215b32056b2e43",
+      "stdout": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": 0,
+      "latency_class": "long",
+      "roles": [
+        "numerical",
+        "startup"
+      ],
+      "vm_paths": [
+        "scalar"
+      ]
+    },
+    {
+      "name": "packed-contraction",
+      "source": "benchmarks/initium_ii/eager-packed-contraction.flx",
+      "source_sha256": "be88991c122952a6233ce6287f093a305fefcb919114a11877d01bea548fc4bf",
+      "stdout": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": 0,
+      "latency_class": "long",
+      "roles": [
+        "contraction",
+        "startup"
+      ],
+      "vm_paths": [
+        "dense_vm_native_dispatch"
+      ]
+    },
+    {
+      "name": "stream-returned-formal",
+      "source": "benchmarks/fluxus_b08/returned-formal.flx",
+      "source_sha256": "9916137f521bbc501f99acf8df21951d26b897620393da40e4a079fab0fd04fc",
+      "stdout": "before\n[2 3 4]\nafter\n",
+      "stdout_sha256": "24ba647de5a6a58c8ef47e36a94b397739d1ac930bf7aab8067a92e4febe93fe",
+      "status": 0,
+      "latency_class": "short",
+      "roles": [
+        "stream",
+        "embedding"
+      ],
+      "vm_paths": [
+        "stream_owned",
+        "stream_published"
+      ]
+    },
+    {
+      "name": "composed-query-stream-fold-packed",
+      "source": "benchmarks/nucleus_ii/ready-in-query.flx",
+      "source_sha256": "b070dc9f9492338f42053b3d407095ead06b911161c18be90a5eca7cb0c588ed",
+      "stdout": "before\n[{id := 1}]\nafter\n",
+      "stdout_sha256": "ba8f65a48e36f66fdc46a02eed714183bfa1c40a610891ac7f42b03bf88f9df1",
+      "status": 0,
+      "latency_class": "short",
+      "roles": [
+        "composed",
+        "embedding"
+      ],
+      "vm_paths": [
+        "query_owned",
+        "stream_owned",
+        "seeded_fold_published"
+      ]
+    },
+    {
+      "name": "closed-root",
+      "source": "benchmarks/transitus/closed-root.flx",
+      "source_sha256": "3b3e893aac5f71521bbf9488fcd9b52a19719e6098ac26111b6dc17954607ea4",
+      "stdout": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": 42,
+      "latency_class": "short",
+      "roles": [
+        "short-root",
+        "embedding"
+      ],
+      "vm_paths": [
+        "root_action_constructed",
+        "root_action_forced"
+      ]
+    },
+    {
+      "name": "tail-recursion",
+      "generator": "machina_vii.workloads",
+      "source_sha256": "511679dbab85494af3b29351a73d0e4fd43ec03730e80c374a08d9f17c8ff735",
+      "stdout": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": 0,
+      "latency_class": "long",
+      "roles": [
+        "scalar",
+        "call",
+        "embedding"
+      ],
+      "vm_paths": [
+        "scalar",
+        "direct_call",
+        "tail_transfer"
+      ]
+    },
+    {
+      "name": "direct-scalar",
+      "generator": "machina_vii.workloads",
+      "source_sha256": "f09c884352afc6d304777763ddc21c74fe5ab64d05568970db0b61a3967a249e",
+      "stdout": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": 0,
+      "latency_class": "long",
+      "roles": [
+        "scalar",
+        "call",
+        "embedding"
+      ],
+      "vm_paths": [
+        "scalar",
+        "direct_call",
+        "tail_transfer"
+      ]
+    },
+    {
+      "name": "render-heavy",
+      "generator": "render_fixture",
+      "source_sha256": "408c2c756569c48e4ed4411d4cd244eb6aa56b1ba8a113b6b64bbba9b0ad064c",
+      "stdout_sha256": "b684dbbe069bb716b303e5cd57dd4cded09d7dca07eaaa51e27ade9094b2a462",
+      "status": 0,
+      "latency_class": "long",
+      "roles": [
+        "render-observation",
+        "embedding"
+      ],
+      "vm_paths": [
+        "root_action_constructed",
+        "root_action_forced"
+      ]
+    },
+    {
+      "name": "render-free",
+      "generator": "render_fixture",
+      "source_sha256": "85b20104c043ed6b39ecb49f2fbbea1f4d0917c0505379ce26f7eb6ff3e8b332",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "status": 0,
+      "latency_class": "short",
+      "roles": [
+        "render-observation",
+        "embedding"
+      ],
+      "vm_paths": [
+        "root_action_constructed",
+        "root_action_forced"
+      ]
+    }
+  ]
+}

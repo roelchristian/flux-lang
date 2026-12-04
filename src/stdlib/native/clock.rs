@@ -2,7 +2,10 @@
 use super::super::{
     effects, error, exact_i128, invariant, Action, CoreOp, Domain, Eval, Span, R, V,
 };
-use crate::{hir_eval::wide, host_fault::FileFault};
+use crate::{
+    hir_eval::{phase_detail::host_io, wide},
+    host_fault::FileFault,
+};
 use std::{io, rc::Rc};
 
 pub(super) fn construct(op: CoreOp, args: &[V], span: Span) -> R<V> {
@@ -28,9 +31,9 @@ pub(super) fn execute(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -
         return effects::on_io(eval.p, Err(denial), span);
     }
     let observation = if op == CoreOp::ClockNow {
-        eval.input.wall_clock_ns()
+        host_io(|| eval.input.wall_clock_ns())
     } else {
-        eval.input.monotonic_clock_ns().and_then(|ns| {
+        host_io(|| eval.input.monotonic_clock_ns()).and_then(|ns| {
             if ns >= 0 {
                 Ok(ns)
             } else {

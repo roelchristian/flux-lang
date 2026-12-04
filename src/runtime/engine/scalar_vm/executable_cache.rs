@@ -1,6 +1,9 @@
 //! Reuse only the immutable output of explicit-VM execution admission.
 use super::{admit, invariant, ExecutionBackend, Images, R};
-use crate::hir::{ExecutionIr, LexicalSlots, Span};
+use crate::{
+    hir::{ExecutionIr, LexicalSlots, Span},
+    hir_eval::phase_detail,
+};
 use std::{cell::RefCell, rc::Rc};
 
 struct VerifiedPlan {
@@ -24,6 +27,10 @@ impl Clone for VmPlanCache {
 impl VmPlanCache {
     pub(crate) fn clear(&self) {
         drop(self.0.borrow_mut().take());
+    }
+
+    pub(crate) fn contains_generation(&self, generation: &Rc<LexicalSlots>) -> bool {
+        self.for_generation(generation).is_some()
     }
 
     fn for_generation(&self, generation: &Rc<LexicalSlots>) -> Option<Rc<VerifiedPlan>> {
@@ -64,7 +71,9 @@ pub(in crate::hir_eval::engine) fn explicit_plan(
         .lexical_slots()
         .ok_or_else(|| invariant(span, "checked lexical slot plan is absent"))?;
     let cache = &program.vm_plan;
-    if let Some(plan) = cache.for_generation(&generation) {
+    let cached = cache.for_generation(&generation);
+    phase_detail::cache(cached.is_some());
+    if let Some(plan) = cached {
         return Ok(Some(PreparedVm {
             plan,
             publish: None,
@@ -218,6 +227,149 @@ folded(x:n):n := @@ &stages (x,4n,5n)
                 assert_eq!(events.hir_dispatches, 0);
                 assert!(Rc::ptr_eq(&saved, &cache(program).unwrap()));
             }
+        });
+    }
+
+    #[test]
+    fn phase_detail_vm_cache_observes_cold_hit_and_readmission_without_repeating_host_effects() {
+        prepared(CLOCK, |program| {
+            let mut calls = 0;
+            let run = |ir, grant, token, calls: &mut usize| {
+                let mut stdout = Vec::new();
+                let result = ExecutionBackend::Vm.during(|| {
+                    hir_eval::run_admitted_in_host_phase_detail(
+                        ir,
+                        HostEnvironment {
+                            files: &mut Clock(|| {
+                                *calls += 1;
+                                17
+                            }),
+                            stdin: &mut io::empty(),
+                            arguments: &[],
+                            stdout: &mut stdout,
+                            capabilities: grant,
+                        },
+                        RuntimeOptions::default(),
+                        token,
+                    )
+                });
+                (result, stdout)
+            };
+            let console = HostCapabilities::NONE.with(HostCapability::ConsoleOutput);
+            let allow = console.with(HostCapability::Clock);
+            let ir = ExecutionIr::from_prepared(program);
+            let (result, out) = run(ir, allow, None, &mut calls);
+            let (_, cold) = result.unwrap();
+            let cold = cold.detail.unwrap();
+            assert_eq!(out, b"before\nok 17\n");
+            assert_eq!(calls, 1);
+            assert_eq!(cold.executable_cache_misses, 1);
+            assert_eq!(cold.executable_cache_hits, 0);
+            assert!(cold.executable_lowering_attempts > 0);
+            assert!(cold.executable_verification_attempts > 0);
+            assert_eq!(cold.retained_executable_plans, 1);
+
+            let (result, out) = run(ir, console, None, &mut calls);
+            let (_, warm) = result.unwrap();
+            let warm = warm.detail.unwrap();
+            assert_eq!(out, b"before\nerr denied clock.now\n");
+            assert_eq!(calls, 1, "warm graph must get the current grants");
+            assert_eq!(warm.executable_cache_misses, 0);
+            assert_eq!(warm.executable_cache_hits, 1);
+            assert_eq!(warm.executable_lowering_attempts, 0);
+            assert_eq!(warm.executable_verification_attempts, 0);
+            assert_eq!(warm.retained_executable_plans, 1);
+            assert!(warm.executable_lowering.is_zero());
+            assert!(warm.executable_verification.is_zero());
+
+            let token = CancellationToken::new();
+            token.cancel();
+            let (result, out) = run(ir, allow, Some(&token), &mut calls);
+            assert_eq!(result.unwrap_err().message, "R0001: execution cancelled");
+            assert!(out.is_empty());
+            assert_eq!(calls, 1);
+
+            let ir = ExecutionIr::admit(program).unwrap();
+            let (result, out) = run(ir, allow, None, &mut calls);
+            let (_, readmitted) = result.unwrap();
+            let readmitted = readmitted.detail.unwrap();
+            assert_eq!(out, b"before\nok 17\n");
+            assert_eq!(calls, 2);
+            assert_eq!(readmitted.executable_cache_misses, 1);
+            assert!(readmitted.executable_lowering_attempts > 0);
+            assert_eq!(readmitted.retained_executable_plans, 1);
+        });
+    }
+
+    #[test]
+    fn phase_detail_nested_host_execution_keeps_outer_and_inner_cache_attribution_separate() {
+        const NESTED: &str = "initial := 2n\n!^ =>\n    ! print initial\n";
+        prepared(CLOCK, |outer| {
+            prepared(NESTED, |nested| {
+                let outer = ExecutionIr::from_prepared(outer);
+                let nested = ExecutionIr::from_prepared(nested);
+                let console = HostCapabilities::NONE.with(HostCapability::ConsoleOutput);
+                let mut clock_calls = 0;
+                let mut stdout = Vec::new();
+                let mut seen = Vec::new();
+                let (out, report) = ExecutionBackend::Vm
+                    .during(|| {
+                        hir_eval::run_admitted_in_host_phase_detail(
+                            outer,
+                            HostEnvironment {
+                                files: &mut Clock(|| {
+                                    clock_calls += 1;
+                                    for expected_miss in [1, 0] {
+                                        let mut nested_stdout = Vec::new();
+                                        let (out, report) =
+                                            hir_eval::run_admitted_in_host_phase_detail(
+                                                nested,
+                                                HostEnvironment {
+                                                    files: &mut crate::FsInput,
+                                                    stdin: &mut io::empty(),
+                                                    arguments: &[],
+                                                    stdout: &mut nested_stdout,
+                                                    capabilities: console,
+                                                },
+                                                RuntimeOptions::default(),
+                                                None,
+                                            )
+                                            .unwrap();
+                                        assert_eq!(out.status, 0);
+                                        assert_eq!(nested_stdout, b"2\n");
+                                        let inner = report.detail.unwrap();
+                                        assert_eq!(inner.executable_cache_misses, expected_miss);
+                                        assert_eq!(inner.executable_cache_hits, 1 - expected_miss);
+                                        assert_eq!(
+                                            inner.executable_lowering_attempts > 0,
+                                            expected_miss == 1
+                                        );
+                                        seen.push(inner);
+                                    }
+                                    23
+                                }),
+                                stdin: &mut io::empty(),
+                                arguments: &[],
+                                stdout: &mut stdout,
+                                capabilities: console.with(HostCapability::Clock),
+                            },
+                            RuntimeOptions::default(),
+                            None,
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(clock_calls, 1);
+                assert_eq!(out.status, 0);
+                assert_eq!(stdout, b"before\nok 23\n");
+                assert_eq!(seen.len(), 2);
+                let outer = report.detail.unwrap();
+                assert_eq!(outer.executable_cache_misses, 1);
+                assert_eq!(outer.executable_cache_hits, 0);
+                assert!(outer.executable_verification_attempts > 0);
+                // Nested wall time may belong to an external host wait in
+                // the outer run; nested render buckets must remain separate.
+                assert!(outer.root_host_io >= seen[0].root_host_io + seen[1].root_host_io);
+            });
         });
     }
 

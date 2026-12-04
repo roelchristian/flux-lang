@@ -7,21 +7,24 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from common import sha256
 
 from transitus import (
-    Case, COUNTS, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
+    BENCH, Case, COUNTS, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
     Witness,
 )
 from transitus_perf import (
     CASE_CLASSES, COMPOSED, CONTEXTUAL_TRAVERSAL, LATENCY_RULES, PHASE_DETAIL_ENV, corpus, evaluate_latency,
-    identify_binary, latency_rule, main, ownership, parse_attribution, parse_phase, require_release,
-    samples, series, witness, witness_summary,
+    Performance, build_branch_provenance, capture_performance, collector_source, identify_binary, latency_rule,
+    main, merge_manifest_cases, ownership, parse_attribution,
+    parse_phase, profile_attribution, require_release, samples, series, startup_witness, witness, witness_summary,
 )
+from transitus_capture import aa_gate, linux_child_rss, median_ratio_gate, native_wait4, rss_provider
 
 
 def record(route, backend):
@@ -66,6 +69,23 @@ def detail_text(backend):
     )
 
 
+def detail_v2_text(backend):
+    fields = {
+        "runtime_phase_schema": 2, "frontend_prepare_ns": 45,
+        "runtime_startup_ns": 2, "root_execution_ns": 4, "runtime_settlement_ns": 1,
+        "runtime_other_ns": 1 if backend == "vm" else 3,
+        "executable_lowering_ns": 1 if backend == "vm" else 0,
+        "executable_verification_ns": 1 if backend == "vm" else 0,
+        "executable_preparation_ns": 0, "executable_lowering_attempts": 1 if backend == "vm" else 0,
+        "executable_verification_attempts": 1 if backend == "vm" else 0,
+        "executable_cache_hits": 0, "executable_cache_misses": 1 if backend == "vm" else 0,
+        "startup_render_ns": 1, "startup_host_io_ns": 1, "root_render_ns": 2, "root_host_io_ns": 1,
+    }
+    if backend == "vm":
+        fields["executable_admission_ns"] = 2
+    return phase_text() + b"".join(f"{key}\t{value}\n".encode("ascii") for key, value in fields.items())
+
+
 class AttributionTests(unittest.TestCase):
     def test_phase_attribution_rejects_partial_mixed_and_malformed_fields(self):
         vm = detail_text("vm")
@@ -81,6 +101,52 @@ class AttributionTests(unittest.TestCase):
             with self.subTest(backend=backend, bad=bad), self.assertRaises(ValueError):
                 parse_attribution(bad, backend)
 
+
+    def test_v2_detail_validates_both_inclusive_partitions_without_waiving_legacy_phases(self):
+        for backend in ("hir", "vm"):
+            full = detail_v2_text(backend)
+            parsed = parse_attribution(full, backend, 2)
+            self.assertEqual(parsed["runtime_phase_schema"], 2)
+            self.assertEqual(parsed["eval_ns"], 10)
+            self.assertEqual(parsed["frontend_prepare_ns"], 45)
+            for old in (detail_text(backend), full.replace(b"runtime_other_ns", b"absent_metric"),
+                        full.replace(b"root_execution_ns\t4", b"root_execution_ns\t5"),
+                        full.replace(b"frontend_prepare_ns\t45", b"frontend_prepare_ns\t39"),
+                        full.replace(b"startup_render_ns\t1", b"startup_render_ns\t2"),
+                        full.replace(b"executable_preparation_ns\t0", b"executable_preparation_ns\t1")):
+                with self.subTest(backend=backend, data=old), self.assertRaises(ValueError):
+                    parse_attribution(old, backend, 2)
+        with self.assertRaisesRegex(ValueError, "cannot report executable activity"):
+            parse_attribution(detail_v2_text("hir").replace(b"executable_cache_hits\t0",
+                                                          b"executable_cache_hits\t1"), "hir", 2)
+
+    def test_v2_keeps_authored_nonzero_status_while_v1_expects_compatibility_status(self):
+        case = Case("closed-root", ("fixture.flx",), b"ok", status=42)
+        for schema, status, content in ((1, 0, detail_text("hir")), (2, 42, detail_v2_text("hir"))):
+            reply = subprocess.CompletedProcess([], status, b"ok", content)
+            with patch("transitus_perf.subprocess.run", return_value=reply) as called:
+                self.assertEqual(profile_attribution(Path("/flux"), case, "hir", {}, 3, schema)
+                                 ["runtime_phase_schema"], schema)
+                self.assertEqual(called.call_args.kwargs["env"][PHASE_DETAIL_ENV], str(schema))
+
+    def test_fused_comparison_requires_real_startup_commit_and_single_producer(self):
+        with TemporaryDirectory() as tmp:
+            proof = Path(tmp) / "proof.jsonl"
+            contract = Witness("fused-comparison", ("scalar",))
+            for policy in (0, 1):
+                expected = startup_witness(contract.name, policy)
+                self.assertEqual(expected["initializers_published"], 2)
+                row = record("phases", "vm")
+                row["startup"] = expected.copy()
+                proof.write_text(json.dumps(row) + "\n", encoding="ascii")
+                self.assertEqual(ownership(proof, "phases", "vm", contract, startup=expected), row)
+                for change in ({"ready_compare_committed": 1 - policy},
+                               {"ready_compare_replayed": 1}, {"initializers_published": 3},
+                               {"ready_compare_attempted": bool(policy)}):
+                    row["startup"] = {**expected, **change}
+                    proof.write_text(json.dumps(row) + "\n", encoding="ascii")
+                    with self.assertRaisesRegex(ValueError, "exactly"):
+                        ownership(proof, "phases", "vm", contract, startup=expected)
 
     def test_binary_identity_never_executes_with_inherited_loaders_or_backend(self):
         with patch.dict(os.environ, {"LD_PRELOAD": "not-a-library",
@@ -348,6 +414,111 @@ class LatencyTests(unittest.TestCase):
                 self.assertEqual(evaluate_latency(rule, pairs, count)["status"], "unqualified")
 
 
+    def test_named_fused_comparison_p95_pass_does_not_waive_222x_median(self):
+        rule = latency_rule(Case("fused-comparison", (), b""))
+        pairs = timed_pairs("eval_ns", [(100, 222)] * 90 + [(250, 222)] * 10)
+        self.assertEqual(evaluate_latency(rule, pairs, 100)["status"], "pass")
+        candidate = median_ratio_gate("eval_ns", pairs, 100)
+        self.assertEqual(candidate["vm_hir_ratio_of_medians"], 2.22)
+        self.assertEqual(candidate["status"], "fail")
+
+    def test_median_of_quotients_cannot_disguise_a_ratio_of_medians_failure(self):
+        pairs = timed_pairs("eval_ns", [(70, 55)] * 49 + [(100, 140)] * 2 + [(160, 120)] * 49)
+        gate = median_ratio_gate("eval_ns", pairs, 100)
+        self.assertEqual(gate["vm_hir_ratio_of_medians"], 1.2)
+        self.assertLess(gate["descriptive_median_of_paired_vm_hir_quotients"], 1.10)
+        self.assertEqual(gate["status"], "fail")
+        pairs[1]["order"] = pairs[0]["order"]
+        self.assertEqual(median_ratio_gate("eval_ns", pairs, 100)["status"], "unqualified")
+
+    def test_physical_rss_gate_refuses_tracked_bytes_unavailable_or_missing_samples(self):
+        key = "process_peak_rss_bytes"
+        for vm, expected in [(109, "pass"), (110, "pass"), (111, "fail")]:
+            self.assertEqual(median_ratio_gate(key, timed_pairs(key, [(100, vm)] * 100), 100)
+                             ["status"], expected)
+        self.assertEqual(median_ratio_gate(key, timed_pairs("tracked_peak_bytes", [(100, 104)] * 100), 100)
+                         ["status"], "unqualified")
+        self.assertEqual(median_ratio_gate(key, [], 100, reason="no platform provider")["status"], "unqualified")
+
+    def test_hir_hir_noise_is_mirrored_and_never_confused_with_vm_measurements(self):
+        def control(a, b):
+            return samples(lambda: {"eval_ns": a}, lambda: {"eval_ns": b}, 100, 5, False,
+                           arms=("a", "b"))
+        self.assertEqual(aa_gate(control(100, 100), "eval_ns", 100)["status"], "pass")
+        self.assertEqual(aa_gate(control(100, 109), "eval_ns", 100)["status"], "fail")
+        self.assertEqual(aa_gate(control(100, 111), "eval_ns", 100)["status"], "fail")
+        self.assertEqual(aa_gate(control(111, 100), "eval_ns", 100)["status"], "fail")
+        self.assertEqual(aa_gate(control(100, 100)[:-1], "eval_ns", 100)["status"], "unqualified")
+
+    @unittest.skipUnless(rss_provider(), "requires Linux per-child RSS provider")
+    def test_live_wait4_reports_the_specific_child_not_a_previous_high_water(self):
+        def child(source):
+            proc, rss = linux_child_rss([sys.executable, "-c", source],
+                                        env=os.environ.copy(), timeout=5, input=b"seed")
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"seed", b""))
+            return rss
+        plain = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
+        high = child("x=bytearray(24*1024*1024); x[::4096]=b'x'*6144; " + plain)
+        low = child(plain)
+        self.assertGreater(high - low, 8 * 1024 * 1024)
+        self.assertEqual(low % 1024, 0)
+        # Linux can charge those resident Python pages to a child spawned
+        # directly by this process. A fresh native trampoline must isolate
+        # the measured child's high-water mark from the collector's growth.
+        ballast = bytearray(32 * 1024 * 1024)
+        ballast[::4096] = b"x" * (len(ballast) // 4096)
+        grown_parent_child = child(plain)
+        self.assertLess(grown_parent_child, low + 8 * 1024 * 1024)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            linux_child_rss([sys.executable, "-c", "import time; time.sleep(30)"],
+                            env=os.environ.copy(), timeout=.025, input=b"")
+
+    def test_wait4_timeout_reaps_boundedly_without_waiting_for_escaped_pipe_eof(self):
+        process = Mock(pid=42, stdin=Mock(), stdout=Mock(), stderr=Mock())
+        process.communicate.side_effect = subprocess.TimeoutExpired("flux", .025)
+        with patch("transitus_capture.subprocess.Popen", return_value=process), \
+                patch("transitus_capture.os.killpg") as kill:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                native_wait4("/wait4", ["/flux"], env={}, timeout=.025, input=b"")
+        self.assertEqual(process.communicate.call_count, 1)
+        process.wait.assert_called_once_with(timeout=1)
+        self.assertEqual(kill.call_args.args[0], 42)
+        for pipe in (process.stdin, process.stdout, process.stderr):
+            pipe.close.assert_called_once_with()
+
+    def test_two_session_capture_keeps_aa_rss_and_opt_in_phase_series_separate(self):
+        case = Case("closed-root", ("fixture.flx",), b"")
+        rule = latency_rule(case)
+        binary = Path("/flux")
+        route_calls = []
+        def invoke_sample(_binary, _case, backend, route, *_rest):
+            route_calls.append((backend, route))
+            return {"cli_wall_ns": 100} if route == "cli" else {"eval_ns": 100}
+        def detail(_binary, _case, backend, _env, _timeout, schema):
+            route_calls.append((backend, f"v{schema}"))
+            return parse_attribution(detail_v2_text(backend), backend, schema)
+        with patch("transitus_perf.invoke", side_effect=invoke_sample), \
+                patch("transitus_perf.rss_observation", return_value={"process_peak_rss_bytes": 1024,
+                                                                       "rss_above_launch_floor": True}), \
+                patch("transitus_perf.rss_provider", return_value={"method": "mock-provider"}), \
+                patch("transitus_perf.profile_attribution", side_effect=detail):
+            got = capture_performance(binary, case, 1, 100, 5, 3, {}, rule, Performance(2, True))
+        self.assertEqual([row["index"] for row in got], [1, 2])
+        self.assertEqual(got[0]["series"]["latency"]["pairs"][0]["order"], ["vm", "hir"])
+        self.assertEqual(got[1]["series"]["latency"]["pairs"][0]["order"], ["hir", "vm"])
+        self.assertEqual(got[0]["series"]["aa_execution"]["pairs"][0]["order"], ["b", "a"])
+        for row in got:
+            self.assertEqual(set(row["series"]), {"latency", "execution", "rss", "aa_execution",
+                                                  "aa_short_cli", "phase_detail_v2"})
+            self.assertTrue(all(gate["status"] == "pass" for gate in row["gates"].values()))
+            self.assertNotIn("process_peak_rss_bytes", row["series"]["execution"]["pairs"][0]["vm"])
+            self.assertNotIn("runtime_phase_schema", row["series"]["execution"]["pairs"][0]["vm"])
+            self.assertEqual(row["series"]["phase_detail_v2"]["distribution"]["vm"]["runtime_startup_ns"],
+                             {"median": 2, "p95_nearest_rank": 2})
+        self.assertIn(("hir", "v2"), route_calls)
+        self.assertIn(("vm", "v2"), route_calls)
+
+
 class SeriesTests(unittest.TestCase):
     def test_order_and_raw_data_are_preserved(self):
         order = []
@@ -489,7 +660,27 @@ class SeriesTests(unittest.TestCase):
         self.assertIn("missing runtime phase attribution", result["profile_attribution_errors"]["vm"])
         self.assertEqual(calls[-2:], [("hir", "detail", False, "1"), ("vm", "detail", False, "1")])
 
-    def mock_report(self, rows, *options):
+    @unittest.skipUnless((BENCH / "transitus_c" / "manifest.json").is_file(),
+                         "requires the integrated T.C.01 fixture manifest")
+    def test_integrated_manifest_uses_authored_fixture_hashes_and_enforces_overlap(self):
+        path = BENCH / "transitus_c" / "manifest.json"
+        declared = json.loads(path.read_bytes())
+        with TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            original = {case.name: case for case in corpus(scratch)}
+            merged, manifest = merge_manifest_cases(scratch, original)
+            self.assertEqual(manifest["sha256"], sha256(path))
+            self.assertEqual(manifest["prerequisite_revision"], declared["prerequisite_revision"])
+            for fixture in declared["fixtures"]:
+                case = merged[fixture["name"]]
+                self.assertEqual(sha256(Path(case.args[0])), fixture["source_sha256"], case.name)
+            # A valid manifest cannot override a differently authored workload.
+            authored = Path(original["fused-comparison"].args[0])
+            authored.write_bytes(authored.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "disagrees with authored workload fused-comparison"):
+                merge_manifest_cases(scratch, original)
+
+    def mock_report(self, rows, *options, fixture_manifest=None):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             binary = root / "flux"
@@ -502,6 +693,8 @@ class SeriesTests(unittest.TestCase):
             with redirect_stdout(output), patch("transitus_perf.corpus", return_value=iter([case])), \
                     patch("transitus_perf.CASE_CLASSES", {case.name: "short"}), \
                     patch("transitus_perf.identify_binary", return_value="Flux test"), \
+                    patch("transitus_perf.merge_manifest_cases",
+                          side_effect=lambda _scratch, cases: (cases, fixture_manifest)), \
                     patch("transitus_perf.series", side_effect=rows):
                 rc = main([str(binary), "--build-receipt", str(build), *options])
             return rc, json.loads(output.getvalue())
@@ -549,15 +742,102 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(len(calls), 6)
         self.assertTrue(all(row[2] for row in calls))
 
+    def qualified_mock(self, rows, *, prereq_status="verified-ancestor", manifest_baseline="d" * 40,
+                       reported_branch=None, detail=True):
+        identity = {"revision": "a" * 40, "tree": "c" * 40, "prerequisite": "d" * 40,
+                    "branch": "actual-head", "prerequisite_relationship": prereq_status,
+                    "tracked_source_clean": True, "cargo_lock_sha256": "b" * 64}
+        manifest = {"path": "Cargo.lock", "sha256": sha256(Path(__file__).resolve().parents[1] / "Cargo.lock"),
+                    "programme_item": "T.C.01", "prerequisite_revision": manifest_baseline}
+        build = receipt("f" * 64)
+        if reported_branch is not None:
+            build["branch"] = reported_branch
+        with patch("transitus_perf.collector_source", return_value=identity), \
+                patch("transitus_perf.require_release", return_value=build), \
+                patch("transitus_perf.cpu_affinity"), \
+                patch("transitus_perf.host_snapshot", return_value={"runner_allowed_cpus": [0]}):
+            return self.mock_report(rows, "--controlled-host", "--cpu", "0",
+                                    *(("--phase-detail-v2",) if detail else ()), fixture_manifest=manifest)
+
+    @staticmethod
+    def qualified_rows():
+        gate = {"status": "pass", "complete": True}
+        base = {key: gate for key in ("latency_gate", "execution_median_gate", "process_rss_gate",
+                                      "aa_execution_gate", "aa_short_cli_gate")}
+        return [{**base, "case": "closed-root", "optimize": policy,
+                 "sessions": [{"series": {"phase_detail_v2": {"status": "complete"}}} for _ in range(2)]}
+                for policy in (0, 1)]
+
     def test_one_measured_policy_failure_exits_nonzero_even_if_other_passes(self):
-        losing = {"case": "closed-root", "optimize": 0, "latency_gate": {"status": "fail"}}
-        winning = {"case": "closed-root", "optimize": 1, "latency_gate": {"status": "pass"}}
+        losing, winning = self.qualified_rows()
+        losing["latency_gate"] = {"status": "fail", "complete": True}
         for rows in [[losing, winning], [winning, losing]]:
-            rc, report = self.mock_report(rows)
+            rc, report = self.qualified_mock(rows)
             self.assertEqual(rc, 1)
             self.assertEqual(report["status"], "latency-threshold-exceeded")
+            self.assertEqual(report["qualification"]["status"], "red")
             self.assertEqual(report["selected_latency_status"], "fail")
             self.assertFalse(report["cutover_authorized"])
+
+    def test_qualification_requires_actual_v2_phases_and_reports_availability(self):
+        rows = self.qualified_rows()
+        rc, report = self.qualified_mock(rows)
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["paired_phase_detail_status"], "complete")
+        self.assertNotIn("executable_lowering_verification_ns", report["unavailable"])
+        self.assertNotIn("render_ns", report["unavailable"])
+        self.assertIn("steady_state_execution_ns", report["unavailable"])
+        rc, report = self.qualified_mock(rows, detail=False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["paired_phase_detail_status"], "not-requested")
+        self.assertIn("requires paired schema-2", " ".join(report["qualification"]["blockers"]))
+        rows[-1]["sessions"].pop()
+        rc, report = self.qualified_mock(rows)
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["paired_phase_detail_status"], "incomplete")
+        self.assertIn("incomplete", report["unavailable"]["render_ns"])
+
+    def test_unrelated_prerequisite_manifest_drift_and_declared_branch_mismatch_block_receipt(self):
+        rows = self.qualified_rows()
+        for change, error in [
+                ({"prereq_status": "not-an-ancestor"}, "not a verified earlier Git ancestor"),
+                ({"manifest_baseline": "f" * 40}, "does not match the T.C.01 fixture manifest"),
+                ({"reported_branch": "unrelated"}, "does not agree with verified checkout branch")]:
+            with self.subTest(change=change):
+                rc, report = self.qualified_mock(rows, **change)
+                self.assertEqual(rc, 1)
+                self.assertEqual(report["qualification"]["status"], "incomplete")
+                self.assertIn(error, " ".join(report["qualification"]["blockers"]))
+        rc, report = self.qualified_mock(rows, reported_branch="actual-head")
+        self.assertEqual(rc, 0)
+        self.assertEqual(report["build_branch"],
+                         {"declared": "actual-head", "verified": "actual-head", "relationship": "matches"})
+        self.assertEqual(build_branch_provenance({"branch": "detached"}, {"branch": "main"})["relationship"],
+                         "unverified")
+
+    def test_source_prerequisite_verifies_actual_git_ancestry(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            def git(*args):
+                cmd = ["git", "-c", "user.email=test@example.com", "-c", "user.name=Test", *args]
+                return subprocess.check_output(cmd, cwd=root, stderr=subprocess.PIPE, text=True).strip()
+            git("init", "-q")
+            git("commit", "-qm", "base", "--allow-empty")
+            oldest = git("rev-parse", "HEAD")
+            git("commit", "-qm", "parent", "--allow-empty")
+            parent = git("rev-parse", "HEAD")
+            git("commit", "-qm", "candidate", "--allow-empty")
+            head = git("rev-parse", "HEAD")
+            unrelated = git("commit-tree", "HEAD^{tree}", "-m", "unrelated")
+            self.assertEqual(collector_source(root, None)["prerequisite_relationship"], "first-parent")
+            inherited = collector_source(root, None, oldest)
+            self.assertEqual(inherited["prerequisite"], oldest)
+            self.assertEqual(inherited["prerequisite_origin"], "C.01 fixture manifest")
+            self.assertEqual(inherited["prerequisite_relationship"], "verified-ancestor")
+            self.assertEqual(collector_source(root, parent, oldest)["prerequisite_origin"], "explicit")
+            self.assertEqual(collector_source(root, unrelated)["prerequisite_relationship"], "not-an-ancestor")
+            for malformed_or_unknown in (head, "a" * 40, git("rev-parse", "HEAD^{tree}")):
+                self.assertIsNone(collector_source(root, malformed_or_unknown)["prerequisite_relationship"])
 
     def test_a_known_regression_does_not_hide_missing_timing_in_another_policy(self):
         rc, report = self.mock_report([

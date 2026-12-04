@@ -1,5 +1,6 @@
 //! Cumulative wire-byte admission for explicit effects. Host-created
 //! buffers, compiler source, and internal decoding are separate resources.
+use super::phase_detail::host_io;
 use std::{
     cell::Cell,
     fmt,
@@ -176,7 +177,7 @@ impl<R: Read> Read for MeteredRead<R> {
         if cap == 0 {
             // Plain Read has no non-consuming EOF test. One rejected probe
             // byte is never delivered to the decoder or debited as input.
-            let n = self.0.read(&mut [0])?;
+            let n = host_io(|| self.0.read(&mut [0]))?;
             checkpoint()?;
             return if n == 0 {
                 Ok(0)
@@ -185,7 +186,7 @@ impl<R: Read> Read for MeteredRead<R> {
             };
         }
         let offered = (out.len() as u64).min(cap) as usize;
-        let n = self.0.read(&mut out[..offered])?;
+        let n = host_io(|| self.0.read(&mut out[..offered]))?;
         if n > offered {
             return Err(io::Error::other("invalid count returned by host input"));
         }
@@ -218,7 +219,8 @@ impl<R: BufRead> Read for MeteredBufRead<R> {
 impl<R: BufRead> BufRead for MeteredBufRead<R> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         checkpoint()?;
-        let bytes = self.reader.fill_buf()?;
+        let reader = &mut self.reader;
+        let bytes = host_io(move || reader.fill_buf())?;
         checkpoint()?;
         let cap = remaining_input().unwrap_or(u64::MAX);
         self.exposed = (bytes.len() as u64).min(cap) as usize;
@@ -230,7 +232,7 @@ impl<R: BufRead> BufRead for MeteredBufRead<R> {
 
     fn consume(&mut self, amount: usize) {
         let consumed = amount.min(self.exposed);
-        self.reader.consume(consumed);
+        host_io(|| self.reader.consume(consumed));
         self.exposed -= consumed;
         charge(consumed, |metrics| &mut metrics.input_bytes);
     }
@@ -247,7 +249,7 @@ impl<W> MeteredWrite<W> {
 impl<W: Write> Write for MeteredWrite<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         check_output(bytes.len())?;
-        let n = self.0.write(bytes)?;
+        let n = host_io(|| self.0.write(bytes))?;
         if n > bytes.len() {
             return Err(io::Error::other("invalid count returned by host output"));
         }
@@ -258,7 +260,7 @@ impl<W: Write> Write for MeteredWrite<W> {
 
     fn flush(&mut self) -> io::Result<()> {
         checkpoint()?;
-        self.0.flush()?;
+        host_io(|| self.0.flush())?;
         checkpoint()?;
         Ok(())
     }
