@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -14,7 +15,7 @@ from transitus import (
     Case, COUNTS, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
     Witness,
 )
-from transitus_perf import (COMPOSED, corpus, main, ownership, parse_phase, require_release, samples,
+from transitus_perf import (COMPOSED, corpus, identify_binary, main, ownership, parse_phase, require_release, samples,
                              series, witness, witness_summary)
 
 
@@ -54,6 +55,19 @@ def phase_text():
 
 
 class AttributionTests(unittest.TestCase):
+    def test_binary_identity_never_executes_with_inherited_loaders_or_backend(self):
+        with patch.dict(os.environ, {"LD_PRELOAD": "not-a-library",
+                                    "DYLD_INSERT_LIBRARIES": "not-a-library",
+                                    "FLUX_BACKEND": "preview"}):
+            with patch("transitus_perf.subprocess.run", return_value=subprocess.CompletedProcess(
+                    ("flux", "--version"), 0, b"flux test\n", b"")) as run:
+                self.assertEqual(identify_binary(Path("flux"), 3), "flux test")
+        self.assertEqual(run.call_args.kwargs["timeout"], 3)
+        env = run.call_args.kwargs["env"]
+        for key in ("LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "FLUX_BACKEND"):
+            self.assertNotIn(key, env)
+
+
     def test_missing_mixed_refused_and_unattributed_records_fail_closed(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "record.jsonl"
@@ -239,7 +253,7 @@ class SeriesTests(unittest.TestCase):
             output = io.StringIO()
             case = Case("probe", ("case.flx",), b"")
             with redirect_stdout(output), patch("transitus_perf.corpus", return_value=iter([case])), \
-                    patch("transitus_perf.tool_output", return_value="Flux test"), \
+                    patch("transitus_perf.identify_binary", return_value="Flux test"), \
                     patch("transitus_perf.series", side_effect=[
                         {"case": "probe", "optimize": 0},
                         ValueError("vm phases: no regular audit"),

@@ -17,7 +17,7 @@ from time import perf_counter_ns, time_ns
 
 from common import paired_samples, sha256
 from ferrum.protocol import (LIMITS, host_snapshot, profile_mismatches, read_build_receipt,
-                             read_profile, runtime_environment, tool_output)
+                             read_profile, runtime_environment)
 from nucleus import workloads
 from transitus import (BENCH, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE,
                        REFERENCE_REFUSALS, Case, Witness, corpus_cases, golden, read_audit)
@@ -274,6 +274,15 @@ def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only):
     return row
 
 
+def identify_binary(binary, timeout):
+    result = subprocess.run([binary, "--version"], capture_output=True,
+                            timeout=min(timeout, 10), env=runtime_environment(1, LIMITS))
+    version = result.stdout.decode("utf-8", errors="replace").strip()
+    if result.returncode or not version or result.stderr:
+        raise ValueError("could not identify the pinned executable in a clean environment")
+    return version
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -299,9 +308,7 @@ def main(argv=None):
         digest = sha256(binary)
         receipt_digest = sha256(args.build_receipt)
         build = require_release(args.build_receipt, digest)
-        version = tool_output([binary, "--version"])
-        if not version:
-            raise ValueError("could not identify the pinned executable")
+        version = identify_binary(binary, args.timeout_s)
         report = {
             "schema": SCHEMA, "cutover_authorized": False, "build": build, "binary_sha256": digest,
             "binary_version": version, "build_receipt_sha256": receipt_digest,
