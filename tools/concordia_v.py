@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import platform
 import re
 import shutil
@@ -27,6 +27,8 @@ MEASUREMENT_PROVIDERS = {
     "macos-arm64": "Darwin process peak RSS, with units and collection method",
 }
 FEATURES = {"ordinary": (), "audit": ("backend-audit",)}
+RELEASE_ENV_KEYS = ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+                    "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 RUN = re.compile(r"[1-9][0-9]*\.[1-9][0-9]*")
@@ -176,12 +178,13 @@ def host_arch(machine):
 
 def environment(extra=None):
     skip = {
-        "CARGO_BUILD_TARGET", "CARGO_ENCODED_RUSTFLAGS", "CARGO_TARGET_DIR", "RUSTFLAGS",
-        "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_TARGET", "CARGO_BUILD_RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_TARGET_DIR", "RUSTFLAGS", "RUSTC", "RUSTC_BOOTSTRAP",
+        "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
         "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
     }
     env = {key: value for key, value in os.environ.items()
-           if not key.upper().startswith(("FLUX_", "CARGO_PROFILE_"))
+           if not key.upper().startswith(("FLUX_", "CARGO_PROFILE_", "LD_", "DYLD_"))
            and key.upper() not in skip
            and not (key.upper().startswith("CARGO_TARGET_") and key.upper().endswith("_RUSTFLAGS"))}
     return {**env, "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_TEST_DEBUG": "0", **(extra or {})}
@@ -195,7 +198,8 @@ def expected_steps():
     steps = dict.fromkeys(("git-head", "git-clean", "git-head-final", "git-clean-final",
                            "rustup-rustc", "rustc", "cargo", "receipt-tests", "fmt"), 0)
     for feature in FEATURES:
-        for label in ("clippy", "build", "version"):
+        for label in ("clippy", "build-pre-clean", "build-pre-head", "build",
+                      "build-post-head", "build-post-clean", "version"):
             steps[f"{feature}-{label}"] = 0
         for optimize in (0, 1):
             steps[f"{feature}-tests-o{optimize}"] = 0
@@ -210,6 +214,77 @@ def build_receipt(candidate, target, sha256, version):
     # platform record remains authoritative for the feature configuration.
     return {"schema": 1, "revision": candidate, "profile": "release", "toolchain": RUST,
             "target": target, "version": version, "sha256": sha256}
+
+
+def release_command(target, run, feature):
+    target_dir = f"target/concordia-{run}/release-{feature}"
+    command = ["cargo", f"+{RUST}", "build", "--release", "--bin", "flux", "--locked",
+               "--no-default-features", "--target", target, "--target-dir", target_dir]
+    if FEATURES[feature]:
+        command += ["--features", ",".join(FEATURES[feature])]
+    return command, target_dir
+
+
+def release_environment(compiler):
+    # Cargo 1.85 gives an explicitly empty encoded flags value precedence
+    # over both RUSTFLAGS and Cargo configuration for the explicit target.
+    return {"RUSTC": str(compiler), "RUSTC_WRAPPER": "", "RUSTC_WORKSPACE_WRAPPER": "",
+            "CARGO_ENCODED_RUSTFLAGS": "", "CARGO_INCREMENTAL": "0"}
+
+
+def ferrum_receipt(base, steps, candidate, run, target, feature, digest, lock_sha):
+    """Reconstruct from archived evidence, never from a caller-filled stamp."""
+    def succeeded(*names):
+        for name in names:
+            step = steps.get(name)
+            if (type(step) is not dict or type(step.get("exit")) is not int or step["exit"] != 0
+                    or step.get("timeout") is not False):
+                raise ValueError(f"Ferrum build evidence is not successful: {name}")
+
+    clean_checks = ("git-clean", f"{feature}-build-pre-clean",
+                    f"{feature}-build-post-clean", "git-clean-final")
+    head_checks = ("git-head", f"{feature}-build-pre-head", f"{feature}-build-post-head",
+                   "git-head-final")
+    succeeded("rustup-rustc", "rustc", "cargo", f"{feature}-build", *head_checks, *clean_checks)
+    if not isinstance(lock_sha, str) or not DIGEST.fullmatch(lock_sha):
+        raise ValueError("Ferrum receipt requires the pinned Git Cargo.lock hash")
+    for name in head_checks:
+        if read_log(base, name, "stdout").decode().strip() != candidate:
+            raise ValueError(f"Ferrum build checkout differs from candidate: {name}")
+    for name in clean_checks:
+        if any(read_log(base, name, stream) for stream in ("stdout", "stderr")):
+            raise ValueError(f"Ferrum build checkout was not clean: {name}")
+
+    def tool_log(name):
+        if read_log(base, name, "stderr"):
+            raise ValueError(f"Ferrum compiler identity emitted diagnostics: {name}")
+        return read_log(base, name, "stdout")
+
+    rustc = tool_log("rustc")
+    rust_identity(rustc, target)
+    cargo = tool_log("cargo").decode().strip()
+    if not re.fullmatch(rf"cargo {re.escape(RUST)}(?: \([^\r\n]+\))?", cargo):
+        raise ValueError("Ferrum receipt requires the pinned Cargo version")
+    compiler_log = tool_log("rustup-rustc").decode().strip()
+    # Reproduce the collector's *native* Path spelling even when this
+    # reducer is on another OS. Keep the recorded env and argv exact.
+    path_type = PureWindowsPath if "windows" in target else PurePosixPath
+    compiler = path_type(compiler_log)
+    if not compiler.is_absolute() or "\n" in compiler_log or "\r" in compiler_log:
+        raise ValueError("Ferrum compiler path was not resolved from the pinned toolchain")
+    expected_command, _ = release_command(target, run, feature)
+    if steps[f"{feature}-build"].get("release") != {
+            "argv": expected_command, "env": release_environment(compiler)}:
+        raise ValueError("Ferrum release invocation or sanitized flags differ")
+
+    return {
+        "schema": "flux-ferrum-build-v1", "binary_sha256": digest,
+        "revision": candidate, "cargo_lock_sha256": lock_sha,
+        "rustc_vv": rustc.decode().replace("\r\n", "\n").rstrip("\n"),
+        "cargo_version": cargo, "target": target, "profile": "release",
+        "rustflags": [], "cargo_features": list(FEATURES[feature]),
+        "clean": True, "locked": True,
+    }
 
 
 def read_log(base, name, stream):
@@ -284,7 +359,10 @@ def numerical_metric(log, key):
 
 
 def rust_identity(raw, expected_target):
-    fields = dict(line.split(": ", 1) for line in raw.decode().splitlines() if ": " in line)
+    lines = raw.decode().splitlines()
+    if not lines or not re.fullmatch(rf"rustc {re.escape(RUST)}(?: \([^\r\n]+\))?", lines[0]):
+        raise ValueError("unexpected rustc version header")
+    fields = distinct(line.split(": ", 1) for line in lines[1:] if ": " in line)
     if (fields.get("release") != RUST or fields.get("host") != expected_target
             or fields.get("commit-hash") != RUST_COMMIT):
         raise ValueError("unexpected rustc release, commit identity, or host target")
@@ -378,6 +456,11 @@ def verify_platform(directory, platform_id, candidate, run, inputs):
             expected_build = build_receipt(candidate, target, sha, version)
             if read_json(artifact(directory, f"{feature}-build.json")) != expected_build:
                 raise ValueError("wrong Mensura-compatible build identity")
+            ferrum = read_json(artifact(directory, f"{feature}-ferrum-build.json"))
+            expected_ferrum = ferrum_receipt(directory, steps, candidate, run, target,
+                                               feature, sha, trusted_inputs.get("Cargo.lock"))
+            if ferrum != expected_ferrum or any(type(ferrum[key]) is not bool for key in ("clean", "locked")):
+                raise ValueError("wrong Ferrum-compatible build identity")
         except (OSError, ValueError) as error:
             issues.append(f"{feature} binary: {error}")
         for optimize in (0, 1):
@@ -426,7 +509,8 @@ class Collector:
         for component in ("logs", "audit", "release"):
             (directory / component).mkdir(parents=True, exist_ok=True)
 
-    def run(self, name, args, *, cwd=ROOT, extra=None, stdin=None, timeout=30):
+    def run(self, name, args, *, cwd=ROOT, extra=None, stdin=None, timeout=30,
+            record_release=False):
         print(name, flush=True)
         env = environment(extra)
         try:
@@ -438,6 +522,9 @@ class Collector:
         except OSError as error:
             parts, status, timed_out = (b"", str(error).encode()), None, False
         step = {"exit": status, "timeout": timed_out}
+        if record_release:
+            step["release"] = {"argv": [os.fspath(arg) for arg in args],
+                               "env": {key: env.get(key) for key in RELEASE_ENV_KEYS}}
         for stream, content in zip(("stdout", "stderr"), parts):
             log = self.base / "logs" / f"{name}.{stream}"
             log.write_bytes(content)
@@ -449,6 +536,8 @@ class Collector:
 def collect(args):
     identity(args.candidate, args.run)
     base = args.out.resolve()
+    if base.is_relative_to(ROOT):
+        raise ValueError("collector output must be outside the candidate checkout")
     base.mkdir(parents=True, exist_ok=False)
     machine = host_arch(platform.machine())
     system, expected_arch, target = PLATFORMS[args.platform]
@@ -460,11 +549,13 @@ def collect(args):
         "collector_sha256": file_digest(Path(__file__)), "steps": collector.steps,
         "binaries": {}, "measurements": pending(args.platform),
     }
-    _code, sha = collector.run("git-head", ["git", "rev-parse", "--verify", "HEAD"])
-    clean, _ = collector.run("git-clean", ["git", "diff-index", "--quiet", "HEAD", "--"])
+    head_argv = ["git", "rev-parse", "--verify", "HEAD"]
+    code, sha = collector.run("git-head", head_argv)
+    status_argv = ["git", "status", "--porcelain=v1", "--untracked-files=all"]
+    clean, dirty = collector.run("git-clean", status_argv)
     inputs = None
     try:
-        if (sha.decode().strip() != args.candidate or clean != 0
+        if (code != 0 or sha.decode().strip() != args.candidate or clean != 0 or dirty
                 or (platform.system(), machine) != (system, expected_arch)):
             raise ValueError("candidate checkout or actual runner identity differs")
         inputs = candidate_inputs(ROOT, args.candidate)
@@ -477,7 +568,7 @@ def collect(args):
         _, rust = collector.run("rustc", [compiler, "-vV"])
         receipt["rust_commit"] = rust_identity(rust, target)
         cargo = ["cargo", f"+{RUST}"]
-        compiler_env = {"RUSTC": str(compiler), "RUSTC_WRAPPER": "", "RUSTC_WORKSPACE_WRAPPER": ""}
+        compiler_env = release_environment(compiler)
         collector.run("cargo", cargo + ["--version"], extra=compiler_env)
         # Pass an explicit target and never copy from a target directory
         # another workflow, earlier attempt, or Cargo config could populate.
@@ -498,15 +589,31 @@ def collect(args):
                 collector.run(f"{feature}-tests-o{optimize}",
                               cargo + ["test", "--all-targets", *switches],
                               extra={**compiler_env, "FLUX_OPTIMIZE": str(optimize)}, timeout=2400)
-            status, _ = collector.run(f"{feature}-build", cargo + [
-                "build", "--release", "--bin", "flux", *switches
-            ], extra=compiler_env, timeout=2400)
+            verify_worktree_inputs(ROOT, inputs)
+            clean, dirty = collector.run(f"{feature}-build-pre-clean", status_argv)
+            if clean != 0 or dirty:
+                raise ValueError(f"tracked or untracked build inputs changed before the {feature} release")
+            command, release_dir = release_command(target, args.run, feature)
+            release_dir = ROOT / release_dir
+            release_dir.mkdir(parents=True, exist_ok=False)
+            head_status, head = collector.run(f"{feature}-build-pre-head", head_argv)
+            if head_status != 0 or head.decode().strip() != args.candidate:
+                raise ValueError(f"candidate HEAD changed before the {feature} release")
+            status, _ = collector.run(f"{feature}-build", command, extra=compiler_env,
+                                      timeout=2400, record_release=True)
+            head_status, head = collector.run(f"{feature}-build-post-head", head_argv)
+            clean, dirty = collector.run(f"{feature}-build-post-clean", status_argv)
+            if head_status != 0 or head.decode().strip() != args.candidate:
+                raise ValueError(f"candidate HEAD changed during the {feature} release")
+            if clean != 0 or dirty:
+                raise ValueError(f"tracked or untracked build inputs changed during the {feature} release")
+            verify_worktree_inputs(ROOT, inputs)
             if status != 0:
                 continue
             filename = "flux.exe" if system == "Windows" else "flux"
             binary = base / "release" / feature / filename
             binary.parent.mkdir()
-            shutil.copy2(target_dir / target / "release" / filename, binary)
+            shutil.copy2(release_dir / target / "release" / filename, binary)
             _, version = collector.run(f"{feature}-version", [binary, "--version"])
             digest = file_digest(binary)
             receipt["binaries"][feature] = {"sha256": digest, "features": list(flags)}
@@ -545,8 +652,19 @@ def collect(args):
         verify_worktree_inputs(ROOT, inputs)
     except (OSError, ValueError) as error:
         receipt["collection_error"] = str(error)
-    collector.run("git-head-final", ["git", "rev-parse", "--verify", "HEAD"])
-    collector.run("git-clean-final", ["git", "diff-index", "--quiet", "HEAD", "--"])
+    collector.run("git-head-final", head_argv)
+    collector.run("git-clean-final", status_argv)
+    if "collection_error" not in receipt:
+        try:
+            stamps = {
+                feature: ferrum_receipt(base, collector.steps, args.candidate, args.run, target,
+                                           feature, binary["sha256"], inputs["Cargo.lock"])
+                for feature, binary in receipt["binaries"].items()
+            }
+            for feature, stamp in stamps.items():
+                write_json(base / f"{feature}-ferrum-build.json", stamp)
+        except (OSError, ValueError) as error:
+            receipt["collection_error"] = str(error)
     write_json(base / "platform.json", receipt)
     issues = verify_platform(base, args.platform, args.candidate, args.run, inputs)
     for computed in issues[:24]:

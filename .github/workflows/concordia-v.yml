@@ -59,12 +59,12 @@ jobs:
           EVIDENCE_RUN: ${{ github.run_id }}.${{ github.run_attempt }}
         run: |
           python -B tools/concordia_v.py collect --candidate "$CANDIDATE" \
-            --platform "$EVIDENCE_PLATFORM" --run "$EVIDENCE_RUN" --out evidence
+            --platform "$EVIDENCE_PLATFORM" --run "$EVIDENCE_RUN" --out "$RUNNER_TEMP/concordia-evidence"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: concordia-${{ matrix.platform }}-${{ github.run_attempt }}
-          path: evidence/
+          path: ${{ runner.temp }}/concordia-evidence/
           if-no-files-found: warn
           retention-days: 45
 

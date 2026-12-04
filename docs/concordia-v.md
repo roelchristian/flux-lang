@@ -27,7 +27,18 @@ Runner labels are [documented by GitHub](https://docs.github.com/en/actions/refe
 A label alone is not proof: the collector checks system, actual
 architecture, full checkout SHA, clean tracked tree, and the pinned Rust
 1.85.0 host and compiler commit. Cargo uses that resolved compiler,
-no compiler wrappers, and a fresh explicit target directory and host target.
+no compiler wrappers, the explicit host target and a separate fresh
+release target directory per feature configuration. The collector
+records the real release command and a whitelist of its build environment.
+An explicitly empty `CARGO_ENCODED_RUSTFLAGS` selects no extra target
+flags ahead of Cargo's inherited or configured flags, per
+[the pinned Cargo implementation](https://github.com/rust-lang/cargo/blob/rust-1.85.0/src/cargo/core/compiler/build_context/target_info.rs#L751-L774).
+It is not an assertion that rustc received no Cargo-controlled flags.
+The collector keeps output outside the checkout (runner temp in Actions)
+so clean-check logs can catch tracked and nonignored untracked changes.
+Each release invocation is bracketed by raw `git rev-parse --verify HEAD`
+logs and checkout cleanliness checks. A different clean commit cannot
+qualify just because its manifest, lockfile and probe blobs match.
 The platform record names the workflow run **and** attempt and binds the
 collector by digest. The Cargo manifest, lockfile, and source probes are
 bound to the candidate's tracked Git blobs, with LF checkout bytes pinned
@@ -64,14 +75,21 @@ cryptographic attestation that an untrusted candidate ran honestly.
 ## Artifacts and performance boundary
 
 Each `concordia-PLATFORM-ATTEMPT` artifact contains the run-specific platform
-record, command logs, audit rows, both release binaries and
-`ordinary-build.json` / `audit-build.json`. Those two build identities
-use the Mensura receipt fields. The B.14 closure validator and current
-B.15 timing harness require additional Ferrum build metadata. The
-integrated collector must emit a trusted common build manifest (or both
-validated receipts) for the same **audit** binary before those tools can
-certify the release comparison. Do not fabricate omitted metadata or
-substitute the ordinary binary or a different build with the same version. After downloading on Linux or macOS, you may need
+record, command logs, audit rows, both release binaries and their
+build identities in two formats. For each feature, `FEATURE-build.json`
+retains the Mensura format and `FEATURE-ferrum-build.json` carries the
+Ferrum schema used by B.14/B.15. The reducer independently reconstructs
+both from the artifact bytes, exact candidate and Git lockfile hash,
+clean checkout logs, raw pinned Rust and Cargo versions, and the
+successful explicit `--locked --release --no-default-features` command
+with the exact feature set and recorded environment. Compiler paths are
+interpreted using the originating platform's path syntax; the recorded
+arguments and environment still have to match the reconstructed build.
+Missing or inconsistent build identities fail the matrix. Use
+`audit-ferrum-build.json` with the archived `release/audit/flux`
+(`flux.exe` on Windows), not a different build of the same version.
+These are trusted collector observations, not reproducibility of an
+arbitrary binary or a release-qualification receipt. After downloading on Linux or macOS, you may need
 to restore the execution bit on the extracted binary; this does not change
 its SHA-256. For matrix evidence, rerun all platform jobs in one attempt;
 earlier attempts must not fill missing artifacts.

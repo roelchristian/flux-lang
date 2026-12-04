@@ -12,8 +12,9 @@ from unittest.mock import patch
 import concordia_v
 from concordia_v import (
     COUNTS, FEATURES, INPUT_FILES, PLATFORMS, PROBES, REQUIRED_TESTS, RUST, Collector,
-    artifact, build_receipt, candidate_inputs, decode_json, environment, expected_steps, file_digest,
-    host_arch, identity, pending, platform_directory, probe_id, summarize, verify_platform,
+    RELEASE_ENV_KEYS, artifact, build_receipt, candidate_inputs, decode_json, environment,
+    expected_steps, file_digest, host_arch, identity, pending, platform_directory, probe_id,
+    release_command, release_environment, summarize, verify_platform,
     verify_worktree_inputs, write_json,
 )
 
@@ -46,9 +47,18 @@ def synthetic(root, platform):
     for name in steps:
         log(name, "stdout", b"")
         log(name, "stderr", b"")
-    for name in ("git-head", "git-head-final"):
+    for name in ("git-head", "git-head-final",
+                 *(f"{feature}-build-{when}-head"
+                   for feature in FEATURES for when in ("pre", "post"))):
         log(name, "stdout", f"{SHA}\n".encode())
-    log("rustc", "stdout", f"commit-hash: {RUST_SHA}\nrelease: {RUST}\nhost: {target}\n".encode())
+    eol = "\r\n" if os_name == "Windows" else "\n"
+    rustc_vv = f"rustc {RUST}\ncommit-hash: {RUST_SHA}\nrelease: {RUST}\nhost: {target}"
+    cargo_version = f"cargo {RUST} (pinned fixture)"
+    rustc_path = (f"C:\\runner\\rustup\\{RUST}\\bin\\rustc.exe" if os_name == "Windows"
+                  else f"/runner/rustup/{RUST}/bin/rustc")
+    log("rustc", "stdout", (rustc_vv.replace("\n", eol) + eol).encode())
+    log("rustup-rustc", "stdout", (rustc_path + eol).encode())
+    log("cargo", "stdout", (cargo_version + eol).encode())
     audit = None
     for feature, flags in FEATURES.items():
         binary = base / "release" / feature / ("flux.exe" if os_name == "Windows" else "flux")
@@ -57,6 +67,16 @@ def synthetic(root, platform):
         binaries[feature] = {"features": list(flags), "sha256": sha}
         log(f"{feature}-version", "stdout", b"Flux sample\n")
         write_json(base / f"{feature}-build.json", build_receipt(SHA, target, sha, "Flux sample"))
+        argv, _ = release_command(target, RUN, feature)
+        steps[f"{feature}-build"]["release"] = {"argv": argv, "env": release_environment(rustc_path)}
+        # Independently specify the external Ferrum envelope, not the
+        # reducer function whose reconstruction this fixture exercises.
+        write_json(base / f"{feature}-ferrum-build.json", {
+            "schema": "flux-ferrum-build-v1", "binary_sha256": sha, "revision": SHA,
+            "cargo_lock_sha256": INPUTS["Cargo.lock"], "rustc_vv": rustc_vv,
+            "cargo_version": cargo_version, "target": target, "profile": "release",
+            "rustflags": [], "cargo_features": list(flags), "locked": True, "clean": True,
+        })
         for optimize in (0, 1):
             separator = "\r\n" if os_name == "Windows" else "\n"
             log(f"{feature}-tests-o{optimize}", "stdout",
@@ -224,13 +244,16 @@ class ConcordiaTests(unittest.TestCase):
             "RUSTC": "other-compiler", "RUSTC_WRAPPER": "wrapper",
             "CARGO_BUILD_RUSTC": "other-compiler", "CARGO_BUILD_TARGET": "other-target",
             "CARGO_TARGET_DIR": "other-target-dir", "CARGO_ENCODED_RUSTFLAGS": "flag",
+            "CARGO_BUILD_RUSTFLAGS": "flag", "RUSTC_BOOTSTRAP": "flag",
+            "LD_PRELOAD": "untrusted-library", "DYLD_INSERT_LIBRARIES": "untrusted-library",
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS": "flag",
             "CARGO_PROFILE_RELEASE_DEBUG": "2", "FLUX_BACKEND": "vm",
         }):
             cleaned = environment()
             for key in (
                 "RUSTC", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC", "CARGO_BUILD_TARGET",
-                "CARGO_TARGET_DIR", "CARGO_ENCODED_RUSTFLAGS",
+                "CARGO_TARGET_DIR", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS",
+                "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "RUSTC_BOOTSTRAP",
                 "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
                 "CARGO_PROFILE_RELEASE_DEBUG", "FLUX_BACKEND",
             ):
@@ -281,6 +304,120 @@ class ConcordiaTests(unittest.TestCase):
                 issues = verify_platform(base, "linux-x64", SHA, RUN, INPUTS)
                 self.assertTrue(any(name in issue and ("dispatch" in issue or "isolated" in issue)
                                     for issue in issues), issues)
+
+    def test_ferrum_and_mensura_require_the_same_binary_and_exact_metadata(self):
+        for field, changed in ({
+            "binary_sha256": "0f" * 32, "revision": "0f" * 20,
+            "cargo_lock_sha256": "0f" * 32, "rustc_vv": "rustc 1.85.0",
+            "cargo_version": "cargo 1.85.0", "target": "different-target",
+            "profile": "debug", "clean": 1, "locked": False,
+            "rustflags": ["-Copt-level=0"], "cargo_features": [],
+        }).items():
+            with self.subTest(field=field), TemporaryDirectory() as tmp:
+                base, _, _ = synthetic(Path(tmp), "linux-x64")
+                ordinary = decode_json((base / "ordinary-ferrum-build.json").read_bytes())
+                for feature in FEATURES:
+                    ferrum = decode_json((base / f"{feature}-ferrum-build.json").read_bytes())
+                    mensura = decode_json((base / f"{feature}-build.json").read_bytes())
+                    self.assertEqual(ferrum["binary_sha256"], mensura["sha256"])
+                    self.assertEqual(ferrum["cargo_features"], list(FEATURES[feature]))
+                self.assertEqual(ordinary["cargo_features"], [])
+                path = base / "audit-ferrum-build.json"
+                stamp = decode_json(path.read_bytes())
+                stamp[field] = changed
+                write_json(path, stamp)
+                self.assertIn("audit binary: wrong Ferrum-compatible build identity",
+                              verify_platform(base, "linux-x64", SHA, RUN, INPUTS))
+        with TemporaryDirectory() as tmp:
+            base, _, _ = synthetic(Path(tmp), "linux-x64")
+            (base / "audit-ferrum-build.json").unlink()
+            self.assertTrue(any("audit-ferrum-build.json" in message for message in
+                            verify_platform(base, "linux-x64", SHA, RUN, INPUTS)))
+
+    def test_reducer_reconstructs_native_windows_compiler_path_spelling(self):
+        for rustc_path in (
+                f"C:/runner/rustup/{RUST}/bin/rustc.exe",
+                f"C:/runner\\rustup/{RUST}\\bin/rustc.exe",
+        ):
+            with self.subTest(rustc_path=rustc_path), TemporaryDirectory() as tmp:
+                base, receipt, _ = synthetic(Path(tmp), "windows-x64")
+                log = base / "logs/rustup-rustc.stdout"
+                log.write_bytes((rustc_path + "\r\n").encode())
+                receipt["steps"]["rustup-rustc"]["stdout_sha256"] = file_digest(log)
+                write_json(base / "platform.json", receipt)
+                self.assertEqual(verify_platform(base, "windows-x64", SHA, RUN, INPUTS), [])
+                receipt["steps"]["audit-build"]["release"]["env"]["RUSTC"] = (
+                    f"D:\\runner\\rustup\\{RUST}\\bin\\rustc.exe"
+                )
+                write_json(base / "platform.json", receipt)
+                self.assertIn("audit binary: Ferrum release invocation or sanitized flags differ",
+                              verify_platform(base, "windows-x64", SHA, RUN, INPUTS))
+
+    def test_ferrum_build_requires_actual_release_invocation_and_clean_checks(self):
+        with TemporaryDirectory() as tmp:
+            base, receipt, _ = synthetic(Path(tmp), "linux-x64")
+            invocation = receipt["steps"]["audit-build"]["release"]
+            for option in ("--locked", "--release", "--no-default-features", "--features"):
+                with self.subTest(option=option):
+                    argv = invocation["argv"].copy()
+                    invocation["argv"].remove(option)
+                    write_json(base / "platform.json", receipt)
+                    self.assertTrue(any("Ferrum release invocation" in message for message in
+                                    verify_platform(base, "linux-x64", SHA, RUN, INPUTS)))
+                    invocation["argv"] = argv
+            invocation["env"]["CARGO_ENCODED_RUSTFLAGS"] = None
+            write_json(base / "platform.json", receipt)
+            self.assertTrue(any("Ferrum release invocation" in message for message in
+                            verify_platform(base, "linux-x64", SHA, RUN, INPUTS)))
+            invocation["env"]["CARGO_ENCODED_RUSTFLAGS"] = ""
+            for name, content, diagnosis in [
+                ("audit-build-post-clean", b" M Cargo.lock\n", "Ferrum build checkout was not clean"),
+                ("cargo", b"cargo 1.86.0\n", "Ferrum receipt requires the pinned Cargo version"),
+                ("rustc", b"rustc 1.86.0\n", "unexpected rustc version header"),
+            ]:
+                with self.subTest(name=name):
+                    path = base / "logs" / f"{name}.stdout"
+                    old = path.read_bytes()
+                    path.write_bytes(content)
+                    # Correcting the transport digest must not hide bad raw evidence.
+                    receipt["steps"][name]["stdout_sha256"] = file_digest(path)
+                    write_json(base / "platform.json", receipt)
+                    self.assertTrue(any(diagnosis in message for message in
+                                    verify_platform(base, "linux-x64", SHA, RUN, INPUTS)))
+                    path.write_bytes(old)
+                    receipt["steps"][name]["stdout_sha256"] = file_digest(path)
+
+    def test_clean_checkout_and_matching_input_blobs_cannot_hide_wrong_build_head(self):
+        for when in ("pre", "post"):
+            with self.subTest(when=when), TemporaryDirectory() as tmp:
+                base, receipt, _ = synthetic(Path(tmp), "linux-x64")
+                name = f"audit-build-{when}-head"
+                path = base / "logs" / f"{name}.stdout"
+                path.write_bytes(b"d" * 40 + b"\n")
+                # Keep the other clean/hash evidence and update this log's
+                # transport hash: only comparing the actual HEAD can reject it.
+                receipt["steps"][name]["stdout_sha256"] = file_digest(path)
+                write_json(base / "platform.json", receipt)
+                issues = verify_platform(base, "linux-x64", SHA, RUN, INPUTS)
+                self.assertIn(f"audit binary: Ferrum build checkout differs from candidate: {name}",
+                              issues)
+
+    def test_collector_records_exact_safe_release_fields_from_the_child_environment(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {
+            "CARGO_ENCODED_RUSTFLAGS": "ambient", "RUSTC_WRAPPER": "ambient",
+            "CONCORDIA_PRIVATE_SENTINEL": "never record this",
+        }):
+            collector = Collector(Path(tmp))
+            command = [sys.executable, "-c",
+                       "import os, sys; sys.stdout.buffer.write("
+                       "os.environ['CARGO_ENCODED_RUSTFLAGS'].encode() + bytes([10]))"]
+            extra = release_environment(Path("/toolchain/bin/rustc"))
+            status, output = collector.run("release", command, extra=extra, record_release=True)
+            self.assertEqual((status, output), (0, b"\n"))
+            release = collector.steps["release"]["release"]
+            self.assertEqual(release["env"], extra)
+            self.assertEqual(set(release["env"]), set(RELEASE_ENV_KEYS))
+            self.assertEqual(release["argv"], command)
 
     def test_tampered_log_symlink_and_duplicate_json_are_rejected(self):
         with TemporaryDirectory() as tmp:
