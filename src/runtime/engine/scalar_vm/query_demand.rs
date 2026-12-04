@@ -80,12 +80,12 @@ impl Machine<'_> {
         // Same terminal admission before stack reservation and first source.
         eval.tick(span)?;
         eval.record(Event::VmOwnedQueryMaterialize);
-        let step = query_step(ticket.open(span)?.step(eval)?)?;
+        let step = query_step(ticket.open(span)?.step(eval)?, eval.backend)?;
         self.advance_native(eval, destination, NativeFamily::Query, step, None, span)
     }
 }
 
-pub(super) fn query_step(step: Step) -> R<NativeStep> {
+pub(super) fn query_step(step: Step, backend: ExecutionBackend) -> R<NativeStep> {
     Ok(match step {
         Step::Done(value) => NativeStep::Done(value),
         Step::Call(demand, pending) => {
@@ -94,6 +94,7 @@ pub(super) fn query_step(step: Step) -> R<NativeStep> {
                 demand.signature(),
                 demand.argument.clone(),
                 demand.span(),
+                backend,
             )?;
             NativeStep::Call(request, NativePending::Query(pending))
         }

@@ -14,16 +14,16 @@ pub(super) struct SpectralPending(OperatorPending);
 
 impl SpectralPending {
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
-        step(self.0.accept(eval, value)?)
+        step(self.0.accept(eval, value)?, eval.backend)
     }
 }
 
-fn step(next: OperatorStep) -> R<NativeStep> {
+fn step(next: OperatorStep, backend: ExecutionBackend) -> R<NativeStep> {
     Ok(match next {
         OperatorStep::Done(value) => NativeStep::Done(value),
         OperatorStep::Call { argument, pending } => {
             let (callback, signature, span) = pending.callback();
-            let request = NativeRequest::checked(callback, signature, argument, span)?;
+            let request = NativeRequest::checked(callback, signature, argument, span, backend)?;
             NativeStep::Call(request, NativePending::Spectral(SpectralPending(pending)))
         }
     })
@@ -67,7 +67,7 @@ impl Machine<'_> {
         // before that native entry charge.
         eval.tick(span)?;
         eval.record(Event::VmOwnedSpectral);
-        let next = step(start_operator(&args, eval, span)?)?;
+        let next = step(start_operator(&args, eval, span)?, eval.backend)?;
         self.advance_native(eval, destination, NativeFamily::Spectral, next, None, span)
     }
 }

@@ -9,12 +9,12 @@ use crate::{
     hir_eval::streams::{CollectCursor, CollectStep},
 };
 
-pub(super) fn stream_step(step: CollectStep) -> R<NativeStep> {
+pub(super) fn stream_step(step: CollectStep, backend: ExecutionBackend) -> R<NativeStep> {
     Ok(match step {
         CollectStep::Done(value) => NativeStep::Done(value),
         CollectStep::Call { argument, pending } => {
             let (callback, signature, span) = pending.callback()?;
-            let request = NativeRequest::checked(callback, signature, argument, span)?;
+            let request = NativeRequest::checked(callback, signature, argument, span, backend)?;
             NativeStep::Call(request, NativePending::Stream(pending))
         }
     })
@@ -67,7 +67,7 @@ impl Machine<'_> {
             self.native_callback(f, ty, at).map(drop)
         })?;
         eval.record(Event::VmOwnedStreamCollect);
-        let step = stream_step(reader.step(eval)?)?;
+        let step = stream_step(reader.step(eval)?, eval.backend)?;
         self.advance_native(eval, destination, NativeFamily::Stream, step, None, span)
     }
 }
