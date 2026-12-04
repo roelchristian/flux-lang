@@ -62,6 +62,44 @@ impl ClosedNativeUnary {
     }
 }
 
+/// Borrow the descriptor from the exact root value already resolved by
+/// the VM. Admitted callable bodies have unique owners; the runtime only
+/// creates user descriptors from that prepared graph. A matching type
+/// alone cannot substitute a different declaration, closure, or partial.
+pub(super) struct ClosedSmallRoot<'a>(&'a CallableDescriptor);
+
+impl<'a> ClosedSmallRoot<'a> {
+    pub(super) fn borrow(
+        callable: &'a V,
+        body: ExprId,
+        arity: usize,
+        signature: Option<&Type>,
+    ) -> Option<Self> {
+        let V::Fun(fun) = callable else {
+            return None;
+        };
+        let Function::User {
+            descriptor,
+            env: LexicalEnv::Linked(0),
+        } = &fun.code
+        else {
+            return None;
+        };
+        (descriptor.body == body
+            && descriptor.formals.len() == arity
+            && fun.bound.is_none()
+            && !descriptor.open_rows
+            && descriptor.shape_contract.is_none()
+            && matches!(descriptor.evidence, EvidencePlan::Closed)
+            && signature.is_none_or(|ty| ty == &descriptor.declared)
+            && fun
+                .instance
+                .as_ref()
+                .is_none_or(|ty| ty == &descriptor.declared))
+        .then_some(Self(descriptor))
+    }
+}
+
 impl Eval<'_> {
     pub(in crate::hir_eval) fn apply_one(&mut self, f: V, arg: V, span: Span) -> R<V> {
         self.apply_args(f, CallArgs::unary(arg), None, None, span)
@@ -426,23 +464,53 @@ impl Eval<'_> {
         }
         self.record(Event::ClosedInstanceCall);
         let body = descriptor.body;
-        let layout = self.entry_layout(body, span)?;
-        // The independent executable verifier established primitive input
-        // types for the entire window. There is no instance or shape state.
-        let slots = self.frames.reclaim_scalar_tail(mark, 0, &[], Some(layout));
-        if slots.is_some() {
-            self.record(Event::ReusedLexicalSlots);
-        }
-        let scope = self.frame_with_slots(
-            LexicalEnv::Linked(0),
-            layout,
-            span,
-            slots.unwrap_or_default(),
-        )?;
+        let scope = self.closed_root_frame(body, mark, span)?;
         for (index, cell) in window.iter_mut().enumerate() {
             self.put_slot(scope, index, cell.take().ok_or_else(invalid)?, span)?;
         }
         Ok((body, scope))
+    }
+
+    fn closed_root_frame(&mut self, body: ExprId, mark: usize, span: Span) -> R<usize> {
+        let layout = self.entry_layout(body, span)?;
+        // Both verified callers have primitive inputs with no pending return
+        // contract. The empty packet proves the same reclamation predicate
+        // as a packet of all primitive types, but does not construct it.
+        let slots = self.frames.reclaim_scalar_tail(mark, 0, &[], Some(layout));
+        if slots.is_some() {
+            self.record(Event::ReusedLexicalSlots);
+        }
+        self.frame_with_slots(
+            LexicalEnv::Linked(0),
+            layout,
+            span,
+            slots.unwrap_or_default(),
+        )
+    }
+
+    /// After the pure eligibility check, cross the ordinary checked
+    /// application boundary exactly once. No type bundle is consumed by
+    /// this closed signature. Its caller still owns the VM continuation.
+    pub(super) fn prepare_small_closed_call(
+        &mut self,
+        target: ClosedSmallRoot<'_>,
+        args: CallArgs<V>,
+        mark: usize,
+        span: Span,
+    ) -> R<usize> {
+        self.begin_application(span, true)?;
+        self.record(Event::ClosedInstanceCall);
+        self.record(Event::InlineUserValues);
+        let scope = self.closed_root_frame(target.0.body, mark, span)?;
+        match args {
+            CallArgs::Unary([a]) => self.put_slot(scope, 0, a, span)?,
+            CallArgs::Binary([a, b]) => {
+                self.put_slot(scope, 0, a, span)?;
+                self.put_slot(scope, 1, b, span)?;
+            }
+            _ => unreachable!("verified small closed call has inline operands"),
+        }
+        Ok(scope)
     }
 
     /// Enter an exact native-demand callback without an owned type packet.
@@ -855,6 +923,99 @@ mod tests {
         resolve::SymbolId,
         types::{Prim, Row},
     };
+
+    #[test]
+    fn transitus_c03_small_borrow_refuses_same_type_wrong_owner_and_instance() {
+        let parsed =
+            crate::parser::parse("first(x:z):z := + x 1z\nsecond(x:z):z := + x 2z\n").unwrap();
+        let prepared = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        let hir = prepared.hir();
+        let mut descriptors = hir
+            .groups
+            .iter()
+            .flatten()
+            .map(|definition| hir.callable_descriptor(definition.body).unwrap());
+        let first = descriptors.next().unwrap();
+        let second = descriptors.next().unwrap();
+        assert_eq!(first.declared, second.declared);
+        let root = |descriptor| {
+            function(Function::User {
+                descriptor,
+                env: LexicalEnv::Linked(0),
+            })
+        };
+        let correct = root(Rc::clone(&first));
+        assert!(ClosedSmallRoot::borrow(&correct, first.body, 1, Some(&first.declared)).is_some());
+        assert!(ClosedSmallRoot::borrow(&root(second), first.body, 1, None).is_none());
+        assert!(ClosedSmallRoot::borrow(&correct, first.body, 2, None).is_none());
+        let captured = function(Function::User {
+            descriptor: Rc::clone(&first),
+            env: LexicalEnv::Linked(1),
+        });
+        assert!(ClosedSmallRoot::borrow(&captured, first.body, 1, None).is_none());
+        let V::Fun(mut specialized) = correct else {
+            panic!("constructed root callable");
+        };
+        Rc::make_mut(&mut specialized).instance = Some(Type::Prim(Prim::Z));
+        assert!(ClosedSmallRoot::borrow(&V::Fun(specialized), first.body, 1, None).is_none());
+    }
+
+    #[test]
+    fn transitus_c03_borrowed_direct_and_indirect_keep_controlled_checkpoints() {
+        use crate::hir_eval::cancellation::{during_poll_countdown, CANCELLED};
+        use crate::{CancellationToken, ExecutionBackend, FsInput, RuntimeOptions};
+
+        let source = "add(a:z,b:z):z := + a b\ninc(a:z):z := + a 1z\n\
+                      invoke(a:z):z := @ &inc (add a 1z)\n\
+                      ! =>\n    ? =>\n        == (invoke 40z) 42z : 0n\n        _ : 1n\n";
+        let parsed = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend, cutoff| {
+                let token = CancellationToken::new();
+                let mut output = Vec::new();
+                let result = backend.during(|| {
+                    during_poll_countdown(cutoff, || {
+                        prepared.run_with_host_cancellation(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            &token,
+                        )
+                    })
+                });
+                (result.map(|exit| exit.status), output, token.is_cancelled())
+            };
+            assert!(
+                (0..128).any(|cutoff| {
+                    let reference = run(ExecutionBackend::Hir, cutoff);
+                    assert_eq!(
+                        reference,
+                        run(ExecutionBackend::Vm, cutoff),
+                        "poll {cutoff}"
+                    );
+                    assert!(reference.1.is_empty());
+                    match reference.0 {
+                        Ok(status) => {
+                            assert_eq!(status, 0);
+                            true
+                        }
+                        Err(error) => {
+                            assert_eq!(error.message, format!("R0001: {CANCELLED}"));
+                            assert!(reference.2);
+                            false
+                        }
+                    }
+                }),
+                "never reached the successful uncancelled exit"
+            );
+        }
+    }
 
     #[test]
     fn partial_argument_slots_and_type_payload_follow_last_alias() {

@@ -1093,6 +1093,38 @@ impl ExecutableModule {
         self.sources[id.0].span
     }
 
+    /// Only the original verified scalar image may elide a closed small
+    /// call's type packet. The direct verifier relates these registers to
+    /// this exact named declaration; an indirect caller must also check its
+    /// operand signature against the live descriptor.
+    pub(crate) fn small_closed_root(
+        &self,
+        source: &HirProgram,
+        target: FunctionId,
+        arity: usize,
+    ) -> Option<ExprId> {
+        if self.islands || !(1..=2).contains(&arity) {
+            return None;
+        }
+        let function = self.functions.get(target.0 as usize)?;
+        (matches!(function.origin, Origin::Named { .. })
+            && usize::from(function.arity) == arity
+            && function.variables.is_empty()
+            && matches!(function.result, Ty::Scalar(_))
+            && function
+                .registers
+                .get(..arity)?
+                .iter()
+                .all(|input| matches!(input, Ty::Scalar(_))))
+        .then(|| {
+            function
+                .origin
+                .definition(source)
+                .map(|definition| definition.body)
+        })
+        .flatten()
+    }
+
     pub(crate) fn register_primitive(&self, function: FunctionId, register: Reg) -> Prim {
         let id = self.functions[function.0 as usize].registers[usize::from(register.0)];
         let Ty::Scalar(id) = id else {

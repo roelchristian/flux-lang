@@ -1248,6 +1248,82 @@ fn transitus_c02_inline_scalar_keeps_left_widening_failure_before_right_zero() {
 }
 
 #[test]
+fn transitus_c03_borrows_exact_small_calls_but_keeps_partial_application() {
+    let file = script(
+        r#"inc(x:z):z := + x 1z
+sum(a:z, b:z):z := + a b
+apply_closed(x:z):z := @ &inc x
+! =>
+    ? =>
+        == (+ (apply_closed (sum 2z 3z)) (@ (@ &sum 5z) 7z)) 18z : 0n
+        _ : 1n
+"#,
+    );
+    let metric = |out: &Output, key| {
+        text(&out.stderr)
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(name, value)| (name == key).then(|| value.parse::<usize>().unwrap()))
+            .unwrap()
+    };
+    for optimize in ["0", "1"] {
+        let run = |backend, verb, limit: Option<(&str, usize)>| {
+            let mut command = flux();
+            command
+                .env("FLUX_OPTIMIZE", optimize)
+                .args(["--backend", backend, verb]);
+            if let Some((name, limit)) = limit {
+                command.env(name, limit.to_string());
+            }
+            if verb == "phases" {
+                command
+                    .env("FLUX_EXECUTION_METRICS", "1")
+                    .env("FLUX_MACHINA_METRICS", "1");
+            }
+            command.arg(file.join("test.flx")).output().unwrap()
+        };
+        let reference = run("hir", "phases", None);
+        let vm = run("vm", "phases", None);
+        assert!(reference.status.success(), "{}", text(&reference.stderr));
+        assert!(vm.status.success(), "{}", text(&vm.stderr));
+        assert!(reference.stdout.is_empty() && vm.stdout.is_empty());
+        assert_eq!(metric(&vm, "vm_image_entries"), 1);
+        assert_eq!(metric(&vm, "hir_dispatches"), 0);
+        assert_eq!(metric(&vm, "hir_fallback_dispatches"), 0);
+        assert_eq!(metric(&vm, "vm_direct_calls"), 2);
+        assert_eq!(metric(&vm, "vm_indirect_calls"), 3);
+        assert_eq!(metric(&vm, "vm_borrowed_small_direct_calls"), 2);
+        assert_eq!(metric(&vm, "vm_borrowed_small_indirect_calls"), 1);
+        // The inner partial and its later saturation are not eligible.
+        assert_eq!(metric(&vm, "vm_partial_calls"), 1);
+        assert_eq!(metric(&vm, "partial_backings"), 1);
+        assert_eq!(metric(&vm, "vm_register_calls"), 0);
+        assert_eq!(metric(&vm, "inline_user_value_bundles"), 3);
+        assert_eq!(metric(&reference, "inline_user_type_bundles"), 3);
+        assert_eq!(metric(&vm, "inline_user_type_bundles"), 0);
+        assert_eq!(metric(&reference, "shared_callable_copies"), 2);
+        assert_eq!(metric(&vm, "shared_callable_copies"), 0);
+        assert_eq!(
+            metric(&reference, "call_preparations"),
+            metric(&vm, "call_preparations")
+        );
+        let work = metric(&reference, "work_units");
+        assert_eq!(metric(&vm, "work_units"), work);
+        for (limit, success) in (1..=work)
+            .map(|n| (("FLUX_MAX_WORK", n), n == work))
+            .chain((1..=8).map(|n| (("FLUX_MAX_DEPTH", n), n >= 6)))
+        {
+            let reference = run("hir", "run-hir", Some(limit));
+            let vm = run("vm", "run-hir", Some(limit));
+            assert_eq!(reference.status, vm.status, "{limit:?}");
+            assert_eq!(reference.stdout, vm.stdout, "{limit:?}");
+            assert_eq!(reference.stderr, vm.stderr, "{limit:?}");
+            assert_eq!(vm.status.success(), success, "{limit:?}");
+        }
+    }
+}
+
+#[test]
 fn vocatio_keeps_partial_creation_and_invocation_failures_ordered() {
     let file = script(
         r#"ratio(a:q, b:q):q := / a b
