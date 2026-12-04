@@ -60,7 +60,11 @@ fn execute_checked(
                 eval.record(Event::VmStartupInitializerReturn);
                 #[cfg(test)]
                 tests::record(tests::Transition::Return(slot, def.body, function));
+                #[cfg(test)]
+                let observed = tests::capture_dense_publication(slot, &value);
                 eval.put_slot(0, slot, value, def.span)?;
+                #[cfg(test)]
+                tests::record_dense_publication(observed);
                 eval.record(Event::VmStartupInitializerPublication);
                 #[cfg(test)]
                 tests::record(tests::Transition::Publish(slot, def.body, function));

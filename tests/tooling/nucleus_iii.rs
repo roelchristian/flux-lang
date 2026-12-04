@@ -440,3 +440,92 @@ fn ordinary_negation_does_not_admit_an_extra_preview_action_root() {
         assert_eq!(metric(&preview, "hir_root_action_entries"), 1);
     }
 }
+
+const DENSE_READS: &str = include_str!("../../benchmarks/nucleus_iii/action-dense-read.flx");
+const DENSE_READ_PREFIX: &[u8] = b"produced\n";
+const DENSE_READ_OUTPUT: &[u8] = b"produced\n[3 2]\n[-0 0 1 3 -2 -4]\n";
+const DENSE_PRODUCER: &str = "form [2n 3n] [-0.0r 1r -2r 0.0r 3r -4r]";
+
+#[test]
+fn late_dense_reads_preserve_shape_signed_values_and_strided_order() {
+    let dir = TempDir::with_script("nucleus-iii-dense-reads", "root.flx", DENSE_READS);
+    for generic in [true, false] {
+        let hir = measured(&dir, Some("hir"), generic);
+        let vm = measured(&dir, Some("vm"), generic);
+        let preview = measured(&dir, None, generic);
+        for outcome in [&hir, &vm, &preview] {
+            assert!(outcome.status.success(), "{outcome:?}");
+            assert_eq!(outcome.stdout, DENSE_READ_OUTPUT);
+            assert_eq!(metric(outcome, "work_units"), 48);
+        }
+        for (key, count) in [
+            ("hir_dispatches", 0),
+            ("hir_fallback_dispatches", 0),
+            ("hir_root_action_entries", 0),
+            ("nucleus_array_calls", 4),
+            ("vm_nested_action_entered", 1),
+            ("vm_nested_action_returned", 1),
+            ("vm_host_leaf_returned", 3),
+            ("vm_startup_initializer_publications", 0),
+            ("vm_ready_packed_commits", 0),
+            ("vm_ready_packed_replays", 0),
+        ] {
+            assert_eq!(metric(&vm, key), count, "{key}: {vm:?}");
+        }
+        assert!(metric(&preview, "hir_dispatches") > 0);
+        assert_eq!(metric(&preview, "vm_root_action_forced"), 0);
+        #[cfg(feature = "backend-audit")]
+        assert_no_reference(&dir, generic, DENSE_READ_OUTPUT);
+    }
+}
+
+#[test]
+fn late_dense_reads_preserve_rank_zero_and_empty_axes() {
+    for (label, expression, stdout) in [
+        (
+            "rank-zero",
+            "form [] [-0.0r]",
+            b"produced\n[]\n[-0]\n".as_slice(),
+        ),
+        (
+            "empty-axis",
+            "empty : array[r] := form [2n 0n] []\n        empty",
+            b"produced\n[0 2]\n[]\n".as_slice(),
+        ),
+    ] {
+        let source = DENSE_READS.replace(DENSE_PRODUCER, expression);
+        let dir = TempDir::with_script(label, "root.flx", &source);
+        for generic in [true, false] {
+            let outcome = check(&dir, generic, &[]);
+            assert!(outcome.status.success(), "{outcome:?}");
+            assert_eq!(outcome.stdout, stdout);
+        }
+    }
+}
+
+#[test]
+fn late_dense_reads_preserve_producer_failure_and_logical_budget_boundaries() {
+    let bad = DENSE_READS.replace(DENSE_PRODUCER, "form [2n 3n] [-0.0r 1r -2r 0.0r 3r]");
+    let invalid = TempDir::with_script("nucleus-iii-dense-failure", "root.flx", &bad);
+    let valid = TempDir::with_script("nucleus-iii-dense-budget", "root.flx", DENSE_READS);
+    for generic in [true, false] {
+        let failed = check(&invalid, generic, &[]);
+        assert!(!failed.status.success(), "{failed:?}");
+        assert_eq!(failed.stdout, DENSE_READ_PREFIX);
+        let diagnostic = String::from_utf8(failed.stderr).unwrap();
+        assert!(
+            diagnostic.contains("root.flx:4:9:") && diagnostic.contains("shape does not match")
+        );
+        for cap in 1..48 {
+            let result = check(&valid, generic, &[("FLUX_MAX_WORK", &cap.to_string())]);
+            assert!(!result.status.success(), "work {cap}: {result:?}");
+            assert!(DENSE_READ_OUTPUT.starts_with(&result.stdout));
+        }
+        let limited = check(&valid, generic, &[("FLUX_MAX_ELEMENTS", "5")]);
+        assert!(!limited.status.success());
+        assert_eq!(limited.stdout, DENSE_READ_PREFIX);
+        let limited = check(&valid, generic, &[("FLUX_MAX_OUTPUT_BYTES", "15")]);
+        assert!(!limited.status.success());
+        assert_eq!(limited.stdout, b"produced\n[3 2]\n");
+    }
+}

@@ -72,3 +72,16 @@ cargo test --locked --lib -- action_form_tests ordinary_negate_tests
 cargo test --locked --features backend-audit --test tooling nucleus_iii
 python3 -B tools/transitus_census.py
 ```
+
+`action-dense-read.flx` keeps the producer entirely inside the root. It forces
+one local action, transposes its array, and then inspects `dim` and `,.` on
+the same completed view. There are no eager initializers. The strictly
+admitted ordinary reads preserve the shape `[3 2]`, flatten in logical
+row-major order to `[-0 0 1 3 -2 -4]`, and retain the producer's single
+printed line, signed zero, and the existing kernel charges. The reference
+profile takes 48 work units. Exact metadata and operand windows are
+re-derived by the verifier; sequence Flatten, other VM owner cohorts and
+Preview keep their previous routes. Rank-zero and empty-axis controls,
+an earlier producer failure, and resource limits exercise the same paths.
+This fixture does not qualify the separate structure benchmark's eager
+startup or its shaped named call.
