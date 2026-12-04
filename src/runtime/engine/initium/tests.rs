@@ -932,3 +932,136 @@ fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
         assert!(vm.1.unwrap_err().message.contains("execution cancelled"));
     });
 }
+
+const REAL_COMPARE: &str = include_str!("../../../../benchmarks/initium_ii/eager-real-compare.flx");
+
+#[test]
+fn initium_closed_real_compare_keeps_separate_ordered_kernels_and_signed_zero() {
+    let scalar = REAL_COMPARE.replace("[3n] (.. -1z 1z)", "[] (.. 0z 0z)");
+    let empty = REAL_COMPARE.replace("[3n] (.. -1z 1z)", "[0n] (.. 1z 0z)");
+    let broadcast = REAL_COMPARE.replace("<= (-: a) a", "<= (-: a) (:r (form [1n] (.. 0z 0z)))");
+    for (source, expected, sites) in [
+        (REAL_COMPARE, b"[1 -0 -1]\n[0b 1b 1b]\n".as_slice(), 6),
+        (scalar.as_str(), b"[-0]\n[1b]\n".as_slice(), 6),
+        (empty.as_str(), b"[]\n[]\n".as_slice(), 6),
+        (broadcast.as_str(), b"[1 -0 -1]\n[0b 1b 1b]\n".as_slice(), 9),
+    ] {
+        program(source, |ready| {
+            for optimize in [false, true] {
+                let options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                let run =
+                    |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+                let (hir_output, hir) = run(ExecutionBackend::Hir);
+                let ((vm_output, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+                let (status, metrics, work) = vm.unwrap();
+                let (hir_status, _, hir_work) = hir.unwrap();
+                assert_eq!(
+                    (&vm_output, status, work),
+                    (&hir_output, hir_status, hir_work)
+                );
+                assert_eq!(vm_output, expected);
+                let publications: Vec<_> = transitions
+                    .iter()
+                    .filter_map(|transition| match transition {
+                        Transition::Publish(slot, ..) => Some(*slot),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(publications, [0, 1, 2]);
+                assert_eq!(metrics.vm_startup_initializer_entries, 3);
+                assert_eq!(metrics.vm_startup_initializer_returns, 3);
+                assert_eq!(metrics.vm_startup_initializer_publications, 3);
+                assert_eq!(metrics.vm_startup_numeric_calls, sites);
+                assert_eq!(metrics.hir_dispatches, 0);
+                assert_eq!(metrics.hir_fallback_dispatches, 0);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+                assert_eq!(metrics.vm_ready_packed_commits, 0);
+                assert_eq!(metrics.vm_ready_packed_replays, 0);
+                assert_eq!(metrics.vm_staged_packed_commits, 0);
+                let (preview_output, preview) = run(ExecutionBackend::Preview);
+                let (preview_status, preview, preview_work) = preview.unwrap();
+                assert_eq!(
+                    (preview_output, preview_status, preview_work),
+                    (vm_output, status, work)
+                );
+                assert_eq!(preview.vm_startup_initializer_publications, 0);
+                assert_eq!(preview.vm_startup_numeric_calls, 0);
+            }
+        });
+    }
+}
+
+#[test]
+fn initium_closed_real_compare_preserves_operand_failure_and_work_boundaries() {
+    for (rhs, fault_at, message) in [
+        (
+            ":r (form [2n] (.. 1z 2z))",
+            "<=",
+            "incompatible trailing axes for array broadcasting",
+        ),
+        (
+            ":r (form [3n] (.. 1z 2z))",
+            "(form [3n] (.. 1z 2z))",
+            "array shape does not match the number of elements",
+        ),
+    ] {
+        let source = REAL_COMPARE.replace("<= (-: a) a", &format!("<= (-: a) ({rhs})"));
+        program(&source, |ready| {
+            for optimize in [false, true] {
+                let options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                let run = |backend: ExecutionBackend| {
+                    let (out, result) = backend.during(|| measured(&ready, false, options));
+                    (out, result.map(|(status, _, work)| (status, work)))
+                };
+                let ((output, vm), transitions) = trace(|| run(ExecutionBackend::Vm));
+                let (hir_output, hir) = run(ExecutionBackend::Hir);
+                assert_eq!(output, hir_output);
+                assert!(output.is_empty());
+                assert_eq!(vm, hir);
+                let failure = vm.unwrap_err();
+                assert_eq!(failure.start, source.find(fault_at).unwrap());
+                assert!(failure.message.contains(message), "{failure:?}");
+                assert!(matches!(
+                    transitions.as_slice(),
+                    [
+                        Transition::Enter(0, ..),
+                        Transition::Return(0, ..),
+                        Transition::Publish(0, ..),
+                        Transition::Enter(1, ..),
+                        Transition::Return(1, ..),
+                        Transition::Publish(1, ..),
+                        Transition::Enter(2, ..)
+                    ]
+                ));
+            }
+        });
+    }
+    program(REAL_COMPARE, |ready| {
+        for optimize in [false, true] {
+            let base = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                let (out, result) = backend.during(|| measured(&ready, false, options));
+                (out, result.map(|(status, _, work)| (status, work)))
+            };
+            let work = run(ExecutionBackend::Hir, base).1.unwrap().1;
+            for cap in 1..=work {
+                let mut options = base;
+                options.resources.max_work = cap;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, options),
+                    run(ExecutionBackend::Hir, options),
+                    "limit {cap}; optimize={optimize}"
+                );
+            }
+        }
+    });
+}
