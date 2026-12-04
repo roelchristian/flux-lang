@@ -347,27 +347,30 @@ fn optional_scalar(ty: &Type) -> Option<&Type> {
     super::executable::ExecutableModule::supports_primitive(primitive).then_some(payload)
 }
 
+pub(super) fn native_closed_record_row(ty: &Type) -> bool {
+    match ty {
+        Type::Record(row) if row.tail.is_none() && row.fields.len() <= 32 => row
+            .fields
+            .iter()
+            .all(|(label, ty)| label.len() <= 128 && matches!(ty, Type::Prim(_))),
+        _ => false,
+    }
+}
+
 /// Bound descriptor complexity, not logical collection sizes. In particular,
 /// no arbitrary opaque nominal, open row, callable, or action fits a slot.
 pub(super) fn native_whole_type(ty: &Type) -> bool {
     let item = |ty: &Type| matches!(ty, Type::Prim(_));
-    let row = |ty: &Type| match ty {
-        Type::Record(r) if r.tail.is_none() && r.fields.len() <= 32 => r
-            .fields
-            .iter()
-            .all(|(label, ty)| label.len() <= 128 && item(ty)),
-        _ => false,
-    };
     if let Some(element) = ty.array_element().or_else(|| ty.stream_element()) {
         return item(element);
     }
     if let Some(element) = ty.query_row() {
-        return row(element);
+        return native_closed_record_row(element);
     }
     match ty {
         Type::Seq(element) => item(element),
         Type::Optional(_) => optional_scalar(ty).is_some(),
-        Type::Table(element) => row(element),
+        Type::Table(element) => native_closed_record_row(element),
         _ => false,
     }
 }

@@ -2,7 +2,9 @@
 //! Owned terminals accept only an inline producer or an independently
 //! resolved same-frame immutable alias of that producer. Storage itself
 //! is not evidence of an executable plan.
-use super::super::kernel_call::native_whole_type;
+use super::super::kernel_call::{
+    native_closed_record_row, native_whole_type, KernelCallDescriptor,
+};
 use super::*;
 
 pub(crate) const QUERY_DEMAND_PLAN_LIMIT: usize = 24;
@@ -17,6 +19,54 @@ pub(super) fn reshape_signature(ty: &Type) -> bool {
             && native_whole_type(output))
 }
 
+/// The first Window cohort takes a closed record table and returns one
+/// sequence of primitive scores. Representation admission is not plan proof.
+pub(crate) fn window_signature(ty: &Type) -> bool {
+    matches!(ty, Type::Fun(input, output)
+        if matches!(input.as_ref(), Type::Table(_))
+            && matches!(output.as_ref(), Type::Seq(_))
+            && native_whole_type(input)
+            && native_whole_type(output))
+}
+
+pub(super) fn window_register(ty: &Type) -> bool {
+    window_signature(ty) || positional_window_row(ty).is_some()
+}
+
+fn positional_window_row(ty: &Type) -> Option<&[Type]> {
+    let Type::Tuple(fields) = (match ty {
+        Type::Table(row) => row.as_ref(),
+        _ => ty.query_row()?,
+    }) else {
+        return None;
+    };
+    matches!(fields.as_slice(), [before, Type::Prim(_)] if native_closed_record_row(before))
+        .then_some(fields)
+}
+
+fn positional_layout<'a>(call: &KernelCallDescriptor<'a>) -> Option<&'a [Type]> {
+    let fields = positional_window_row(call.result())?;
+    matches!(call.schema()?.as_ref(), crate::hir::TableSchema::Positional(schema)
+        if schema.as_slice() == fields)
+    .then_some(fields)
+}
+
+fn limit_input(source: &HirProgram, call: &KernelCallDescriptor<'_>) -> Option<ExprId> {
+    let [count, child] = call.operands() else {
+        return None;
+    };
+    (source.arena.get(count.0)?.ty == Type::Prim(Prim::N)
+        && &source.arena.get(child.0)?.ty == call.result())
+    .then_some(*child)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Plan {
+    LocalReshape,
+    InlineBeforeWindow,
+    InlineWindow,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct QuerySite {
     pub(crate) origin: ExprId,
@@ -25,18 +75,20 @@ pub(crate) struct QuerySite {
 }
 
 impl QuerySite {
-    pub(super) fn can_stage(op: CoreOp) -> bool {
+    pub(super) fn can_stage(op: CoreOp, window_lane: bool) -> bool {
         matches!(op, CoreOp::QueryReshape | CoreOp::QueryMaterialize)
+            || window_lane && matches!(op, CoreOp::QueryWindow | CoreOp::QueryLimit)
     }
 
-    fn reshape_callback(
+    fn barrier_callback(
         source: &HirProgram,
-        args: &[ExprId],
-        result: &Type,
+        call: &KernelCallDescriptor<'_>,
         bindings: &captura::CapturaBindings,
         owner: &impl Fn(ExprId) -> Option<FunctionId>,
-    ) -> Option<FunctionId> {
-        let [callback, child] = args else { return None };
+    ) -> Option<(FunctionId, ExprId)> {
+        let [callback, child] = call.operands() else {
+            return None;
+        };
         let ty = &source.arena.get(callback.0)?.ty;
         let Type::Fun(input, output) = ty else {
             return None;
@@ -44,15 +96,21 @@ impl QuerySite {
         let Type::Table(before) = input.as_ref() else {
             return None;
         };
-        let Type::Table(after) = output.as_ref() else {
+        if source.arena.get(child.0)?.ty.query_row()? != before.as_ref() {
             return None;
-        };
-        let child = &source.arena.get(child.0)?.ty;
-        if child.query_row()? != before.as_ref()
-            || result.query_row()? != after.as_ref()
-            || !reshape_signature(ty)
-        {
-            return None;
+        }
+        match (call.operation(), output.as_ref()) {
+            (CoreOp::QueryReshape, Type::Table(after))
+                if reshape_signature(ty) && call.result().query_row()? == after.as_ref() => {}
+            (CoreOp::QueryWindow, Type::Seq(score)) if window_signature(ty) => {
+                let [row, cell] = positional_layout(call)? else {
+                    return None;
+                };
+                if row != before.as_ref() || cell != score.as_ref() {
+                    return None;
+                }
+            }
+            _ => return None,
         }
         let flow = bindings.flow(source, *callback)?;
         let descriptor = source.callable_descriptor(flow.body)?;
@@ -63,7 +121,7 @@ impl QuerySite {
         {
             return None;
         }
-        owner(flow.body)
+        Some((owner(flow.body)?, *child))
     }
 
     fn owned_plan(
@@ -71,14 +129,19 @@ impl QuerySite {
         mut id: ExprId,
         bindings: &captura::CapturaBindings,
         owner: &impl Fn(ExprId) -> Option<FunctionId>,
+        plan: Plan,
     ) -> Option<()> {
         let ir = ExecutionIr::from_prepared(source);
         let slots = source.lexical_slots()?;
         let mut stages = QUERY_DEMAND_PLAN_LIMIT;
         let mut aliases = QUERY_LOCAL_ALIAS_LIMIT;
+        let mut need_window = plan == Plan::InlineWindow;
         loop {
             let node = source.arena.get(id.0)?;
             if let ExprKind::Load(symbol) = &node.kind {
+                if plan != Plan::LocalReshape {
+                    return None;
+                }
                 aliases = aliases.checked_sub(1)?;
                 let bound = slots.binding(*symbol)?;
                 if bound.layout == LayoutId::ROOT
@@ -98,26 +161,32 @@ impl QuerySite {
             }
             stages = stages.checked_sub(1)?;
             let call = ir.kernel_call(id)?;
-            if call.lift().is_some() || !native_whole_type(call.result()) {
+            if call.lift().is_some()
+                || if need_window {
+                    positional_layout(&call).is_none()
+                } else {
+                    !native_whole_type(call.result())
+                }
+            {
                 return None;
             }
             let row = call.result().query_row()?;
             match (call.operation(), call.operands()) {
-                (CoreOp::QueryFrom, [input]) => {
+                (CoreOp::QueryFrom, [input]) if !need_window => {
                     let Type::Table(input_row) = &source.arena.get(input.0)?.ty else {
                         return None;
                     };
                     return (input_row.as_ref() == row).then_some(());
                 }
-                (CoreOp::QueryLimit, [count, child])
-                    if source.arena.get(count.0)?.ty == Type::Prim(Prim::N)
-                        && &source.arena.get(child.0)?.ty == call.result() =>
-                {
-                    id = *child;
+                (CoreOp::QueryLimit, _) => id = limit_input(source, &call)?,
+                (CoreOp::QueryReshape, _) if !need_window => {
+                    let (_, child) = Self::barrier_callback(source, &call, bindings, owner)?;
+                    id = child;
                 }
-                (CoreOp::QueryReshape, args @ [_, child]) => {
-                    Self::reshape_callback(source, args, call.result(), bindings, owner)?;
-                    id = *child;
+                (CoreOp::QueryWindow, _) if need_window => {
+                    let (_, child) = Self::barrier_callback(source, &call, bindings, owner)?;
+                    need_window = false;
+                    id = child;
                 }
                 _ => return None,
             }
@@ -128,10 +197,11 @@ impl QuerySite {
         source: &HirProgram,
         origin: ExprId,
         bindings: &captura::CapturaBindings,
+        window_lane: bool,
         owner: impl Fn(ExprId) -> Option<FunctionId>,
     ) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
-        if call.lift().is_some() || !native_whole_type(call.result()) {
+        if call.lift().is_some() || !Self::can_stage(call.operation(), window_lane) {
             return None;
         }
         let callback = match (call.operation(), call.operands()) {
@@ -142,16 +212,28 @@ impl QuerySite {
                 if source.arena.get(input.0)?.ty.query_row()? != row.as_ref() {
                     return None;
                 }
-                Self::owned_plan(source, *input, bindings, &owner)?;
+                let plan = if native_whole_type(call.result()) {
+                    Plan::LocalReshape
+                } else if window_lane && positional_layout(&call).is_some() {
+                    Plan::InlineWindow
+                } else {
+                    return None;
+                };
+                Self::owned_plan(source, *input, bindings, &owner, plan)?;
                 None
             }
-            (CoreOp::QueryReshape, args) => Some(Self::reshape_callback(
-                source,
-                args,
-                call.result(),
-                bindings,
-                &owner,
-            )?),
+            (CoreOp::QueryReshape, _) if native_whole_type(call.result()) => {
+                Some(Self::barrier_callback(source, &call, bindings, &owner)?.0)
+            }
+            (CoreOp::QueryWindow, _) => {
+                let (callback, child) = Self::barrier_callback(source, &call, bindings, &owner)?;
+                Self::owned_plan(source, child, bindings, &owner, Plan::InlineBeforeWindow)?;
+                Some(callback)
+            }
+            (CoreOp::QueryLimit, _) if positional_layout(&call).is_some() => {
+                Self::owned_plan(source, origin, bindings, &owner, Plan::InlineWindow)?;
+                None
+            }
             _ => return None,
         };
         Some(Self {
@@ -272,6 +354,7 @@ mod tests {
             source,
             terminal,
             &captura::CapturaBindings::new(source, true),
+            false,
             |_| Some(FunctionId(0)),
         )
         .is_some()
@@ -303,5 +386,124 @@ mod tests {
         };
         assert!(terminal_owner(&template(QUERY_LOCAL_ALIAS_LIMIT)));
         assert!(!terminal_owner(&template(QUERY_LOCAL_ALIAS_LIMIT + 1)));
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    const DIRECT: &str = include_str!("../../../../benchmarks/query_window/direct.flx");
+    const LENGTH_FAULT: &str = include_str!("../../../../benchmarks/query_window/length-fault.flx");
+
+    #[test]
+    fn window_and_positional_limit_require_the_strict_lane_and_exact_inline_origin() {
+        let source = crate::parser::parse(LENGTH_FAULT).unwrap();
+        let prepared = crate::semantic::prepare(&source, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let bindings = captura::CapturaBindings::new(ir.program(), true);
+        for op in [
+            CoreOp::QueryWindow,
+            CoreOp::QueryLimit,
+            CoreOp::QueryMaterialize,
+        ] {
+            let id = (0..ir.program().arena.len())
+                .map(ExprId)
+                .find(|&id| {
+                    ir.kernel_call(id)
+                        .is_some_and(|call| call.operation() == op)
+                })
+                .unwrap();
+            let claim = |ir: ExecutionIr<'_>, window_lane| {
+                QuerySite::admit(ir.program(), id, &bindings, window_lane, |_| {
+                    Some(FunctionId(7))
+                })
+            };
+            assert!(claim(ir, false).is_none(), "{op:?}");
+            let site = claim(ir, true).unwrap();
+            assert_eq!(site.operation, op);
+            assert_eq!(
+                site.callback,
+                (op == CoreOp::QueryWindow).then_some(FunctionId(7))
+            );
+            let mut forged = ir.program().clone();
+            let node = &mut forged.arena[id.0];
+            node.table_schema = Some(std::rc::Rc::new(crate::hir::TableSchema::Positional(vec![
+                Type::Prim(Prim::Z),
+                Type::Prim(Prim::N),
+            ])));
+            assert!(claim(ExecutionIr::from_prepared(&forged), true).is_none());
+        }
+    }
+
+    #[test]
+    fn composed_window_verifier_rejects_wrong_callable_operand_and_terminal_origin() {
+        let source = DIRECT.replace(
+            "    query.run",
+            "    sibling(t:#.{ id: z }): [z] := [300z 100z 200z]\n    query.run",
+        );
+        let syntax = crate::parser::parse(&source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let island = ExecutableModule::admit_islands(ir).unwrap().unwrap();
+        let selected = ownership::select_startup(ir, [None, Some(&island)]).unwrap();
+        let startup = selected.plan().unwrap();
+        let mut image = ExecutableModule::admit_composed_actions(ir, startup)
+            .unwrap()
+            .expect("direct Window must lower in the strict composed image");
+
+        let site = |image: &ExecutableModule, op| {
+            image
+                .sites
+                .iter()
+                .enumerate()
+                .find_map(|(idx, call)| match call.callee {
+                    Callee::Query(site) if site.operation == op => Some((idx, site)),
+                    _ => None,
+                })
+                .expect("verified Window site")
+        };
+        let (w, window) = site(&image, CoreOp::QueryWindow);
+        let (t, terminal) = site(&image, CoreOp::QueryMaterialize);
+        let callback = window.callback.unwrap();
+        let sibling = image
+            .functions
+            .iter()
+            .enumerate()
+            .find_map(|(i, fun)| {
+                let id = FunctionId(i as u32);
+                let correct = &image.functions[callback.0 as usize];
+                (id != callback
+                    && matches!(fun.origin, Origin::Scoped { .. })
+                    && fun.arity == correct.arity
+                    && fun.result == correct.result
+                    && fun.registers.first() == correct.registers.first())
+                .then_some(id)
+            })
+            .unwrap();
+        let verify =
+            |image: &ExecutableModule| verify::module_with_startup(ir, image, Some(startup));
+        verify(&image).unwrap();
+        image.sites[w].callee = Callee::Query(QuerySite {
+            callback: Some(sibling),
+            ..window
+        });
+        assert!(verify(&image).is_err());
+        image.sites[w].callee = Callee::Query(window);
+        let operands = image.sites[w].operands;
+        image.sites[w].operands.first.0 += 1;
+        assert!(verify(&image).is_err());
+        image.sites[w].operands = operands;
+        image.sites[t].callee = Callee::Query(QuerySite {
+            origin: window.origin,
+            ..terminal
+        });
+        assert!(verify(&image).is_err());
+        image.sites[t].callee = Callee::Query(terminal);
+        assert!(
+            verify::module(ir, &image).is_err(),
+            "startup proof is mandatory"
+        );
+        verify(&image).unwrap();
     }
 }

@@ -240,3 +240,193 @@ fn query_barrier_matches_every_controlled_cancellation_checkpoint() {
         assert!(finished);
     }
 }
+
+mod window {
+    use super::*;
+
+    const DIRECT: &str = include_str!("../../../../../benchmarks/query_window/direct.flx");
+    const EMPTY: &str = include_str!("../../../../../benchmarks/query_window/empty.flx");
+    const EMPTY_FAULT: &str =
+        include_str!("../../../../../benchmarks/query_window/empty-callback-fault.flx");
+    const LENGTH_FAULT: &str =
+        include_str!("../../../../../benchmarks/query_window/length-fault.flx");
+    const EARLIER_FAULT: &str =
+        include_str!("../../../../../benchmarks/query_window/earlier-fault.flx");
+    const OPAQUE: &str = include_str!("../../../../../benchmarks/query_window/opaque-formal.flx");
+    const ESCAPED: &str =
+        include_str!("../../../../../benchmarks/query_window/opaque-returned.flx");
+    const ROWS: &str = "before\n#[({id := 3}, 30) ({id := 1}, 10) ({id := 2}, 20)]\nafter\n";
+
+    #[test]
+    fn strict_window_matches_reference_and_publishes_once() {
+        for (source, rendered, fault) in [
+            (DIRECT, ROWS, None),
+            (EMPTY, "before\n#[]\nafter\n", None),
+            (
+                EMPTY_FAULT,
+                "before\n",
+                Some(("// 1z gate", "division by zero")),
+            ),
+            (
+                LENGTH_FAULT,
+                "before\n",
+                Some((
+                    "(query.window",
+                    "query window length differs from input row count",
+                )),
+            ),
+            (
+                EARLIER_FAULT,
+                "before\n",
+                Some(("// 1z gate", "division by zero")),
+            ),
+        ] {
+            let syntax = parser::parse(source).unwrap();
+            let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+            for optimize in [false, true] {
+                let run = |backend: ExecutionBackend, resources| {
+                    backend.during(|| {
+                        watch::during(|| {
+                            let mut stdout = Vec::new();
+                            let result = prepared.run_with_host_execution_metrics(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut stdout,
+                                RuntimeOptions {
+                                    optimize,
+                                    resources,
+                                },
+                                true,
+                            );
+                            (result, stdout)
+                        })
+                    })
+                };
+                let resources = ResourcePolicy::default();
+                let (hir, expected) = run(ExecutionBackend::Hir, resources);
+                let (vm, actual) = run(ExecutionBackend::Vm, resources);
+                assert_eq!(actual, expected);
+                assert_eq!(actual, rendered.as_bytes());
+                if let Some((at, message)) = fault {
+                    let reference = hir.unwrap_err();
+                    assert_eq!(reference.start, source.find(at).unwrap());
+                    assert!(reference.message.contains(message), "{reference:?}");
+                    assert_eq!(vm.unwrap_err(), reference);
+                    continue;
+                }
+                let (hir, hir_counts, hir_work) = hir.unwrap();
+                let (vm, counts, work) = vm.unwrap();
+                assert_eq!(vm.status, hir.status);
+                assert!(hir_counts.hir_dispatches > 0);
+                assert_eq!(counts.hir_dispatches, 0);
+                assert_eq!(counts.hir_fallback_dispatches, 0);
+                assert_eq!(counts.hir_root_action_entries, 0);
+                assert_eq!(counts.vm_startup_initializer_publications, 1);
+                assert_eq!(counts.vm_root_action_forced, 1);
+                assert_eq!(counts.vm_owned_query_materialize, 1);
+                assert_eq!(counts.vm_query_callback_entries, 1);
+                assert_eq!(counts.vm_query_callback_returns, 1);
+                assert_eq!(counts.vm_query_publications, 1);
+                let work = work.unwrap().work_units;
+                assert_eq!(work, hir_work.unwrap().work_units);
+                for max_work in 1..work {
+                    let limits = ResourcePolicy {
+                        max_work,
+                        ..resources
+                    };
+                    let (hir, expected) = run(ExecutionBackend::Hir, limits);
+                    let (vm, actual) = run(ExecutionBackend::Vm, limits);
+                    assert_eq!(actual, expected, "work {max_work}");
+                    assert_eq!(vm.unwrap_err(), hir.unwrap_err(), "work {max_work}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preview_does_not_adopt_window_and_strict_refuses_opaque_producers_before_effects() {
+        for (source, owns) in [(DIRECT, true), (OPAQUE, false), (ESCAPED, false)] {
+            let syntax = parser::parse(source).unwrap();
+            let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+            for optimize in [false, true] {
+                let run = |backend: ExecutionBackend| {
+                    backend.during(|| {
+                        let mut stdout = Vec::new();
+                        let result = prepared.run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut stdout,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            true,
+                        );
+                        (result, stdout)
+                    })
+                };
+                let (preview, stdout) = run(ExecutionBackend::Preview);
+                let (_, counts, _) = preview.unwrap();
+                assert_eq!(stdout, ROWS.as_bytes());
+                assert!(counts.hir_dispatches > 0);
+                assert_eq!(counts.vm_owned_query_materialize, 0);
+                assert_eq!(counts.vm_query_callback_entries, 0);
+                if !owns {
+                    let (refusal, stdout) = run(ExecutionBackend::Vm);
+                    assert_eq!(
+                        refusal.unwrap_err().message,
+                        "R0001: VM backend cannot own this program entry",
+                    );
+                    assert!(stdout.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn strict_window_matches_controlled_cancellation_checkpoints() {
+        let syntax = parser::parse(DIRECT).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend, cutoff| {
+                backend.during(|| {
+                    watch::during(|| {
+                        let mut stdout = Vec::new();
+                        let result = during_poll_countdown(cutoff, || {
+                            prepared.run_with_host_cancellation(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut stdout,
+                                RuntimeOptions {
+                                    optimize,
+                                    ..RuntimeOptions::default()
+                                },
+                                &CancellationToken::new(),
+                            )
+                        })
+                        .map(|output| output.status);
+                        (result, stdout)
+                    })
+                })
+            };
+            let mut completed = false;
+            for cutoff in 0..512 {
+                let expected = run(ExecutionBackend::Hir, cutoff);
+                assert_eq!(run(ExecutionBackend::Vm, cutoff), expected, "poll {cutoff}");
+                if expected.0.is_ok() {
+                    completed = true;
+                    break;
+                }
+                assert!(expected
+                    .0
+                    .unwrap_err()
+                    .message
+                    .contains("execution cancelled"));
+            }
+            assert!(completed);
+        }
+    }
+}

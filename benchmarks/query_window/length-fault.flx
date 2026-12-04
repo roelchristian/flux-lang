@@ -1,0 +1,9 @@
+<< query
+rows := #: .{ id := [3z 1z 2z] }
+run(input:#.{ id: z }):#(.{ id: z }, z) :=
+    wrong(t:#.{ id: z }): [z] := [30z]
+    query.run (query.limit 0n (query.window &wrong (query.from input)))
+!^ =>
+    ! print "before"
+    ! print (run rows)
+    ! print "unreachable"

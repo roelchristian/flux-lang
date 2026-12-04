@@ -289,9 +289,7 @@ impl<'a> Lower<'a> {
     }
 
     fn intern_whole(&mut self, ty: &'a Type, initializer: bool) -> Option<Ty> {
-        if !(vm_whole_type(ty, self.image.general_actions())
-            || initializer && startup::value_type(ty))
-        {
+        if !(self.image.admits_whole_type(ty) || initializer && startup::value_type(ty)) {
             return None;
         }
         if let Some(id) = self.whole_types.get(ty) {
@@ -975,9 +973,13 @@ impl<'a> Lower<'a> {
                         if let Some(site) = StreamSite::admit(self.source, id, &self.captura, owner)
                         {
                             Callee::Stream(site)
-                        } else if let Some(site) =
-                            QuerySite::admit(self.source, id, &self.captura, owner)
-                        {
+                        } else if let Some(site) = QuerySite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            self.image.query_window_lane(),
+                            owner,
+                        ) {
                             Callee::Query(site)
                         } else if let Some(site) =
                             TraversalSite::admit(self.source, id, &self.captura, owner)
@@ -1409,7 +1411,7 @@ impl<'a> Lower<'a> {
                 || self.image.general_actions() && ContextSite::supports(op)
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
-                || QuerySite::can_stage(op)
+                || QuerySite::can_stage(op, self.image.query_window_lane())
                 || TraversalSite::supports(op)
                 || SpectralSite::supports(op)
                 || ready_packed::body(self.source, origin, body)

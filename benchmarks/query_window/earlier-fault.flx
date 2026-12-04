@@ -1,0 +1,12 @@
+<< query
+rows := #: .{ id := [3z 1z 2z] }
+run(gate: z, input:#.{ id: z }):#(.{ id: z }, z) :=
+    first(t:#.{ id: z }):#.{ id: z } :=
+        earlier := // 1z gate
+        t
+    scores(t:#.{ id: z }): [z] := [30z]
+    query.run (query.window &scores (query.reshape &first (query.from input)))
+!^ =>
+    ! print "before"
+    ! print (run 0z rows)
+    ! print "unreachable"

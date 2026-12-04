@@ -29,7 +29,9 @@ pub(crate) use traversal_site::TraversalSite;
 pub(crate) use transfer::ReturnSite;
 
 pub(crate) use host_leaf::HostLeafSite;
-pub(crate) use query_site::{QuerySite, QUERY_DEMAND_PLAN_LIMIT};
+pub(crate) use query_site::{
+    window_signature as query_window_signature, QuerySite, QUERY_DEMAND_PLAN_LIMIT,
+};
 pub(crate) use shape_call::ShapeSite;
 pub(crate) use startup::{ExecutableStartup, StartupStep, VerifiedStartup};
 mod verify;
@@ -1008,6 +1010,17 @@ impl ExecutableModule {
 
     pub(crate) fn general_actions(&self) -> bool {
         self.islands && self.closed_root_action().is_some()
+    }
+
+    pub(crate) fn query_window_lane(&self) -> bool {
+        // Only strict composed actions can have independently verified
+        // startup imports. Ordinary islands and Preview remain unchanged.
+        self.general_actions() && !self.action_imports.is_empty()
+    }
+
+    fn admits_whole_type(&self, ty: &Type) -> bool {
+        vm_whole_type(ty, self.general_actions())
+            || self.query_window_lane() && query_site::window_register(ty)
     }
 
     pub(crate) fn islands(&self) -> bool {

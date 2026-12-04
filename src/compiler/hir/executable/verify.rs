@@ -218,8 +218,7 @@ impl<'a> Verify<'a> {
         let has_startup = image.islands && !image.general_actions();
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !(vm_whole_type(ty, image.general_actions())
-                || has_startup && startup::value_type(ty))
+            if !(image.admits_whole_type(ty) || has_startup && startup::value_type(ty))
                 || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
             {
                 return Err(invalid("unsupported or duplicate whole register type"));
@@ -522,7 +521,8 @@ impl<'a> Verify<'a> {
                 return Err(invalid("duplicate executable body owner"));
             }
             let (inputs, result, variables) = island_signature(declared, formals.len(), |ty| {
-                vm_whole_type(ty, self.image.general_actions())
+                self.image
+                    .admits_whole_type(ty)
                     .then(|| self.whole_types.get(ty).copied())
                     .flatten()
             })
@@ -566,7 +566,7 @@ impl<'a> Verify<'a> {
             return scalar(ty).or_else(|| match ty {
                 Type::Never => Some(Ty::Never),
                 Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
-                _ if vm_whole_type(ty, self.image.general_actions())
+                _ if self.image.admits_whole_type(ty)
                     || matches!(frame.owner.origin, Origin::Initializer { .. })
                         && startup::value_type(ty) =>
                 {
@@ -754,14 +754,20 @@ impl<'a> Verify<'a> {
     }
 
     fn query_site(&self, source: ExprId) -> Option<QuerySite> {
-        QuerySite::admit(self.source, source, &self.captura, |body| {
-            let function = *self.bodies.get(&body)?;
-            let code = self.image.functions.get(function.0 as usize)?;
-            (code.arity == 1
-                && code.variables.is_empty()
-                && self.image.capture_heads(function).next().is_none())
-            .then_some(function)
-        })
+        QuerySite::admit(
+            self.source,
+            source,
+            &self.captura,
+            self.image.query_window_lane(),
+            |body| {
+                let function = *self.bodies.get(&body)?;
+                let code = self.image.functions.get(function.0 as usize)?;
+                (code.arity == 1
+                    && code.variables.is_empty()
+                    && self.image.capture_heads(function).next().is_none())
+                .then_some(function)
+            },
+        )
     }
 
     fn take(&mut self, id: ExprId, frame: &Frame<'_>) -> Result<&'a Instruction, Error> {

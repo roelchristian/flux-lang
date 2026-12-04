@@ -1,0 +1,9 @@
+<< query
+rows := #: .{ id := [3z 1z 2z] }
+run(input:#.{ id: z }):#(.{ id: z }, z) :=
+    scores(t:#.{ id: z }): [z] := []
+    query.run (query.window &scores (query.limit 0n (query.from input)))
+!^ =>
+    ! print "before"
+    ! print (run rows)
+    ! print "after"

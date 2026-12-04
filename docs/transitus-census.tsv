@@ -22,7 +22,7 @@ policy	shape-return	mixed	Verified direct and finite source-proved indirect shap
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
 policy	native-demand-edge	vm-owned	A checked unary native callback occupies one ordered VM return entry and resumes its own cursor stage before publication.	src/runtime/engine/scalar_vm/native_demand.rs	fn return_demand(
-policy	query-owned	mixed	An exact inline or same-frame immutable Source/Limit/Reshape plan may own staged whole-table demand on one VM. Other plans and callbacks keep reference materialization.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
+policy	query-owned	mixed	Exact inline or same-frame immutable Source/Limit/Reshape plans may own staged whole-table demand. Strict composed images also admit one proved inline positional Window with a closed record input and primitive score; opaque plans and other callbacks remain outside this cohort.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
 policy	traversal-owned	mixed	Closed Optional and Result traversal over strict primitive sequences owns its exact source-identified unary callback and publication; abstract, opaque, dense, nominal and action traversal retain reference ownership.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn traverse_operation(
 policy	spectral-demand	mixed	Only source-proved unbound, monomorphic real-vector callbacks with an executable body on the same VM are admitted. The shared checked spectral cursor requests each callback and owns numerical work; opaque or unsupported callbacks stay with the ordinary reference route. This is not a whole-program claim.	src/runtime/engine/scalar_vm/spectral_demand.rs	fn spectral_operation(
 policy	stream-owned	mixed	Only source-proved linear stream collect owns its reader, scalar callback stages, and publication on one VM. Stored/dependent or otherwise unproved plans retain guarded reference materialization.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
@@ -119,7 +119,7 @@ operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse Opt
 operation.CoreOp	core-gap	ParquetWrite Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
 operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti QueryDistinct
 operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QuerySelect QuerySemi
-operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc QueryWindow Range ReadLine RecDrop RecGet RecMerge RecOver
+operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc Range ReadLine RecDrop RecGet RecMerge RecOver
 operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMap ResMapErr ResOk
 operation.CoreOp	core-gap	ResOptional ResPartition ResultFailure ResultSuccess Reverse RightJoin RngBootstrap
@@ -144,7 +144,7 @@ operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake Transpose
-operation.CoreOp	query-owned	QueryReshape
+operation.CoreOp	query-owned	QueryReshape QueryWindow
 operation.CoreOp	closed-optional	Absent Has Present Unwrap
 operation.CoreOp	traversal-owned	OptTraverse ResTraverse
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt

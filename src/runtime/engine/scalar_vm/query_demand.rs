@@ -4,7 +4,10 @@ use super::super::call_args::CallArgs;
 use super::native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep};
 use super::*;
 use crate::{
-    hir::{executable::QuerySite, CoreOp},
+    hir::{
+        executable::{query_window_signature, QuerySite},
+        CoreOp,
+    },
     hir_eval::relational::query::demand::{Step, Ticket},
 };
 
@@ -25,23 +28,34 @@ impl Machine<'_> {
             .ok_or_else(|| invariant(span, "invalid verified query call origin"))?;
         eval.record(Event::NucleusRelationalCall);
         eval.record(Event::DirectValueBuffer);
-        if site.operation == CoreOp::QueryReshape {
-            let ([f, _], [callback, _]) = (&*args, call.operands()) else {
-                return Err(invariant(
-                    span,
-                    "verified query reshape needs a callback and plan",
-                ));
-            };
-            let checked = self.native_callback(f, &eval.p.node(*callback).ty, span)?;
-            if Some(checked) != site.callback {
-                return Err(invariant(
-                    span,
-                    "verified query reshape has a foreign callback",
-                ));
+        match site.operation {
+            CoreOp::QueryReshape | CoreOp::QueryWindow => {
+                let ([f, V::Query(_)], [callback, _]) = (&*args, call.operands()) else {
+                    return Err(invariant(
+                        span,
+                        "verified query barrier needs a callback and plan",
+                    ));
+                };
+                let checked = self.native_callback(f, &eval.p.node(*callback).ty, span)?;
+                if Some(checked) != site.callback {
+                    return Err(invariant(
+                        span,
+                        "verified query barrier has a foreign callback",
+                    ));
+                }
+                let value =
+                    eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
+                return self.put(dest, value, span);
             }
-            let value =
-                eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
-            return self.put(dest, value, span);
+            CoreOp::QueryLimit if self.image.code.query_window_lane() => {
+                // Only a checked inline Window proof can select this
+                // construction site. Limit still does not demand its input.
+                let value =
+                    eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
+                return self.put(dest, value, span);
+            }
+            CoreOp::QueryMaterialize => {}
+            _ => return Err(invariant(span, "invalid verified query operation")),
         }
         let destination = self
             .image
@@ -52,10 +66,13 @@ impl Machine<'_> {
         let CallArgs::Unary([V::Query(plan)]) = args else {
             return Err(invariant(span, "verified query terminal lost its plan"));
         };
+        let window = self.image.code.query_window_lane()
+            && matches!(call.result(), Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_)));
         let ticket = Ticket::prepare(
             &plan,
             Some(&mut |f, ty, span| {
-                matches!(ty, Type::Fun(_, output) if matches!(output.as_ref(), Type::Table(_)))
+                (matches!(ty, Type::Fun(_, output) if matches!(output.as_ref(), Type::Table(_)))
+                    || window && query_window_signature(ty))
                     && self.native_callback(f, ty, span).is_ok()
             }),
         )
