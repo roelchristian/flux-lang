@@ -202,6 +202,8 @@ def inventory(root):
                     "fold-callback-return": "fn finish_fold_callback("}),
         "executable-transfer": ("src/compiler/hir/executable/transfer.rs", {
                     "return-site": "fn return_site("}),
+        "factory-force": ("src/compiler/hir/executable/action.rs", {
+                    "local-producer": "fn factory_force("}),
     }
     for group, (path, markers) in anchors.items():
         text = (root / path).read_text()
@@ -230,6 +232,8 @@ def require_route_selection(root):
             "matches!(self, Self::Vm | Self::Preview)")
     require("src/runtime/engine/scalar_vm.rs",
             "ExecutionBackend::during_registrum(enabled, run)",
+            "if image.has_factory_forces() || image.sites.iter()"
+            ".any(|call| matches!(call.callee, Callee::WithEvidence(_))) { return false; }",
             ".filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))")
     require("src/cli/config.rs",
             'if let Some(backend) = explicit { return Ok(backend); } '
@@ -255,14 +259,26 @@ def require_route_selection(root):
 
 
 def require_host_leaf(root):
-    """Pin the reviewed leaf identity, guard and adapter, not a semantic proof."""
+    """Pin the reviewed closed allowlist, types, guard and adapter."""
+    arms = (
+        "CoreOp::SysPid if node.ty == Type::Prim(Prim::N) => HostCapability::ProcessId,",
+        "CoreOp::SysArgs if matches!(&node.ty, Type::Seq(item) if **item == Type::Prim(Prim::S)) "
+        "=> { HostCapability::Arguments }",
+        'CoreOp::ClockNow if matches!(&node.ty, Type::Result(ok, failure) '
+        'if **ok == Type::Prim(Prim::Z) && matches!(failure.as_ref(), Type::Nominal(owner) '
+        'if owner.name == "ioerr" && Some(owner.id) == crate::standard_errors::owner_id("ioerr"))) '
+        '=> { HostCapability::Clock }',
+    )
     for path, reviewed in (
         ("src/compiler/hir/executable/host_leaf.rs", (
-            "Target::Builtin(operation @ CoreOp::SysPid)",
+            "let guard = match operation { " + " ".join(arms) + " _ => return None, };",
+            "let ExprKind::Call(Target::Builtin(operation), args) = &action.kind",
             "let effect = operation.native_host_effect()?;",
-            "effect.guard != HostCapability::ProcessId",
+            "effect.guard != guard",
             "builtin.arity != 0 || !args.is_empty() || !effect.complete",
-            'Some(Operation::Builtin(name)) if name == "sys.pid"',
+            "matches!(&action.ty, Type::Action(result) if **result == node.ty)",
+            'Some(Operation::Builtin(name)) if name == "!"',
+            "Some(Operation::Builtin(name)) if name == builtin.canonical",
         )),
         ("src/runtime/engine/host_leaf.rs", (
             "Action::Library(op, args) if *op == site.operation && args.is_empty()",
@@ -276,6 +292,7 @@ def require_host_leaf(root):
             pattern = tokens(snippet)
             if sum(ts[i:i+len(pattern)] == pattern for i in range(len(ts))) != 1:
                 raise ValueError(f"review guarded host leaf identity or adapter: {path}: {snippet}")
+    return {arm.split()[0].removeprefix("CoreOp::") for arm in arms}
 
 
 def declared_scalar_ops(root):
@@ -348,7 +365,7 @@ def declared_native_ops(root):
 def check(root, manifest=None):
     actual = inventory(root)
     require_route_selection(root)
-    require_host_leaf(root)
+    host_leaf = require_host_leaf(root)
     policies, rows = {}, {}
     for num, text in enumerate((manifest or root / MANIFEST).read_text().splitlines(), 1):
         if not text or text.startswith("#"):
@@ -380,6 +397,8 @@ def check(root, manifest=None):
         return {name for (family, name), category in rows.items()
                 if family == "operation.CoreOp" and category == policy}
 
+    if checked_ids("guarded-host-leaf") != host_leaf:
+        raise ValueError("guarded host leaf census differs from the reviewed allowlist")
     scalar = declared_scalar_ops(root)
     if checked_ids("scalar-payload") != scalar:
         raise ValueError(f"scalar-payload eligibility identities changed: {sorted(checked_ids('scalar-payload') ^ scalar)}")

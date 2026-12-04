@@ -130,7 +130,18 @@ impl Machine<'_> {
                 "execution is only permitted inside an effect block",
             ));
         }
-        if closed_target.is_none() {
+        let factory = self.image.code.factory_force_target(at);
+        if let Some((caller, block)) = factory {
+            if caller != self.active.function
+                || closed_target.is_some()
+                || !matches!(hold.as_ref(), Action::Block { expr, .. } if *expr == block.scope)
+            {
+                return Err(invariant(
+                    span,
+                    "force lost its checked local factory action",
+                ));
+            }
+        } else if closed_target.is_none() {
             match hold.as_ref() {
                 Action::Context(_) => return self.start_context_force(eval, at, hold, span),
                 Action::IoRead(_) | Action::IoPrint(_) => {
@@ -163,6 +174,7 @@ impl Machine<'_> {
                 .action(*expr)
                 .and_then(|function| self.image.code.action_block(function))
         }
+        .filter(|block| factory.is_none_or(|(_, expected)| *block == expected))
         .ok_or_else(|| invariant(span, "missing verified nested action body"))?;
         let ReturnSite {
             caller,

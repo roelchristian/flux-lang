@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::core::operation::ContextForm;
+use crate::hir::{DirectSlot, LexicalSlots};
+use std::{collections::HashMap, rc::Rc};
 
 #[derive(Clone, Copy)]
 pub(super) struct PlainAction<'a> {
@@ -176,11 +178,158 @@ impl ContextSite {
     }
 }
 
+/// A guarded force which consumes the result of one exact, already lowered
+/// ordinary call. No action type or runtime value chooses the target owner.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct FactoryForce {
+    pc: Pc,
+    caller: FunctionId,
+    call: ExprId,
+    call_pc: Pc,
+    factory: FunctionId,
+    block: ActionBlock,
+}
+
+#[derive(Clone, Copy)]
+struct DirectFactoryCall {
+    pc: Pc,
+    caller: FunctionId,
+    target: FunctionId,
+}
+
+struct FactoryIndex {
+    slots: Rc<LexicalSlots>,
+    calls: HashMap<ExprId, Option<DirectFactoryCall>>,
+    blocks: HashMap<ExprId, ActionBlock>,
+}
+
+impl FactoryIndex {
+    fn new(source: &HirProgram, image: &ExecutableModule) -> Option<Self> {
+        let mut calls = HashMap::new();
+        let mut blocks = HashMap::new();
+        for (owner, function) in image.functions.iter().enumerate() {
+            let caller = FunctionId(u32::try_from(owner).ok()?);
+            if let Some(block) = image.action_block(caller) {
+                if blocks.insert(block.scope, block).is_some() {
+                    return None;
+                }
+            }
+            for pc in function.start.0..function.end.0 {
+                let located = image.code.get(pc as usize)?;
+                let Instruction::Call {
+                    site,
+                    resume: Some(_),
+                    ..
+                } = located.op
+                else {
+                    continue;
+                };
+                let Callee::Direct(target) = image.sites.get(site.0 as usize)?.callee else {
+                    continue;
+                };
+                let call = DirectFactoryCall {
+                    pc: Pc(pc),
+                    caller,
+                    target,
+                };
+                // Do not guess which occurrence produced a value if an
+                // image contains two claims for the same authored call.
+                calls
+                    .entry(located.source)
+                    .and_modify(|previous| *previous = None)
+                    .or_insert(Some(call));
+            }
+        }
+        Some(Self {
+            slots: source.lexical_slots()?,
+            calls,
+            blocks,
+        })
+    }
+}
+
+fn factory_force(
+    source: &HirProgram,
+    image: &ExecutableModule,
+    bindings: &super::captura::CapturaBindings,
+    index: &FactoryIndex,
+    caller: FunctionId,
+    pc: Pc,
+    operand: ExprId,
+) -> Option<FactoryForce> {
+    let ExprKind::Load(symbol) = source.node(operand).kind else {
+        return None;
+    };
+    let slot = index.slots.binding(symbol)?;
+    if slot.layout == LayoutId::ROOT
+        || index.slots.read(operand) != Some(DirectSlot::Current(slot.index))
+    {
+        return None;
+    }
+    let call = bindings.immutable_value(symbol)?;
+    let node = source.node(call);
+    let ExprKind::Call(Target::Symbol(name), args) = &node.kind else {
+        return None;
+    };
+    let direct = index.calls.get(&call).copied().flatten()?;
+    let factory = image.functions.get(direct.target.0 as usize)?;
+    let Origin::Named { .. } = factory.origin else {
+        return None;
+    };
+    let def = factory.origin.definition(source)?;
+    if def.symbol != *name
+        || args.len() != def.formals.len()
+        || def.formals.is_empty()
+        || !def.scheme.vars.is_empty()
+        || !def.scheme.constraints.is_empty()
+        || !def.scheme.row_lacks.is_empty()
+        || !factory.variables.is_empty()
+        || direct.caller != caller
+        || direct.pc.0 >= pc.0
+        || node.ty != source.node(operand).ty
+        || !matches!(node.lift_mode, None | Some(LiftMode::Scalar))
+    {
+        return None;
+    }
+    // The whole-image verifier independently checks the exact signature,
+    // argument slots, named edge, binding, and authored suspension layout.
+    // Do not follow another call, block tail, branch, or action-valued formal.
+    let plain = PlainAction::admit(source, def.body)?;
+    if source.node(plain.scope).ty != node.ty {
+        return None;
+    }
+    let block = *index.blocks.get(&plain.scope)?;
+    image.return_site(caller, direct.pc, direct.target)?;
+    image.return_site(caller, pc, block.function)?;
+    Some(FactoryForce {
+        pc,
+        caller,
+        call,
+        call_pc: direct.pc,
+        factory: direct.target,
+        block,
+    })
+}
+
+impl ExecutableModule {
+    pub(crate) fn has_factory_forces(&self) -> bool {
+        !self.factory_forces.is_empty()
+    }
+
+    pub(crate) fn factory_force_target(&self, pc: Pc) -> Option<(FunctionId, ActionBlock)> {
+        self.factory_forces
+            .binary_search_by_key(&pc.0, |site| site.pc.0)
+            .ok()
+            .map(|i| &self.factory_forces[i])
+            .map(|site| (site.caller, site.block))
+    }
+}
+
 pub(super) fn action_force_ownership(
     source: &HirProgram,
     image: &ExecutableModule,
     bindings: &super::captura::CapturaBindings,
-) -> Result<(), Span> {
+) -> Result<Vec<FactoryForce>, Span> {
     // A guarded host leaf is a genuine action producer in its own right.
     // Do not require an unrelated contextual site merely to permit one.
     // Images with native/contextual action producers must prove what each
@@ -193,23 +342,51 @@ pub(super) fn action_force_ownership(
         .iter()
         .any(|call| matches!(call.callee, Callee::Context(_)));
     if !guarded {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    for instruction in &image.code {
-        if matches!(
-            instruction.op,
-            Instruction::Action(ActionInstruction::Force { .. })
-        ) {
+    let mut factories = Vec::new();
+    let mut index = None;
+    for (owner, function) in image.functions.iter().enumerate() {
+        for at in function.start.0..function.end.0 {
+            let instruction = image.code.get(at as usize).ok_or_else(Span::default)?;
+            if !matches!(
+                instruction.op,
+                Instruction::Action(ActionInstruction::Force { .. })
+            ) {
+                continue;
+            }
             let node = source.node(instruction.source);
             let ExprKind::Call(Target::Builtin(CoreOp::Execute), args) = &node.kind else {
                 return Err(node.span);
             };
-            if !matches!(args.as_slice(), [operand] if bindings.owns_action(source, *operand, 32)) {
+            let [operand] = args.as_slice() else {
+                return Err(node.span);
+            };
+            if bindings.owns_action(source, *operand, 32) {
+                continue;
+            }
+            if !image.action_imports.is_empty() {
                 return Err(node.span);
             }
+            if index.is_none() {
+                index = Some(FactoryIndex::new(source, image).ok_or(node.span)?);
+            }
+            let index = index.as_ref().expect("checked factory index");
+            factories.push(
+                factory_force(
+                    source,
+                    image,
+                    bindings,
+                    index,
+                    FunctionId(owner as u32),
+                    Pc(at),
+                    *operand,
+                )
+                .ok_or(node.span)?,
+            );
         }
     }
-    Ok(())
+    Ok(factories)
 }
 
 /// The lexical owner is checked separately by the instruction walk.
@@ -218,4 +395,85 @@ pub(super) fn action_force_type(source: &HirProgram, id: ExprId, operand: ExprId
     matches!(&source.node(operand).ty, Type::Action(item) if **item == node.ty)
         && node.lift_mode.is_none()
         && matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "!")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        hir::executable::{lower, verify},
+        parser::parse,
+        semantic::{prepare, Mode},
+    };
+
+    const SOURCE: &str = include_str!("../../../../benchmarks/actio_iii/local-factory-force.flx");
+
+    #[test]
+    fn factory_force_rejects_equal_typed_sibling_owner_and_forged_edges() {
+        let parsed = parse(SOURCE).unwrap();
+        let ready = prepare(&parsed, Mode::Script).unwrap();
+        let ir = ready.execution_ir();
+        let image = lower::actions(ir).expect("local detached factory results");
+        let [first, second, again] = image.factory_forces.as_slice() else {
+            panic!("expected exactly three new explicit force proofs");
+        };
+        assert_eq!(first.block, second.block);
+        assert_ne!(first.call, second.call);
+        assert_eq!(first.call, again.call);
+        let block_type = image.functions[first.block.function.0 as usize].result;
+        let sibling = (0..image.functions.len())
+            .filter_map(|index| image.action_block(FunctionId(index as u32)))
+            .find(|block| {
+                *block != first.block
+                    && image.functions[block.function.0 as usize].result == block_type
+            })
+            .expect("same-typed sibling must not carry force authority");
+        verify::module(ir, &image).unwrap();
+
+        for wrong in [
+            FactoryForce {
+                block: sibling,
+                ..*first
+            },
+            FactoryForce {
+                call: second.call,
+                ..*first
+            },
+            FactoryForce {
+                call_pc: second.call_pc,
+                ..*first
+            },
+            FactoryForce {
+                pc: second.pc,
+                ..*first
+            },
+        ] {
+            let mut forged = lower::actions(ir).unwrap();
+            forged.factory_forces[0] = wrong;
+            assert!(verify::module(ir, &forged).is_err());
+        }
+        let mut forged = lower::actions(ir).unwrap();
+        let force = &mut forged.code[first.pc.0 as usize].op;
+        let Instruction::Action(ActionInstruction::Force { dest, action }) = force else {
+            panic!("proof no longer points to its exact authored force");
+        };
+        *dest = *action;
+        assert!(verify::module(ir, &forged).is_err());
+    }
+
+    #[test]
+    fn passing_an_action_through_a_formal_does_not_acquire_factory_ownership() {
+        let source = SOURCE
+            .replace(
+                "!^ =>\n    unused",
+                "relay(step:!(s^ioerr)):!(s^ioerr) := ! =>\n    ! step\n\n!^ =>\n    unused",
+            )
+            .replace(
+                "first := fetch \"primary\"",
+                "first := relay (fetch \"primary\")",
+            );
+        let parsed = parse(&source).unwrap();
+        let ready = prepare(&parsed, Mode::Script).unwrap();
+        assert!(lower::actions(ready.execution_ir()).is_none());
+    }
 }

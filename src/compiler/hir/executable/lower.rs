@@ -126,6 +126,7 @@ impl<'a> Lower<'a> {
                 islands,
                 startup_claim: startup::StartupClaim::Ordinary,
                 action_imports: Vec::new(),
+                factory_forces: Vec::new(),
                 globals: Vec::new(),
                 entry: None,
                 constants: Vec::new(),
@@ -637,11 +638,13 @@ impl<'a> Lower<'a> {
                 if depth + 1 >= bound {
                     return None;
                 }
-                let Ty::Scalar(result) = ty else {
-                    return None;
-                };
+                let operand_ty = &self.source.node(site.operand).ty;
+                let action_ty = match ty {
+                    Ty::Whole(_) if self.image.general_actions() => self.whole_type(operand_ty),
+                    _ => suspension_type(operand_ty),
+                }?;
                 let action = Reg(u16::try_from(registers.len()).ok()?);
-                registers.push(Ty::Suspended(result));
+                registers.push(action_ty);
                 // Honor the constructor's authored evaluation and guard
                 // separately from the outer force and its cancellation polls.
                 self.emit(site.operand, Instruction::Enter)?;

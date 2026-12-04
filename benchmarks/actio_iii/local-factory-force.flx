@@ -1,0 +1,21 @@
+<< act
+<< io
+
+fetch(path: s): !(s ^ ioerr) := ! =>
+    ! io.read path
+
+backup(path: s): !(s ^ ioerr) := ! =>
+    ! io.read path
+
+!^ =>
+    unused := fetch "never opened"
+    first := fetch "primary"
+    second := fetch "cleanup"
+    unused_context := act.pure 17n
+    ! print "constructed"
+    a := ^? ! first
+    ! print a
+    b := ^? ! second
+    ! print b
+    c := ^? ! first
+    ! print c

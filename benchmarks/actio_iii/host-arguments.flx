@@ -1,0 +1,5 @@
+<< sys
+
+!^ =>
+    args := ! sys.args
+    ! print args

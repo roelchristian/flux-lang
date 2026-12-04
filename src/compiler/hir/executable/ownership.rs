@@ -324,10 +324,26 @@ impl RegionOwnership {
                         target: ForceTarget::Block(OwnedFunction { region, function }),
                     }),
                     Instruction::Action(ActionInstruction::Force { dest, action }) => {
+                        let target = match image.factory_force_target(at) {
+                            Some((caller, block)) if caller == owner.function => {
+                                ForceTarget::Block(OwnedFunction {
+                                    region,
+                                    function: block.function,
+                                })
+                            }
+                            Some(_) => {
+                                return Err(invalid(
+                                    ir,
+                                    instruction.source,
+                                    "factory force has a foreign caller",
+                                ));
+                            }
+                            None => ForceTarget::DynamicAction,
+                        };
                         forces.push(ForceClaim {
                             position: position(dest),
                             action,
-                            target: ForceTarget::DynamicAction,
+                            target,
                         })
                     }
                     Instruction::ForceHostLeaf { dest, action, site } => forces.push(ForceClaim {
@@ -477,8 +493,23 @@ impl RegionOwnership {
                     }
                     Instruction::Action(ActionInstruction::Force { dest, action }) => {
                         let claim = force.next().ok_or_else(bad)?;
+                        let expected = match image.factory_force_target(at) {
+                            Some((caller, block)) => {
+                                if caller != id
+                                    || self.action(block.scope) != Some(block.function)
+                                    || image.return_site(id, at, block.function).is_none()
+                                {
+                                    return Err(bad());
+                                }
+                                ForceTarget::Block(OwnedFunction {
+                                    region,
+                                    function: block.function,
+                                })
+                            }
+                            None => ForceTarget::DynamicAction,
+                        };
                         if claim.action != action
-                            || claim.target != ForceTarget::DynamicAction
+                            || claim.target != expected
                             || !claim.position.matches(owner, at, instruction, dest, image)
                             || image.context_force_site(id, at).is_none()
                         {

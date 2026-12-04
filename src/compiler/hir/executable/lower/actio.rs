@@ -199,8 +199,6 @@ fn actions_with_claims(
     }
     if graph.unsafe_dynamic_action_image()
         || !lower.image.action_imports.is_empty() && graph.has_legacy_demand()
-        || super::super::action::action_force_ownership(source, &lower.image, &lower.captura)
-            .is_err()
         || lower.image.sites.iter().any(|site| {
             matches!(
                 site.callee,
@@ -212,6 +210,8 @@ fn actions_with_claims(
     {
         return None;
     }
+    lower.image.factory_forces =
+        super::super::action::action_force_ownership(source, &lower.image, &lower.captura).ok()?;
     Some(lower.image)
 }
 

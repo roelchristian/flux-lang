@@ -1,0 +1,9 @@
+<< io
+
+!^ =>
+    unused := io.read "not forced"
+    pending := io.read "primary"
+    first := ^? ! pending
+    ! print first
+    second := ^? ! pending
+    ! print second

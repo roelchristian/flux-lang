@@ -51,9 +51,10 @@ policy	captura-flow	mixed	Verified singleton or bounded branch-selected callable
 policy	exceptio	mixed	Admitted first-order islands own match and Result recovery scheduling and same-activation lexical failure transfers. Checked native pattern, frame and Result helpers remain shared. Unadmitted controls and effects retain their existing route.	src/runtime/engine/scalar_vm/exceptio.rs	pub(super) fn control_edge(
 policy	exceptio-edge	vm-owned	Only the source-bound arm, Result and lexical boundary edges within an independently verified and selected image.	src/runtime/engine/scalar_vm/exceptio.rs	ControlEdge::Open
 policy	actio-plain	vm-owned	Only source-bound plain blocks in a completely claimed action image. Captured action construction, ordinary nested force and return run in the VM; general host/contextual forcing and eager startup are not claimed.	src/runtime/engine/scalar_vm/actio.rs	fn force_action(
+policy	factory-force	vm-owned	Explicit VM only: an exact named same-image call returns its authored plain suspension into a current-frame immutable binding. The independently bound force and existing continuation preserve grants, cleanup and result provenance. No imported, passed or contextual producer is claimed.	src/compiler/hir/executable/action.rs	fn factory_force(
 policy	actio-storage	native-owned	Reditus orders tracked force leases by ordinary continuation depth; the legacy fixed inline slot is retained. Storage policy does not establish wider admission.	src/runtime/engine/scalar_vm/actio.rs	enum ForceSlots
 policy	closed-recovery	mixed	Only a bounded root wildcard scalar Result branch and its owner/selected body are verified here. General typed propagation, structured pattern selection and fatal handling keep their checked paths.	src/runtime/engine/scalar_vm.rs	Instruction::RecoverScalarResult
-policy	guarded-host-leaf	mixed	Only the independently verified handle and force at an authored zero-argument sys.pid leaf; the current authority, checked result and cancellation remain with the shared adapter. No generic or earlier host execution.	src/runtime/engine/host_leaf.rs	fn force(
+policy	guarded-host-leaf	mixed	Exact authored zero-argument sys.pid, sys.args and clock.now construction and force only. Current authority, the checked fatal or typed outcome, and cancellation remain with the shared adapter. No generic or earlier host execution.	src/runtime/engine/host_leaf.rs	fn force(
 policy	scratch-storage	native-owned	Inline or tracked slot storage used by eligible machines. The representation itself does not widen admission or confer ownership over a caller's logical or host semantics.	src/runtime/engine/scalar_vm.rs	enum Scratch<'a, T>
 policy	shared-evidence	mixed	Source-bound evidence used by both evaluators within admitted operand/type restrictions; a descriptor alone cannot execute an operation.	src/compiler/hir/kernel_call.rs	struct KernelCallDescriptor
 
@@ -95,7 +96,7 @@ operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap Arr
 operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
 operation.CoreOp	core-gap	ArrayShape ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil ArrowRead ArrowWrite AsofJoin Cartesian CheckedDiv CheckedExp CheckedLn
-operation.CoreOp	core-gap	CheckedLog CheckedSqrt ClockMonotonic ClockNow ComposedUnwrap ComposedWrap ComprehensionDictionary
+operation.CoreOp	core-gap	CheckedLog CheckedSqrt ClockMonotonic ComposedUnwrap ComposedWrap ComprehensionDictionary
 operation.CoreOp	core-gap	ComprehensionEntries ComprehensionRows Concat ContextApply ContextBind ContextCollect ContextPure
 operation.CoreOp	core-gap	ContextTraverse Count CrossJoin CsvDecode CsvEncode CsvRead CsvWrite
 operation.CoreOp	core-gap	CxAbs CxAdjoint CxArg CxConj CxDot CxExp CxIm CxLn CxMake CxMatMul CxPolar CxRe CxRoot CxSqrt
@@ -134,12 +135,12 @@ operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
 operation.CoreOp	core-gap	StrUpper StreamBatch StreamBatchMap StreamConcat StreamDrop StreamFilter StreamFlatMap StreamFold
 operation.CoreOp	core-gap	StreamFoldWith StreamFrom StreamInterleave StreamIterate StreamMap StreamScan StreamTakeWhile
-operation.CoreOp	core-gap	StreamUnfold StreamWindow StreamWindowMap StreamZip StructuralRows SuffixWindowMap Sum SysArgs
+operation.CoreOp	core-gap	StreamUnfold StreamWindow StreamWindowMap StreamZip StructuralRows SuffixWindowMap Sum
 operation.CoreOp	core-gap	SysEnv TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot TableRows
 operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot Take ToComplex ToDecimal ToInteger ToNatural
 operation.CoreOp	core-gap	ToRational ToReal Variance WindowCumsum WindowDenseRank WindowLag WindowLead
 operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
-operation.CoreOp	guarded-host-leaf	SysPid
+operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
 operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
@@ -324,6 +325,7 @@ vm.Return	actio-context-edge	Context
 vm.ReturnEntry	actio-context-edge	Context
 vm.Return	closed-action-edge	Force
 boundary.executable-transfer	vm-calls	return-site
+boundary.factory-force	factory-force	local-producer
 vm.Return	native-demand-edge	Demand
 vm.ReturnEntry	native-demand-edge	Demand
 

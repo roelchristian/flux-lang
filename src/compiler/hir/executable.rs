@@ -558,6 +558,7 @@ pub(crate) struct ExecutableModule {
     // Exact values supplied by a separately verified startup, never executable
     // transfers. Only an explicitly composed Action image can have imports.
     action_imports: Vec<StartupImport>,
+    factory_forces: Vec<action::FactoryForce>,
     pub(crate) globals: Vec<FunctionId>,
     entry: Option<Entry>,
     constants: Vec<Constant>,

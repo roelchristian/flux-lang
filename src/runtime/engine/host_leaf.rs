@@ -53,11 +53,12 @@ pub(super) fn force(eval: &mut Eval<'_>, site: HostLeafSite, value: V, span: Spa
 #[cfg(test)]
 mod tests {
     use crate::{
+        hir::ExecutionIr,
         hir_eval,
         parser::parse,
         semantic::{prepare, Mode},
-        CancellationToken, FsInput, HostCapabilities, HostCapability, HostEnvironment,
-        RuntimeOptions,
+        CancellationToken, ExecutionBackend as Backend, FsInput, HostCapabilities, HostCapability,
+        HostEnvironment, RuntimeOptions,
     };
     use std::cell::Cell;
 
@@ -188,5 +189,324 @@ mod tests {
             "{old:?}"
         );
         assert_eq!(old.start, source.find("! sys.pid").unwrap());
+    }
+
+    #[test]
+    fn arguments_leaf_uses_fresh_injected_values_and_checks_force_time_grants() {
+        let source = include_str!("../../../benchmarks/actio_iii/host-arguments.flx");
+        let parsed = parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let ir = ExecutionIr::admit(prepared.hir()).unwrap();
+        let force_span = source.find("! sys.args").unwrap();
+        let console = HostCapabilities::NONE.with(HostCapability::ConsoleOutput);
+        let allowed = console.with(HostCapability::Arguments);
+        let args = ["alpha".to_owned(), "βeta".to_owned(), String::new()];
+        let expected = "[alpha βeta ]\n".as_bytes();
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let execute =
+                |backend: Backend, grants, arguments: &[String], cutoff: Option<usize>| {
+                    let mut stdout = Vec::new();
+                    let token = CancellationToken::new();
+                    let host = HostEnvironment {
+                        files: &mut FsInput,
+                        stdin: &mut std::io::empty(),
+                        arguments,
+                        stdout: &mut stdout,
+                        capabilities: grants,
+                    };
+                    ATTEMPTS.set(0);
+                    let run = || {
+                        hir_eval::run_admitted_in_host(ir, host, options, cutoff.map(|_| &token))
+                    };
+                    let result = backend.during(|| match cutoff {
+                        None => run(),
+                        Some(polls) => hir_eval::cancellation::during_poll_countdown(polls, run),
+                    });
+                    (
+                        result.map(|out| out.status),
+                        stdout,
+                        token.is_cancelled(),
+                        ATTEMPTS.get(),
+                    )
+                };
+            let old_denied = execute(Backend::Hir, console, &args, None);
+            let vm_denied = execute(Backend::Vm, console, &args, None);
+            assert_eq!(old_denied.0, vm_denied.0);
+            let error = vm_denied.0.unwrap_err();
+            assert_eq!(error.start, force_span);
+            assert_eq!(error.message, "R0001: host capability denied: arguments");
+            assert!(vm_denied.1.is_empty());
+            assert_eq!(vm_denied.3, 1);
+
+            for arguments in [&args[..], &[], &args[..]] {
+                let hir = execute(Backend::Hir, allowed, arguments, None);
+                let vm = execute(Backend::Vm, allowed, arguments, None);
+                assert_eq!(hir.0, vm.0);
+                assert_eq!(hir.1, vm.1);
+                assert_eq!(vm.0, Ok(0));
+                assert_eq!(
+                    vm.1,
+                    if arguments.is_empty() {
+                        b"[]\n"
+                    } else {
+                        expected
+                    }
+                );
+                assert_eq!(vm.3, 1);
+            }
+
+            let mut post_force = false;
+            let mut completed = false;
+            for cutoff in 0..128 {
+                let hir = execute(Backend::Hir, allowed, &args, Some(cutoff));
+                let vm = execute(Backend::Vm, allowed, &args, Some(cutoff));
+                assert_eq!(
+                    (&hir.0, &hir.1, hir.2),
+                    (&vm.0, &vm.1, vm.2),
+                    "poll {cutoff}"
+                );
+                assert!(vm.3 <= 1, "the arguments adapter may never replay");
+                match vm.0 {
+                    Ok(0) => {
+                        completed = true;
+                        break;
+                    }
+                    Ok(status) => panic!("unexpected status {status}"),
+                    Err(error) => {
+                        assert_eq!(error.message, "R0001: execution cancelled");
+                        if vm.3 == 1 && error.start == force_span {
+                            assert!(vm.1.is_empty());
+                            post_force = true;
+                        }
+                    }
+                }
+            }
+            assert!(completed, "the controlled script did not finish");
+            assert!(
+                post_force,
+                "the controlled run did not cancel at the post-force poll"
+            );
+
+            let mut stdout = Vec::new();
+            let (result, metrics, _) = Backend::Vm
+                .during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &args,
+                        &mut stdout,
+                        options,
+                        false,
+                    )
+                })
+                .unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(stdout, expected);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.vm_host_leaf_entered, 2);
+            assert_eq!(metrics.vm_host_leaf_returned, 2);
+
+            let profile = |backend: Backend| {
+                let mut out = Vec::new();
+                let (result, metrics) = backend
+                    .during(|| {
+                        prepared.run_with_host_resource_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &args,
+                            &mut out,
+                            options,
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(result.status, 0);
+                assert_eq!(out, expected);
+                (
+                    metrics.work_units,
+                    metrics.input_bytes,
+                    metrics.output_bytes,
+                )
+            };
+            let hir = profile(Backend::Hir);
+            assert_eq!(profile(Backend::Vm), hir);
+            assert_eq!((hir.1, hir.2), (0, expected.len() as u64));
+        }
+    }
+
+    #[test]
+    fn wall_clock_leaf_preserves_typed_denial_order_exactness_and_cancellation() {
+        use crate::{OpenedInput, RuntimeInput};
+        use std::{
+            cell::RefCell,
+            io::{self, Write},
+            rc::Rc,
+        };
+
+        #[derive(Debug, Eq, PartialEq, Clone)]
+        enum Event {
+            Observe,
+            Write(Vec<u8>),
+        }
+
+        type Trace = Rc<RefCell<Vec<Event>>>;
+
+        struct Clock<'a> {
+            trace: Trace,
+            cancel: Option<&'a CancellationToken>,
+        }
+        impl RuntimeInput for Clock<'_> {
+            fn open(&mut self, _: &str) -> io::Result<OpenedInput> {
+                panic!("wall clock must not open input");
+            }
+
+            fn wall_clock_ns(&mut self) -> io::Result<i128> {
+                self.trace.borrow_mut().push(Event::Observe);
+                if let Some(token) = self.cancel {
+                    token.cancel();
+                }
+                Ok(-10_001)
+            }
+        }
+
+        struct Console(Trace);
+        impl Write for Console {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.borrow_mut().push(Event::Write(bytes.to_vec()));
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let source = include_str!("../../../benchmarks/actio_iii/host-clock-now.flx");
+        let parsed = parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        let ir = ExecutionIr::admit(prepared.hir()).unwrap();
+        let force_span = source.find("! clock.now").unwrap();
+        let prefix_span = source.find("! print \"before\"").unwrap();
+        let output = HostCapabilities::NONE.with(HostCapability::ConsoleOutput);
+        let clock = HostCapabilities::NONE.with(HostCapability::Clock);
+        let grants = output.with(HostCapability::Clock);
+        let emit = |line: &str| {
+            [
+                Event::Write(line.as_bytes().to_vec()),
+                Event::Write(vec![b'\n']),
+            ]
+        };
+        let prefix = emit("before");
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let observe = |backend: Backend, capabilities, exact_bits, cancels| {
+                let trace = Trace::default();
+                let token = CancellationToken::new();
+                let mut opts = options;
+                opts.resources.max_exact_bits = exact_bits;
+                let mut files = Clock {
+                    trace: trace.clone(),
+                    cancel: if cancels { Some(&token) } else { None },
+                };
+                ATTEMPTS.set(0);
+                let outcome = backend.during(|| {
+                    hir_eval::run_admitted_in_host(
+                        ir,
+                        HostEnvironment {
+                            files: &mut files,
+                            stdin: &mut io::empty(),
+                            arguments: &[],
+                            stdout: &mut Console(trace.clone()),
+                            capabilities,
+                        },
+                        opts,
+                        cancels.then_some(&token),
+                    )
+                });
+                let events = trace.take();
+                (
+                    outcome.map(|value| value.status),
+                    events,
+                    token.is_cancelled(),
+                    ATTEMPTS.get(),
+                )
+            };
+            let both = |capabilities, exact_bits, cancels| {
+                let hir = observe(Backend::Hir, capabilities, exact_bits, cancels);
+                let vm = observe(Backend::Vm, capabilities, exact_bits, cancels);
+                assert_eq!((&hir.0, &hir.1, hir.2), (&vm.0, &vm.1, vm.2));
+                vm
+            };
+            let bits = options.resources.max_exact_bits;
+
+            let (denied, events, _, attempts) = both(output, bits, false);
+            assert_eq!(denied, Ok(0));
+            assert_eq!(
+                events,
+                [prefix.clone(), emit("err denied clock.now")].concat()
+            );
+            assert_eq!(attempts, 1); // reaches the grant, not the clock provider
+
+            let (ok, events, _, attempts) = both(grants, bits, false);
+            assert_eq!(ok, Ok(0));
+            let mut expected = prefix.to_vec();
+            expected.push(Event::Observe);
+            let mut success = expected.clone();
+            success.extend(emit("ok -10001"));
+            assert_eq!(events, success);
+            assert_eq!(attempts, 1);
+
+            let (earlier, events, _, attempts) = both(clock, 8, false);
+            let error = earlier.unwrap_err();
+            assert_eq!(error.start, prefix_span);
+            assert!(error.message.contains("denied stdout"), "{error:?}");
+            assert!(events.is_empty());
+            assert_eq!(attempts, 0);
+
+            let (exact_limit, events, _, attempts) = both(grants, 8, false);
+            let error = exact_limit.unwrap_err();
+            assert_eq!(error.start, force_span);
+            assert!(error.message.contains("exact numeric resource bit limit"));
+            assert_eq!(events, expected);
+            assert_eq!(attempts, 1);
+
+            let (stopped, events, cancelled, attempts) = both(grants, bits, true);
+            let error = stopped.unwrap_err();
+            assert_eq!(error.start, force_span);
+            assert_eq!(error.message, "R0001: execution cancelled");
+            assert!(cancelled);
+            assert_eq!(events, expected);
+            assert_eq!(attempts, 1);
+
+            let trace = Trace::default();
+            let (run, metrics, _) = Backend::Vm
+                .during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut Clock {
+                            trace: trace.clone(),
+                            cancel: None,
+                        },
+                        &mut io::empty(),
+                        &[],
+                        &mut Console(trace.clone()),
+                        options,
+                        false,
+                    )
+                })
+                .unwrap();
+            assert_eq!(run.status, 0);
+            assert_eq!(trace.take(), success);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.vm_host_leaf_entered, 3);
+            assert_eq!(metrics.vm_host_leaf_returned, 3);
+        }
     }
 }
