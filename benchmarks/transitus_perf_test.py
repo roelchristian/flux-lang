@@ -18,7 +18,7 @@ from transitus import (
     Witness,
 )
 from transitus_perf import (
-    CASE_CLASSES, COMPOSED, LATENCY_RULES, PHASE_DETAIL_ENV, corpus, evaluate_latency,
+    CASE_CLASSES, COMPOSED, CONTEXTUAL_TRAVERSAL, LATENCY_RULES, PHASE_DETAIL_ENV, corpus, evaluate_latency,
     identify_binary, latency_rule, main, ownership, parse_attribution, parse_phase, require_release,
     samples, series, witness, witness_summary,
 )
@@ -182,6 +182,48 @@ class AttributionTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "incomplete"):
                             ownership(proof, "phases", "vm", contract)
 
+    def test_contextual_traversal_exact_counts_and_strict_audit(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = next(case for case in corpus(root) if case.name == CONTEXTUAL_TRAVERSAL)
+            self.assertEqual(Path(case.args[0]).name, "owned-contextual.flx")
+            self.assertEqual(case.stdout, b"?1 []\n?1 [2 4]\n?0\nok []\nok [2 4]\nerr 44\n")
+            self.assertEqual(case.status, 0)
+            expected = {
+                "sequence_traversal_owned": 6, "traversal_published": 6,
+                "traversal_callback_entered": 8, "traversal_callback_returned": 8,
+                "host_leaf_returned": 6,
+            }
+            proof = root / "contextual.jsonl"
+            for policy in (0, 1):
+                with self.subTest(policy=policy):
+                    contract = witness(case, policy)
+                    self.assertEqual(dict(contract.exact), expected)
+                    good = record("cli", "vm")
+                    good["paths"].update(expected)
+                    proof.write_text(json.dumps(good) + "\n", encoding="ascii")
+                    self.assertEqual(ownership(proof, "cli", "vm", contract), good)
+                    for key, count in expected.items():
+                        for value in (None, count - 1, count + 1):
+                            paths = good["paths"].copy()
+                            if value is None:
+                                del paths[key]
+                            else:
+                                paths[key] = value
+                            proof.write_text(json.dumps({**good, "paths": paths}) + "\n", encoding="ascii")
+                            with self.assertRaisesRegex(ValueError, f"exactly {count} {key}"):
+                                ownership(proof, "cli", "vm", contract)
+                    for invalid in (
+                        {**good, "backend": "mixed", "hir_eval_entries": 1},
+                        {**good, REFERENCE_BOUNDARY: 1, REFERENCE_REFUSALS: 1},
+                    ):
+                        proof.write_text(json.dumps(invalid) + "\n", encoding="ascii")
+                        with self.assertRaises(ValueError):
+                            ownership(proof, "cli", "vm", contract)
+                    proof.write_text(json.dumps(good), encoding="ascii")
+                    with self.assertRaisesRegex(ValueError, "incomplete"):
+                        ownership(proof, "cli", "vm", contract)
+
     def test_absent_exact_zero_and_missing_positive_workload_counts_refuse(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "record.jsonl"
@@ -247,6 +289,17 @@ class LatencyTests(unittest.TestCase):
         self.assertEqual(cases[COMPOSED]["route"], "cli")
         with self.assertRaisesRegex(ValueError, "no latency class declared"):
             latency_rule(Case("unknown", (), b""))
+
+    def test_contextual_traversal_uses_the_existing_short_cli_rule(self):
+        rule = latency_rule(Case(CONTEXTUAL_TRAVERSAL, (), b""))
+        self.assertEqual(rule, {"workload_class": "short", **LATENCY_RULES["short"]})
+        self.assertEqual((rule["route"], rule["clock"], rule["minimum_pairs"], rule["limit_ns"]),
+                         ("cli", "cli_wall_ns", 30, 2_000_000))
+        pairs = timed_pairs("cli_wall_ns", [(1, 2_000_001)] * 30)
+        self.assertEqual(evaluate_latency(rule, pairs[:28], 28)["status"], "unqualified")
+        self.assertEqual(evaluate_latency(rule, pairs, 30)["status"], "pass")
+        pairs = timed_pairs("cli_wall_ns", [(1, 2_000_002)] * 30)
+        self.assertEqual(evaluate_latency(rule, pairs, 30)["status"], "fail")
 
     def test_long_tail_regression_fails_despite_passing_median(self):
         rule = latency_rule(Case("packed-expression", (), b""))
@@ -465,6 +518,31 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(report["selected_latency_status"], "pass")
         self.assertEqual(report["rows"][0]["status"], "attributable")
         self.assertEqual(report["rows"][0]["timing"]["pairs"], [preserved])
+
+    def test_contextual_work_gate_rejects_wrong_totals_even_when_both_arms_match(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            case = next(case for case in corpus(root) if case.name == CONTEXTUAL_TRAVERSAL)
+            for optimize in (0, 1):
+                for h, v, error in [(178, 178, None), (177, 177, "exactly 178"), (178, 177, "logical work")]:
+                    with self.subTest(optimize=optimize, hir=h, vm=v):
+                        calls = []
+
+                        def probe(_binary, _case, backend, route, _env, _timeout, proof, _contract):
+                            self.assertIsNotNone(proof)
+                            calls.append((backend, route))
+                            work = h if backend == "hir" else v
+                            return {"work_units": work, "input_bytes": 0, "output_bytes": len(case.stdout)}, {}
+
+                        with patch("transitus_perf.invoke", side_effect=probe):
+                            if error:
+                                with self.assertRaisesRegex(ValueError, error):
+                                    series(Path("/pinned/flux"), case, optimize, root, 30, 0, 30, False)
+                            else:
+                                result = series(Path("/pinned/flux"), case, optimize, root, 30, 0, 30, True)
+                                self.assertNotIn("timing", result)
+                                self.assertEqual(result["resource_profiles"]["vm"]["work_units"], 178)
+                        self.assertEqual(len(calls), 6)
 
     def test_semantic_budget_drift_never_gets_timed(self):
         _, calls = self.one_series(altered=True)

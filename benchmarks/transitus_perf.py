@@ -63,6 +63,13 @@ NUMERIC_WITNESSES = {
     "packed-contraction": ("dense_vm_native_dispatch",),
     "deferred-order": ("query_owned", "query_published"),
 }
+CONTEXTUAL_TRAVERSAL = "contextual-traversal"
+CONTEXTUAL_TRAVERSAL_COUNTS = {
+    "sequence_traversal_owned": 6, "traversal_published": 6,
+    "traversal_callback_entered": 8, "traversal_callback_returned": 8,
+    "host_leaf_returned": 6,
+}
+REQUIRED_WORK_UNITS = {CONTEXTUAL_TRAVERSAL: 178}
 COMPOSED = "composed-query-stream-fold-packed"
 COMPOSED_COUNTS = {
     "query_owned": 1, "query_callback_entered": 1, "query_callback_returned": 1,
@@ -95,6 +102,7 @@ CASE_CLASSES = {
     "ordinary-suspension": "short",
     "stream": "short",
     "reconciliation": "short",
+    CONTEXTUAL_TRAVERSAL: "short",
     COMPOSED: "short",
     "packed-expression": "long",
     "fused-comparison": "long",
@@ -173,6 +181,12 @@ def corpus(scratch):
     for case in corpus_cases():
         if case.name in TRANSITUS_WITNESSES:
             yield replace(case, paths=TRANSITUS_WITNESSES[case.name])
+    yield Case(
+        CONTEXTUAL_TRAVERSAL,
+        (str(BENCH / "traversatio_v" / "owned-contextual.flx"),),
+        b"?1 []\n?1 [2 4]\n?0\nok []\nok [2 4]\nerr 44\n",
+        paths=(), status=0,
+    )
     # This witness is intentionally not omitted when older revisions fail the
     # composed query/stream/fold/packed route.
     yield Case(
@@ -197,6 +211,8 @@ def witness(case, policy):
         # One six-element fold and one empty fold. Both publish through the
         # verified seeded instruction, not the older strict fold bridge.
         exact = {"seeded_fold_published": 2}
+    elif case.name == CONTEXTUAL_TRAVERSAL:
+        exact = CONTEXTUAL_TRAVERSAL_COUNTS
     elif case.name == COMPOSED:
         exact = {**COMPOSED_COUNTS, "ready_packed_committed": policy}
     elif case.name == "packed-contraction" and policy == 1:
@@ -399,6 +415,10 @@ def series(binary, case, policy, proof_dir, count, warmup, timeout, check_only, 
                                  compare_work=True)
     if changed:
         raise ValueError(f"logical work or observable I/O differs: {changed}")
+    expected_work = REQUIRED_WORK_UNITS.get(case.name)
+    actual_work = row["resource_profiles"]["hir"]["work_units"]
+    if expected_work is not None and actual_work != expected_work:
+        raise ValueError(f"expected exactly {expected_work} authored work units, observed {actual_work}")
     if check_only:
         row["latency_gate"] = evaluate_latency(rule, [], 0, reason="timing not requested")
     else:

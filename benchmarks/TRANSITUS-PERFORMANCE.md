@@ -49,10 +49,15 @@ with latency explicitly unqualified.
   counter; the report lists reducer prefix/element entries and returns
   as unavailable evidence. An end-to-end attributable row alone does not
   certify a particular shape check, sort, window, scan, map callback or
-  standalone packed/fused fast path.
+  standalone packed/fused fast path. The short contextual traversal case
+  runs the unmodified `traversatio_v/owned-contextual.flx`: six owned and
+  published traversals, eight callback entries and returns, and six host
+  leaf returns. It checks the authored exit status and exact output,
+  including empty inputs and early Optional/Result failure.
 * The untimed profiles must agree on logical work and I/O counters.
-  Tracked peak bytes and the other counters are retained; they are not
-  physical process RSS. Sidecar and profile work is never included in a
+  For the contextual traversal fixture both profiles must also record
+  exactly 178 authored work units. Tracked peak bytes and the other
+  counters are retained; they are not physical process RSS. Sidecar and profile work is never included in a
   timed sample.
 * After discarded warmups, adjacent pairs alternate HIR→VM and VM→HIR.
   The first order reverses between the two optimizer policies. The
@@ -90,7 +95,7 @@ both optimization policies.
 
 | Workload class | Authored cases | Clock, threshold and sample minimum |
 | --- | --- | --- |
-| Short | `closed-root`, `controller`, `closures`, `fold`, `structure`, `ordinary-suspension`, `stream`, `reconciliation`, `composed-query-stream-fold-packed` | Median of the signed adjacent-pair deltas VM − HIR on ordinary CLI `cli_wall_ns` ≤ 2,000,000 ns. At least 30 complete pairs. |
+| Short | `closed-root`, `controller`, `closures`, `fold`, `structure`, `ordinary-suspension`, `stream`, `reconciliation`, `contextual-traversal`, `composed-query-stream-fold-packed` | Median of the signed adjacent-pair deltas VM − HIR on ordinary CLI `cli_wall_ns` ≤ 2,000,000 ns. At least 30 complete pairs. |
 | Long | `packed-expression` and `fused-comparison` (8,000 elements each), `packed-contraction` (64×64), `deferred-order` (6,000 rows) | Ratio of VM p95 to HIR p95 on aggregate `eval_ns` ≤ 1.20. At least 100 complete pairs. |
 
 The default is 100 pairs per case and policy; the requested count must be
@@ -117,8 +122,9 @@ The short clock is whole-process latency, not pure startup. The long
 clock is aggregate evaluation, not isolated steady state. Neither gate
 substitutes for the separate per-workload ≤ 1.10× execution-median
 requirement or physical RSS qualification, neither of which this latency
-report evaluates. A clean run qualifies only the selected latency series;
-it does not authorize T.13.
+report evaluates. The short contextual traversal fixture does not qualify
+longer contextual or composed applications. A clean run qualifies only the
+selected latency series; it is not a B.20 receipt and does not authorize T.13.
 
 ### Optional runtime phase attribution
 
