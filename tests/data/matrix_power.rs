@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn matrix_power_agrees_with_written_ascending_order_contractions() {

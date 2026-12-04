@@ -83,6 +83,56 @@ class SourceCensus(unittest.TestCase):
 
 
 class Measurements(unittest.TestCase):
+    def test_process_tree_snapshot_counts_descendants_and_excludes_other_processes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc = Path(temp)
+
+            def process(pid, parent, rss, start=100):
+                directory = proc / str(pid)
+                directory.mkdir()
+                fields = ["S", str(parent)] + ["0"] * 17 + [str(start)]
+                (directory / "stat").write_text(f"{pid} (name with ) parentheses) " + " ".join(fields))
+                if rss is not None:
+                    (directory / "status").write_text(f"Name:\tfixture\nVmRSS:\t{rss} kB\n")
+
+            process(10, 1, 20)
+            process(11, 10, 30)
+            process(12, 11, 40)
+            process(13, 1, 9000)  # A sibling is not part of the measured command.
+            process(14, 10, None)  # Exit between stat and status must not break sampling.
+            sample = census.process_tree_snapshot(10, proc)
+            self.assertEqual(sample["rss_kib"], 90)
+            self.assertEqual(sample["processes"], 4)
+            self.assertEqual(sample["unreadable_rss_entries"], 1)
+            self.assertFalse(census.process_tree_snapshot(10, proc, root_start_time=99)["root_present"])
+            self.assertFalse(census.process_tree_snapshot(999, proc)["root_present"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux /proc measurement")
+    def test_process_tree_measurement_observes_a_live_allocating_child(self):
+        child = "import time; allocation = bytearray(12*1024*1024); print('ready', flush=True); time.sleep(0.4)"
+        parent = ("import subprocess, sys, time; allocation = bytearray(8*1024*1024); "
+                  f"child = subprocess.Popen([sys.executable, '-c', {child!r}], stdout=subprocess.PIPE); "
+                  "child.stdout.readline(); time.sleep(0.3); child.wait()")
+        measured, _ = census.measure([sys.executable, "-c", parent], Path.cwd(),
+                                     process_tree_memory=True, memory_sample_interval=0.01)
+        self.assertEqual(measured["exit_code"], 0)
+        sample = measured["process_tree_memory"]
+        self.assertIsNone(sample["sampler_error"])
+        self.assertGreater(sample["samples_with_root"], 0)
+        self.assertGreaterEqual(sample["maximum_observed_processes"], 2)
+        self.assertGreater(sample["sampled_max_aggregate_rss_kib"], 20 * 1024)
+        self.assertGreater(sample["scan_wall_seconds"], 0)
+
+    def test_sampler_stops_and_reports_failed_discovery(self):
+        with patch.object(census, "process_tree_snapshot", side_effect=OSError("missing proc")):
+            sampler = census.ProcessTreeMemory(123, 0.01)
+            sampler.start()
+            sampler.thread.join(timeout=2)
+            report = sampler.stop()
+        self.assertFalse(sampler.thread.is_alive())
+        self.assertIn("missing proc", report["sampler_error"])
+        self.assertIsNone(report["sampled_max_aggregate_rss_kib"])
+
     def test_kernel_trace_filter_requires_tracing_and_linux(self):
         command = ["measure", "--label", "invalid", "--trace-seccomp-bpf", "--", "test-binary"]
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as rejected:

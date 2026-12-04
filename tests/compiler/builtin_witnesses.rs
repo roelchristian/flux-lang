@@ -1273,26 +1273,42 @@ fn assert_cases(cases: &[Case]) {
 }
 
 fn assert_cases_with(definitions: &str, cases: &[Case]) {
+    // Each named family shares compilation, while rows retain independent
+    // expected output and source comments. These witnesses compute values and
+    // print them; filesystem, faults and policy tests use separate fixtures.
+    let mut source = format!("{PRELUDE}\n{definitions}\n! =>\n");
+    let mut expected = String::new();
+    for (index, &(op, expression, output)) in cases.iter().enumerate() {
+        source.push_str(&format!(
+            "    -- {op:?}\n    value{index} := {}\n    (^= ! io.print value{index} =>\n        _ : ()\n    )\n",
+            expression.replace('\n', "\n    "),
+        ));
+        expected.push_str(output);
+        expected.push('\n');
+    }
+    let run = |source: &str| {
+        flux_lang::ExecutionBackend::Default
+            .during(|| flux_lang::run_source_with_options(source, semantic_options()))
+    };
+    let batch = run(&source);
+    if matches!(&batch, Ok(output) if output.status == 0 && output.stdout == expected) {
+        return;
+    }
+    // A failing batch must identify the original operation/expression, and a
+    // shared-fixture interaction must still fail even if isolated rows pass.
     let mut failures = Vec::new();
     for &(op, expression, expected) in cases {
-        // These fixtures need no filesystem or CLI policy. Route agreement is
-        // established separately; each registry witness executes once here.
-        let result = flux_lang::ExecutionBackend::Default.during(|| {
-            flux_lang::run_source_with_options(
-                &expression_source(definitions, expression),
-                semantic_options(),
-            )
-        });
-        match result {
+        match run(&expression_source(definitions, expression)) {
             Ok(output) if output.status == 0 && output.stdout == format!("{expected}\n") => {}
-            Ok(output) => failures.push(format!(
-                "{op}: {expression}: expected success and {expected:?}, got status {} and {:?}",
-                output.status, output.stdout
+            result => failures.push(format!(
+                "{op}: {expression}: expected success and {expected:?}, got {result:?}"
             )),
-            Err(error) => failures.push(format!("{op}: {expression}: {error:?}")),
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    panic!(
+        "builtin family failed: {batch:?}; expected {expected:?}\n{}\nsource:\n{source}",
+        failures.join("\n"),
+    );
 }
 
 #[test]

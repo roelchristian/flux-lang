@@ -1,6 +1,8 @@
 // Each integration test target compiles this module independently.
 #![allow(dead_code)]
 
+pub mod semantic;
+
 use std::{
     ffi::OsStr,
     fs,

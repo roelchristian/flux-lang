@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn exact_zero_volume_rank_does_not_scan_the_empty_axis() {

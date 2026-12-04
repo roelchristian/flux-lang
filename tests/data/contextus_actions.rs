@@ -1,6 +1,6 @@
 //! Effect traces are the observable oracle. Neither construction nor generic
 //! context operations implicitly force, unwrap, propagate or memoize.
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 use flux_lang::{
     hir_eval, parser,
     semantic::{prepare, Mode},

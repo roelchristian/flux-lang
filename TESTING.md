@@ -51,6 +51,14 @@ cross-route cases when admission, host authority, execution ownership or
 optimiser policy is the property under test. Budget and route tests must not be
 silently converted to one unconstrained execution.
 
+Use `support::semantic` for ordinary policy-equivalence fixtures: it prepares and
+verifies once, then compares optimized/generic status, output and complete fault
+evidence. Its explicit CLI qualification helpers own policy translation and
+entry-point agreement. Source-only rejection helpers use parsed imports and
+preserve path admission for local/unknown modules and export interfaces. Pure
+builtin families may share compilation only when every row retains its expected
+result and a failed batch remains attributable to individual witnesses.
+
 Each consolidation change must map removed assertions to surviving tests or
 explain why the assertion imposed no enduring contract. Record source size,
 fixture and process counts as well as function counts. Report measured cold
@@ -79,6 +87,19 @@ The ordinary examples suite retains every registered example and its manifest
 output/effect contract, plus a representative route matrix. None of the existing
 critical gates is waived by adding the other tiers.
 
+Type admission keeps forged-HIR, illegal-expansion and per-type complexity
+rejections in this tier. A fast noncumulative-quota law admits 64 independently
+typed identities with tuple width 128: their aggregate type nodes exceed 16,384,
+while each individual type remains bounded. The original 2,048 independent
+generic definitions remain an explicit scale qualification in Tiers II and III.
+
+Tail and callback laws retain small and medium witnesses in Tier I: curried
+fold/scan/reduce work and frame limits at 10 and 1,000 steps, mutual tail calls
+at 1,024 steps, and callback frame/work/memory laws at 100 and 1,024 steps.
+The original 100,000-step curried fold and mutual-tail witnesses and both
+120,000-step callback witnesses remain mandatory scale qualification in Tiers
+II and III, with their original outputs, budgets and assertions.
+
 ```sh
 cargo +1.85.0 fmt --all -- --check
 cargo +1.85.0 test --locked --all-targets
@@ -93,14 +114,16 @@ family while editing, then the required gates before merging.
 `.github/workflows/extended.yml` runs every Tuesday at 03:17 UTC and accepts
 manual dispatch. Changes under `src/`, Cargo inputs, compiler/data/language tests,
 shared fixture helpers, examples, `tests/oracles/` or `benchmarks/harness/` trigger
-it on PRs. It runs the complete examples route/optimisation matrix and 32
-generated sets of the independent numerical
-and relational oracles, including interchange. Adding another compiler,
+it on PRs. It runs the complete examples route/optimisation matrix, the original
+2,048-definition type-admission scale test, four original large tail/callback
+witnesses, and 32 generated sets of the independent numerical and relational
+oracles, including interchange. Adding another compiler,
 optimiser, VM, memory-accounting or native-kernel location requires extending
 the path filters. Relevant new high-risk validation belongs in this tier.
 
 ```sh
 cargo +1.85.0 test --locked --release --test examples corpus::every_public_example_preserves_its_contract_across_execution_routes -- --ignored --exact
+cargo +1.85.0 test --locked --release --test compiler type_admission::many_independent_generic_definitions_do_not_share_a_cumulative_type_quota -- --ignored --exact
 cargo +1.85.0 build --locked --release --bin flux
 python3 -B tests/oracles/numerical_equivalence.py target/release/flux target/release/flux --cases 32
 python3 -B tests/oracles/tabula_ii_oracle.py target/release/flux --cases 32 --exchange
@@ -110,17 +133,22 @@ The numerical command compares optimisation policies against an independent
 Python oracle using the same build in both binary positions. It is calibration,
 not evidence from an independently built release baseline. Artifacts record the
 actual revision, compiler identity, raw corpus log and JSON oracle outcomes.
-The workflow checks that the exact ignored test exists before executing it.
+The workflow checks that each exact ignored test exists before executing it.
 Review failed scheduled runs and repair or explicitly track them; an ignored
 test is retained qualification work, not permission to stop running it.
+The four named data scale cases are listed explicitly in the workflow and in
+[`docs/testing/disciplina.md`](docs/testing/disciplina.md). Their test binary is
+compiled once and reused; each case is checked and run with `--ignored --exact`.
 
 ### Tier III: before a qualified release
 
 Dispatch **Concordia V candidate evidence** with an immutable full candidate SHA.
 It collects the existing Linux x64, Windows x64 and macOS arm64 evidence, build
 receipts and backend audits. The platform jobs additionally run the complete
-examples matrix and archive its logs separately; failure fails the matrix. The
-candidate must include the named qualification test. See
+examples matrix, the 2,048-definition type-admission case and all four tail/callback
+scale cases, archiving their logs separately; failure fails the matrix. The
+candidate must include every named qualification test. Moving scale tests out
+of the ordinary all-target invocation does not waive their acceptance criteria. See
 [`docs/concordia-v.md`](docs/concordia-v.md) for provenance and archive rules.
 
 A successful hosted workflow is only part of release qualification. The release

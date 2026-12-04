@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent_canonical as equivalent, Outcome};
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 use crate::support::{canonical_flux, reject_script, TempDir};
 
 #[test]

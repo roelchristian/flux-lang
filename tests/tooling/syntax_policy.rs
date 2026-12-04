@@ -256,8 +256,18 @@ fn canonical_type_errors_keep_the_same_span_in_cli_embedding_and_repl() {
     assert!(error.message.contains("cannot unify z with s"), "{error}");
 
     let path_diagnostic = check_path(&root).unwrap_err().diagnostic();
+    // File admission qualifies this root binding as main.bad. Source admission
+    // has no owning module; every other span, category and detail must agree.
+    let source_diagnostic = error.diagnostic(&root.display().to_string(), BAD);
+    assert!(error.message.starts_with("E0200: bad: "), "{error:?}");
+    let qualified_diagnostic = source_diagnostic.replacen("E0200: bad: ", "E0200: main.bad: ", 1);
+    assert_eq!(path_diagnostic, qualified_diagnostic);
     let checked = canonical_flux().arg("check").arg(&root).output().unwrap();
-    assert!(!checked.status.success());
+    assert_eq!(checked.status.code(), Some(1));
+    assert!(
+        checked.stdout.is_empty(),
+        "admission executed effects: {checked:?}"
+    );
     assert_eq!(
         String::from_utf8(checked.stderr).unwrap().trim_end(),
         path_diagnostic
@@ -269,6 +279,37 @@ fn canonical_type_errors_keep_the_same_span_in_cli_embedding_and_repl() {
     for expected in [":1:8:", "E0200", "cannot unify z with s", BAD.trim_end()] {
         assert!(path_diagnostic.contains(expected), "{path_diagnostic}");
         assert!(diagnostic.contains(expected), "{diagnostic}");
+    }
+}
+
+#[test]
+fn syntax_and_type_rejections_match_source_diagnostics_without_prior_effects() {
+    for (source, hint) in [
+        (
+            "!^ =>\n    ! print \"must not execute\"\n    broken := + 1z\n",
+            "missing operand",
+        ),
+        (
+            "!^ =>\n    ! print \"must not execute\"\n    broken := + 1z \"text\"\n",
+            "cannot unify",
+        ),
+    ] {
+        let error = check_source(source).unwrap_err();
+        assert!(error.message.contains(hint), "{error:?}");
+        let fixture = TempDir::with_script("flux-source-rejection", "main.flx", source);
+        let root = fixture.join("main.flx");
+        let expected = error.diagnostic(&root.display().to_string(), source);
+        assert_eq!(check_path(&root).unwrap_err().diagnostic(), expected);
+        let checked = canonical_flux().arg("check").arg(&root).output().unwrap();
+        assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+        assert!(
+            checked.stdout.is_empty(),
+            "admission executed effects: {checked:?}"
+        );
+        assert_eq!(
+            String::from_utf8(checked.stderr).unwrap().trim_end(),
+            expected
+        );
     }
 }
 

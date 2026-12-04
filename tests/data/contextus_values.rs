@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, equivalent_canonical, Outcome};
+use crate::support::semantic::{equivalent, equivalent_canonical, Outcome};
 use flux_lang::{
     diagnostic::Category,
     hir_eval, parser,

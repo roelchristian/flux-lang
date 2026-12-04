@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 use flux_lang::{
     hir::{CoreOp, ExprKind, Target},
     hir_eval, parser,

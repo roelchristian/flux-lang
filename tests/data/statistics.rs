@@ -1,7 +1,7 @@
 //! Statistical semantics: exact summaries, dense representations and probability.
 //! Numerical and resource witnesses stay beside the public operations they guard.
 
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 mod descriptive {
     use super::{equivalent, Outcome};

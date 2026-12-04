@@ -1,8 +1,6 @@
 //! Benefits and observable constraints of direct checked dense ingress.
-use super::{
-    script::Script,
-    specialised_arrays::{equivalent_canonical as equivalent, Outcome},
-};
+use super::script::Script;
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 #[test]
 fn direct_range_admits_the_destination_without_a_boxed_staging_buffer() {

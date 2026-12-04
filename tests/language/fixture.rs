@@ -59,6 +59,20 @@ impl Fixture {
         self.accepts_source(input, expected);
     }
 
+    pub(super) fn accepts_with_policies(&self, expected: &str) {
+        if self.directory.get().is_some() {
+            canonical_execution_matrix(self, &[], |output| {
+                assert!(
+                    output.status.success() && output.stderr.is_empty(),
+                    "{output:?}"
+                );
+                assert_eq!(output.stdout, expected.as_bytes());
+            });
+        } else {
+            accepts_with_policies(&self.source, expected);
+        }
+    }
+
     fn accepts_source(&self, input: &str, expected: &str) {
         // Borrow only source and console data: Fixture's lazy directory is not
         // shared with the worker, and all runtime policy is selected inside it.
@@ -188,11 +202,30 @@ pub(super) fn rejects_canonical(source: &str, words: &[&str]) {
 }
 
 fn rejects_case(fixture: Fixture, source: &str, words: &[&str]) {
-    let out = fixture.cli("check", "");
-    let error = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && out.stdout.is_empty(), "{source}");
+    let source_error = fixture
+        .directory
+        .get()
+        .is_none()
+        .then(|| crate::support::semantic::source_rejection(source));
+    let diagnostic = match source_error.flatten() {
+        Some(error) => error.diagnostic("main.flx", source),
+        None => {
+            let out = fixture.cli("check", "");
+            assert!(!out.status.success() && out.stdout.is_empty(), "{source}");
+            String::from_utf8(out.stderr).expect("UTF-8 CLI diagnostic")
+        }
+    };
     assert!(
-        words.iter().all(|word| error.contains(word)),
-        "expected {words:?}: {error}"
+        words.iter().all(|word| diagnostic.contains(word)),
+        "expected {words:?}: {diagnostic}\nsource fixture:\n{source}"
+    );
+}
+
+/// Ordinary semantic equivalence retains both optimizer policies in process.
+pub(super) fn accepts_with_policies(source: &str, expected: &str) {
+    crate::support::semantic::equivalent(
+        source,
+        crate::support::semantic::Outcome::Ok(expected),
+        &[],
     );
 }

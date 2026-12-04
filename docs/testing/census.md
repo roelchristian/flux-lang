@@ -119,6 +119,45 @@ that sandbox with the required permission. Run the census command itself with
 trace fails explicitly; its entries are not evidence of a complete subprocess
 count. Untraced measurement remains available inside the sandbox.
 
+## Sample aggregate process memory
+
+On Linux, `--process-tree-memory` samples the command root and its current
+descendants through `/proc`, without ptrace or additional dependencies. It adds
+`process_tree_memory` to each command measurement and keeps the existing
+`peak_rss_kib` wait4 statistic unchanged:
+
+```sh
+python3 -B tools/test_census.py measure --label warm-suite-memory \
+  --process-tree-memory --memory-sample-interval 0.05 \
+  --toolchain "$(rustc +1.85.0 --version)" \
+  --output /tmp/warm-suite-memory.json -- \
+  cargo +1.85.0 test --locked --all-targets
+```
+
+Compare baseline and candidate serially, with the same command, parallelism,
+machine and sampling interval. The sampler builds a parent-PID graph from
+`/proc/*/stat`, then sums `VmRSS` from the selected processes' status files. It
+includes the command root (and strace if tracing is also enabled), excludes the
+census sampler process, and counts processes rather than individual threads.
+
+`sampled_max_aggregate_rss_kib` is the largest **sampled aggregate RSS**, not a
+true peak or physical-memory total. Shared pages are counted in every process
+that maps them. Process graph discovery and RSS reads are not atomic; allocation
+spikes, short-lived children and exited/reparented processes may be missed.
+Missing or unreadable stat/status entries are counted, and sampler errors are
+reported. No observed root samples produce a null aggregate maximum, not a
+zero-memory claim.
+
+The receipt records `sample_attempts`, `samples_with_root`, the maximum observed
+process count, the requested interval, total/longest scan wall time and sampler
+thread CPU time. The interval defaults to 0.05 seconds and is the wait **after**
+each scan; scan duration and scheduling increase the gap between observations.
+This instrumentation adds overhead to command elapsed time, so compare it
+separately from ordinary uninstrumented execution. `wait4` CPU times cover the
+command tree; sampler thread CPU is recorded separately. The sampler stops and
+joins before its result is consumed, including when waiting for the command
+raises an exception.
+
 ## Reviewed consolidation candidates
 
 The source baseline identifies the following candidates for assertion-level

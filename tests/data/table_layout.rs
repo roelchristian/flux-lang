@@ -1,4 +1,4 @@
-use super::specialised_arrays::{equivalent, Outcome};
+use crate::support::semantic::{equivalent, Outcome};
 
 #[test]
 fn column_projection_and_chained_selection_preserve_exact_values() {

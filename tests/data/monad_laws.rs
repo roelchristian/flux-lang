@@ -1,5 +1,6 @@
 //! Observable monad laws for finite, well-typed computations. These laws
 //! neither hide eager construction/fatal faults nor promise identical costs.
+use crate::support::semantic::{equivalent, Outcome};
 use crate::support::{canonical_flux, configure_execution, TempDir};
 use flux_lang::{
     diagnostic::Category,
@@ -22,21 +23,16 @@ fn canonical_check(source: &str, mode: Option<&str>, generic: bool) -> Output {
 }
 
 fn in_both_policies(source: &str, expected_stdout: &str, fault: Option<&str>) {
-    for mode in [None, Some("run-hir")] {
-        for generic in [false, true] {
-            let out = canonical_check(source, mode, generic);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert_eq!(out.stdout, expected_stdout.as_bytes(), "{mode:?}: {stderr}");
-            if let Some(fault) = fault {
-                assert_eq!(out.status.code(), Some(1), "{mode:?}: {stderr}");
-                assert!(stderr.contains(fault), "{mode:?}: {stderr}");
-            } else {
-                assert!(
-                    out.status.success() && stderr.is_empty(),
-                    "{mode:?}: {stderr}"
-                );
-            }
-        }
+    match fault {
+        Some(diagnostic) => equivalent(
+            source,
+            Outcome::Fault {
+                stdout: expected_stdout,
+                diagnostic: &[diagnostic],
+            },
+            &[],
+        ),
+        None => equivalent(source, Outcome::Ok(expected_stdout), &[]),
     }
 }
 

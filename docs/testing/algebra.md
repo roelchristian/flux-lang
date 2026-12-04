@@ -48,8 +48,9 @@ errors to retain first-fault evidence.
 
 ## Protected scope and remaining work
 
-The shared `specialised_arrays::equivalent` harness still establishes admission,
-optimized/generic results and both execution routes for these fixtures. No
+The shared `support::semantic::equivalent` harness independently verifies each
+graph and compares optimized/generic results for these fixtures. Selected public
+interface and resource tests qualify agreement between execution routes. No
 memory, work, iteration or exact-bit limits were relaxed. The grouped and dense
 covariance benchmark fixtures remain unchanged. Independent numerical oracles,
 array representation tests, native-kernel instrumentation, VM ownership tests

@@ -28,7 +28,23 @@ See [selected mutation evidence](mutations.md) for a directed check of the
 retained statistics law. This evidence is not a suite-wide mutation score.
 The [initial measured results](measurements.md) record the achieved reductions,
 unchanged costs and remaining measurement gaps.
+The [second tranche](second-tranche.md) removes repeated runtime compilation and
+execution, introduces faster laws with enforced scale qualification, and records
+its separate measurements and mutation evidence.
 Compilation, execution and process-count measurements are recorded separately
 from static source counts; tracing overhead and cache state must accompany any
 comparison. Hosted CI and cross-platform release evidence must still be
 collected by the workflows on an integrated candidate.
+
+The second tranche keeps type admission's 2,048-independent-definition fixture
+as explicit scale qualification in weekly/high-risk Tier II validation and each
+Tier III candidate platform. A fast aggregate-over-limit semantic law remains
+in Tier I alongside forged-HIR and illegal-expansion rejections. The scale
+acceptance criterion is retained; its invocation and evidence live in the
+[CI tier policy](disciplina.md).
+
+The same tiers retain four original large tail/callback witnesses: 100,000-step
+curried fold and mutual-tail execution, plus both 120,000-step callback
+frame/work/memory cases. Tier I keeps the bounded exact-work and resource laws;
+the large-input acceptance criteria and their exact assertions remain scheduled
+and required for each candidate platform.

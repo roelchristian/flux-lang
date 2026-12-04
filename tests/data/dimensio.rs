@@ -1,9 +1,7 @@
 //! Batched maths is source composition, not a new rank-map semantics.
-use super::{
-    script::Script,
-    specialised_arrays::{equivalent_canonical as equivalent, Outcome},
-};
+use super::script::Script;
 use crate::support::configure_execution;
+use crate::support::semantic::{equivalent_canonical as equivalent, Outcome};
 
 const MODULE: &str = include_str!("../../examples/mathematics/batched/batch.flx");
 const DEMO: &str = include_str!("../../examples/mathematics/batched/demo.flx");

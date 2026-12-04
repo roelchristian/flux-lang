@@ -29,7 +29,7 @@ materialize(x:query[observation]):#observation := q0.run x
 
 #[test]
 fn symbolic_query_filter_and_sorts_stay_deferred_with_stable_key_order() {
-    use super::specialised_arrays::{equivalent_canonical, Outcome};
+    use crate::support::semantic::{equivalent_canonical, Outcome};
 
     equivalent_canonical(
         r#"

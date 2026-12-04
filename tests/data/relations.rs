@@ -6,17 +6,7 @@ fn script(source: &str) -> Script {
 }
 
 fn strict(source: &str, expected: &str) {
-    let f = script(source);
-    f.check_hir();
-    for mode in [Some("run-hir"), None] {
-        let out = f.run(mode);
-        assert!(
-            out.status.success() && out.stderr.is_empty(),
-            "{mode:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{mode:?}");
-    }
+    script(source).accepts(expected);
 }
 
 const JOIN_FIXTURE: &str = r#"
