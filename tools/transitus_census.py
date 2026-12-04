@@ -185,13 +185,14 @@ def inventory(root):
     # These independent boundaries are not members of the named CLI command enum.
     anchors = {
         "entry": ("src/cli/commands.rs", {"file": '("run", Path::new(file))',
-                                           "interactive": '[] => return execution_scope("repl", repl)',
-                                           "named-repl": 'command == "repl" => return execution_scope("repl", repl)'}),
+                                           "interactive": '[] => return execution_scope(backend, "repl", repl)',
+                                           "named-repl": 'command == "repl" => return execution_scope(backend, "repl", repl)'}),
         "runtime": ("src/runtime/engine/host.rs", {"install-callables": "eval.define_fun(",
                    "initialize": "eval.eval(d.body, 0)", "evaluate-entry": "eval.eval(id, 0)",
                    "verified-startup": "initium::execute(&mut eval, image, &startup)",
                    "force-entry": "eval.execute(v, program.node(id).span)",
-                   "force-closed-entry": "scalar_vm::run_closed_root_action("}),
+                   "force-closed-entry": "scalar_vm::run_closed_root_action(",
+                   "run-scalar-entry": "scalar_vm::run(&mut eval, image, function, 0, (mark, 0))"}),
         "machine": ("src/runtime/engine/scalar_vm.rs", {"activation": "struct Activation {",
                     "return-frame": "struct Continuation {",
                     "return-order": "struct ReturnStack<",
@@ -212,21 +213,42 @@ def inventory(root):
 
 def require_route_selection(root):
     """Tripwire on the reviewed selector, not a general control-flow proof."""
-    vm = tokens((root / "src/runtime/engine/scalar_vm.rs").read_text())
-    cli = tokens((root / "src/cli/config.rs").read_text())
+    def require(path, *snippets):
+        ts = tokens((root / path).read_text())
+        for snippet in snippets:
+            required = tokens(snippet)
+            if sum(ts[i:i+len(required)] == required for i in range(len(ts))) != 1:
+                raise ValueError("review default/explicit route selection: " + snippet)
 
-    def require(ts, snippet):
-        required = tokens(snippet)
-        if sum(ts[i:i+len(required)] == required for i in range(len(ts))) != 1:
-            raise ValueError("review default/opt-in route selection: " + snippet)
-
-    require(vm, "static ENABLED: Cell<bool> = const { Cell::new(false) };")
-    require(vm, "fn enabled() -> bool { ENABLED.get() }")
-    require(vm, "fn admit(program: &HirProgram) -> R<Option<Images>> { "
-                "if !enabled() { return Ok(None); }")
-    require(cli, 'let registrum = std::env::var_os("FLUX_REGISTRUM")'
-                 '.is_some_and(|value| value == "1");')
-    require(cli, "flux_lang::hir_eval::with_registrum(registrum, run)")
+    require("src/runtime/backend.rs",
+            "static REQUESTED: Cell<Option<Request>> = const { Cell::new(None) };",
+            "scoped(Request::Explicit(self), run)",
+            "if matches!(REQUESTED.get(), Some(Request::Explicit(_))) { return run(); }",
+            "None => Self::Default,",
+            "Self::Default => Self::Hir,",
+            "matches!(self, Self::Vm | Self::Preview)")
+    require("src/runtime/engine/scalar_vm.rs",
+            "ExecutionBackend::during_registrum(enabled, run)")
+    require("src/cli/config.rs",
+            'if let Some(backend) = explicit { return Ok(backend); } '
+            'if let Some(value) = setting("FLUX_BACKEND")?',
+            'if std::env::var_os("FLUX_REGISTRUM").is_some_and(|value| value == "1") '
+            '{ return Ok(ExecutionBackend::Preview); }',
+            "Ok(ExecutionBackend::Default) }",
+            "backend.during(run)")
+    require("src/runtime/engine/host.rs",
+            "let backend = ExecutionBackend::selected();",
+            "if backend == ExecutionBackend::Vm { options.validate().map_err(Control::Fatal)?; "
+            "if token.is_some_and(CancellationToken::is_cancelled) { "
+            "return Err(error(entry_span, cancellation::CANCELLED)); } } let executable",
+            "let executable = if backend.requests_vm() { super::scalar_vm::admit(program)? } "
+            "else { None };",
+            "if let Some((span, reason)) = unsupported { return Err(error(span, reason)); }")
+    require("src/runtime/engine/execution.rs",
+            'if self.backend == crate::ExecutionBackend::Vm { return Err(invariant('
+            'self.p.node(id).span, "VM backend refused reference evaluator entry", )); }',
+            'if self.backend == crate::ExecutionBackend::Vm { return Err(invariant('
+            'span, "VM backend refused reference action execution", )); }')
 
 
 def require_host_leaf(root):

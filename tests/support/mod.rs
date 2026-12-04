@@ -19,6 +19,7 @@ pub fn flux() -> Command {
     command.env_remove("FLUX_BACKEND_AUDIT");
     command.env_remove("FLUX_BACKEND_AUDIT_REFERENCE");
     command.env_remove("FLUX_REGISTRUM");
+    command.env_remove("FLUX_BACKEND");
     command
 }
 

@@ -9,6 +9,8 @@ use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use std::{collections::HashMap, rc::Rc};
 mod array;
+mod backend;
+pub use backend::ExecutionBackend;
 mod cancellation;
 pub use cancellation::CancellationToken;
 #[path = "../stdlib/collections.rs"]

@@ -20,6 +20,12 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus B (0.101.02 Electio):** Select reference HIR or verified VM
+  execution consistently through the CLI, REPL, and scoped Rust embedding.
+  VM selection refuses incomplete ownership without running or restarting on
+  HIR. The production default remains HIR; the mixed Registrum preview is
+  still available as a separate developer mode.
+
 - **Transitus (0.101.01 Probatio V):** Optionally attribute bounded reference
   evaluator entries to startup, roots, callbacks and actual VM transfers.
   Preserve schema-2 receipt compatibility and the HIR default.

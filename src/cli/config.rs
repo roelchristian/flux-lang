@@ -1,4 +1,4 @@
-use flux_lang::{FrameLimit, IoLimits, RuntimeOptions};
+use flux_lang::{ExecutionBackend, FrameLimit, IoLimits, RuntimeOptions};
 
 fn setting(name: &str) -> Result<Option<String>, String> {
     match std::env::var(name) {
@@ -20,7 +20,30 @@ fn frame_limit() -> Result<FrameLimit, String> {
     FrameLimit::new(max).map_err(|e| e.to_string())
 }
 
+pub(super) fn backend_selection(value: &str) -> Result<ExecutionBackend, &'static str> {
+    match value {
+        "default" => Ok(ExecutionBackend::Default),
+        "hir" => Ok(ExecutionBackend::Hir),
+        "vm" => Ok(ExecutionBackend::Vm),
+        _ => Err("expected default, hir, or vm"),
+    }
+}
+
+fn execution_backend(explicit: Option<ExecutionBackend>) -> Result<ExecutionBackend, String> {
+    if let Some(backend) = explicit {
+        return Ok(backend);
+    }
+    if let Some(value) = setting("FLUX_BACKEND")? {
+        return backend_selection(&value).map_err(|why| format!("FLUX_BACKEND: {why}"));
+    }
+    if std::env::var_os("FLUX_REGISTRUM").is_some_and(|value| value == "1") {
+        return Ok(ExecutionBackend::Preview);
+    }
+    Ok(ExecutionBackend::Default)
+}
+
 pub(super) fn execution_scope<T>(
+    explicit: Option<ExecutionBackend>,
     _route: &'static str,
     run: impl FnOnce() -> T,
 ) -> Result<T, String> {
@@ -38,10 +61,10 @@ pub(super) fn execution_scope<T>(
         max_input_bytes: bytes("FLUX_MAX_INPUT_BYTES")?,
         max_output_bytes: bytes("FLUX_MAX_OUTPUT_BYTES")?,
     };
-    let registrum = std::env::var_os("FLUX_REGISTRUM").is_some_and(|value| value == "1");
+    let backend = execution_backend(explicit)?;
     #[cfg(feature = "backend-audit")]
     let run = || flux_lang::hir_eval::with_backend_audit_route(_route, run);
-    Ok(frame_limit.during(|| io.during(|| flux_lang::hir_eval::with_registrum(registrum, run))))
+    Ok(frame_limit.during(|| io.during(|| backend.during(run))))
 }
 
 pub(super) fn runtime_options() -> Result<RuntimeOptions, String> {

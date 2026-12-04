@@ -21,12 +21,12 @@ use crate::{
     hir_eval::{
         as_bool,
         resources::{TrackedVec, ValueBuilder},
-        wide, Action, Function, V,
+        wide, Action, ExecutionBackend, Function, V,
     },
     resolve::SymbolId,
     types::Type,
 };
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 mod actio;
 #[cfg(test)]
@@ -66,22 +66,11 @@ mod ready_packed_tests;
 #[cfg(test)]
 mod reditus;
 
-thread_local! {
-    static ENABLED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Scoped developer-only execution opt-in used by the CLI and differential
-/// tests. Nested invocations and unwinding restore the previous selection.
+/// Compatibility toggle for developer-only mixed execution. Explicit
+/// [ExecutionBackend] scopes take precedence.
 #[doc(hidden)]
 pub fn with_registrum<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            ENABLED.set(self.0);
-        }
-    }
-    let _reset = Restore(ENABLED.replace(enabled));
-    run()
+    ExecutionBackend::during_registrum(enabled, run)
 }
 
 pub(super) struct Image {
@@ -118,6 +107,14 @@ impl Images {
             let (scope, function) = image.code.closed_root_action()?;
             (scope == entry).then_some((image, function))
         })
+    }
+
+    /// The ordinary full-image entry, not an island discovered by entering
+    /// the recursive evaluator. The independently verified owner is exact.
+    pub(super) fn scalar_entry(&self, entry: ExprId) -> Option<(&Image, FunctionId)> {
+        let image = self.scalar[0].as_ref()?;
+        let function = image.code.scalar_entry(entry)?;
+        Some((image, function))
     }
 
     pub(super) fn eligible(
@@ -163,14 +160,7 @@ impl Images {
     }
 }
 
-pub(super) fn enabled() -> bool {
-    ENABLED.get()
-}
-
 pub(super) fn admit(program: &HirProgram) -> R<Option<Images>> {
-    if !enabled() {
-        return Ok(None);
-    }
     let ir = ExecutionIr::from_prepared(program);
     let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
     let scoped = program.arena.iter().any(|node| match &node.kind {

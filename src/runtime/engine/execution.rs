@@ -62,6 +62,12 @@ impl Eval<'_> {
                 "strict backend audit refused reference evaluator re-entry within an admitted VM region",
             ));
         }
+        if self.backend == crate::ExecutionBackend::Vm {
+            return Err(invariant(
+                self.p.node(id).span,
+                "VM backend refused reference evaluator entry",
+            ));
+        }
         #[cfg(test)]
         if super::scalar_vm::test_reference_entry_forbidden() {
             return Err(invariant(
@@ -193,7 +199,7 @@ impl Eval<'_> {
             .reference_audit
             .and_then(super::audit::ReferenceAudit::trace)
         {
-            trace.dispatch(if !self.vm_requested {
+            trace.dispatch(if !self.backend.requests_vm() {
                 "reference_selected"
             } else if self.executable.is_none() {
                 "no_executable_image"
@@ -203,7 +209,7 @@ impl Eval<'_> {
         }
         if let Some(counters) = self.execution_metrics {
             counters.record(Event::HirDispatch);
-            if self.vm_requested {
+            if self.backend.requests_vm() {
                 counters.record(Event::HirFallbackDispatch);
             }
         }
@@ -1172,6 +1178,14 @@ impl Eval<'_> {
         let V::Action(action) = v else {
             return Err(error(span, "expected a suspended action"));
         };
+        // Verified VM host leaves use execute_context_leaf, not this
+        // recursive action driver (which can act even without Eval::eval).
+        if self.backend == crate::ExecutionBackend::Vm {
+            return Err(invariant(
+                span,
+                "VM backend refused reference action execution",
+            ));
+        }
         if let Some(result) = effects::apply_action(&action, self, span) {
             return result;
         }
