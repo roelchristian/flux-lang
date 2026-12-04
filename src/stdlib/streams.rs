@@ -711,13 +711,16 @@ impl CollectCursor {
         plan: &Rc<Plan>,
         eval: &mut Eval<'_>,
         span: Span,
-        mut admit: impl FnMut(&V, &Type, Span) -> R<()>,
+        mut admit: impl FnMut(Option<(&V, &Type, Span)>) -> R<()>,
     ) -> R<Self> {
         let mut current = plan;
         for _ in 0..=STAGES {
             let node = current.node();
             match &node.kind {
                 Kind::Sequence(_) | Kind::Range { .. } | Kind::Repeat(_) => {
+                    // The terminal knows it saw the complete live extent
+                    // before the cursor allocates or pulls its first item.
+                    admit(None)?;
                     return Ok(Self {
                         reader: Cursor::open(plan, eval, span)?,
                         values: TrackedVec::new(),
@@ -737,7 +740,7 @@ impl CollectCursor {
                         | Step::TakeWhile {
                             callback,
                             signature,
-                        } => admit(callback, signature, node.span)?,
+                        } => admit(Some((callback, signature, node.span)))?,
                         Step::Take(_) | Step::Drop(_) => {}
                         _ => return Err(invariant(node.span, "non-owned stream stage")),
                     }

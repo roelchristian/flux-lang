@@ -10,7 +10,8 @@ mod actio;
 mod constructio;
 mod exceptio;
 pub(super) use actio::{
-    actions, actions_with_formals, actions_with_imported_formals, actions_with_imports,
+    actions, actions_with_composed_local_return, actions_with_formals,
+    actions_with_imported_formals, actions_with_imports, actions_with_stream_import,
 };
 
 struct Decl {
@@ -38,6 +39,9 @@ struct Lower<'a> {
     whole_types: HashMap<&'a Type, Ty>,
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
     captura: captura::CapturaBindings,
+    local_stream_aliases: bool,
+    stream_formals: stream_site::formals::FormalSuppliers,
+    captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
@@ -120,7 +124,7 @@ impl<'a> Lower<'a> {
                 functions: Vec::new(),
                 groups: Vec::new(),
                 islands,
-                startup_matmul: None,
+                startup_claim: startup::StartupClaim::Ordinary,
                 action_imports: Vec::new(),
                 globals: Vec::new(),
                 entry: None,
@@ -151,6 +155,9 @@ impl<'a> Lower<'a> {
             whole_types: HashMap::new(),
             active_owner: None,
             captura: captura::CapturaBindings::new(source, islands),
+            local_stream_aliases: false,
+            stream_formals: Default::default(),
+            captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             call_evidence: Default::default(),
             bodies: HashMap::new(),
@@ -509,7 +516,7 @@ impl<'a> Lower<'a> {
                 ExecutionIr::from_prepared(self.source),
                 owner,
                 id,
-                self.image.startup_matmul,
+                self.image.startup_claim,
             )
         }) {
             return None;
@@ -866,7 +873,7 @@ impl<'a> Lower<'a> {
                             ExecutionIr::from_prepared(self.source),
                             initializer?,
                             id,
-                            self.image.startup_matmul,
+                            self.image.startup_claim,
                         )?)
                     }
                     Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
@@ -980,8 +987,20 @@ impl<'a> Lower<'a> {
                             (decl.formals.len() == 1 && decl.variables.is_empty())
                                 .then_some(function)
                         };
-                        if let Some(site) = StreamSite::admit(self.source, id, &self.captura, owner)
-                        {
+                        if let Some(site) = StreamSite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            owner,
+                            self.local_stream_aliases,
+                            &self.stream_formals,
+                            self.captured_streams.callback_at(
+                                self.active_owner
+                                    .as_ref()
+                                    .map(|(owner, body, _)| (*owner, *body)),
+                                id,
+                            ),
+                        ) {
                             Callee::Stream(site)
                         } else if let Some(site) =
                             QuerySite::admit(self.source, id, &self.captura, owner)
@@ -1154,12 +1173,23 @@ impl<'a> Lower<'a> {
 // does not prevent a scalar closure born inside it from running; a match or
 // typed recovery can enter a compiled arm after the reference evaluator selects it.
 pub(super) fn islands(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
-    island_image(ir, true, None).or_else(|| island_image(ir, false, None))
+    use startup::StartupClaim::Ordinary;
+    island_image(ir, true, Ordinary).or_else(|| island_image(ir, false, Ordinary))
+}
+
+pub(super) fn islands_stream_startup(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    let proof = startup::StreamStartup::derive(ir)?;
+    let image = island_image(ir, true, startup::StartupClaim::Stream(proof))?;
+    image
+        .functions
+        .iter()
+        .any(|function| matches!(function.origin, Origin::Initializer { .. }))
+        .then_some(image)
 }
 
 pub(super) fn islands_eager_matmul(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     let proof = startup::MatmulStartup::derive(ir)?;
-    let image = island_image(ir, true, Some(proof))?;
+    let image = island_image(ir, true, startup::StartupClaim::Matmul(proof))?;
     image
         .functions
         .iter()
@@ -1170,7 +1200,7 @@ pub(super) fn islands_eager_matmul(ir: ExecutionIr<'_>) -> Option<ExecutableModu
 fn island_image(
     ir: ExecutionIr<'_>,
     startup: bool,
-    matmul: Option<startup::MatmulStartup>,
+    claim: startup::StartupClaim,
 ) -> Option<ExecutableModule> {
     use crate::hir::Step;
     let source = ir.program();
@@ -1178,7 +1208,7 @@ fn island_image(
         return None;
     }
     let mut lower = Lower::new(source, true);
-    lower.image.startup_matmul = matmul;
+    lower.image.startup_claim = claim;
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
             let (group, slot) = (group as u32, slot as u32);
@@ -1355,7 +1385,7 @@ impl<'a> Lower<'a> {
                 ExecutionIr::from_prepared(self.source),
                 origin,
                 def.body,
-                self.image.startup_matmul,
+                self.image.startup_claim,
             )
         {
             return None;

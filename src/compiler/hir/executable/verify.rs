@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::*;
+use super::{startup::StartupClaim, *};
 use crate::{
     hir::{Definition, ExprKind, HirProgram, Target},
     resolve::SymbolId,
@@ -18,6 +18,13 @@ mod actio;
 mod constructio;
 mod exceptio;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StreamClaims {
+    None,
+    Local,
+    ComposedLocalReturned,
+}
+
 pub(super) fn module(ir: ExecutionIr<'_>, image: &ExecutableModule) -> Result<(), Error> {
     module_with_startup(ir, image, None)
 }
@@ -27,51 +34,82 @@ pub(super) fn module_with_startup(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
 ) -> Result<(), Error> {
-    if image.startup_matmul.is_some() {
-        return Err(diagnose(
-            Span::default(),
-            "unexpected strict eager matrix product",
-        ));
-    }
-    verify_module(ir, image, startup)
+    let stream = if startup.is_some() {
+        StreamClaims::Local
+    } else {
+        StreamClaims::None
+    };
+    module_with_policy(ir, image, startup, false, stream, StartupClaim::Ordinary)
+}
+
+pub(super) fn module_with_stream_startup(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+) -> Result<(), Error> {
+    let proof = startup::StreamStartup::derive(ir)
+        .ok_or_else(|| diagnose(Span::default(), "incorrect startup-only stream image"))?;
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::None,
+        StartupClaim::Stream(proof),
+    )
 }
 
 pub(super) fn module_with_eager_matmul(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    let proof = startup::MatmulStartup::derive(ir);
-    if !image.islands
-        || image.general_actions()
-        || proof.is_none_or(|proof| {
-            image.startup_matmul != Some(proof)
-                || !image
-                    .functions
-                    .iter()
-                    .any(|function| function.origin == proof.owner)
-        })
+    let proof = startup::MatmulStartup::derive(ir)
+        .ok_or_else(|| diagnose(Span::default(), "incorrect strict eager matrix product"))?;
+    if !image
+        .functions
+        .iter()
+        .any(|function| function.origin == proof.owner)
     {
         return Err(diagnose(
             Span::default(),
-            "incorrect strict eager matrix product",
+            "missing strict eager matrix product owner",
         ));
     }
-    verify_module(ir, image, None)
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::None,
+        StartupClaim::Matmul(proof),
+    )
 }
 
-fn verify_module(
+pub(super) fn module_with_local_streams(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
-    startup: Option<&VerifiedStartup>,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, startup, false)
+    module_with_policy(
+        ir,
+        image,
+        None,
+        false,
+        StreamClaims::Local,
+        StartupClaim::Ordinary,
+    )
 }
 
 pub(super) fn module_with_formals(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, None, true)
+    module_with_policy(
+        ir,
+        image,
+        None,
+        true,
+        StreamClaims::Local,
+        StartupClaim::Ordinary,
+    )
 }
 
 pub(super) fn module_with_imported_formals(
@@ -79,7 +117,35 @@ pub(super) fn module_with_imported_formals(
     image: &ExecutableModule,
     startup: &VerifiedStartup,
 ) -> Result<(), Error> {
-    module_with_policy(ir, image, Some(startup), true)
+    module_with_policy(
+        ir,
+        image,
+        Some(startup),
+        true,
+        StreamClaims::Local,
+        StartupClaim::Ordinary,
+    )
+}
+
+pub(super) fn module_with_composed_local_return(
+    ir: ExecutionIr<'_>,
+    image: &ExecutableModule,
+    startup: &VerifiedStartup,
+) -> Result<(), Error> {
+    if !image.general_actions() {
+        return Err(diagnose(
+            Span::default(),
+            "invalid composed local-return image",
+        ));
+    }
+    module_with_policy(
+        ir,
+        image,
+        Some(startup),
+        false,
+        StreamClaims::ComposedLocalReturned,
+        StartupClaim::Ordinary,
+    )
 }
 
 fn module_with_policy(
@@ -87,9 +153,59 @@ fn module_with_policy(
     image: &ExecutableModule,
     startup: Option<&VerifiedStartup>,
     admit_formals: bool,
+    stream_claims: StreamClaims,
+    startup_claim: StartupClaim,
 ) -> Result<(), Error> {
+    if image.startup_claim != startup_claim
+        || startup_claim != StartupClaim::Ordinary && (!image.islands || image.general_actions())
+    {
+        let message = match (startup_claim, image.startup_claim) {
+            (StartupClaim::Ordinary, StartupClaim::Stream(_)) => {
+                "unexpected startup-only stream image"
+            }
+            (StartupClaim::Ordinary, _) => "unexpected strict eager matrix product",
+            (StartupClaim::Stream(_), _) => "incorrect startup-only stream image",
+            (StartupClaim::Matmul(_), _) => "incorrect strict eager matrix product",
+        };
+        return Err(diagnose(Span::default(), message));
+    }
     image.verify_action_imports(ir, startup)?;
     let mut verifier = Verify::new(ir.program(), image)?;
+    verifier.local_stream_aliases = stream_claims == StreamClaims::Local && image.general_actions();
+    if stream_claims == StreamClaims::ComposedLocalReturned {
+        let proof = startup
+            .map(|plan| plan.composed_local_return(ir, &image.action_imports))
+            .transpose()?
+            .flatten()
+            .ok_or_else(|| diagnose(Span::default(), "missing composed table publication"))?;
+        verifier.stream_formals =
+            stream_site::formals::FormalSuppliers::derive_composed_local_return(
+                ir.program(),
+                &verifier.captura,
+                proof,
+                &image.action_imports,
+            )
+            .ok_or_else(|| diagnose(Span::default(), "missing composed local returned stream"))?;
+    }
+    if verifier.local_stream_aliases && image.action_imports.is_empty() {
+        verifier.stream_formals =
+            stream_site::formals::FormalSuppliers::derive(ir.program(), &verifier.captura);
+        verifier.captured_streams =
+            stream_site::captures::ScopedPlans::derive(ir.program(), &verifier.captura);
+    } else if verifier.local_stream_aliases {
+        let stream = startup
+            .map(|plan| plan.stream_import(ir, &image.action_imports))
+            .transpose()?
+            .flatten();
+        if let Some(proof) = stream {
+            verifier.stream_formals = stream_site::formals::FormalSuppliers::derive_with_stream(
+                ir.program(),
+                &verifier.captura,
+                proof,
+            )
+            .ok_or_else(|| diagnose(Span::default(), "missing sealed stream formal consumer"))?;
+        }
+    }
     if admit_formals {
         if !image.general_actions() || image.action_imports.is_empty() != startup.is_none() {
             return Err(diagnose(Span::default(), "invalid callable-formal image"));
@@ -178,6 +294,9 @@ struct Verify<'a> {
     globals: HashMap<SymbolId, GlobalSlot>,
     callables: HashMap<SymbolId, FunctionId>,
     captura: captura::CapturaBindings,
+    local_stream_aliases: bool,
+    stream_formals: stream_site::formals::FormalSuppliers,
+    captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
@@ -202,15 +321,24 @@ struct Frame<'a> {
 }
 
 impl<'a> Verify<'a> {
-    fn checked_stream_site(&self, id: ExprId) -> Option<StreamSite> {
-        StreamSite::admit(self.source, id, &self.captura, |body| {
-            let function = *self.bodies.get(&body)?;
-            let code = self.image.functions.get(function.0 as usize)?;
-            (code.arity == 1
-                && code.variables.is_empty()
-                && self.image.capture_heads(function).next().is_none())
-            .then_some(function)
-        })
+    fn checked_stream_site(&self, owner: Owner<'_>, id: ExprId) -> Option<StreamSite> {
+        StreamSite::admit(
+            self.source,
+            id,
+            &self.captura,
+            |body| {
+                let function = *self.bodies.get(&body)?;
+                let code = self.image.functions.get(function.0 as usize)?;
+                (code.arity == 1
+                    && code.variables.is_empty()
+                    && self.image.capture_heads(function).next().is_none())
+                .then_some(function)
+            },
+            self.local_stream_aliases,
+            &self.stream_formals,
+            self.captured_streams
+                .callback_at(Some((owner.origin, owner.body)), id),
+        )
     }
 
     fn new(source: &'a HirProgram, image: &'a ExecutableModule) -> Result<Self, Error> {
@@ -269,6 +397,9 @@ impl<'a> Verify<'a> {
             globals: HashMap::new(),
             callables: HashMap::new(),
             captura: captura::CapturaBindings::new(source, image.islands),
+            local_stream_aliases: false,
+            stream_formals: Default::default(),
+            captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             call_evidence: if image.general_actions() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
@@ -500,7 +631,12 @@ impl<'a> Verify<'a> {
                     || !def.scheme.constraints.is_empty()
                     || !def.scheme.row_lacks.is_empty()
                     || def.scheme.ty != self.source.node(body).ty
-                    || !startup::value_type(&def.scheme.ty)
+                    || !startup::initializer_value(
+                        ExecutionIr::from_prepared(self.source),
+                        function.origin,
+                        def,
+                        self.image.startup_claim,
+                    )
                     || scalar(&def.scheme.ty)
                         .or_else(|| self.whole_types.get(&def.scheme.ty).copied())
                         != Some(function.result)
@@ -778,6 +914,12 @@ impl<'a> Verify<'a> {
                 "unverified callable-formal supplier",
             ));
         }
+        if !self.stream_formals.verified() {
+            return Err(diagnose(
+                Span::default(),
+                "unverified stream-formal supplier",
+            ));
+        }
         if self.pc != self.image.code.len()
             || self.constant != self.image.constants.len()
             || self.site != self.image.sites.len()
@@ -839,7 +981,7 @@ impl<'a> Verify<'a> {
                 ExecutionIr::from_prepared(self.source),
                 frame.owner.origin,
                 id,
-                self.image.startup_matmul,
+                self.image.startup_claim,
             )
         {
             return Err(invalid(
@@ -1325,7 +1467,8 @@ impl<'a> Verify<'a> {
                 }
                 frame.next_register += args.len();
                 self.site += 1;
-                let returns_to_frame = match (target, call.callee) {
+                let callee = call.callee;
+                let returns_to_frame = match (target, callee) {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)
@@ -1394,7 +1537,8 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (Target::Builtin(_), Callee::Stream(actual))
-                        if self.image.islands && self.checked_stream_site(id) == Some(actual) =>
+                        if self.image.islands
+                            && self.checked_stream_site(frame.owner, id) == Some(actual) =>
                     {
                         false
                     }
@@ -1434,7 +1578,7 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(_), Callee::Native(actual))
                         if self.image.islands
                             && (actual.operation != CoreOp::StreamCollect
-                                || self.checked_stream_site(id).is_none())
+                                || self.checked_stream_site(frame.owner, id).is_none())
                             && (actual.operation != CoreOp::QueryMaterialize
                                 || self.query_site(id).is_none())
                             && (if initializer {
@@ -1442,7 +1586,7 @@ impl<'a> Verify<'a> {
                                     ExecutionIr::from_prepared(self.source),
                                     frame.owner.origin,
                                     id,
-                                    self.image.startup_matmul,
+                                    self.image.startup_claim,
                                 )
                             } else {
                                 self.image
@@ -1697,6 +1841,16 @@ impl<'a> Verify<'a> {
                     return Err(invalid(
                         "callable-formal supplier differs from its checked source site",
                     ));
+                }
+                if !self.stream_formals.verify_supply(
+                    self.source,
+                    id,
+                    target,
+                    args,
+                    callee,
+                    |body| self.bodies.get(&body).copied(),
+                ) {
+                    return Err(invalid("invalid stream-formal supplier transfer"));
                 }
                 return Ok(dest);
             }
