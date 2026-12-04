@@ -20,6 +20,10 @@ for later snapshots.
 
 ## Unreleased
 
+- **Transitus (0.101.01 Probatio V):** Optionally attribute bounded reference
+  evaluator entries to startup, roots, callbacks and actual VM transfers.
+  Preserve schema-2 receipt compatibility and the HIR default.
+
 - **Spectrum:** Add full and index-selected symmetric real eigensolvers in
   `lin`, and `lin.eigsh_apply` for budgeted matrix-free approximations
   with measured residuals, not certified eigenvalue indices. Cover the new

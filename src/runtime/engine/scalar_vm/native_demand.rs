@@ -106,6 +106,18 @@ pub(super) struct NativeReturn {
     _storage: resources::MemoryReservation,
 }
 
+#[cfg(feature = "backend-audit")]
+impl NativeReturn {
+    pub(super) fn trace_family(&self) -> &'static str {
+        match self.family {
+            NativeFamily::Stream => "stream_demand",
+            NativeFamily::Query => "query_demand",
+            NativeFamily::Traversal => "sequence_traversal",
+            NativeFamily::Spectral => "spectral_operator",
+        }
+    }
+}
+
 struct CallbackLease {
     register_base: usize,
     scope_base: usize,
