@@ -7,7 +7,7 @@ use super::{
 use crate::{
     builtins::{self, Availability, Effect},
     core::{operation::Operation, semantics::CallbackBehavior},
-    hir::{CoreOp, DirectSlot, KernelFamily, LexicalSlots, LiftMode},
+    hir::{CoreOp, DirectSlot, KernelFamily, LexicalSlots, LiftMode, Target},
     resolve::SymbolId,
     types::Prim,
 };
@@ -26,6 +26,7 @@ enum Kind {
     Range,
     IntegralArray,
     RealArray,
+    BoolArray,
 }
 
 impl Kind {
@@ -38,6 +39,7 @@ impl Kind {
             _ => match ty.array_element() {
                 Some(Type::Prim(Prim::Z)) => Some(Self::IntegralArray),
                 Some(Type::Prim(Prim::R)) => Some(Self::RealArray),
+                Some(Type::Prim(Prim::B)) => Some(Self::BoolArray),
                 _ => None,
             },
         }
@@ -218,10 +220,21 @@ impl Discover<'_> {
                 self.expr(owner, slot, shape, Kind::Shape, depth + 1)?;
                 self.expr(owner, slot, items, Kind::Range, depth + 1)
             }
-            (Kind::RealArray, _) => {
+            (Kind::RealArray, ExprKind::Call(Target::Builtin(CoreOp::ToReal), _)) => {
                 let [array] =
                     self.site::<1>(owner, id, CoreOp::ToReal, Some(LiftMode::LeftArray))?;
                 self.expr(owner, slot, array, Kind::IntegralArray, depth + 1)
+            }
+            (Kind::RealArray, ExprKind::Call(Target::Builtin(CoreOp::Negate), _)) => {
+                let [array] =
+                    self.site::<1>(owner, id, CoreOp::Negate, Some(LiftMode::LeftArray))?;
+                self.expr(owner, slot, array, Kind::RealArray, depth + 1)
+            }
+            (Kind::BoolArray, ExprKind::Call(Target::Builtin(CoreOp::Le), _)) => {
+                let [left, right] =
+                    self.site::<2>(owner, id, CoreOp::Le, Some(LiftMode::ArrayPair))?;
+                self.expr(owner, slot, left, Kind::RealArray, depth + 1)?;
+                self.expr(owner, slot, right, Kind::RealArray, depth + 1)
             }
             _ => None,
         }
@@ -238,6 +251,14 @@ impl Discover<'_> {
         let node = self.ir.program().node(id);
         let operands: [ExprId; ARITY] = call.operands().try_into().ok()?;
         let spec = builtins::for_operation(operation)?;
+        let evidence = if operation == CoreOp::Negate {
+            // Keep the exact Numeric witness, but use the startup owner and
+            // family below; this does not authorize staged Negate fusion.
+            NativeKernelSite::admit_dense_negate(self.ir, id).is_some()
+        } else {
+            matches!(&node.evidence, Some(Operation::Builtin(name))
+                if builtins::lookup(name).and_then(|entry| entry.op) == Some(operation))
+        };
         if operation != call.operation()
             || spec.arity != ARITY
             || spec.availability != Availability::Runtime
@@ -245,8 +266,7 @@ impl Discover<'_> {
             || call.schema().is_some()
             || node.callee_type.is_some()
             || call.result() != &node.ty
-            || !matches!(&node.evidence, Some(Operation::Builtin(name))
-                if builtins::lookup(name).and_then(|entry| entry.op) == Some(operation))
+            || !evidence
         {
             return None;
         }
@@ -284,6 +304,8 @@ mod tests {
     use crate::{parser, semantic};
 
     const SLOTS: &str = include_str!("../../../../../benchmarks/initium_ii/eager-range-slots.flx");
+    const COMPARE: &str =
+        include_str!("../../../../../benchmarks/initium_ii/eager-real-compare.flx");
 
     #[test]
     fn closed_data_rejects_forged_read_operation_lift_and_startup_lease() {
@@ -372,6 +394,79 @@ mod tests {
             SLOTS.replace("lo := 1z", "lo := + 0z 1z"),
             SLOTS.replace("a := :r integral", "a := :r integral\nb := + a 1r"),
         ] {
+            let syntax = parser::parse(&source).unwrap();
+            let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+            assert!(
+                ExecutableModule::admit_closed_data_islands(prepared.execution_ir())
+                    .unwrap()
+                    .is_none(),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn closed_data_real_compare_rederives_owner_lift_operands_and_evidence() {
+        let syntax = parser::parse(COMPARE).unwrap();
+        let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::islands_closed_data(ir).unwrap();
+        let StartupClaim::ClosedData(proof) = &image.startup_claim else {
+            panic!("missing comparison recipe");
+        };
+        let proof = proof.clone();
+        let compare = proof
+            .0
+            .sites
+            .iter()
+            .position(|site| site.kernel.operation == CoreOp::Le)
+            .unwrap();
+        let negates: Vec<_> = proof
+            .0
+            .sites
+            .iter()
+            .filter(|site| site.kernel.operation == CoreOp::Negate)
+            .collect();
+        let [standalone, nested] = negates.as_slice() else {
+            panic!("expected two independent negations");
+        };
+        assert_ne!(standalone.owner, nested.owner);
+        assert_eq!(nested.owner, proof.0.sites[compare].owner);
+        assert_eq!(proof.0.sites.len(), 6);
+
+        let mut forged = proof.0.sites.clone();
+        forged[compare].owner = standalone.owner;
+        image.startup_claim = StartupClaim::ClosedData(DataStartup(Rc::new(Recipe {
+            sites: forged,
+            reads: proof.0.reads.clone(),
+        })));
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.startup_claim = StartupClaim::ClosedData(proof);
+
+        let at = image
+            .sites
+            .iter()
+            .position(|site| matches!(site.callee, Callee::Native(kernel) if kernel.operation == CoreOp::Le))
+            .unwrap();
+        let original = image.sites[at].clone();
+        assert_eq!(original.lift, Some(LiftMode::ArrayPair));
+        image.sites[at].lift = Some(LiftMode::LeftArray);
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites[at] = original.clone();
+        image.sites[at].operands.first.0 += 1;
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites[at] = original.clone();
+        image.sites[at].evidence = Some(Operation::Builtin(">".into()));
+        assert!(verify::module_with_closed_data(ir, &image).is_err());
+        image.sites[at] = original;
+        verify::module_with_closed_data(ir, &image).unwrap();
+        assert!(VerifiedStartup::claim(ir, &image).unwrap().is_some());
+    }
+
+    #[test]
+    fn closed_data_real_compare_declines_other_relations_and_scalar_broadcast() {
+        for operation in ["< (-: a) a", "<= (-: a) 0r", "<= -1r a"] {
+            let source = COMPARE.replace("<= (-: a) a", operation);
             let syntax = parser::parse(&source).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
             assert!(

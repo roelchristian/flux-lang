@@ -1,0 +1,7 @@
+a := :r (form [3n] (.. -1z 1z))
+neg := -: a
+mask := <= (-: a) a
+
+!^ =>
+    ! print (,. neg)
+    ! print (,. mask)
