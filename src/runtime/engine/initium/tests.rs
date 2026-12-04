@@ -712,14 +712,31 @@ fn initium_eager_matmul_preserves_authored_failures_work_caps_and_cancellation()
 }
 
 #[test]
-fn initium_eager_matmul_uses_existing_ravel_but_does_not_claim_the_structure_root() {
+fn initium_eager_matmul_composes_with_existing_ravel_and_late_structure_reads() {
     const STRUCTURE: &str = include_str!("../../../../benchmarks/transitus/structure.flx");
     let ravel = format!("<< arr\n{EAGER_MATMUL}!^ =>\n    ! print (arr.ravel product)\n");
-    for (source, expected_stdout, admitted) in [
-        (ravel.as_str(), b"[19 22 43 50]\n".as_slice(), true),
-        (STRUCTURE, b"[2 2]\n[19 22 43 50]\n".as_slice(), false),
+    for (source, expected_stdout, shaped) in [
+        (ravel.as_str(), b"[19 22 43 50]\n".as_slice(), false),
+        (STRUCTURE, b"[2 2]\n[19 22 43 50]\n".as_slice(), true),
     ] {
         program(source, |ready| {
+            if shaped {
+                use crate::core::shape::{Dimension::Exact, Refinement};
+
+                let hir = ready.hir();
+                let callable = hir
+                    .groups
+                    .iter()
+                    .flatten()
+                    .find(|d| !d.formals.is_empty())
+                    .unwrap();
+                let contract = hir.shape_contracts(callable.symbol).unwrap();
+                assert!(matches!(contract.inputs.as_slice(),
+                    [Some(Refinement::Array(dims))] if dims.as_ref() == [Exact(2), Exact(2)]));
+                // The checker proves the fixed result from the formal's
+                // admitted shape. No dynamic output obligation is emitted.
+                assert!(contract.output.is_none());
+            }
             for optimize in [false, true] {
                 let options = RuntimeOptions {
                     optimize,
@@ -731,22 +748,34 @@ fn initium_eager_matmul_uses_existing_ravel_but_does_not_claim_the_structure_roo
                 let (status, _, work) = expected.unwrap();
                 let ((output, vm), transitions) =
                     trace(|| ExecutionBackend::Vm.during(|| measured(&ready, false, options)));
-                if admitted {
-                    assert_eq!(output, reference);
-                    let (actual_status, metrics, actual_work) = vm.unwrap();
-                    assert_eq!((actual_status, actual_work), (status, work));
-                    assert_eq!(metrics.vm_startup_initializer_publications, 3);
-                    assert_eq!(metrics.nucleus_array_calls, 4);
-                    assert_eq!(metrics.hir_dispatches, 0);
-                    assert_eq!(metrics.hir_fallback_dispatches, 0);
-                    assert_eq!(metrics.hir_root_action_entries, 0);
+                assert_eq!(output, reference);
+                let (actual_status, metrics, actual_work) = vm.unwrap();
+                assert_eq!((actual_status, actual_work), (status, work));
+                assert_eq!(metrics.vm_startup_initializer_entries, 3);
+                assert_eq!(metrics.vm_startup_initializer_returns, 3);
+                assert_eq!(metrics.vm_startup_initializer_publications, 3);
+                let published: Vec<_> = transitions
+                    .iter()
+                    .filter_map(|transition| match transition {
+                        Transition::Publish(slot, ..) => Some(*slot),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(published, [0, 1, 2]);
+                assert_eq!(metrics.hir_dispatches, 0);
+                assert_eq!(metrics.hir_fallback_dispatches, 0);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+                if shaped {
+                    assert_eq!(status, 0);
+                    assert_eq!(work, 61);
+                    assert_eq!(metrics.vm_shape_calls, 1);
+                    assert_eq!(metrics.vm_shape_returns, 0);
+                    assert_eq!(metrics.vm_root_action_forced, 1);
+                    assert_eq!(metrics.vm_ready_packed_commits, 0);
+                    assert_eq!(metrics.vm_ready_packed_replays, 0);
                 } else {
-                    assert!(output.is_empty());
-                    assert!(transitions.is_empty());
-                    assert_eq!(
-                        vm.unwrap_err().message,
-                        "R0001: VM backend cannot own this program entry"
-                    );
+                    // Preserve the independently enrolled qualified ravel cohort.
+                    assert_eq!(metrics.nucleus_array_calls, 4);
                 }
             }
         });
