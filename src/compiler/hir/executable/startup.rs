@@ -11,6 +11,9 @@ use crate::{
 };
 use std::{borrow::Cow, fmt::Write, rc::Rc};
 
+mod matmul;
+pub(super) use matmul::MatmulStartup;
+
 /// Closed, bounded register types for startup. Streams and queries carry
 /// latent native demand, and cannot be smuggled in through another carrier.
 pub(super) fn value_type(ty: &Type) -> bool {
@@ -27,7 +30,12 @@ pub(super) fn value_type(ty: &Type) -> bool {
 
 /// Classify only the current expression. The iterative executable verifier
 /// separately proves exact child order, checked operand types and return.
-pub(super) fn may_evaluate(ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> bool {
+pub(super) fn may_evaluate(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    id: ExprId,
+    matmul: Option<MatmulStartup>,
+) -> bool {
     let source = ir.program();
     let Some(def) = owner.definition(source) else {
         return false;
@@ -59,7 +67,7 @@ pub(super) fn may_evaluate(ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> bo
             suspended: true, ..
         } => matches!(&node.ty, Type::Action(_)),
         ExprKind::Call(Target::Builtin(op), args) => {
-            NativeKernelSite::admit_initializer(ir, id).is_some()
+            initializer_kernel(ir, owner, id, matmul).is_some()
                 || node
                     .lift_mode
                     .is_none_or(|mode| mode == super::LiftMode::Scalar)
@@ -71,6 +79,17 @@ pub(super) fn may_evaluate(ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> bo
         }
         _ => false,
     }
+}
+
+pub(super) fn initializer_kernel(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    id: ExprId,
+    matmul: Option<MatmulStartup>,
+) -> Option<NativeKernelSite> {
+    matmul
+        .and_then(|proof| proof.kernel(ir, owner, id))
+        .or_else(|| NativeKernelSite::admit_initializer(ir, id))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +217,7 @@ pub(crate) struct VerifiedStartup {
     schedule: Startup,
     slots: Rc<LexicalSlots>,
     initializers: Box<[FunctionId]>,
+    matmul: Option<MatmulStartup>,
 }
 
 /// A value crosses from an initializer image only through this lexical
@@ -258,6 +278,7 @@ impl VerifiedStartup {
             schedule,
             slots,
             initializers,
+            matmul: image.startup_matmul,
         }))
     }
 
@@ -283,6 +304,12 @@ impl VerifiedStartup {
         schedule: &Startup,
         ids: &[FunctionId],
     ) -> Result<bool, Error> {
+        if image.startup_matmul.is_some() && image.startup_matmul != MatmulStartup::derive(ir) {
+            return Err(diagnose(
+                Span::default(),
+                "incorrect eager matrix product certificate",
+            ));
+        }
         let program = ir.program();
         let mut initializers = ids.iter();
         let mut supported = true;
@@ -415,6 +442,7 @@ impl VerifiedStartup {
         self.verify_source(ir)?;
         self.schedule.verify(ir)?;
         if self.initializers != Self::image_initializers(image)
+            || self.matmul != image.startup_matmul
             || !Self::check_functions(ir, image, &self.schedule, &self.initializers)?
         {
             return Err(diagnose(

@@ -560,6 +560,7 @@ pub(crate) struct ExecutableModule {
     /// Install callable shells before each group's eager initializers.
     groups: Vec<Group>,
     islands: bool,
+    startup_matmul: Option<startup::MatmulStartup>,
     // Exact values supplied by a separately verified startup, never executable
     // transfers. Only an explicitly composed Action image can have imports.
     action_imports: Vec<StartupImport>,
@@ -1084,6 +1085,17 @@ impl ExecutableModule {
         let image = lower::actions(ir);
         if let Some(image) = &image {
             verify::module(ir, image)?;
+        }
+        Ok(image)
+    }
+
+    pub(crate) fn admit_eager_matmul_islands(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
+        let image = lower::islands_eager_matmul(ir);
+        if let Some(image) = &image {
+            verify::module_with_eager_matmul(ir, image)?;
+            if VerifiedStartup::claim(ir, image)?.is_none() {
+                return Ok(None);
+            }
         }
         Ok(image)
     }
