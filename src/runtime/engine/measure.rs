@@ -114,6 +114,7 @@ counters! {
     vm_fold_callback_resumes: VmFoldCallbackResume,
     vm_fold_callback_vm_returns: VmFoldCallbackVmReturn,
     vm_closed_optional_calls: VmClosedOptional,
+    vm_exact_root_reads: VmExactRootRead,
     vm_native_spectrum_calls: VmNativeSpectrumCall,
     vm_match_selected: VmMatchSelected,
     vm_match_dispatched: VmMatchDispatched,

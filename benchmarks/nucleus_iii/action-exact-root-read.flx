@@ -1,0 +1,21 @@
+real_shape(a:array[r]):[n] := dim a
+bool_shape(a:array[b]):[n] := dim a
+
+!^ =>
+    real := |: (form [2n 3n] [-0.0r 1r -2r 0.0r 3r -4r])
+    flags := form [3n] [1b 0b 1b]
+    rank_zero := form [] [-0.0r]
+    empty : array[r] := form [2n 0n] []
+    ! print (real_shape real)
+    ! print (bool_shape flags)
+    ! print (.: [1n 1n] real)
+    ! print (.: [3n 2n] real)
+    ! print (.: [2n] flags)
+    ! print (.: [4n] flags)
+    ! print (.: [1n] real)
+    ! print (.: [0n 1n] real)
+    ! print (.: [2n 1n] empty)
+    ! print (?! .: [] rank_zero)
+    ! print (== (real_shape real) [3n 2n])
+    ! print (== (bool_shape flags) [3n 2n])
+    ! print (== [1n 2n] [0n 2n])

@@ -943,6 +943,42 @@ fn scalar_kernel(op: CoreOp) -> bool {
     )
 }
 
+/// Only the exact closed body `dim FORMAL` of a named real or Boolean array
+/// helper can reuse the ordinary action dense-read kernel under that owner.
+fn named_formal_shape(
+    ir: ExecutionIr<'_>,
+    owner: Origin,
+    source: ExprId,
+) -> Option<super::NativeKernelSite> {
+    let p = ir.program();
+    let def = owner.definition(p)?;
+    let &[formal] = def.formals.as_slice() else {
+        return None;
+    };
+    let call = ir.kernel_call(source)?;
+    let &[input] = call.operands() else {
+        return None;
+    };
+    if def.body != source
+        || call.operation() != CoreOp::ArrayShape
+        || !matches!(p.node(input).kind, ExprKind::Load(symbol) if symbol == formal)
+        || !matches!(
+            p.node(input).ty.array_element(),
+            Some(Type::Prim(Prim::R | Prim::B))
+        )
+    {
+        return None;
+    }
+    let slots = p.lexical_slots()?;
+    let slot = slots.binding(formal)?;
+    if slots.entry(source) != Some(slot.layout)
+        || slots.read(input) != Some(super::DirectSlot::Current(slot.index))
+    {
+        return None;
+    }
+    super::NativeKernelSite::admit_action_dense_read(ir, source)
+}
+
 fn diagnose(span: Span, message: &str) -> Error {
     crate::diagnostic::Diagnostic::new(
         crate::diagnostic::Category::InvalidHir,
@@ -1140,11 +1176,19 @@ impl ExecutableModule {
     ) -> Option<super::NativeKernelSite> {
         super::NativeKernelSite::admit(ir, source)
             .or_else(|| {
-                if self.general_actions() && matches!(owner, Origin::ActionBody { .. }) {
-                    super::NativeKernelSite::admit_action_form(ir, source)
-                        .or_else(|| super::NativeKernelSite::admit_action_dense_read(ir, source))
-                } else {
-                    None
+                if !self.general_actions() {
+                    return None;
+                }
+                match owner {
+                    Origin::ActionBody { .. } => {
+                        super::NativeKernelSite::admit_action_form(ir, source)
+                            .or_else(|| {
+                                super::NativeKernelSite::admit_action_dense_read(ir, source)
+                            })
+                            .or_else(|| super::NativeKernelSite::admit_exact_root_read(ir, source))
+                    }
+                    Origin::Named { .. } => named_formal_shape(ir, owner, source),
+                    _ => None,
                 }
             })
             .or_else(|| {
