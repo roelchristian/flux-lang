@@ -90,6 +90,8 @@ fn module_with_policy(
     if verifier.local_stream_aliases && image.action_imports.is_empty() {
         verifier.stream_formals =
             stream_site::formals::FormalSuppliers::derive(ir.program(), &verifier.captura);
+        verifier.captured_streams =
+            stream_site::captures::ScopedPlans::derive(ir.program(), &verifier.captura);
     } else if verifier.local_stream_aliases {
         let stream = startup
             .map(|plan| plan.stream_import(ir, &image.action_imports))
@@ -194,6 +196,7 @@ struct Verify<'a> {
     captura: captura::CapturaBindings,
     local_stream_aliases: bool,
     stream_formals: stream_site::formals::FormalSuppliers,
+    captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
@@ -218,7 +221,7 @@ struct Frame<'a> {
 }
 
 impl<'a> Verify<'a> {
-    fn checked_stream_site(&self, id: ExprId) -> Option<StreamSite> {
+    fn checked_stream_site(&self, owner: Owner<'_>, id: ExprId) -> Option<StreamSite> {
         StreamSite::admit(
             self.source,
             id,
@@ -233,6 +236,8 @@ impl<'a> Verify<'a> {
             },
             self.local_stream_aliases,
             &self.stream_formals,
+            self.captured_streams
+                .callback_at(Some((owner.origin, owner.body)), id),
         )
     }
 
@@ -294,6 +299,7 @@ impl<'a> Verify<'a> {
             captura: captura::CapturaBindings::new(source, image.islands),
             local_stream_aliases: false,
             stream_formals: Default::default(),
+            captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             call_evidence: if image.general_actions() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
@@ -1431,7 +1437,8 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (Target::Builtin(_), Callee::Stream(actual))
-                        if self.image.islands && self.checked_stream_site(id) == Some(actual) =>
+                        if self.image.islands
+                            && self.checked_stream_site(frame.owner, id) == Some(actual) =>
                     {
                         false
                     }
@@ -1471,7 +1478,7 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(_), Callee::Native(actual))
                         if self.image.islands
                             && (actual.operation != CoreOp::StreamCollect
-                                || self.checked_stream_site(id).is_none())
+                                || self.checked_stream_site(frame.owner, id).is_none())
                             && (actual.operation != CoreOp::QueryMaterialize
                                 || self.query_site(id).is_none())
                             && (if initializer {

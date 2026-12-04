@@ -41,6 +41,7 @@ struct Lower<'a> {
     captura: captura::CapturaBindings,
     local_stream_aliases: bool,
     stream_formals: stream_site::formals::FormalSuppliers,
+    captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
@@ -156,6 +157,7 @@ impl<'a> Lower<'a> {
             captura: captura::CapturaBindings::new(source, islands),
             local_stream_aliases: false,
             stream_formals: Default::default(),
+            captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             call_evidence: Default::default(),
             bodies: HashMap::new(),
@@ -992,6 +994,12 @@ impl<'a> Lower<'a> {
                             owner,
                             self.local_stream_aliases,
                             &self.stream_formals,
+                            self.captured_streams.callback_at(
+                                self.active_owner
+                                    .as_ref()
+                                    .map(|(owner, body, _)| (*owner, *body)),
+                                id,
+                            ),
                         ) {
                             Callee::Stream(site)
                         } else if let Some(site) =

@@ -2,6 +2,7 @@
 //! A stream type alone does not prove ownership of its deferred callbacks.
 use super::*;
 
+pub(super) mod captures;
 pub(super) mod formals;
 
 const LOCAL_ALIAS_LIMIT: usize = 32;
@@ -12,7 +13,7 @@ pub(crate) struct StreamSite {
     pub(crate) operation: CoreOp,
     pub(crate) callback: Option<FunctionId>,
     /// A terminal with independently verified immutable producer ownership,
-    /// reached through a local read or its sealed direct formal suppliers.
+    /// reached through a local/captured read or its sealed direct formal suppliers.
     /// For this cohort, callback is the sole deferred target, not a callee.
     pub(crate) stored: bool,
 }
@@ -160,6 +161,7 @@ impl StreamSite {
         owner: impl Fn(ExprId) -> Option<FunctionId>,
         local_aliases: bool,
         formals: &formals::FormalSuppliers,
+        scoped_capture: Option<Option<ExprId>>,
     ) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(id)?;
         if call.lift().is_some() || !Self::can_stage(call.operation()) {
@@ -183,7 +185,7 @@ impl StreamSite {
                     if !local_aliases {
                         return None;
                     }
-                    let callback = formals.callback_at(id)?;
+                    let callback = formals.callback_at(id).or(scoped_capture)?;
                     stored = true;
                     if let Some(body) = callback {
                         Some(owner(body)?)
@@ -297,6 +299,7 @@ mod tests {
                     |_| Some(FunctionId(0)),
                     true,
                     &formals::FormalSuppliers::default(),
+                    None,
                 )
             })
             .collect()

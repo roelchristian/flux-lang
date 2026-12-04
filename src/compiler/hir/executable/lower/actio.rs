@@ -58,6 +58,7 @@ fn actions_with_claims(
     if local_stream_aliases && imports.is_empty() {
         lower.stream_formals =
             stream_site::formals::FormalSuppliers::derive(source, &lower.captura);
+        lower.captured_streams = stream_site::captures::ScopedPlans::derive(source, &lower.captura);
     } else if let Some(proof) = stream {
         if imports != [proof.import] {
             return None;

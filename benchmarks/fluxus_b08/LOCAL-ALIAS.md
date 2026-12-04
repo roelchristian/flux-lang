@@ -47,3 +47,14 @@ image. The legacy Preview probe and default selection are unchanged.
 
 Computed or anonymous producers, nested stream carriers, extra stages,
 eager terminals and multiple eager declarations are outside this cohort.
+
+## One captured stream in a nonescaping scoped collector
+
+`scoped-captured.flx` exercises a named unary consumer whose whole body
+collects the exact immutable plan published in its own defining ordinary
+block. The sole authored ingress is the block's direct saturated tail call,
+after publication. The existing linked capture lease and verified read are
+used; neither the plan nor the callable escapes. Direct invocation from a
+different scope, forwarding, reification, multiple ingress sites, a second
+deferred callback and stored returned factories remain outside this cohort.
+Two activations verify that captured values do not alias another invocation.

@@ -1,0 +1,15 @@
+<< stream
+
+add(x:n):n := + x 1n
+
+run(start:n):[n] :=
+    saved := stream.map &add (stream.range start 2n)
+    sibling := stream.map &add (stream.range (+ start 9n) 2n)
+    read_stored(k:n):[n] := stream.collect saved
+    read_stored 0n
+
+!^ =>
+    ! print "before"
+    ! print (run 1n)
+    ! print (run 3n)
+    ! print "after"

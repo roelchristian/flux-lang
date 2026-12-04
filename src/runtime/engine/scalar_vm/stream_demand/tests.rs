@@ -824,3 +824,160 @@ fn strict_stream_eager_startup_preserves_controlled_cancellation_checkpoints() {
     }
     assert!(settled && cancelled_during_demand);
 }
+
+const SCOPED_CAPTURE: &str =
+    include_str!("../../../../../benchmarks/fluxus_b08/scoped-captured.flx");
+
+#[test]
+fn strict_scoped_stream_capture_owns_only_the_exact_nonescaping_ingress() {
+    use crate::ExecutionBackend;
+    let escape =
+        SCOPED_CAPTURE.replace("read_stored 0n", "callee := &read_stored\n    @ callee 0n");
+    assert_ne!(escape, SCOPED_CAPTURE);
+    for (source, admitted) in [(SCOPED_CAPTURE, true), (escape.as_str(), false)] {
+        let syntax = parser::parse(source).unwrap();
+        let checked = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                backend.during(|| {
+                    let mut output = Vec::new();
+                    let mut execute = || {
+                        checked.run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            true,
+                        )
+                    };
+                    let result = if backend == ExecutionBackend::Vm {
+                        watch::during(execute)
+                    } else {
+                        execute()
+                    };
+                    (result, output)
+                })
+            };
+            let expected = b"before\n[2 3]\n[4 5]\nafter\n";
+            let (hir, stdout) = run(ExecutionBackend::Hir);
+            let (hir_result, _, hir_work) = hir.unwrap();
+            assert_eq!(hir_result.status, 0);
+            assert_eq!(stdout, expected);
+            let (vm, stdout) = run(ExecutionBackend::Vm);
+            if admitted {
+                let (result, metrics, work) = vm.unwrap();
+                assert_eq!(result.status, 0);
+                assert_eq!(stdout, expected);
+                assert_eq!(work.unwrap().work_units, hir_work.unwrap().work_units);
+                assert_eq!(metrics.hir_dispatches, 0);
+                assert_eq!(metrics.hir_fallback_dispatches, 0);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+                assert_eq!(metrics.vm_owned_stream_collects, 2);
+                assert_eq!(metrics.vm_stream_publications, 2);
+                assert_eq!(metrics.vm_stream_callback_entries, 4);
+                assert_eq!(metrics.vm_stream_callback_returns, 4);
+                assert!(metrics.vm_linked_capture_reads >= 2);
+                let (preview, stdout) = run(ExecutionBackend::Preview);
+                let (result, metrics, _) = preview.unwrap();
+                assert_eq!(result.status, 0);
+                assert_eq!(stdout, expected);
+                assert_eq!(metrics.vm_owned_stream_collects, 0);
+            } else {
+                assert_eq!(
+                    vm.unwrap_err().message,
+                    "R0001: VM backend cannot own this program entry"
+                );
+                assert!(stdout.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn strict_scoped_stream_capture_preserves_fault_work_and_cancellation_order() {
+    use crate::{CancellationToken, ExecutionBackend};
+    let source = SCOPED_CAPTURE.replace("+ x 1n", "// 12n (- 4n x)");
+    let syntax = parser::parse(&source).unwrap();
+    let checked = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..RuntimeOptions::default()
+        };
+        let run = |backend: ExecutionBackend, work, poll| {
+            let mut options = options;
+            options.resources.max_work = work;
+            backend.during(|| {
+                watch::during(|| {
+                    let mut output = Vec::new();
+                    let result = match poll {
+                        Some(count) => {
+                            let token = CancellationToken::new();
+                            during_poll_countdown(count, || {
+                                checked.run_with_host_cancellation(
+                                    &mut FsInput,
+                                    &mut std::io::empty(),
+                                    &[],
+                                    &mut output,
+                                    options,
+                                    &token,
+                                )
+                            })
+                        }
+                        None => checked.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                        ),
+                    }
+                    .map(|value| value.status);
+                    (result, output)
+                })
+            })
+        };
+        let max = options.resources.max_work;
+        let expected = run(ExecutionBackend::Hir, max, None);
+        assert_eq!(run(ExecutionBackend::Vm, max, None), expected);
+        assert_eq!(expected.1, b"before\n[4 6]\n");
+        let fault = expected.0.as_ref().unwrap_err();
+        assert_eq!(fault.start, source.find("// 12n").unwrap());
+        assert!(fault.message.contains("division by zero"));
+        let mut work_reached = false;
+        for work in 1..=256 {
+            let reference = run(ExecutionBackend::Hir, work, None);
+            assert_eq!(
+                run(ExecutionBackend::Vm, work, None),
+                reference,
+                "work={work}"
+            );
+            if reference == expected {
+                work_reached = true;
+                break;
+            }
+        }
+        assert!(work_reached);
+        if !optimize {
+            let mut poll_reached = false;
+            for poll in 0..512 {
+                let reference = run(ExecutionBackend::Hir, max, Some(poll));
+                assert_eq!(
+                    run(ExecutionBackend::Vm, max, Some(poll)),
+                    reference,
+                    "poll={poll}"
+                );
+                if reference == expected {
+                    poll_reached = true;
+                    break;
+                }
+                assert!(expected.1.starts_with(&reference.1));
+            }
+            assert!(poll_reached);
+        }
+    }
+}
