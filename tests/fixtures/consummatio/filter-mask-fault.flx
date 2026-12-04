@@ -1,0 +1,4 @@
+!^ =>
+    ! print "before"
+    ! print (?: [1b] [1z 2z])
+    ! print "never"

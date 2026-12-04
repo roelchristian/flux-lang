@@ -1,0 +1,9 @@
+above(threshold:z,value:z):b := > value threshold
+capture(threshold:z):z -> b := \value -> > value threshold
+values := [-1z 0z 1z 2z 3z]
+saved := ?: (@ &above 1z) values
+!^ =>
+    ! print saved
+    ! print (?: (capture 2z) values)
+    ! print (?: (@ &< 0z) values)
+    ! print (?: &.keep [.{keep := 1b, value := 7z} .{keep := 0b, value := 8z}])

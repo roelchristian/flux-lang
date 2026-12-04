@@ -61,6 +61,14 @@ impl ClosedNativeUnary {
     pub(super) fn body(&self) -> ExprId {
         self.user().0.body
     }
+
+    pub(super) fn environment(&self) -> &LexicalEnv {
+        self.user().1
+    }
+
+    pub(super) fn matches_descriptor(&self, expected: &CallableDescriptor) -> bool {
+        std::ptr::eq(self.user().0, expected)
+    }
 }
 
 /// Borrow the descriptor from the exact root value already resolved by
@@ -228,8 +236,13 @@ impl Eval<'_> {
     ) -> R<V> {
         let mark = self.frames.len();
         let value = run(self)?;
-        self.finish_frame_scope(mark, &value, |_| frame_free_type(output));
+        self.finish_checked_frame_scope(mark, &value, output);
         Ok(value)
+    }
+
+    /// Complete the same scope after a VM-owned callback continuation.
+    pub(super) fn finish_checked_frame_scope(&mut self, mark: usize, value: &V, output: &Type) {
+        self.finish_frame_scope(mark, value, |_| frame_free_type(output));
     }
 
     pub(in crate::hir_eval) fn stream_frame_scope(
@@ -281,7 +294,7 @@ impl Eval<'_> {
     /// evaluator. In debug builds our bridge must not carry these transient
     /// operands through the entire nested application.
     #[inline(never)]
-    fn prepare_scalar_dyadic(
+    pub(super) fn prepare_scalar_dyadic(
         &mut self,
         f: &V,
         a: (V, &Type),

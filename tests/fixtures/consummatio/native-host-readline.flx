@@ -1,0 +1,11 @@
+<< io
+keep(value:~a):~a := value
+reader(unused:z):!(?s^ioerr) := io.readln
+saved := keep io.readln
+!^ =>
+    returned := reader 0z
+    first := ! saved
+    second := ! returned
+    third := ! saved
+    fourth := ! returned
+    ! print (first,second,third,fourth)

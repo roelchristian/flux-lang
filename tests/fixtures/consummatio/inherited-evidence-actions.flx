@@ -1,0 +1,17 @@
+defer(x:~a):!~a := ! =>
+    x
+prefix(seed:~a,k:z):!~a := defer seed
+bias(x:z):z -> z := \y -> + x y
+!^ =>
+    first := defer 7z
+    second := defer "late"
+    third := defer .{second := 2z,first := 1z}
+    partial := @ &prefix .{second := 4z,first := 3z}
+    ! print (! first)
+    ! print (! second)
+    ! print (! third)
+    ! print (! first)
+    saved := ! (defer (bias 7z))
+    ! print (@ saved 5z)
+    later := @ partial 0z
+    ! print (! later)

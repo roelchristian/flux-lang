@@ -359,15 +359,22 @@ fn impulsus_layout_accounting_and_independent_roundtrip() {
         size_of::<Word16>()
     );
     println!("workload\tinstructions\tlocated_bytes\tcompact8_hot\tcompact8_provenance\tcompact8_extended\tcompact8_total\tcompact16_total\tcompact8_side_reads_per_scan\tcompact16_side_reads_per_scan");
-    let mixed_arms = MATCHING.replace("[] : 7z", "[] : +/ [7z]");
+    // Native Sum/Count are representable. Group keeps these encoding-only
+    // probes deliberately partial; structural instructions remain unencoded.
+    let mixed_arms = MATCHING.replace("[] : 7z", "[] : :z (# (=: &| [7z]))");
+    let captured_reads = CAPTURA.replace("# unrelated", "# (=: &| unrelated)");
     checked_image(MATCHING, true, |_, image| {
+        assert!(Code8::encode(&image.code).is_none());
+        assert!(Code16::encode(&image.code).is_none());
+    });
+    checked_image(CAPTURA, true, |_, image| {
         assert!(Code8::encode(&image.code).is_none());
         assert!(Code16::encode(&image.code).is_none());
     });
     for (name, source, islands) in [
         ("recursive_scalar", RECURSION, false),
         ("partial_and_indirect", VOCATIO, false),
-        ("captured_local", CAPTURA, true),
+        ("captured_local", captured_reads.as_str(), true),
         ("mixed_reference_match_arms", mixed_arms.as_str(), true),
     ] {
         checked_image(source, islands, |ir, mut image| {

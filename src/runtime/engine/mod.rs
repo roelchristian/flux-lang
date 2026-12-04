@@ -16,6 +16,10 @@ mod array_builder;
 #[cfg(feature = "backend-audit")]
 mod audit;
 #[cfg(feature = "backend-audit")]
+pub(crate) use audit::{
+    execution_api_scope, record_authority_guard, record_cancellation_observed, ExecutionApi,
+};
+#[cfg(feature = "backend-audit")]
 mod audit_trace;
 #[cfg(feature = "backend-audit")]
 #[doc(hidden)]

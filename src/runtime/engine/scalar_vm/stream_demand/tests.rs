@@ -276,7 +276,7 @@ fn strict_local_streams_replay_and_resume_nested_collects_without_reference_entr
 }
 
 #[test]
-fn strict_local_streams_refuse_a_second_callback_before_any_effect() {
+fn strict_local_streams_own_composed_callbacks_and_preserve_effect_order() {
     use crate::ExecutionBackend;
     let single = LOCAL.replace(
         "! =>\n    score 1n",
@@ -288,9 +288,9 @@ fn strict_local_streams_refuse_a_second_callback_before_any_effect() {
     );
     assert_ne!(single, LOCAL);
     assert_ne!(two, single);
-    for (source, expected, admitted) in [
-        (single, b"before\n7\nafter\n".as_slice(), true),
-        (two, b"before\n37\nafter\n".as_slice(), false),
+    for (source, expected) in [
+        (single, b"before\n7\nafter\n".as_slice()),
+        (two, b"before\n37\nafter\n".as_slice()),
     ] {
         let syntax = parser::parse(&source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
@@ -299,36 +299,40 @@ fn strict_local_streams_refuse_a_second_callback_before_any_effect() {
                 backend.during(|| {
                     watch::during(|| {
                         let mut output = Vec::new();
-                        let result = prepared
-                            .run_with_host_options(
-                                &mut FsInput,
-                                &mut std::io::empty(),
-                                &[],
-                                &mut output,
-                                RuntimeOptions {
-                                    optimize,
-                                    ..RuntimeOptions::default()
-                                },
-                            )
-                            .map(|value| value.status);
+                        let result = prepared.run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            true,
+                        );
                         (result, output)
                     })
                 })
             };
             let (reference, output) = run(ExecutionBackend::Hir);
-            assert_eq!(reference, Ok(0));
+            let (reference, _, work) = reference.unwrap();
+            assert_eq!(reference.status, 0);
             assert_eq!(output, expected);
             let (result, output) = run(ExecutionBackend::Vm);
-            if admitted {
-                assert_eq!(result, Ok(0));
-                assert_eq!(output, expected);
-            } else {
-                assert_eq!(
-                    result.unwrap_err().message,
-                    "R0001: VM backend cannot own this program entry"
-                );
-                assert!(output.is_empty(), "{output:?}");
-            }
+            let (result, metrics, actual) = result.unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(output, expected);
+            assert_eq!(actual.unwrap().work_units, work.unwrap().work_units);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.vm_owned_stream_collects, 2);
+            assert_eq!(metrics.vm_stream_publications, 2);
+            assert_eq!(
+                metrics.vm_stream_callback_entries,
+                metrics.vm_stream_callback_returns
+            );
+            assert!(metrics.vm_stream_callback_entries >= 3);
         }
     }
 }
@@ -420,13 +424,13 @@ fn formal_second_supplier_fault() -> String {
 }
 
 #[test]
-fn strict_stream_formal_owns_all_suppliers_or_refuses_before_the_root() {
+fn strict_stream_formal_owns_distinct_live_suppliers_without_reference_dispatch() {
     use crate::ExecutionBackend;
     let disagree = FORMAL.replace("later := stream.map &add", "later := stream.map &other");
     assert_ne!(FORMAL, disagree);
-    for (source, stdout, owned) in [
-        (FORMAL, b"before\n12\nafter\n".as_slice(), true),
-        (disagree.as_str(), b"before\n30\nafter\n".as_slice(), false),
+    for (source, stdout) in [
+        (FORMAL, b"before\n12\nafter\n".as_slice()),
+        (disagree.as_str(), b"before\n30\nafter\n".as_slice()),
     ] {
         let syntax = parser::parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
@@ -455,25 +459,17 @@ fn strict_stream_formal_owns_all_suppliers_or_refuses_before_the_root() {
             assert_eq!(result.status, 0);
             assert_eq!(output, stdout);
             let (machine, output) = run(ExecutionBackend::Vm);
-            if owned {
-                let (result, metrics, work) = machine.unwrap();
-                assert_eq!(result.status, 0);
-                assert_eq!(output, stdout);
-                assert_eq!(work.unwrap().work_units, reference_work.unwrap().work_units);
-                assert_eq!(metrics.hir_dispatches, 0);
-                assert_eq!(metrics.hir_fallback_dispatches, 0);
-                assert_eq!(metrics.hir_root_action_entries, 0);
-                assert_eq!(metrics.vm_owned_stream_collects, 2);
-                assert_eq!(metrics.vm_stream_publications, 2);
-                assert_eq!(metrics.vm_stream_callback_entries, 4);
-                assert_eq!(metrics.vm_stream_callback_returns, 4);
-            } else {
-                assert_eq!(
-                    machine.unwrap_err().message,
-                    "R0001: VM backend cannot own this program entry"
-                );
-                assert!(output.is_empty(), "{output:?}");
-            }
+            let (result, metrics, work) = machine.unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(output, stdout);
+            assert_eq!(work.unwrap().work_units, reference_work.unwrap().work_units);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.vm_owned_stream_collects, 2);
+            assert_eq!(metrics.vm_stream_publications, 2);
+            assert_eq!(metrics.vm_stream_callback_entries, 4);
+            assert_eq!(metrics.vm_stream_callback_returns, 4);
         }
     }
 }
@@ -664,7 +660,9 @@ fn strict_stream_eager_startup_publishes_a_deferred_plan_before_the_frozen_colle
             assert_eq!(preview.status, 0);
             assert_eq!(output, stdout);
             assert!(metrics.hir_dispatches > 0);
-            assert_eq!(metrics.vm_startup_initializer_publications, 0);
+            // Inert plan construction is now ordinary startup work. Preview
+            // still does not acquire ownership of the subsequent demand.
+            assert_eq!(metrics.vm_startup_initializer_publications, 1);
             assert_eq!(metrics.vm_owned_stream_collects, 0);
         }
     }
@@ -829,12 +827,12 @@ const SCOPED_CAPTURE: &str =
     include_str!("../../../../../benchmarks/fluxus_b08/scoped-captured.flx");
 
 #[test]
-fn strict_scoped_stream_capture_owns_only_the_exact_nonescaping_ingress() {
+fn strict_scoped_stream_capture_owns_direct_and_dynamic_ingress() {
     use crate::ExecutionBackend;
     let escape =
         SCOPED_CAPTURE.replace("read_stored 0n", "callee := &read_stored\n    @ callee 0n");
     assert_ne!(escape, SCOPED_CAPTURE);
-    for (source, admitted) in [(SCOPED_CAPTURE, true), (escape.as_str(), false)] {
+    for source in [SCOPED_CAPTURE, escape.as_str()] {
         let syntax = parser::parse(source).unwrap();
         let checked = prepare(&syntax, Mode::Script).unwrap();
         for optimize in [false, true] {
@@ -868,31 +866,23 @@ fn strict_scoped_stream_capture_owns_only_the_exact_nonescaping_ingress() {
             assert_eq!(hir_result.status, 0);
             assert_eq!(stdout, expected);
             let (vm, stdout) = run(ExecutionBackend::Vm);
-            if admitted {
-                let (result, metrics, work) = vm.unwrap();
-                assert_eq!(result.status, 0);
-                assert_eq!(stdout, expected);
-                assert_eq!(work.unwrap().work_units, hir_work.unwrap().work_units);
-                assert_eq!(metrics.hir_dispatches, 0);
-                assert_eq!(metrics.hir_fallback_dispatches, 0);
-                assert_eq!(metrics.hir_root_action_entries, 0);
-                assert_eq!(metrics.vm_owned_stream_collects, 2);
-                assert_eq!(metrics.vm_stream_publications, 2);
-                assert_eq!(metrics.vm_stream_callback_entries, 4);
-                assert_eq!(metrics.vm_stream_callback_returns, 4);
-                assert!(metrics.vm_linked_capture_reads >= 2);
-                let (preview, stdout) = run(ExecutionBackend::Preview);
-                let (result, metrics, _) = preview.unwrap();
-                assert_eq!(result.status, 0);
-                assert_eq!(stdout, expected);
-                assert_eq!(metrics.vm_owned_stream_collects, 0);
-            } else {
-                assert_eq!(
-                    vm.unwrap_err().message,
-                    "R0001: VM backend cannot own this program entry"
-                );
-                assert!(stdout.is_empty());
-            }
+            let (result, metrics, work) = vm.unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(stdout, expected);
+            assert_eq!(work.unwrap().work_units, hir_work.unwrap().work_units);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.vm_owned_stream_collects, 2);
+            assert_eq!(metrics.vm_stream_publications, 2);
+            assert_eq!(metrics.vm_stream_callback_entries, 4);
+            assert_eq!(metrics.vm_stream_callback_returns, 4);
+            assert!(metrics.vm_linked_capture_reads >= 2);
+            let (preview, stdout) = run(ExecutionBackend::Preview);
+            let (result, metrics, _) = preview.unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(stdout, expected);
+            assert_eq!(metrics.vm_owned_stream_collects, 0);
         }
     }
 }
@@ -988,7 +978,7 @@ const STORED_RETURN_FORMAL: &str =
     include_str!("../../../../../benchmarks/fluxus_b08/stored-return-formal.flx");
 
 #[test]
-fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
+fn strict_stream_returned_formal_owns_composed_factories_and_dynamic_transport() {
     use crate::ExecutionBackend;
 
     let escaped = RETURNED_FORMAL.replace("drain (make 3n)", "drain (@ &make 3n)");
@@ -1022,7 +1012,7 @@ fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
         "stream.map &advance (stream.range 1n k)",
         "stream.map &advance (stream.map &advance (stream.range 1n k))",
     );
-    for (source, expected, admitted) in [
+    for (source, expected, specialized) in [
         (
             RETURNED_FORMAL,
             b"before\n[2 3 4]\nafter\n".as_slice(),
@@ -1106,14 +1096,24 @@ fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
             assert_eq!(hir_result.status, 0);
             assert_eq!(stdout, expected);
             let (vm, stdout) = run(ExecutionBackend::Vm);
-            if admitted {
-                let (result, metrics, work) = vm.unwrap();
-                assert_eq!(result.status, 0);
-                assert_eq!(stdout, expected);
-                assert_eq!(work.unwrap().work_units, hir_work.unwrap().work_units);
-                assert_eq!(metrics.hir_dispatches, 0);
-                assert_eq!(metrics.hir_fallback_dispatches, 0);
-                assert_eq!(metrics.hir_root_action_entries, 0);
+            let (result, metrics, work) = vm.unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(stdout, expected);
+            assert_eq!(work.unwrap().work_units, hir_work.unwrap().work_units);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert!(metrics.vm_owned_stream_collects > 0);
+            assert_eq!(
+                metrics.vm_owned_stream_collects,
+                metrics.vm_stream_publications
+            );
+            assert_eq!(
+                metrics.vm_stream_callback_entries,
+                metrics.vm_stream_callback_returns
+            );
+            assert!(metrics.vm_stream_callback_entries >= 3);
+            if specialized {
                 assert_eq!(metrics.vm_owned_stream_collects, 1);
                 assert_eq!(metrics.vm_stream_publications, 1);
                 assert_eq!(metrics.vm_stream_callback_entries, 3);
@@ -1124,12 +1124,6 @@ fn strict_stream_returned_formal_owns_only_the_bounded_factory_chain() {
                 assert_eq!(result.status, 0);
                 assert_eq!(stdout, expected);
                 assert_eq!(metrics.vm_owned_stream_collects, 0);
-            } else {
-                assert_eq!(
-                    vm.unwrap_err().message,
-                    "R0001: VM backend cannot own this program entry"
-                );
-                assert!(stdout.is_empty(), "{stdout:?}");
             }
         }
     }
@@ -1203,7 +1197,7 @@ const COMPOSED_LOCAL_RETURN: &str =
     include_str!("../../../../../benchmarks/fluxus_b08/composed-local-return.flx");
 
 #[test]
-fn strict_composed_local_return_owns_startup_and_demand_without_widening_preview() {
+fn strict_composed_local_return_owns_general_startup_and_demand_without_widening_preview() {
     use crate::ExecutionBackend;
 
     let direct = COMPOSED_LOCAL_RETURN.replace(
@@ -1220,33 +1214,28 @@ fn strict_composed_local_return_owns_startup_and_demand_without_widening_preview
     let non_table = COMPOSED_LOCAL_RETURN
         .replace("#: .{id:=[1z 2z]}", "[1z 2z]")
         .replace("(:# rows)", "rows");
-    for (source, expected, admitted) in [
+    for (source, expected) in [
         (
             COMPOSED_LOCAL_RETURN,
             "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
-            true,
         ),
         (
             direct.as_str(),
             "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
-            false,
         ),
         (
             opaque.as_str(),
             "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
-            false,
         ),
         (
             other_demand.as_str(),
             "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
-            false,
         ),
         (
             second_table.as_str(),
             "before\n[2 3 4]\n[{id := 1} {id := 2}]\nafter\n",
-            false,
         ),
-        (non_table.as_str(), "before\n[2 3 4]\n[1 2]\nafter\n", false),
+        (non_table.as_str(), "before\n[2 3 4]\n[1 2]\nafter\n"),
     ] {
         let syntax = parser::parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
@@ -1280,33 +1269,27 @@ fn strict_composed_local_return_owns_startup_and_demand_without_widening_preview
             assert_eq!(execution.status, 0);
             assert_eq!(stdout, expected.as_bytes(), "{source}");
             let (actual, stdout) = run(ExecutionBackend::Vm);
-            if admitted {
-                let (execution, metrics, vm_work) = actual.unwrap();
-                assert_eq!(execution.status, 0);
-                assert_eq!(stdout, expected.as_bytes());
-                assert_eq!(vm_work.unwrap().work_units, work.unwrap().work_units);
-                assert_eq!(metrics.hir_dispatches, 0);
-                assert_eq!(metrics.hir_fallback_dispatches, 0);
-                assert_eq!(metrics.hir_root_action_entries, 0);
-                assert_eq!(metrics.vm_startup_initializer_publications, 1);
-                assert_eq!(metrics.vm_root_action_forced, 1);
-                assert_eq!(metrics.vm_owned_stream_collects, 1);
-                assert_eq!(metrics.vm_stream_publications, 1);
-                assert_eq!(metrics.vm_stream_callback_entries, 3);
-                assert_eq!(metrics.vm_stream_callback_returns, 3);
+            let (execution, metrics, vm_work) = actual.unwrap();
+            assert_eq!(execution.status, 0);
+            assert_eq!(stdout, expected.as_bytes());
+            assert_eq!(vm_work.unwrap().work_units, work.unwrap().work_units);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(
+                metrics.vm_startup_initializer_publications,
+                if source == second_table { 2 } else { 1 }
+            );
+            assert_eq!(metrics.vm_root_action_forced, 1);
+            assert_eq!(metrics.vm_owned_stream_collects, 1);
+            assert_eq!(metrics.vm_stream_publications, 1);
+            assert_eq!(metrics.vm_stream_callback_entries, 3);
+            assert_eq!(metrics.vm_stream_callback_returns, 3);
 
-                let (preview, stdout) = run(ExecutionBackend::Preview);
-                let (_, metrics, _) = preview.unwrap();
-                assert_eq!(stdout, expected.as_bytes());
-                assert_eq!(metrics.vm_owned_stream_collects, 0);
-            } else {
-                assert_eq!(
-                    actual.unwrap_err().message,
-                    "R0001: VM backend cannot own this program entry",
-                    "{source}"
-                );
-                assert!(stdout.is_empty(), "{source}");
-            }
+            let (preview, stdout) = run(ExecutionBackend::Preview);
+            let (_, metrics, _) = preview.unwrap();
+            assert_eq!(stdout, expected.as_bytes());
+            assert_eq!(metrics.vm_owned_stream_collects, 0);
         }
     }
 }

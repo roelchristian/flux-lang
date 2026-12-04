@@ -7,8 +7,12 @@ use crate::{
 use std::collections::HashMap;
 
 mod actio;
+mod complete;
 mod constructio;
+pub(super) use complete::complete_startup;
 mod exceptio;
+#[cfg(test)]
+mod scalar_preflight_tests;
 pub(super) use actio::{
     actions, actions_with_composed_local_return, actions_with_formals,
     actions_with_imported_formals, actions_with_imports, actions_with_seeded_choices,
@@ -48,15 +52,36 @@ struct Lower<'a> {
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
+    evidence_scopes: Option<evidence_scope::EvidenceScopes>,
+    constructor_scopes: Option<constructor_evidence::ConstructorScopes>,
+    active_constructors: Vec<ConstructorEvidence>,
 }
 
 pub(super) fn module(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
+    module_with_preflight::<true>(ir)
+}
+
+fn module_with_preflight<const PREFLIGHT: bool>(ir: ExecutionIr<'_>) -> Option<ExecutableModule> {
     let source = ir.program();
     if source.arena.len() > MAX_NODES
         || source.groups.len() > MAX_NODES
         || source
             .early_callables()
             .is_some_and(|early| !early.positions.is_empty())
+    {
+        return None;
+    }
+    // The full scalar image must declare every global before emitting any
+    // body. At that point its register domain is exactly scalar or closed
+    // callable; an unsupported global therefore makes every root mode fail.
+    // Avoid allocating the source/provenance image for that inevitable miss.
+    // Ordinary generic/island admission remains independently available.
+    if PREFLIGHT
+        && source.groups.iter().flatten().any(|def| {
+            def.formals.is_empty()
+                && scalar(&def.scheme.ty).is_none()
+                && !callable_type(&def.scheme.ty)
+        })
     {
         return None;
     }
@@ -122,6 +147,7 @@ impl<'a> Lower<'a> {
         Self {
             source,
             image: ExecutableModule {
+                complete_callables: false,
                 code: Vec::new(),
                 functions: Vec::new(),
                 groups: Vec::new(),
@@ -129,6 +155,7 @@ impl<'a> Lower<'a> {
                 startup_claim: startup::StartupClaim::Ordinary,
                 action_imports: Vec::new(),
                 factory_forces: Vec::new(),
+                dynamic_forces: false,
                 globals: Vec::new(),
                 entry: None,
                 constants: Vec::new(),
@@ -166,6 +193,9 @@ impl<'a> Lower<'a> {
             call_evidence: Default::default(),
             bodies: HashMap::new(),
             actions: HashMap::new(),
+            evidence_scopes: None,
+            constructor_scopes: None,
+            active_constructors: Vec::new(),
         }
     }
 
@@ -181,6 +211,29 @@ impl<'a> Lower<'a> {
             Origin::NestedActionBody { .. }
         )
         .then_some(id)
+    }
+
+    fn constructor_authority(
+        &mut self,
+        origin: Origin,
+        body: ExprId,
+    ) -> Option<(Vec<ConstructorEvidence>, Vec<ConstructorEvidence>)> {
+        if self.evidence_scopes.is_none() {
+            self.evidence_scopes = Some(evidence_scope::EvidenceScopes::derive(self.source)?);
+        }
+        if self.constructor_scopes.is_none() {
+            self.constructor_scopes = Some(constructor_evidence::ConstructorScopes::derive(
+                self.source,
+                &self.evidence_scopes.as_ref()?.parents,
+            )?);
+        }
+        self.constructor_scopes.as_ref()?.authority(
+            body,
+            matches!(
+                origin,
+                Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
+            ),
+        )
     }
 
     fn emit_body(&mut self, index: usize) -> Option<Function> {
@@ -199,10 +252,42 @@ impl<'a> Lower<'a> {
             u16::try_from(registers.len()).ok()?,
         );
         let variables = decl.variables.clone();
-        self.active_owner = self
-            .image
-            .islands
-            .then(|| (origin, body, variables.clone()));
+        let constructor_variables = if self.image.generic_calls()
+            && matches!(
+                origin,
+                Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
+            ) {
+            constructor_evidence::heads(&self.source.callable_descriptor(body)?.declared)
+        } else {
+            Vec::new()
+        };
+        let (constructors, inherited_constructors) = if self.image.generic_calls() {
+            self.constructor_authority(origin, body)?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        self.active_constructors = constructors
+            .iter()
+            .chain(&inherited_constructors)
+            .copied()
+            .collect();
+        let inherited = if self.image.generic_calls() {
+            if self.evidence_scopes.is_none() {
+                self.evidence_scopes = Some(evidence_scope::EvidenceScopes::derive(self.source)?);
+            }
+            self.evidence_scopes.as_ref()?.inherited(
+                body,
+                matches!(
+                    origin,
+                    Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
+                ),
+            )?
+        } else {
+            Vec::new()
+        };
+        let mut available = variables.clone();
+        available.extend(inherited.iter().map(|capture| capture.variable));
+        self.active_owner = self.image.islands.then_some((origin, body, available));
         let start = self.pc();
         self.root_locals.clear();
         self.root_locals_frame = false;
@@ -240,7 +325,14 @@ impl<'a> Lower<'a> {
         } else {
             self.expr(body, &locals, &mut registers, 0, None)?
         };
-        if registers[usize::from(last.0)] != result
+        let returned = registers[usize::from(last.0)];
+        let equivalent_return = self.image.generic_calls()
+            && self
+                .image
+                .checked_type(returned)
+                .zip(self.image.checked_type(result))
+                .is_some_and(|(returned, declared)| equivalent_type(&returned, &declared));
+        if returned != result && !equivalent_return
             || self.root_locals_frame && registers.len() > MAX_ROOT_LOCAL_REGISTERS
         {
             return None;
@@ -255,9 +347,23 @@ impl<'a> Lower<'a> {
             result,
             registers: registers.into_boxed_slice(),
             variables: variables.into_boxed_slice(),
+            constructor_variables: constructor_variables.into_boxed_slice(),
+            inherited: inherited.into_boxed_slice(),
+            constructors: constructors.into_boxed_slice(),
+            inherited_constructors: inherited_constructors.into_boxed_slice(),
         })
     }
     fn ty(&mut self, ty: &'a Type) -> Option<Ty> {
+        if self.image.generic_calls()
+            && constructor_evidence::heads(ty).iter().any(|head| {
+                !self
+                    .active_constructors
+                    .iter()
+                    .any(|entry| entry.head == *head)
+            })
+        {
+            return None;
+        }
         if self.image.islands && matches!(ty, Type::Never) {
             return Some(Ty::Never);
         }
@@ -275,6 +381,13 @@ impl<'a> Lower<'a> {
             }
         }
         if let Some((_, _, variables)) = &self.active_owner {
+            if self.image.generic_calls()
+                && template_variables(ty)
+                    .iter()
+                    .any(|id| !variables.contains(id))
+            {
+                return None;
+            }
             if let Type::Var(id) = ty {
                 return variables.contains(id).then_some(Ty::Variable(*id));
             }
@@ -601,8 +714,23 @@ impl<'a> Lower<'a> {
             {
                 self.emit(id, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
+            ExprKind::Reference(Target::Builtin(_) | Target::Projection(_))
+                if self.image.generic_calls() && map_site::leaf_reference(self.source, id) =>
+            {
+                self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
+            }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
                 self.source.lexical_slots()?.binding(*symbol)?;
+                if self.image.generic_calls() {
+                    if let Some(function) = self.symbols.get(symbol).copied() {
+                        let declared = self.signature(function)?;
+                        if !constructor_evidence::heads(declared).is_empty()
+                            && !signature_instance(declared, &node.ty)
+                        {
+                            return None;
+                        }
+                    }
+                }
                 self.emit(
                     id,
                     Instruction::Capture(Capture::Reify {
@@ -620,7 +748,7 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Block {
                 suspended: true, ..
-            } if initializer.is_some() => {
+            } if self.image.islands && !self.image.general_actions() => {
                 self.emit(id, Instruction::Construct(Construct::SuspendInert(dest)))?;
             }
             ExprKind::Block {
@@ -748,7 +876,7 @@ impl<'a> Lower<'a> {
                 self.emit(
                     id,
                     Instruction::BeginTuple {
-                        width: items.len() as u8,
+                        width: u16::try_from(items.len()).ok()?,
                     },
                 )?;
                 for (&child, expected) in items.iter().zip(types) {
@@ -812,7 +940,7 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
                 if self.image.islands
-                    && (!self.image.general_actions()
+                    && (!self.image.generic_calls()
                         || self.active_owner.as_ref().is_some_and(|(origin, body, _)| {
                             self.call_evidence.owner_head(self.source, *origin, *body)
                                 == Some(*head)
@@ -891,14 +1019,6 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Scalar(*op)
                     }
-                    Target::Builtin(_) if initializer.is_some() => {
-                        Callee::Native(startup::initializer_kernel(
-                            ExecutionIr::from_prepared(self.source),
-                            initializer?,
-                            id,
-                            &self.image.startup_claim,
-                        )?)
-                    }
                     Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
                         Callee::StagedTuple(TuplePlan::admit(
                             self.source,
@@ -921,44 +1041,53 @@ impl<'a> Lower<'a> {
                         let Type::Fun(input, output) = &self.source.node(*callee).ty else {
                             return None;
                         };
-                        if **input != self.source.node(*operand).ty || **output != node.ty {
+                        if !(**input == self.source.node(*operand).ty
+                            || self.image.generic_calls()
+                                && equivalent_type(input, &self.source.node(*operand).ty))
+                            || !(**output == node.ty
+                                || self.image.generic_calls() && equivalent_type(output, &node.ty))
+                        {
                             return None;
                         }
-                        let ordinary = self.captura.application_flows(self.source, *callee);
-                        let uses_formal = ordinary.is_none();
-                        let [first, second] = ordinary.or_else(|| {
-                            let (origin, body, _) = self.active_owner.as_ref()?;
-                            self.formal_bindings
-                                .flows(self.source, (*origin, *body), id)
-                        })?;
-                        let target = |flow: captura::CallableFlow| {
-                            let function = *self.bodies.get(&flow.body)?;
-                            let decl = &self.decls[function.0 as usize];
-                            if !decl.variables.is_empty()
-                                || usize::from(flow.arity) != decl.formals.len()
-                                || uses_formal
-                                    && self
-                                        .call_evidence
-                                        .owner_head(self.source, decl.origin, flow.body)
-                                        .is_some()
-                                || (flow.bound + 1 == flow.arity && decl.result != ty)
-                            {
-                                return None;
+                        let specialized = (|| {
+                            let ordinary = self.captura.application_flows(self.source, *callee);
+                            let uses_formal = ordinary.is_none();
+                            let [first, second] = ordinary.or_else(|| {
+                                let (origin, body, _) = self.active_owner.as_ref()?;
+                                self.formal_bindings
+                                    .flows(self.source, (*origin, *body), id)
+                            })?;
+                            let target = |flow: captura::CallableFlow| {
+                                let function = *self.bodies.get(&flow.body)?;
+                                let decl = &self.decls[function.0 as usize];
+                                if !decl.variables.is_empty()
+                                    || usize::from(flow.arity) != decl.formals.len()
+                                    || uses_formal
+                                        && self
+                                            .call_evidence
+                                            .owner_head(self.source, decl.origin, flow.body)
+                                            .is_some()
+                                    || (flow.bound + 1 == flow.arity && decl.result != ty)
+                                {
+                                    return None;
+                                }
+                                Some(CapturedTarget {
+                                    function,
+                                    bound: flow.bound,
+                                })
+                            };
+                            let first = target(first?)?;
+                            if let Some(second) = second {
+                                Some(Callee::CapturedChoice([first, target(second)?]))
+                            } else {
+                                Some(Callee::CapturedIndirect {
+                                    function: first.function,
+                                    bound: first.bound,
+                                })
                             }
-                            Some(CapturedTarget {
-                                function,
-                                bound: flow.bound,
-                            })
-                        };
-                        let first = target(first?)?;
-                        if let Some(second) = second {
-                            Callee::CapturedChoice([first, target(second)?])
-                        } else {
-                            Callee::CapturedIndirect {
-                                function: first.function,
-                                bound: first.bound,
-                            }
-                        }
+                        })();
+                        specialized
+                            .or_else(|| self.image.generic_calls().then_some(Callee::Indirect))?
                     }
                     Target::Builtin(CoreOp::Fold | CoreOp::Scan) if self.image.islands => {
                         let site = super::super::SeededSite::admit(
@@ -1000,6 +1129,85 @@ impl<'a> Lower<'a> {
                                 (decl.formals.len() == 1 && decl.variables.is_empty())
                                     .then_some(function)
                             },
+                        )?)
+                    }
+                    Target::Contextual(CoreOp::Map, head)
+                        if self.image.generic_calls()
+                            && self.active_constructors.iter().any(|entry| {
+                                entry.head == *head
+                                    && entry.capability.entails(crate::types::Class::Functor)
+                            }) =>
+                    {
+                        Callee::Map(MapSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap)
+                        if self.image.generic_calls() =>
+                    {
+                        Callee::Map(MapSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc)
+                        if self.image.generic_calls() =>
+                    {
+                        Callee::Sort(SortSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(CoreOp::SeqBind) if self.image.generic_calls() => {
+                        Callee::SeqBind(SeqBindSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(CoreOp::Filter) if self.image.generic_calls() => {
+                        Callee::Filter(FilterSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(op)
+                        if self.image.generic_calls() && JoinSite::supports(*op) =>
+                    {
+                        Callee::Join(JoinSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(CoreOp::StreamCollect) if self.image.generic_calls() => {
+                        let owner = |body| {
+                            let function = *self.bodies.get(&body)?;
+                            let decl = self.decls.get(function.0 as usize)?;
+                            (decl.formals.len() == 1 && decl.variables.is_empty())
+                                .then_some(function)
+                        };
+                        let site = StreamSite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            owner,
+                            self.local_stream_aliases,
+                            &self.stream_formals,
+                            self.captured_streams.callback_at(
+                                self.active_owner
+                                    .as_ref()
+                                    .map(|(owner, body, _)| (*owner, *body)),
+                                id,
+                            ),
+                        )
+                        .or_else(|| StreamSite::admit_generic(self.source, id))?;
+                        Callee::Stream(site)
+                    }
+                    Target::Builtin(CoreOp::QueryMaterialize) if self.image.generic_calls() => {
+                        let owner = |body| {
+                            let function = *self.bodies.get(&body)?;
+                            let decl = self.decls.get(function.0 as usize)?;
+                            (decl.formals.len() == 1 && decl.variables.is_empty())
+                                .then_some(function)
+                        };
+                        let site = QuerySite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            self.image.query_window_lane(),
+                            owner,
+                        )
+                        .or_else(|| QuerySite::admit_generic(self.source, id))?;
+                        Callee::Query(site)
+                    }
+                    Target::Builtin(_) if initializer.is_some() => {
+                        Callee::Native(startup::initializer_kernel(
+                            ExecutionIr::from_prepared(self.source),
+                            initializer?,
+                            id,
+                            &self.image.startup_claim,
                         )?)
                     }
                     Target::Builtin(_) if self.image.islands => {
@@ -1082,6 +1290,11 @@ impl<'a> Lower<'a> {
                     Target::Symbol(symbol) => {
                         let target = *self.symbols.get(symbol)?;
                         let decl = &self.decls[target.0 as usize];
+                        let generic = self.image.generic_calls()
+                            && self
+                                .signature(target)?
+                                .find_map(Type::variable_id)
+                                .is_some();
                         let shape = self
                             .image
                             .islands
@@ -1089,16 +1302,23 @@ impl<'a> Lower<'a> {
                             .flatten();
                         if args.len() > decl.formals.len()
                             || args.is_empty()
-                            || self.image.islands && !decl.variables.is_empty()
+                            || self.image.islands && !decl.variables.is_empty() && !generic
                             || shape.is_none() && self.source.shape_contracts(*symbol).is_some()
                         {
                             return None;
                         }
-                        let signature = self.signature(target)?;
-                        if node
-                            .callee_type
-                            .as_ref()
-                            .is_some_and(|checked| checked != signature)
+                        let declared = self.signature(target)?;
+                        let signature = if generic {
+                            node.callee_type.as_ref()?
+                        } else {
+                            declared
+                        };
+                        if generic && !signature_instance(declared, signature)
+                            || !generic
+                                && node
+                                    .callee_type
+                                    .as_ref()
+                                    .is_some_and(|checked| checked != signature)
                         {
                             return None;
                         }
@@ -1107,17 +1327,24 @@ impl<'a> Lower<'a> {
                             let Type::Fun(input, next) = result else {
                                 return None;
                             };
-                            if **input != self.source.node(*arg).ty {
+                            if **input != self.source.node(*arg).ty
+                                && !(generic && equivalent_type(input, &self.source.node(*arg).ty))
+                            {
                                 return None;
                             }
                             result = next;
                         }
-                        if *result != node.ty {
+                        if *result != node.ty && !(generic && equivalent_type(result, &node.ty)) {
                             return None;
                         }
                         shape.map_or(Callee::Direct(target), Callee::Shaped)
                     }
-                    _ => return None,
+                    Target::Builtin(_)
+                    | Target::Contextual(..)
+                    | Target::OrderedContext(..)
+                    | Target::NominalContext(..)
+                    | Target::Constructor(_)
+                    | Target::Projection(_) => return None,
                 };
                 let operands = OperandWindow::new(registers.len(), args.len())?;
                 for arg in args {
@@ -1149,11 +1376,17 @@ impl<'a> Lower<'a> {
                         target: function, ..
                     }) => {
                         let decl = &self.decls[function.0 as usize];
-                        args.len() == decl.formals.len() && decl.result == ty
+                        args.len() == decl.formals.len()
+                            && (decl.result == ty
+                                || self.image.generic_calls()
+                                    && self
+                                        .signature(function)?
+                                        .find_map(Type::variable_id)
+                                        .is_some())
                     }
                     Callee::StagedTuple(plan) => plan.final_target().is_some(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
-                    Callee::Indirect => matches!(ty, Ty::Scalar(_)),
+                    Callee::Indirect => self.image.generic_calls() || matches!(ty, Ty::Scalar(_)),
                     _ => false,
                 };
                 let resume = transfers.then(|| Pc(self.pc().0 + 2)); // after Call and Finish
@@ -1191,7 +1424,23 @@ impl<'a> Lower<'a> {
                 }
                 return Some(dest);
             }
-            _ => return None,
+            // Keep admission gaps explicit and exhaustive. Adding an HIR
+            // variant must require a lowering decision, rather than silently
+            // inheriting an unsupported catch-all. These are still real gaps;
+            // exhaustive accounting does not confer execution closure.
+            ExprKind::Reference(_)
+            | ExprKind::Closure { .. }
+            | ExprKind::Block { .. }
+            | ExprKind::Record(_)
+            | ExprKind::Sequence(_)
+            | ExprKind::Dictionary(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::Match { .. }
+            | ExprKind::Recover { .. }
+            | ExprKind::Fallible { .. }
+            | ExprKind::Raise { .. }
+            | ExprKind::Propagate { .. }
+            | ExprKind::Pipeline(_) => return None,
         }
         self.emit(id, Instruction::Finish(dest))?;
         Some(dest)
@@ -1248,6 +1497,14 @@ pub(super) fn islands_literal_rows(ir: ExecutionIr<'_>) -> Option<ExecutableModu
 }
 
 fn island_image(
+    ir: ExecutionIr<'_>,
+    startup: bool,
+    claim: startup::StartupClaim,
+) -> Option<ExecutableModule> {
+    island_image_with_retention::<true>(ir, startup, claim)
+}
+
+fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
     ir: ExecutionIr<'_>,
     startup: bool,
     claim: startup::StartupClaim,
@@ -1314,27 +1571,60 @@ fn island_image(
     let mut rejected = vec![false; lower.decls.len()];
     let mut queue = Vec::new();
     let mut scoped_pure = Vec::new();
+    // A complete image needs no relocation. Keep its original emission until
+    // the dependency checks below prove that every declared owner survives.
+    // Functions stay separate so tentative emission cannot affect admission.
+    let mut retaining = RETAIN_COMPLETE;
+    let mut retained_functions = Vec::new();
     for (i, reject) in rejected.iter_mut().enumerate() {
-        if lower.emit_body(i).is_some() {
+        let mut code_start = lower.image.code.len();
+        let mut site_start = lower.image.sites.len();
+        #[cfg(test)]
+        island_retention_tests::record_emission();
+        let mut emitted = lower.emit_body(i);
+        if retaining && emitted.is_none() {
+            // Cumulative code/literal bounds can decline a body that the
+            // original independent preflight accepted. Retry only that body
+            // with empty pools, then use the original partial-image path.
+            // No tentative instructions, IDs or offsets cross this boundary.
+            retaining = false;
+            retained_functions.clear();
+            lower.image.code.clear();
+            lower.image.constants.clear();
+            lower.image.sites.clear();
+            lower.literal_bytes = 0;
+            code_start = 0;
+            site_start = 0;
+            #[cfg(test)]
+            island_retention_tests::record_emission();
+            emitted = lower.emit_body(i);
+        }
+        if let Some(function) = emitted {
             if lower
                 .image
                 .code
+                .get(code_start..)?
                 .iter()
                 .any(|loc| matches!(loc.op, Instruction::Capture(Capture::Pure { .. })))
             {
                 scoped_pure.push(i);
             }
-            for site in &lower.image.sites {
+            for site in &lower.image.sites[site_start..] {
                 graph.observe(i, site.callee);
+            }
+            if retaining {
+                retained_functions.push(function);
             }
         } else {
             *reject = true;
             queue.push(i);
         }
-        lower.image.code.clear();
-        lower.image.constants.clear();
-        lower.image.sites.clear();
-        lower.literal_bytes = 0;
+        if !retaining {
+            lower.image.code.clear();
+            lower.image.constants.clear();
+            lower.image.sites.clear();
+            lower.literal_bytes = 0;
+        }
     }
     // A deferred demand might invoke a callback not owned by this image.
     // Decline the whole seeded owner before any of its operands execute.
@@ -1379,6 +1669,16 @@ fn island_image(
             }
         }
     }
+    if retaining && !lower.decls.is_empty() && rejected.iter().all(|rejected| !rejected) {
+        lower.image.functions = retained_functions;
+        return Some(lower.image);
+    }
+    // Dependency or capture rejection needs the existing relocation pass.
+    // Discard all tentative bytecode rather than rewriting its provenance.
+    lower.image.code.clear();
+    lower.image.constants.clear();
+    lower.image.sites.clear();
+    lower.literal_bytes = 0;
     let mut index = 0;
     let mut next = 0;
     let relocated: Vec<_> = rejected
@@ -1418,6 +1718,8 @@ fn island_image(
         return None;
     }
     for i in 0..lower.decls.len() {
+        #[cfg(test)]
+        island_retention_tests::record_emission();
         let function = lower.emit_body(i)?;
         lower.image.functions.push(function);
     }
@@ -1453,11 +1755,12 @@ impl<'a> Lower<'a> {
     }
 
     fn add_definition(&mut self, origin: Origin, def: &'a Definition) {
-        if def
+        if (def
             .scheme
             .constraints
             .iter()
             .all(|witness| witness.class == crate::types::Class::Applicative)
+            || self.image.generic_calls() && constructor_evidence::definition(def).is_some())
             && def.scheme.row_lacks.is_empty()
             && !self
                 .source
@@ -1501,6 +1804,21 @@ impl<'a> Lower<'a> {
         formals: &[SymbolId],
         declared: &'a Type,
     ) {
+        if !crate::types::admissible_owned_type(declared) {
+            return;
+        }
+        if self.image.generic_calls() {
+            let Some((own, inherited)) = self.constructor_authority(origin, body) else {
+                return;
+            };
+            if constructor_evidence::heads(declared).iter().any(|head| {
+                !own.iter()
+                    .chain(&inherited)
+                    .any(|entry| entry.head == *head)
+            }) {
+                return;
+            }
+        }
         let Some(descriptor) = self.source.callable_descriptor(body) else {
             return;
         };
@@ -1515,6 +1833,11 @@ impl<'a> Lower<'a> {
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             let admitted = matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
                 || self.image.general_actions() && ContextSite::supports(op)
+                || self.image.generic_calls() && MapSite::admit(self.source, body).is_some()
+                || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
+                || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
+                || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()
+                || self.image.generic_calls() && FilterSite::admit(self.source, body).is_some()
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())
@@ -1532,7 +1855,9 @@ impl<'a> Lower<'a> {
             }
         }
         let Some((inputs, result, variables)) =
-            island_signature(declared, formals.len(), |ty| self.whole_type(ty))
+            island_signature(declared, formals.len(), self.image.generic_calls(), |ty| {
+                self.whole_type(ty)
+            })
         else {
             return;
         };
@@ -1549,5 +1874,121 @@ impl<'a> Lower<'a> {
             result,
             variables,
         });
+    }
+}
+
+#[cfg(test)]
+mod island_retention_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        static BODY_EMISSIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record_emission() {
+        BODY_EMISSIONS.with(|count| count.set(count.get() + 1));
+    }
+
+    fn counted(
+        run: impl FnOnce() -> Option<ExecutableModule>,
+    ) -> (Option<ExecutableModule>, usize) {
+        let before = BODY_EMISSIONS.with(Cell::get);
+        let image = run();
+        (image, BODY_EMISSIONS.with(Cell::get) - before)
+    }
+
+    fn compare(
+        ir: ExecutionIr<'_>,
+        claim: startup::StartupClaim,
+    ) -> (Option<ExecutableModule>, usize, usize) {
+        let (retained, retained_emissions) =
+            counted(|| island_image_with_retention::<true>(ir, true, claim.clone()));
+        let (original, original_emissions) =
+            counted(|| island_image_with_retention::<false>(ir, true, claim));
+        assert_eq!(
+            retained, original,
+            "retention must preserve the entire executable image"
+        );
+        (retained, retained_emissions, original_emissions)
+    }
+
+    #[test]
+    fn complete_startup_images_keep_exact_provenance_and_emit_each_body_once() {
+        for source in [
+            include_str!("../../../../benchmarks/initium_ii/eager-fused-comparison.flx"),
+            include_str!("../../../../benchmarks/initium_ii/eager-packed-expression.flx"),
+            include_str!("../../../../benchmarks/initium_ii/eager-packed-contraction.flx"),
+        ] {
+            let syntax = crate::parser::parse(source).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let ir = prepared.execution_ir();
+            let claim =
+                startup::StartupClaim::ClosedData(startup::DataStartup::derive(ir).unwrap());
+            let (image, retained, original) = compare(ir, claim);
+            let image = image.unwrap();
+            assert!(image.functions.len() >= 2);
+            assert_eq!(retained, image.functions.len());
+            assert_eq!(original, 2 * retained);
+            verify::module_with_closed_data(ir, &image).unwrap();
+        }
+    }
+
+    #[test]
+    fn per_owner_capture_and_call_graphs_match_original_for_contextual_and_partial_images() {
+        for source in [
+            include_str!("../../../../tests/fixtures/captura-ii/injected.flx"),
+            include_str!("../../../../benchmarks/continuatio_ii/vm-staged.flx"),
+            "make(s:z):z->~m[z] | applicative ~m := \\x -> @1 (+ s x)\nplain(s:z):z->z := \\x -> + s x\nunrelated(x:z):z := + x 1z\n",
+            "a(x:z):z := + x 1z\nb(x:z):z := a (+ x 2z)\nc(x:z):z := * x 3z\n",
+        ] {
+            let syntax = crate::parser::parse(source).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let ir = prepared.execution_ir();
+            let (image, retained, original) = compare(ir, startup::StartupClaim::Ordinary);
+            assert!(
+                retained <= original + 1,
+                "a partial image can retry at most one body"
+            );
+            verify::module(ir, &image.unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn partial_callback_image_relocates_without_retrying_other_owners() {
+        let source = "bad(x:z):z := +/ (@: &unrelated [x])\ncaller(x:z):z := bad x\nunrelated(x:z):z := + x 1z\n";
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let (image, retained, original) = compare(ir, startup::StartupClaim::Ordinary);
+        let image = image.unwrap();
+        assert_eq!(
+            image.functions.len(),
+            1,
+            "only the unrelated scalar owner survives"
+        );
+        assert!(
+            original > 2 * image.functions.len(),
+            "the fixture must actually reject a candidate owner"
+        );
+        assert!(
+            retained <= original + 1,
+            "a partial image can retry at most one body"
+        );
+        verify::module(ir, &image).unwrap();
+    }
+
+    #[test]
+    fn cumulative_literal_limit_uses_original_decline_without_publishing_tentative_bytecode() {
+        let literal = "x".repeat(MAX_LITERAL_BYTES / 2 + 1);
+        let source = format!("first := \"{literal}\"\nsecond := \"{literal}\"\n");
+        let syntax = crate::parser::parse(&source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let (image, retained, original) =
+            compare(prepared.execution_ir(), startup::StartupClaim::Ordinary);
+        assert!(image.is_none());
+        assert_eq!(retained, original + 1);
     }
 }

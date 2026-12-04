@@ -353,12 +353,10 @@ fn precise_work_exact_failure_and_cancellation_stay_in_authored_order() {
 #[test]
 fn unsupported_program_declines_entire_startup() {
     for (source, has_full_image) in [
-        // A full scalar image can carry a function-valued global, but the
-        // initial claimed prefix must not run if a later global might escape.
-        ("early := 7z\nplus(a,b:z):z := + a b\nspecialized := @ &plus early\n!^ =>\n    ! print @ specialized 5z\n", true),
         // Early type-directed callable installation is outside the full
         // scalar image. Preserve reference startup for the entire program.
-        (r#"box[~a] ::
+        (
+            r#"box[~a] ::
     | boxed ~a
 inc(x:z):z := + x 1z
 sample : box[z] := @: &inc (boxed 6z)
@@ -368,10 +366,15 @@ mapper(f: ~a -> ~b, item: box[~a]): box[~b] := ?= item =>
     boxed x : boxed (@ f x)
 !^ =>
     ! print sample
-"#, false),
-        // The authored range is still unsupported; its whole startup
-        // must decline, including the independently lowerable prefix.
-        ("early := 7z\nlater := .. early 8z\n!^ =>\n    ! print later\n", false),
+"#,
+            false,
+        ),
+        // An unowned native callback kernel must decline the complete
+        // startup schedule, including its independently lowerable prefix.
+        (
+            "early := 7z\nlater := =: &| [1z -2z]\n!^ =>\n    ! print (# later)\n",
+            false,
+        ),
     ] {
         program(source, |ready| {
             assert_eq!(
@@ -385,9 +388,40 @@ mapper(f: ~a -> ~b, item: box[~a]): box[~b] := ?= item =>
             let (reference_out, reference) = measured(&ready, false, options);
             assert_eq!(out, reference_out);
             assert_eq!(vm.unwrap().0, reference.unwrap().0);
-            assert!(transitions.is_empty(), "unexpected partial claim: {transitions:?}");
+            assert!(
+                transitions.is_empty(),
+                "unexpected partial claim: {transitions:?}"
+            );
         });
     }
+}
+
+#[test]
+fn verified_function_valued_initializers_publish_the_complete_startup_schedule() {
+    let source = "early := 7z\nplus(a,b:z):z := + a b\nspecialized := @ &plus early\n!^ =>\n    ! print @ specialized 5z\n";
+    program(source, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let ((out, vm), transitions) = trace(|| measured(&ready, true, options));
+            let (reference_out, reference) = measured(&ready, false, options);
+            assert_eq!(out, reference_out);
+            assert_eq!(vm.unwrap().0, reference.unwrap().0);
+            let published: Vec<_> = transitions
+                .iter()
+                .filter_map(|event| match event {
+                    Transition::Publish(slot, ..) => Some(*slot),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(published, [0, 2]);
+            assert!(transitions
+                .iter()
+                .any(|event| matches!(event, Transition::Callable(1))));
+        }
+    });
 }
 
 const DATA: &str = r#"
@@ -1471,7 +1505,8 @@ fn initium_literal_rows_startup_publishes_rows_and_empty_schema_in_order() {
             assert_eq!(vm.vm_startup_initializer_entries, 3);
             assert_eq!(vm.vm_startup_initializer_returns, 3);
             assert_eq!(vm.vm_startup_initializer_publications, 3);
-            assert_eq!(vm.nucleus_relational_calls, 6);
+            assert_eq!(vm.nucleus_relational_calls, 3);
+            assert_eq!(vm.vm_native_value_transports, 3);
             assert_eq!(vm.hir_dispatches, 0);
             assert_eq!(vm.hir_fallback_dispatches, 0);
             assert_eq!(vm.hir_root_action_entries, 0);
@@ -1480,7 +1515,9 @@ fn initium_literal_rows_startup_publishes_rows_and_empty_schema_in_order() {
             assert_eq!(preview_out, reference);
             let (status, preview, preview_work) = preview.unwrap();
             assert_eq!((status, preview_work), (hir_status, work));
-            assert_eq!(preview.vm_startup_initializer_publications, 0);
+            // Ordinary immutable row transport is now source-verified even
+            // in Preview; the whole entry still has its separate root owner.
+            assert_eq!(preview.vm_startup_initializer_publications, 3);
         }
     });
 }
@@ -1626,7 +1663,10 @@ fn initium_keyed_inner_join_uses_exact_native_keys_and_stable_pairs() {
                 [(10, 102), (10, 103), (20, 101), (30, 102), (30, 103)],
             );
             assert_eq!(vm.vm_startup_initializer_publications, 3);
-            assert_eq!(vm.nucleus_relational_calls, 3);
+            assert_eq!(vm.nucleus_relational_calls, 0);
+            assert_eq!(vm.vm_native_value_transports, 2);
+            assert_eq!(vm.vm_join_owned, 1);
+            assert_eq!(vm.vm_join_publications, 1);
             assert_eq!(vm.hir_dispatches, 0);
             assert_eq!(vm.hir_fallback_dispatches, 0);
             assert_eq!(vm.hir_root_action_entries, 0);

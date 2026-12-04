@@ -1,0 +1,12 @@
+token ::
+    | tagged z
+step(x:z):!z := ! =>
+    x
+rows := #[ (.{ key := 2z, task := step 2z }, .{ value := tagged 20z }) (.{ key := 1z, task := step 1z }, .{ value := tagged 10z }) ]
+key(row:(.{key:z, task:!z}, .{value:token})):z := .key (.1 row)
+!^ =>
+    ordered := >: &key rows
+    ! print (.value (.2 ordered))
+    ! print (.key (.1 ordered))
+    ! print (! (?! (.: 1n (.task (.1 ordered)))))
+    ! print (:# ordered)

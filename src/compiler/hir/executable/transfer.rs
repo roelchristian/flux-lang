@@ -99,6 +99,11 @@ impl ExecutableModule {
                 ..
             }) => (origin, 1),
             Callee::Traversal(site) => (site.origin, 2),
+            Callee::Map(site) => (site.origin, 2),
+            Callee::Sort(site) => (site.origin, 2),
+            Callee::SeqBind(site) => (site.origin, 2),
+            Callee::Join(site) => (site.origin, 4),
+            Callee::Filter(site) => (site.origin, 2),
             Callee::Spectral(site) => (site.origin, SpectralSite::WIDTH),
             _ => return None,
         };
@@ -164,6 +169,30 @@ impl ExecutableModule {
         at: Pc,
         callee: FunctionId,
     ) -> Option<ReturnSite> {
+        self.checked_return_site(caller, at, callee, false)
+    }
+
+    /// Only the VM may use this after comparing the independently verified
+    /// caller/callee templates resolved in their respective lexical frames.
+    pub(crate) fn instantiated_return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+        callee: FunctionId,
+    ) -> Option<ReturnSite> {
+        if !self.generic_calls() {
+            return None;
+        }
+        self.checked_return_site(caller, at, callee, true)
+    }
+
+    fn checked_return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+        callee: FunctionId,
+        instantiated: bool,
+    ) -> Option<ReturnSite> {
         let owner = self.functions.get(caller.0 as usize)?;
         let target = self.functions.get(callee.0 as usize)?;
         let index = at.0 as usize;
@@ -227,7 +256,7 @@ impl ExecutableModule {
         };
         if resume.0 <= at.0
             || resume.0 >= owner.end.0
-            || owner.registers.get(usize::from(dest.0)) != Some(&target.result)
+            || !instantiated && owner.registers.get(usize::from(dest.0)) != Some(&target.result)
             || self.code.get(index + 1)?.op != Instruction::Finish(dest)
             || self.code.get(index + 1)?.source != instruction.source
         {

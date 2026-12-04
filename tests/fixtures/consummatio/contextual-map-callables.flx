@@ -1,0 +1,23 @@
+<< "opt"
+<< "res"
+map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x
+add(left:z,right:z):z := + left right
+factory(bias:z):z -> z := \x -> + bias x
+explode(x:z):z := // x 0z
+!^ =>
+    empty:?z := ?0
+    failed:z^s := ^0 "origin"
+    good:z^s := ^1 3z
+    saved := @ &add 7z
+    native := @ &+ 10z
+    captured := factory 20z
+    ! print (map saved (?1 2z))
+    ! print (map saved good)
+    ! print (map native (?1 2z))
+    ! print (map native good)
+    ! print (map captured (?1 2z))
+    ! print (map captured good)
+    ! print (opt.map &-: (?1 4z))
+    ! print (res.map &-: good)
+    ! print (map &explode empty)
+    ! print (map &explode failed)

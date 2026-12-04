@@ -17,6 +17,7 @@ def audit_row(route="cli", *, legacy=0, vm=4):
         "image_entries": 1, "vm_instructions": vm,
         "hir_eval_entries": legacy, "hir_root_action_entries": 0,
         "hir_fallback_entries": legacy, "unsupported_entries": 0,
+        "static_unsupported_entries": 0, "runtime_unsupported_entries": 0,
         "paths": {"scalar": vm},
     }
 

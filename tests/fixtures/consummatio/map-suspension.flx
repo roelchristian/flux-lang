@@ -1,0 +1,11 @@
+step(x:n):!n := ! =>
+    seen := ! print x
+    + x 1n
+!^ =>
+    ! print "begin"
+    pending := @: &step [1n 2n]
+    first := ! (?! (.: 1n pending))
+    repeated := ! (?! (.: 1n pending))
+    second := ! (?! (.: 2n pending))
+    ! print (first, repeated, second)
+    ! print "end"

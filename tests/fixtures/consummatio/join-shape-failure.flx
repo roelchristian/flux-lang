@@ -1,0 +1,10 @@
+<< arr
+checked(a:array[z | ~f...]):array[z | ~f...] := arr.axes [2n 1n] a
+leftkey(row:.{data:array[z]}):z := // 1z 0z
+rightkey(row:.{data:array[z]}):z := ?! (.: 1n (arr.ravel (checked (.data row))))
+left := #[.{data := form [2n 2n] [1z 2z 3z 4z]}]
+right := #[.{data := form [2n 2n] [1z 2z 3z 4z]} .{data := form [2n 3n] [1z 2z 3z 4z 5z 6z]}]
+!^ =>
+    ! print "before"
+    ! print (*= &leftkey &rightkey left right)
+    ! print "never"

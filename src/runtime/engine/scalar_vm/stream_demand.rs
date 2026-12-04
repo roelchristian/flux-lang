@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     hir::{executable::StreamSite, CoreOp},
-    hir_eval::streams::{CollectCursor, CollectStep, PendingCollect},
+    hir_eval::streams::{CollectArguments, CollectCursor, CollectStep, PendingCollect},
 };
 
 /// Keep the exact common two-stage cohort inline in the existing return
@@ -20,17 +20,116 @@ pub(super) struct StreamPending {
     tickets: Tickets,
 }
 
+pub(super) struct LinearStreamPending {
+    pending: PendingCollect,
+    // A scan keeps intermediate callback environments alive through both
+    // curried applications, then applies the canonical whole-result scope.
+    scan_mark: Option<usize>,
+}
+
 impl StreamPending {
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         let next = self.pending.accept(eval, value)?;
-        stream_step(next, self.tickets, eval.backend)
+        stream_step(next, self.tickets, eval)
     }
 }
 
-fn stream_step(step: CollectStep, tickets: Tickets, backend: ExecutionBackend) -> R<NativeStep> {
+impl LinearStreamPending {
+    pub(super) fn accept(mut self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        if let Some(argument) = self.pending.take_scan_item() {
+            let (_, signature, span) = self.pending.callback()?;
+            let Type::Fun(_, residual) = signature else {
+                return Err(invariant(span, "stream scan lost its residual signature"));
+            };
+            let request = NativeRequest::checked(&value, residual, argument, span, eval.backend)?;
+            return Ok(NativeStep::Call(request, NativePending::LinearStream(self)));
+        }
+        if let Some(mark) = self.scan_mark {
+            let (_, signature, span) = self.pending.callback()?;
+            let Type::Fun(_, residual) = signature else {
+                return Err(invariant(span, "stream scan lost its first signature"));
+            };
+            let Type::Fun(_, output) = residual.as_ref() else {
+                return Err(invariant(span, "stream scan lost its output signature"));
+            };
+            eval.finish_checked_frame_scope(mark, &value, output);
+        }
+        let next = self.pending.accept(eval, value)?;
+        linear_stream_step(next, eval)
+    }
+}
+
+fn linear_stream_step(step: CollectStep, eval: &mut Eval<'_>) -> R<NativeStep> {
     Ok(match step {
         CollectStep::Done(value) => NativeStep::Done(value),
-        CollectStep::Call { argument, pending } => {
+        CollectStep::Call {
+            arguments: CollectArguments::Dyadic([accumulator, item]),
+            mut pending,
+        } => {
+            let (callback, signature, span) = pending.callback()?;
+            let Type::Fun(first, residual) = signature else {
+                return Err(invariant(span, "stream scan lacks its first argument"));
+            };
+            let Type::Fun(second, output) = residual.as_ref() else {
+                return Err(invariant(span, "stream scan lacks its second argument"));
+            };
+            let scan_mark = Some(eval.frames.len());
+            let request = if eval.backend == ExecutionBackend::Vm
+                && super::super::application::scalar_dyadic_prefix(callback, first, second, output)
+            {
+                NativeRequest::checked_scalar_dyadic(
+                    callback,
+                    signature,
+                    [accumulator, item],
+                    span,
+                    eval.backend,
+                )?
+                .ok_or_else(|| invariant(span, "stream scan lost its checked scalar prefix"))?
+            } else {
+                let request =
+                    NativeRequest::checked(callback, signature, accumulator, span, eval.backend)?;
+                pending.hold_scan_item(item)?;
+                request
+            };
+            NativeStep::Call(
+                request,
+                NativePending::LinearStream(LinearStreamPending { pending, scan_mark }),
+            )
+        }
+        CollectStep::Call {
+            arguments: CollectArguments::Unary(argument),
+            pending,
+        } => {
+            let (callback, signature, span) = pending.callback()?;
+            let request =
+                NativeRequest::checked(callback, signature, argument, span, eval.backend)?;
+            NativeStep::Call(
+                request,
+                NativePending::LinearStream(LinearStreamPending {
+                    pending,
+                    scan_mark: None,
+                }),
+            )
+        }
+    })
+}
+
+fn stream_step(step: CollectStep, tickets: Tickets, eval: &mut Eval<'_>) -> R<NativeStep> {
+    Ok(match step {
+        CollectStep::Done(value) => NativeStep::Done(value),
+        CollectStep::Call {
+            arguments: CollectArguments::Dyadic(_),
+            pending,
+        } => {
+            return Err(invariant(
+                pending.callback()?.2,
+                "static stream proof reached a scan callback",
+            ));
+        }
+        CollectStep::Call {
+            arguments: CollectArguments::Unary(argument),
+            pending,
+        } => {
             let ticket = if tickets[0].is_some() {
                 let (ordinal, span) = pending.verified_stage()?;
                 tickets
@@ -45,7 +144,7 @@ fn stream_step(step: CollectStep, tickets: Tickets, backend: ExecutionBackend) -
                 Some((ticket, span)) => NativeRequest::verified_stream(ticket, argument, span),
                 None => {
                     let (callback, signature, span) = pending.callback()?;
-                    NativeRequest::checked(callback, signature, argument, span, backend)?
+                    NativeRequest::checked(callback, signature, argument, span, eval.backend)?
                 }
             };
             NativeStep::Call(
@@ -99,17 +198,33 @@ impl Machine<'_> {
         // The ordinary native invocation charges the terminal before opening
         // a cursor. The whole immutable plan is checked before the first pull.
         eval.tick(span)?;
+        if let Some((_, at)) = CollectCursor::unsupported_source(&plan) {
+            eval.record(Event::VmUnsupportedRoute);
+            return Err(invariant(at, "stream source continuation is not VM-owned"));
+        }
         let mut expected = site.stored.then_some(site.callback);
         let mut tickets: Tickets = [None, None];
         let explicit_vm = eval.backend == ExecutionBackend::Vm;
-        let reader = CollectCursor::open(&plan, eval, span, |callback| {
+        if site.generic && !self.image.code.generic_calls() {
+            return Err(invariant(
+                span,
+                "generic stream demand has no complete callable image",
+            ));
+        }
+        let reader = CollectCursor::open(&plan, eval, span, site.generic, |callback, eval| {
             if let Some((ordinal, f, ty, at)) = callback {
-                let owner = self.native_callback(f, ty, at)?;
-                if site.stored && expected.take() != Some(Some(owner)) {
+                let owner = if site.generic {
+                    self.checked_native_callable(eval, f, ty, at)?
+                } else {
+                    Some(self.native_callback(f, ty, at)?)
+                };
+                if site.stored && expected.take() != Some(owner) {
                     return Err(invariant(at, "stored stream reaches a foreign callback"));
                 }
-                if explicit_vm {
-                    if let Some(slot) = tickets.iter_mut().find(|slot| slot.is_none()) {
+                if explicit_vm && !site.generic {
+                    if let (Some(owner), Some(slot)) =
+                        (owner, tickets.iter_mut().find(|slot| slot.is_none()))
+                    {
                         *slot = self.stream_callback_ticket(f, ty, owner, ordinal);
                     }
                 }
@@ -122,9 +237,15 @@ impl Machine<'_> {
             eval.record(Event::VmStreamCallbackTicketBind);
         }
         eval.record(Event::VmOwnedStreamCollect);
-        let step = stream_step(reader.step(eval)?, tickets, eval.backend)?;
+        let step = if site.generic {
+            linear_stream_step(reader.step(eval)?, eval)?
+        } else {
+            stream_step(reader.step(eval)?, tickets, eval)?
+        };
         self.advance_native(eval, destination, NativeFamily::Stream, step, None, span)
     }
 }
+#[cfg(test)]
+mod linear_tests;
 #[cfg(test)]
 mod tests;

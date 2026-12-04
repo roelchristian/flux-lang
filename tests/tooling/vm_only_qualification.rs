@@ -1,0 +1,272 @@
+//! A separate qualification artifact must run without a recursive dispatcher.
+//! These tests do not confer general lowering or release qualification.
+use crate::support::{configure_execution, flux, TempDir};
+use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
+
+const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
+const SUSPENSION: &str = include_str!("../../benchmarks/transitus/ordinary-suspension.flx");
+const UNOWNED: &str = r#"!^ =>
+    ! print "before"
+    ! print (# (=: &| [1z -2z]))
+"#;
+
+#[test]
+fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
+    for optimize in [false, true] {
+        for (source, status, stdout) in [
+            (CLOSED, 42, ""),
+            (SUSPENSION, 42, ""),
+            (
+                include_str!("../fixtures/consummatio/startup-optionals.flx"),
+                0,
+                "(?0, ?1 7)\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/startup-optional-closure.flx"),
+                0,
+                "begin\nforced\n9\nforced\n9\nend\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/startup-composition.flx"),
+                0,
+                "(?0, ?1 7, (?0, ?1 7, 16))\n20\n20\n(21, 21)\n",
+            ),
+            (
+                include_str!("../../benchmarks/transitus/closures.flx"),
+                0,
+                "[8 11 16]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/map-record-optional.flx"),
+                0,
+                "[?1 1 ?1 2]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/map-callable-forms.flx"),
+                0,
+                "[8 9]\n[-1 2]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/map-suspension.flx"),
+                0,
+                "begin\n1\n1\n2\n(2, 2, 3)\nend\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/map-record-order.flx"),
+                0,
+                "[{second := 2; first := 1} {second := 4; first := 3}]\n[{second := 5; first := 5} {second := 6; first := 6}]\n[{second := 5; first := 5} {second := 6; first := 6}]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/sort-eager.flx"),
+                0,
+                "[3 6 4 1 2]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/table-transport.flx"),
+                0,
+                "[tagged 10 tagged 20]\n[1 2]\n1\n[({key := 1; task := <action>}, {value := tagged 10}) ({key := 2; task := <action>}, {value := tagged 20})]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/sequence-bind-values.flx"),
+                0,
+                "[{value := ?1 1} {value := ?1 1} {value := ?0} {value := ?0}]\n[11 -9 12 -8]\n[8 9]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/sequence-bind-actions.flx"),
+                0,
+                "begin\n1\n1\n2\n(2, 2, 3)\nend\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/join-variants.flx"),
+                0,
+                include_str!("../fixtures/consummatio/join-variants.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/join-callable-forms.flx"),
+                0,
+                include_str!("../fixtures/consummatio/join-callable-forms.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/filter-callable-forms.flx"),
+                0,
+                include_str!("../fixtures/consummatio/filter-callable-forms.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/filter-record-table.flx"),
+                0,
+                include_str!("../fixtures/consummatio/filter-record-table.stdout"),
+            ),
+        ] {
+            for backend in [ExecutionBackend::Default, ExecutionBackend::Vm] {
+                let result = backend.during(|| {
+                    run_source_with_options(
+                        source,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                    )
+                });
+                let result = result.unwrap();
+                assert_eq!(result.status, status);
+                assert_eq!(result.stdout, stdout);
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_only_qualification_rejects_reference_selections_and_legacy_preview() {
+    for backend in [ExecutionBackend::Hir, ExecutionBackend::Preview] {
+        let error = backend
+            .during(|| run_source_with_options(CLOSED, RuntimeOptions::default()))
+            .unwrap_err();
+        assert!(error.message.contains("HIR and Preview are unavailable"));
+    }
+    let error = flux_lang::hir_eval::with_registrum(true, || {
+        run_source_with_options(CLOSED, RuntimeOptions::default())
+    })
+    .unwrap_err();
+    assert!(error.message.contains("HIR and Preview are unavailable"));
+    // An explicit default still wins over the legacy toggle and selects VM.
+    let output = ExecutionBackend::Default.during(|| {
+        flux_lang::hir_eval::with_registrum(true, || {
+            run_source_with_options(CLOSED, RuntimeOptions::default())
+        })
+    });
+    assert_eq!(output.unwrap().status, 42);
+}
+
+#[test]
+fn vm_only_qualification_cli_and_profiles_execute_without_hir_dispatch() {
+    let directory = TempDir::with_script("vm-only-qualification", "closed.flx", CLOSED);
+    for optimize in [false, true] {
+        for mode in [None, Some("profile"), Some("phases")] {
+            let mut command = flux();
+            configure_execution(&mut command, !optimize, &[]);
+            let output = command
+                .current_dir(directory.path())
+                .args(mode)
+                .arg("closed.flx")
+                .env("FLUX_EXECUTION_METRICS", "1")
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(if mode == Some("phases") { 0 } else { 42 }),
+                "{output:?}"
+            );
+            assert!(output.stdout.is_empty());
+            if mode == Some("phases") {
+                let stderr = String::from_utf8(output.stderr).unwrap();
+                for field in [
+                    "hir_dispatches",
+                    "hir_fallback_dispatches",
+                    "hir_root_action_entries",
+                ] {
+                    let expected = format!("{field}\t0");
+                    assert!(stderr.lines().any(|line| line == expected), "{stderr}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn vm_only_qualification_missing_owner_fails_before_authored_effects() {
+    for (source, refusal) in [
+        (UNOWNED, "VM backend cannot own this program entry"),
+        (
+            include_str!("../fixtures/consummatio/preview-stream-demand.flx"),
+            "stream source continuation is not VM-owned",
+        ),
+    ] {
+        let directory = TempDir::with_script("vm-only-unowned", "unowned.flx", source);
+        for backend in [None, Some("vm"), Some("hir")] {
+            let mut command = flux();
+            if let Some(backend) = backend {
+                command.args(["--backend", backend]);
+            }
+            let output = command
+                .current_dir(directory.path())
+                .arg("unowned.flx")
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                stderr.contains(if backend == Some("hir") {
+                    "HIR and Preview are unavailable"
+                } else {
+                    refusal
+                }),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn vm_only_qualification_native_host_actions_retain_nullary_values_and_force_fresh_input() {
+    const RETAINED: &str = r#"<< io
+read(u:()):!(?s^ioerr) := io.readln
+pending := read ()
+!^ =>
+    ! print "constructed"
+    first := ^? ! pending
+    second := ^? ! pending
+    last := ^? ! pending
+    ! print (first, second, last)
+"#;
+    for (source, input, expected, forces, constructors) in [
+        (
+            RETAINED,
+            "alpha\r\nbeta\n",
+            "constructed\n(?1 alpha, ?1 beta, ?0)\n",
+            5,
+            3,
+        ),
+        (
+            include_str!("../../benchmarks/transitus/ordered.flx"),
+            "alpha\r\nbeta\n",
+            "(alpha, ?1 beta)\n(empty, exact, false prefix, two true, other)\n",
+            4,
+            4,
+        ),
+    ] {
+        let syntax = flux_lang::parser::parse(source).unwrap();
+        let prepared =
+            flux_lang::semantic::prepare(&syntax, flux_lang::semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            for backend in [ExecutionBackend::Default, ExecutionBackend::Vm] {
+                let mut stdin = std::io::Cursor::new(input.as_bytes());
+                let mut stdout = Vec::new();
+                let (result, metrics, _) = backend
+                    .during(|| {
+                        prepared.run_with_host_execution_metrics(
+                            &mut flux_lang::FsInput,
+                            &mut stdin,
+                            &[],
+                            &mut stdout,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                            false,
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(result.status, 0);
+                assert_eq!(stdout, expected.as_bytes());
+                assert_eq!(metrics.hir_dispatches, 0);
+                assert_eq!(metrics.hir_fallback_dispatches, 0);
+                assert_eq!(metrics.hir_root_action_entries, 0);
+                assert_eq!(metrics.vm_unsupported_routes, 0);
+                assert_eq!(metrics.vm_host_leaf_entered, forces);
+                assert_eq!(metrics.vm_host_leaf_returned, forces);
+                assert_eq!(metrics.vm_native_host_constructor_calls, constructors);
+            }
+        }
+    }
+}

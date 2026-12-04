@@ -10,6 +10,10 @@ Flux’s focus is exact analysis over finite structured data, from checked input
 to explicitly executed output. The [design contract](docs/philosophy.md)
 distinguishes that goal from performance or production-readiness claims.
 
+The [Transitus D — Consummatio contract](docs/transitus-d.md) bounds the
+remaining VM cutover work with twelve mandatory gates and a finite blocker
+register. Production cutover remains **NO-GO** pending qualification.
+
 The [Oeconomia corpus](benchmarks/oeconomia/README.md) checks that compact
 programs have the same observable results as their expanded equivalents
 and records how much source notation each uses.

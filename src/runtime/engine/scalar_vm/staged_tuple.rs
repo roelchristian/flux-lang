@@ -137,7 +137,19 @@ impl Machine<'_> {
                     .as_ref()
                     .is_some_and(|contract| contract.output.is_some());
             let arg = bundle.values[i].clone();
+            self.preflight_inherited_callable(eval, target.function, &callable, span)?;
             bundle.next += 1;
+            // Capture caller evidence before application can reuse its frame.
+            // Tuple stages are closed, but their enclosing caller may carry
+            // independent quantified parameters.
+            let frame_free = if final_stage {
+                if saturated {
+                    self.prepare_return_instance(eval, site.at, target.function, span)?;
+                }
+                self.call_result_frame_free(eval, site.owner.dest)
+            } else {
+                eval.frame_free_at(output, self.active.env)
+            };
             let mut mark = if final_stage {
                 self.scopes
                     .last_mut()
@@ -186,7 +198,6 @@ impl Machine<'_> {
                 eval.record(Event::VmShapeCall);
             }
             if final_stage {
-                let frame_free = self.call_result_frame_free(eval, site.owner.dest);
                 // The reference retains the fully evaluated tuple throughout
                 // intermediate stages, but has no later element on the final
                 // handoff. Release both tuple state and reusable scratch now.
@@ -201,8 +212,7 @@ impl Machine<'_> {
                     span,
                 );
             }
-            let frame_free = eval.frame_free_at(output, self.active.env)
-                || eval.frame_free_at(&eval.p.node(body).ty, env);
+            let frame_free = frame_free || eval.frame_free_at(&eval.p.node(body).ty, env);
             let mut state = match packet {
                 Some(state) => state,
                 None => Box::new(TupleReturn {

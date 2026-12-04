@@ -1,6 +1,7 @@
 """Unit and mocked protocol checks for the B15 same-artifact timing harness."""
 
 from contextlib import redirect_stdout
+from copy import deepcopy
 import io
 import json
 import os
@@ -20,11 +21,14 @@ from transitus import (
 )
 from transitus_perf import (
     CASE_CLASSES, COMPOSED, CONTEXTUAL_TRAVERSAL, LATENCY_RULES, PHASE_DETAIL_ENV, corpus, evaluate_latency,
-    Performance, build_branch_provenance, capture_performance, collector_source, identify_binary, latency_rule,
+    COST_BOUNDARIES, HOST_CONTROLS, Performance, build_branch_provenance, capture_performance, collector_source,
+    cost_decomposition, fixture_identity, identify_binary, latency_rule,
     main, merge_manifest_cases, ownership, parse_attribution,
-    parse_phase, profile_attribution, require_release, samples, series, startup_witness, witness, witness_summary,
+    parse_phase, profile_attribution, require_release, samples, series, session_host_controls,
+    startup_witness, validate_qualification_report, witness, witness_summary,
 )
-from transitus_capture import aa_gate, linux_child_rss, median_ratio_gate, native_wait4, rss_provider
+from transitus_capture import LINUX_RSS, aa_gate, linux_child_rss, median_ratio_gate, native_wait4, rss_provider
+from ferrum.protocol import LIMITS
 
 
 def record(route, backend):
@@ -35,6 +39,7 @@ def record(route, backend):
         row["hir_eval_entries"] = 7
     return {
         **row, "schema": 2, "route": route, "backend": backend,
+        "static_unsupported_entries": 0, "runtime_unsupported_entries": 0,
         "paths": {"scalar": row["vm_instructions"]},
         REFERENCE_MODE: "strict" if backend == "vm" else "observe",
         REFERENCE_BOUNDARY: row["hir_eval_entries"], REFERENCE_REFUSALS: 0,
@@ -689,7 +694,9 @@ class SeriesTests(unittest.TestCase):
             build = root / "artifact.json"
             build.write_text(json.dumps(receipt(sha256(binary))), encoding="ascii")
             output = io.StringIO()
-            case = Case("closed-root", ("case.flx",), b"")
+            fixture = root / "case.flx"
+            fixture.write_text("!^ =>\n    ()\n", encoding="ascii")
+            case = Case("closed-root", (str(fixture),), b"")
             with redirect_stdout(output), patch("transitus_perf.corpus", return_value=iter([case])), \
                     patch("transitus_perf.CASE_CLASSES", {case.name: "short"}), \
                     patch("transitus_perf.identify_binary", return_value="Flux test"), \
@@ -763,7 +770,7 @@ class SeriesTests(unittest.TestCase):
     def qualified_rows():
         gate = {"status": "pass", "complete": True}
         base = {key: gate for key in ("latency_gate", "execution_median_gate", "process_rss_gate",
-                                      "aa_execution_gate", "aa_short_cli_gate")}
+                                      "aa_execution_gate", "aa_short_cli_gate", "host_controls_gate")}
         return [{**base, "case": "closed-root", "optimize": policy,
                  "sessions": [{"series": {"phase_detail_v2": {"status": "complete"}}} for _ in range(2)]}
                 for policy in (0, 1)]
@@ -848,6 +855,11 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(report["selected_latency_status"], "fail")
         self.assertEqual(report["rows"][1]["latency_gate"]["status"], "unqualified")
+        retained = report["rows"][1]["reproduction"]
+        self.assertEqual(retained["source_utf8"], "!^ =>\n    ()\n")
+        self.assertEqual(retained["optimization_policy"], 1)
+        self.assertEqual(retained["limits"], LIMITS)
+        self.assertEqual(retained["reference_audit_modes"], {"hir": "observe", "vm": "strict"})
 
     def test_incomplete_policy_gets_no_timing_and_makes_the_report_fail(self):
         rc, report = self.mock_report([{"case": "closed-root", "optimize": 0},
@@ -873,6 +885,204 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(report["selected_latency_status"], "unqualified")
         self.assertTrue(report["rows"][0]["cancelled"])
         self.assertEqual(report["unrun_series"], [{"case": "closed-root", "optimize": 1}])
+
+
+class ArchivedQualificationTests(unittest.TestCase):
+    """Synthetic observations exercise validation, never stand in for a receipt."""
+
+    @staticmethod
+    def passing_report():
+        baseline = dict.fromkeys(HOST_CONTROLS)
+        baseline.update(platform="Linux", architecture="x86_64", cpu_model="test CPU", logical_cpu_count=2,
+                        requested_cpu=0, runner_allowed_cpus=[0], cpu_governor="performance")
+        runner = Path(__file__).with_name("transitus_perf.py")
+        build = receipt("f" * 64)
+        build["cargo_lock_sha256"] = sha256(BENCH.parent / "Cargo.lock")
+        report = {
+            "schema": "flux-transitus-performance-v3", "binary_sha256": "f" * 64, "build": build,
+            "source": {"revision": "a" * 40, "tree": "c" * 40, "branch": "test",
+                       "first_parent": "d" * 40,
+                       "tracked_source_clean": True, "cargo_lock_sha256": build["cargo_lock_sha256"],
+                       "prerequisite_relationship": "verified-ancestor"},
+            "runner_sha256": sha256(runner), "runner_support_sha256": sha256(runner.with_name("transitus_capture.py")),
+            "build_receipt_sha256": "e" * 64, "pairs_per_series": 100, "discarded_warmup_pairs": 5,
+            "sessions_per_series": 2, "timing_requested": True, "controlled_host_attested": True,
+            "paired_phase_detail_schema": 2, "bounds": LIMITS,
+            "capture_settings": {"noise_budget_pct": 3.0, "backends": ["hir", "vm"],
+                                 "optimization_policies": [0, 1]},
+            "host_before": deepcopy(baseline), "host_after": deepcopy(baseline),
+            "rss_provider": {"method": LINUX_RSS, "sha256": "b" * 64, "sentinel_sha256": "d" * 64,
+                             "floor_bytes": 0, "floor_samples_bytes": [0, 0, 0]},
+            "omitted_cases": [], "unrun_series": [], "rows": [], "qualification": {"status": "pass"},
+        }
+        tick = 0
+        def observations(route, values, reverse, arms=("hir", "vm")):
+            nonlocal tick
+            tick += 2
+            return {"route": route, "status": "complete", "begin_utc_unix_ns": tick,
+                    "end_utc_unix_ns": tick + 1,
+                    "pairs": [{"pair": i + 1,
+                               "order": list(reversed(arms)) if reverse ^ bool(i % 2) else list(arms),
+                               **{arm: dict(values[arm]) for arm in arms}} for i in range(100)]}
+
+        with TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            fixtures = {case.name: case for case in corpus(scratch)}
+            fixtures, manifest = merge_manifest_cases(scratch, fixtures)
+            report["fixture_manifest"] = manifest
+            report["source"]["prerequisite"] = manifest["prerequisite_revision"]
+            report["latency_class_by_case"] = {name: latency_rule(case)["workload_class"]
+                                               for name, case in fixtures.items()}
+            for name, case in fixtures.items():
+                rule = latency_rule(case)
+                for policy in (0, 1):
+                    row = {"case": name, "optimize": policy, "status": "attributable",
+                           **fixture_identity(case), "bounds": {**LIMITS, **case.env},
+                           "audits": {}, "resource_profiles": {}, "sessions": [],
+                           "latency_gate": {"status": "pass"}, "execution_median_gate": {"status": "pass"},
+                           "aa_execution_gate": {"status": "pass"}, "process_rss_gate": {"status": "pass"}}
+                    contract = witness(case, policy)
+                    for backend in ("hir", "vm"):
+                        row["audits"][backend] = {route: record(route, backend) for route in ("cli", "phases", "profile")}
+                        if backend == "vm":
+                            for proof in row["audits"][backend].values():
+                                for path in contract.positive:
+                                    proof["paths"].setdefault(path, 1)
+                                proof["paths"].update(dict(contract.exact))
+                                proof["startup"] = startup_witness(name, policy)
+                        row["resource_profiles"][backend] = {
+                            "work_units": 178 if name == CONTEXTUAL_TRAVERSAL else 1, "input_bytes": len(case.stdin),
+                            "output_bytes": len(case.stdout), "tracked_peak_bytes": 1,
+                        }
+                    for index in range(2):
+                        reverse = bool(policy) ^ bool(index % 2)
+                        phase_values = dict.fromkeys(("wall_ns", *PHASES), 100)
+                        cli_values = {"cli_wall_ns": 100}
+                        values = cli_values if rule["route"] == "cli" else phase_values
+                        data = {"latency": observations(rule["route"], dict.fromkeys(("hir", "vm"), values), reverse)}
+                        if rule["route"] == "cli":
+                            data["execution"] = observations("phases", dict.fromkeys(("hir", "vm"), phase_values), reverse)
+                        data["rss"] = observations("ordinary-cli-wait4", {
+                            arm: {"process_peak_rss_bytes": 1000, "rss_above_launch_floor": True}
+                            for arm in ("hir", "vm")}, reverse)
+                        data["rss"]["provider"] = LINUX_RSS
+                        data["aa_execution"] = observations("phases", dict.fromkeys(("a", "b"), phase_values), reverse, ("a", "b"))
+                        if rule["route"] == "cli":
+                            data["aa_short_cli"] = observations("cli", dict.fromkeys(("a", "b"), cli_values), reverse, ("a", "b"))
+                        data["phase_detail_v2"] = observations("phases-with-opt-in-schema-2", {
+                            arm: parse_attribution(detail_v2_text(arm), arm, 2) for arm in ("hir", "vm")}, reverse)
+                        data["phase_detail_v2"]["detail_schema"] = 2
+                        row["sessions"].append({"index": index + 1, "warmup_pairs_per_series": 5, "series": data,
+                                                "execution_series": "execution" if rule["route"] == "cli" else "latency",
+                                                "host_before": deepcopy(baseline), "host_after": deepcopy(baseline)})
+                    report["rows"].append(row)
+        return report
+
+    def validate(self, report):
+        # Tiny deterministic bootstrap count keeps protocol unit tests fast.
+        # Real validation uses the production constant of 4,000 resamples.
+        with patch("transitus_capture.FERRUM_BOOTSTRAPS", 20), \
+                patch("transitus_perf.tool_output", side_effect=lambda argv, **_: "c" * 40
+                      if argv[-1].endswith("^{tree}") else "d" * 40), \
+                patch("transitus_perf.prerequisite_relation", return_value="verified-ancestor"):
+            return validate_qualification_report(report, "a" * 40, "f" * 64)
+
+    def test_missing_candidate_git_objects_and_false_ancestry_are_rejected(self):
+        report = self.passing_report()
+        with patch("transitus_perf.tool_output", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Git objects"):
+                validate_qualification_report(report, "a" * 40, "f" * 64)
+        with patch("transitus_perf.tool_output", side_effect=["c" * 40, "d" * 40]), \
+                patch("transitus_perf.prerequisite_relation", return_value="not-an-ancestor"):
+            with self.assertRaisesRegex(ValueError, "ancestry"):
+                validate_qualification_report(report, "a" * 40, "f" * 64)
+
+    def test_full_raw_matrix_is_recomputed_instead_of_trusting_summary_verdicts(self):
+        report = self.passing_report()
+        report["qualification"]["status"] = "red"
+        report["rows"][0]["latency_gate"]["status"] = "fail"
+        result = self.validate(report)
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["cases"], len(CASE_CLASSES) + 5)
+
+    def test_partial_reclassified_duplicate_or_foreign_candidate_evidence_is_rejected(self):
+        original = self.passing_report()
+        def omitted(report):
+            report["omitted_cases"] = ["fused-comparison"]
+        def missing(report):
+            report["rows"].pop()
+        def duplicate(report):
+            report["rows"][-1] = deepcopy(report["rows"][0])
+        def reclassified(report):
+            report["latency_class_by_case"]["fused-comparison"] = "short"
+        def foreign(report):
+            report["build"]["revision"] = "0" * 40
+        for change in (omitted, missing, duplicate, reclassified, foreign):
+            with self.subTest(change=change.__name__):
+                report = deepcopy(original)
+                change(report)
+                with self.assertRaises(ValueError):
+                    self.validate(report)
+
+    def test_forged_passing_summaries_cannot_hide_raw_latency_execution_rss_or_noise_failures(self):
+        original = self.passing_report()
+        for name, arm, key, value, error in [
+                ("latency", "vm", "cli_wall_ns", 3_000_101, "latency threshold"),
+                ("execution", "vm", "eval_ns", 111, "execution median"),
+                ("rss", "vm", "process_peak_rss_bytes", 1101, "physical peak RSS"),
+                ("aa_execution", "b", "eval_ns", 109, "A/A control")]:
+            with self.subTest(series=name):
+                report = deepcopy(original)
+                for pair in report["rows"][0]["sessions"][0]["series"][name]["pairs"]:
+                    pair[arm][key] = value
+                with self.assertRaisesRegex(ValueError, error):
+                    self.validate(report)
+
+    def test_internally_stable_changed_session_is_rejected_after_global_controls_recover(self):
+        report = self.passing_report()
+        session = report["rows"][0]["sessions"][0]
+        for position in ("host_before", "host_after"):
+            session[position]["cpu_governor"] = "powersave"
+        self.assertEqual(report["host_before"], report["host_after"])
+        with self.assertRaisesRegex(ValueError, "run baseline"):
+            self.validate(report)
+        observed = {"gates": {}}
+        with patch("transitus_perf.host_snapshot", side_effect=[session["host_before"], session["host_after"]]):
+            with session_host_controls(observed, 0, report["host_before"]):
+                pass
+        self.assertEqual(observed["gates"]["host_controls"]["status"], "fail")
+        self.assertEqual(observed["gates"]["host_controls"]["changed_controls"], ["cpu_governor"])
+
+    def test_partial_order_corruption_missing_costs_and_hir_entries_remain_unqualified(self):
+        original = self.passing_report()
+        def partial(report):
+            report["rows"][0]["sessions"][0]["series"]["latency"]["pairs"].pop()
+        def order(report):
+            report["rows"][0]["sessions"][0]["series"]["latency"]["pairs"][1]["order"] = ["hir", "vm"]
+        def missing_detail(report):
+            report["rows"][0]["sessions"][0]["series"].pop("phase_detail_v2")
+        def malformed_detail(report):
+            report["rows"][0]["sessions"][0]["series"]["phase_detail_v2"]["pairs"][0]["vm"]["runtime_other_ns"] = 10
+        def fallback(report):
+            report["rows"][0]["audits"]["vm"]["cli"]["hir_eval_entries"] = 1
+        for change in (partial, order, missing_detail, malformed_detail, fallback):
+            with self.subTest(change=change.__name__):
+                report = deepcopy(original)
+                change(report)
+                with self.assertRaises(ValueError):
+                    self.validate(report)
+
+    def test_cost_decomposition_exposes_unmeasured_costs_without_inventing_kernel_time(self):
+        row = {"sessions": [{"series": {"phase_detail_v2": {"status": "complete", "distribution": {
+            arm: {"executable_lowering_ns": {"median": 1, "p95_nearest_rank": 2},
+                  "executable_verification_ns": {"median": 3, "p95_nearest_rank": 4},
+                  "runtime_startup_ns": {"median": 5, "p95_nearest_rank": 6}} for arm in ("hir", "vm")}}}}]}
+        result = cost_decomposition(row)
+        self.assertEqual(set(result), set(COST_BOUNDARIES))
+        self.assertEqual(result["startup"]["status"], "measured")
+        self.assertEqual(result["kernel_execution"]["status"], "unavailable")
+        self.assertNotIn("sessions", result["kernel_execution"])
+        self.assertEqual(cost_decomposition({})["lowering"]["status"], "unqualified")
 
 
 if __name__ == "__main__":

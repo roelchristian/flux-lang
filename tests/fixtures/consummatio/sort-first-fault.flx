@@ -1,0 +1,5 @@
+key(x:z):z := ? (= x 0z) (// 1z 0z) x
+!^ =>
+    ! print "begin"
+    ! print (>: &key [1z 0z -1z])
+    ! print "end"

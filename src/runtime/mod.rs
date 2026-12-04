@@ -76,6 +76,10 @@ pub(crate) use engine::VmPlanCache;
 use engine::{
     error, fun_arg, inner_type, invariant, operation_arity, succeeded, Control, Eval, Failure, R,
 };
+#[cfg(feature = "backend-audit")]
+pub(crate) use engine::{
+    execution_api_scope, record_authority_guard, record_cancellation_observed, ExecutionApi,
+};
 pub use engine::{
     run, run_admitted_in_host, run_admitted_in_host_phase_detail, run_in_host,
     run_in_host_cancellation, run_with_host, run_with_host_cancellation, run_with_host_options,

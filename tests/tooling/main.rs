@@ -9,6 +9,8 @@ mod captura_ii;
 mod cli;
 mod compositio;
 mod constantia;
+#[cfg(not(feature = "vm-only-qualification"))]
+mod consummatio_semantics;
 mod derivatio;
 mod electio;
 mod elevatio;
@@ -31,3 +33,24 @@ mod transitus_structural;
 mod probatio_reference;
 
 mod vocatio_formals;
+
+#[cfg(feature = "vm-only-qualification")]
+mod vm_only_qualification;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+mod consummatio_map;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+mod consummatio_sort;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+mod consummatio_routes;
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+mod consummatio_sequence_bind;
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+mod consummatio_join;
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+mod consummatio_filter;

@@ -19,7 +19,7 @@ pub(super) use map::TrackedMap;
 pub(super) use shared::{SharedValues, ValueBuilder};
 
 pub(crate) const RANK_CEILING: usize = crate::core::shape::MAX_RANK;
-const DEPTH_CEILING: u16 = 128;
+pub(crate) const DEPTH_CEILING: u16 = 128;
 pub(super) const TRACKED_MEMORY_LIMIT: &str = "tracked runtime memory limit exceeded";
 
 /// Independent resource ceilings for one execution. A configuration is

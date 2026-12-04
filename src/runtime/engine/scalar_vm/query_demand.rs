@@ -2,7 +2,9 @@
 //! protocol. A suspended barrier cannot re-enter the HIR evaluator.
 use super::super::call_args::CallArgs;
 use super::native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep};
+use super::sort_demand::{start_sort, SortPending, SortStep};
 use super::*;
+use crate::hir_eval::{relational::query::demand::OrderingResume, resources};
 use crate::{
     hir::{
         executable::{query_window_signature, QuerySite},
@@ -10,6 +12,37 @@ use crate::{
     },
     hir_eval::relational::query::demand::{Step, Ticket},
 };
+
+/// Keep ordering custody outside the unchanged historical query pending
+/// layout. The boxed cursor and its metadata have an explicit tracked lease.
+struct OrderingStorage {
+    resume: OrderingResume,
+    _memory: resources::MemoryReservation,
+}
+
+pub(super) struct QueryOrderingPending {
+    sort: SortPending,
+    storage: Box<OrderingStorage>,
+}
+
+impl QueryOrderingPending {
+    pub(super) fn accept(self, eval: &mut Eval<'_>, key: V) -> R<NativeStep> {
+        match self.sort.accept(eval, key)? {
+            SortStep::Call(request, sort) => Ok(NativeStep::Call(
+                request,
+                NativePending::QueryOrdering(Self {
+                    sort,
+                    storage: self.storage,
+                }),
+            )),
+            SortStep::Done(value) => {
+                let OrderingStorage { resume, _memory } = *self.storage;
+                drop(_memory);
+                query_step(resume.accept(eval, value)?, eval)
+            }
+        }
+    }
+}
 
 impl Machine<'_> {
     #[inline(never)]
@@ -69,7 +102,29 @@ impl Machine<'_> {
         let window = self.image.code.query_window_lane()
             && matches!(call.result(), Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_)));
         let mut expected = site.callback;
-        let ticket = if site.distinct_terminal {
+        let ticket = if site.generic {
+            if !self.image.code.generic_calls() {
+                return Err(invariant(
+                    span,
+                    "generic query demand has no complete callable image",
+                ));
+            }
+            if let Some((_, at)) = Ticket::unsupported_stage(&plan) {
+                eval.record(Event::VmUnsupportedRoute);
+                return Err(invariant(at, "query stage protocol is not VM-owned"));
+            }
+            let output = eval.type_at(call.result(), self.active.env);
+            let Type::Table(row) = output else {
+                return Err(invariant(
+                    span,
+                    "generic query terminal lost its row witness",
+                ));
+            };
+            Ticket::prepare_generic(&plan, &row, eval.p, &mut |callback, signature, at| {
+                self.checked_native_callable(eval, callback, signature, at)
+                    .is_ok()
+            })
+        } else if site.distinct_terminal {
             let Type::Table(row) = call.result() else {
                 return Err(invariant(
                     span,
@@ -106,26 +161,48 @@ impl Machine<'_> {
         } else {
             ticket.open(span)?
         };
-        let step = query_step(cursor.step(eval)?, eval.backend)?;
+        let step = query_step(cursor.step(eval)?, eval)?;
         self.advance_native(eval, destination, NativeFamily::Query, step, None, span)
     }
 }
 
-pub(super) fn query_step(step: Step, backend: ExecutionBackend) -> R<NativeStep> {
-    Ok(match step {
-        Step::Done(value) => NativeStep::Done(value),
-        Step::Call(demand, pending) => {
-            let request = NativeRequest::checked(
-                demand.callback(),
-                demand.signature(),
-                demand.argument.clone(),
-                demand.span(),
-                backend,
-            )?;
-            NativeStep::Call(request, NativePending::Query(pending))
+pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
+    loop {
+        match step {
+            Step::Done(value) => return Ok(NativeStep::Done(value)),
+            Step::Call(demand, pending) => {
+                let request = NativeRequest::checked(
+                    demand.callback(),
+                    demand.signature(),
+                    demand.argument.clone(),
+                    demand.span(),
+                    eval.backend,
+                )?;
+                return Ok(NativeStep::Call(request, NativePending::Query(pending)));
+            }
+            Step::Ordering(stage) => {
+                let (callback, signature, source, descending, span, resume) = stage.into_parts();
+                match start_sort(eval, callback, signature, source, descending, span)? {
+                    SortStep::Done(value) => step = resume.accept(eval, value)?,
+                    SortStep::Call(request, sort) => {
+                        let memory = resources::reserve_for::<OrderingStorage>(1)
+                            .map_err(|why| error(span, why))?;
+                        let storage = Box::new(OrderingStorage {
+                            resume,
+                            _memory: memory,
+                        });
+                        return Ok(NativeStep::Call(
+                            request,
+                            NativePending::QueryOrdering(QueryOrderingPending { sort, storage }),
+                        ));
+                    }
+                }
+            }
         }
-    })
+    }
 }
 
+#[cfg(test)]
+mod ordering_tests;
 #[cfg(test)]
 mod tests;

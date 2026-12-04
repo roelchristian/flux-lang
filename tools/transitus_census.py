@@ -22,11 +22,17 @@ ENUMS = {
     "eval": ("src/runtime/engine/execution.rs", "Evaluation"),
     "vm": ("src/runtime/engine/scalar_vm.rs", "FoldDispatch Return ReturnEntry Scratch"),
     "root": ("src/runtime/engine/scalar_vm.rs", "RootExecution"),
-    "image": ("src/compiler/hir/executable.rs", "Entry Origin Callee Binding Instruction Construct ControlEdge Aggregate Part Capture ActionInstruction"),
+    "image": ("src/compiler/hir/executable.rs", "Entry Origin Callee Binding Instruction Construct ControlEdge Aggregate Part Capture ActionInstruction Ty"),
+    "startup": ("src/compiler/hir/executable/startup.rs", "StartupClaim Install StartupStep"),
     "actio": ("src/runtime/engine/scalar_vm/actio.rs", "ForceSlots"),
     "kernel": ("src/compiler/hir/kernel_call.rs", "KernelFamily"),
+    "native_callable": ("src/compiler/hir/executable/native_callable.rs", "NativeCallableContract"),
+    "native_demand": ("src/runtime/engine/scalar_vm/native_demand.rs", "NativeFamily NativePending NativeStep NativeCallable"),
+    "sort_demand": ("src/runtime/engine/scalar_vm/sort_demand.rs", "SortStep"),
+    "query_demand": ("src/runtime/relational/query/demand.rs", "Protocol UnsupportedQueryStage Visit Step"),
+    "join_demand": ("src/stdlib/joins/pairs/cursor.rs", "JoinStep Stage"),
     "seeded": ("src/compiler/hir/kernel_call/seeded.rs", "SeededMode"),
-    "stream": ("src/stdlib/streams.rs", "Kind Step State Pull"),
+    "stream": ("src/stdlib/streams.rs", "Kind Step State Pull PullStep CollectStep CollectArguments UnsupportedStreamSource"),
     "query": ("src/runtime/relational/query/mod.rs", "Plan"),
     "repl": ("src/cli/repl/session.rs", "Expression"),
 }
@@ -228,15 +234,18 @@ def require_route_selection(root):
             "scoped(Request::Explicit(self), run)",
             "if matches!(REQUESTED.get(), Some(Request::Explicit(_))) { return run(); }",
             "None => Self::Default,",
+            'Self::Default if cfg!(feature = "vm-only-qualification") => Self::Vm,',
             "Self::Default => Self::Hir,",
             "matches!(self, Self::Vm | Self::Preview)")
     require("src/runtime/engine/scalar_vm.rs",
             "ExecutionBackend::during_registrum(enabled, run)",
-            "if image.has_factory_forces() || image.sites.iter()"
-            ".any(|call| matches!(call.callee, Callee::WithEvidence(_))) { return false; }",
+            "if image.has_factory_forces() || image.has_dynamic_forces() || image.sites.iter()"
+            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_)) "
+            "|| matches!(call.callee, Callee::Stream(site) if site.generic) "
+            "|| matches!(call.callee, Callee::Query(site) if site.generic) }) { return false; }",
             "if image.sites.iter().any(|call| { matches!(call.callee, Callee::Native(site)"
             " if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)"
-            " || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead)) }) { return false; }"
+            " || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead | KernelFamily::HostConstructor)) }) { return false; }"
             " let mut needs_context = false;",
             ".filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))")
     require("src/cli/config.rs",
@@ -248,6 +257,9 @@ def require_route_selection(root):
             "backend.during(run)")
     require("src/runtime/engine/host.rs",
             "let backend = ExecutionBackend::selected();",
+            '#[cfg(feature = "vm-only-qualification")] '
+            'if backend != ExecutionBackend::Vm { return Err(error(entry_span, '
+            '"VM-only qualification build requires the VM backend; HIR and Preview are unavailable", )); }',
             "if backend == ExecutionBackend::Vm { options.validate().map_err(Control::Fatal)?; "
             "if token.is_some_and(CancellationToken::is_cancelled) { "
             "return Err(error(entry_span, cancellation::CANCELLED)); } } "
@@ -270,6 +282,16 @@ def require_route_selection(root):
             'self.p.node(id).span, "VM backend refused reference evaluator entry", )); }',
             'if self.backend == crate::ExecutionBackend::Vm { return Err(invariant('
             'span, "VM backend refused reference action execution", )); }')
+    # This is a source drift tripwire, not an alternative to compiling and
+    # executing the isolation artifact, including its injected-bridge test.
+    for header in (
+            "pub(in crate::hir_eval) fn eval(&mut self, mut id: ExprId, mut env: usize)",
+            "fn eval_kind(", "fn eval_native_call(", "fn eval_scalar_lift(",
+            "fn eval_owned_operands(", "fn eval_application_call(", "fn dispatch_call(",
+            "fn eval_noncall(", "fn block(", "fn block_in(", "fn prepare_block(",
+            "fn execute_action(&mut self, v: V, span: Span)"):
+        require("src/runtime/engine/execution.rs",
+                '#[cfg(not(feature = "vm-only-qualification"))] ' + header)
 
 
 def require_host_leaf(root):
@@ -297,7 +319,9 @@ def require_host_leaf(root):
         ("src/runtime/engine/host_leaf.rs", (
             "Action::Library(op, args) if *op == site.operation && args.is_empty()",
             "eval.before_force(span)?;",
-            "native::apply_action(&action, eval, span)",
+            "effects::apply_action(action, eval, span) .or_else(|| native::apply_action(action, eval, span))",
+            "Action::Context(_) | Action::Block { .. } | Action::DataFold(_) => return None,",
+            "operation.native_host_effect().filter(|effect| effect.complete)",
             "crate::hir_eval::cancellation::checkpoint(span)?;",
         )),
     ):

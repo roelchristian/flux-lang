@@ -2,16 +2,20 @@
 //! Describing or claiming a schedule does not reserve runtime slots, call a
 //! function, evaluate a global, force the entry action or grant host authority.
 use super::{
-    diagnose, scalar, scalar_kernel, vm_whole_type, Error, ExecutableModule, ExecutionIr, ExprId,
-    FunctionId, Origin, Span, Ty, MAX_NODES,
+    diagnose, scalar, vm_whole_type, Error, ExecutableModule, ExecutionIr, ExprId, FunctionId,
+    Origin, Span, Ty, MAX_NODES,
 };
 use crate::{
-    hir::{Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite, Target},
+    hir::{Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite},
     types::Type,
 };
 use std::{borrow::Cow, fmt::Write, rc::Rc};
 
 mod data;
+#[cfg(test)]
+mod deferred_tests;
+#[cfg(test)]
+mod legacy_demand_tests;
 mod matmul;
 mod range_form;
 mod ready_comparison;
@@ -73,16 +77,13 @@ impl StartupClaim {
     }
 }
 
-/// Closed, bounded register types for startup. Streams and queries carry
-/// latent native demand, and cannot be smuggled in through another carrier.
+/// Closed, bounded register types for startup. Transporting an inert plan does
+/// not authorize demand: every consuming operation retains its own proof.
 pub(super) fn value_type(ty: &Type) -> bool {
     vm_whole_type(ty, true)
         && ty
             .find_map(|t| {
-                (matches!(t, Type::Var(_) | Type::ApplyCtor(..) | Type::Constructor(_))
-                    || t.stream_element().is_some()
-                    || t.query_row().is_some())
-                .then_some(())
+                matches!(t, Type::Var(_) | Type::ApplyCtor(..) | Type::Constructor(_)).then_some(())
             })
             .is_none()
 }
@@ -96,7 +97,7 @@ pub(super) fn may_evaluate(
     claim: &StartupClaim,
 ) -> bool {
     let source = ir.program();
-    let Some(def) = owner.definition(source) else {
+    let Some(_) = owner.definition(source) else {
         return false;
     };
     if claim
@@ -109,48 +110,11 @@ pub(super) fn may_evaluate(
     if claim.join_result(owner, id) || claim.join_key_reference(owner, id) {
         return true;
     }
-    let node = source.node(id);
-    if !value_type(&node.ty) {
-        return false;
-    }
-    let available = |symbol| {
-        let slots = source.lexical_slots()?;
-        let current = slots.binding(def.symbol)?;
-        let referenced = slots.binding(symbol)?;
-        Some(
-            current.layout == LayoutId::ROOT
-                && referenced.layout == LayoutId::ROOT
-                && referenced.index < current.index,
-        )
-    };
-    match &node.kind {
-        ExprKind::Literal(_) | ExprKind::Sequence(_) | ExprKind::Record(_) | ExprKind::Tuple(_) => {
-            true
-        }
-        ExprKind::Load(symbol) | ExprKind::Reference(Target::Symbol(symbol)) => {
-            available(*symbol) == Some(true)
-        }
-        ExprKind::Closure { body, .. } => source.callable_descriptor(*body).is_some(),
-        // Construct the exact authored suspension, never its body.
-        ExprKind::Block {
-            suspended: true, ..
-        } => matches!(&node.ty, Type::Action(_)),
-        ExprKind::Call(Target::Builtin(op), args) => {
-            initializer_kernel(ir, owner, id, claim).is_some()
-                || node
-                    .lift_mode
-                    .is_none_or(|mode| mode == super::LiftMode::Scalar)
-                    && scalar_kernel(*op)
-                    && scalar(&node.ty).is_some()
-                    && args
-                        .iter()
-                        .all(|arg| scalar(&source.node(*arg).ty).is_some())
-        }
-        ExprKind::Call(Target::Symbol(_), _) => {
-            matches!(claim, StartupClaim::ClosedData(data) if data.matrix_call(owner, id))
-        }
-        _ => false,
-    }
+    // Startup orders publication, not expression eligibility. The ordinary
+    // executable verifier must prove the same instructions, child ordering,
+    // lexical reads and call returns as for any other VM owner. A second
+    // source-construct whitelist prevents otherwise valid compositions.
+    value_type(&source.node(id).ty) || source.node(id).ty == Type::Never
 }
 
 pub(super) fn initializer_kernel(
@@ -417,6 +381,26 @@ impl VerifiedStartup {
                     _ => "incorrect eager matrix product certificate",
                 },
             ));
+        }
+        // Publication coordinates alone do not establish execution ownership.
+        // Ordinary partial islands may retain the synchronous deferred-demand
+        // bridge for mixed Preview execution, but initium must never enter it,
+        // directly or through a callable reached by an initializer.
+        let graph = super::seeded_graph::SeededGraph::from_image(image)
+            .ok_or_else(|| diagnose(Span::default(), "invalid startup execution call graph"))?;
+        let mut initializer = vec![false; image.functions.len()];
+        for id in ids {
+            let owner = initializer
+                .get_mut(id.0 as usize)
+                .ok_or_else(|| diagnose(Span::default(), "invalid startup initializer function"))?;
+            *owner = true;
+        }
+        if graph
+            .owners_reaching_legacy_demand()
+            .zip(initializer)
+            .any(|(legacy, initializer)| legacy && initializer)
+        {
+            return Ok(false);
         }
         let program = ir.program();
         let mut initializers = ids.iter();

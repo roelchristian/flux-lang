@@ -18,6 +18,9 @@ pub enum FailureBehavior {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CallbackBehavior {
     NoCallbacks,
+    /// This invocation only constructs an inert plan. Its retained authored
+    /// callbacks belong to a later, independently owned demand operation.
+    DeferredConstruction,
     /// Calls a checked callable or is not proven to avoid invoking one.
     Opaque,
 }
@@ -44,6 +47,7 @@ impl Builtin {
         lift: Option<LiftMode>,
     ) -> ExecutionContract {
         let callbacks = match self.op {
+            Some(op) if deferred_construction(op, output) => CallbackBehavior::DeferredConstruction,
             Some(op) if callback_free(op) => CallbackBehavior::NoCallbacks,
             _ => CallbackBehavior::Opaque,
         };
@@ -67,6 +71,56 @@ impl Builtin {
             callbacks,
         }
     }
+}
+
+/// These operations only retain their already evaluated operands and checked
+/// callback/schema witnesses. Materialization, folding and profiling are not
+/// constructors, even when a surrounding source expression later discards
+/// their result. Keep the checked result carrier part of the classification.
+fn deferred_construction(op: CoreOp, output: &Type) -> bool {
+    use CoreOp::*;
+    output.stream_element().is_some()
+        && matches!(
+            op,
+            StreamFrom
+                | StreamRange
+                | StreamRepeat
+                | StreamUnfold
+                | StreamIterate
+                | StreamFlatMap
+                | StreamMap
+                | StreamFilter
+                | StreamTakeWhile
+                | StreamTake
+                | StreamDrop
+                | StreamBatch
+                | StreamWindow
+                | StreamWindowMap
+                | StreamBatchMap
+                | StreamScan
+                | StreamZip
+                | StreamConcat
+                | StreamInterleave
+        )
+        || output.query_row().is_some()
+            && matches!(
+                op,
+                QueryFrom
+                    | QuerySelect
+                    | QueryFilter
+                    | QuerySort
+                    | QuerySortAsc
+                    | QuerySortDesc
+                    | QueryLimit
+                    | QueryDistinct
+                    | QueryJoin
+                    | QueryLeft
+                    | QuerySemi
+                    | QueryAnti
+                    | QueryAggregate
+                    | QueryWindow
+                    | QueryReshape
+            )
 }
 
 fn callback_free(op: CoreOp) -> bool {
@@ -144,14 +198,32 @@ fn callback_free(op: CoreOp) -> bool {
             | SysArgs
             | CsvRead
             | CsvWrite
+            // Only path/schema/table values are captured here. Codecs and
+            // force-time grants run later; DataFold callbacks are separate.
+            | ArrowRead
+            | ArrowWrite
+            | ParquetRead
+            | ParquetWrite
             | CsvDecode
             | CsvEncode
             // Post-operand construction only. Shape and schema failures
             // remain checked and this does not authorize folding operands.
             | ArrayForm
             | TableFrom
+            | TableRows
+            | ComprehensionRows
             // Materialises existing checked rows; does not run a deferred query.
             | Rows
+            | Range
+            | Count
+            | Lookup
+            | ArrayGet
+            | Take
+            | Drop
+            | Slice
+            | Zip
+            | Cartesian
+            | ComprehensionEntries
             | Present
             | Absent
             | Has
@@ -198,6 +270,155 @@ fn checked_total(op: CoreOp, operands: &[&Type], output: &Type) -> bool {
 mod tests {
     use super::*;
     use crate::builtins::{for_operation, lookup};
+
+    #[test]
+    fn value_retrieval_and_range_have_no_authored_callback_boundary() {
+        let z = Type::Prim(Prim::Z);
+        let n = Type::Prim(Prim::N);
+        let sequence = Type::Seq(Box::new(z.clone()));
+        let optional = Type::Optional(Box::new(z.clone()));
+        let dense = Type::dense_array(z.clone());
+        let coordinate = Type::Seq(Box::new(n.clone()));
+        for (op, inputs, output) in [
+            (CoreOp::Lookup, vec![&n, &sequence], &optional),
+            (CoreOp::ArrayGet, vec![&coordinate, &dense], &optional),
+            (CoreOp::Range, vec![&z, &z], &sequence),
+            (CoreOp::Count, vec![&sequence], &n),
+        ] {
+            let spec = for_operation(op).unwrap();
+            assert_eq!(
+                spec.execution_contract(&inputs, output, None).callbacks,
+                CallbackBehavior::NoCallbacks,
+                "{op:?}"
+            );
+            assert_eq!(spec.effect, Effect::Pure);
+        }
+        assert_eq!(
+            for_operation(CoreOp::Map)
+                .unwrap()
+                .execution_contract(&[], &sequence, None)
+                .callbacks,
+            CallbackBehavior::Opaque
+        );
+    }
+
+    #[test]
+    fn eager_collection_windows_do_not_invoke_authored_computations() {
+        let n = Type::Prim(Prim::N);
+        let sequence = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        for (operation, inputs) in [
+            (CoreOp::Take, vec![&n, &sequence]),
+            (CoreOp::Drop, vec![&n, &sequence]),
+            (CoreOp::Slice, vec![&n, &n, &sequence]),
+        ] {
+            let contract = for_operation(operation)
+                .unwrap()
+                .execution_contract(&inputs, &sequence, None);
+            assert_eq!(contract.callbacks, CallbackBehavior::NoCallbacks);
+            assert_eq!(contract.failure, FailureBehavior::PreserveFailure);
+            assert_eq!(contract.effect, Effect::Pure);
+        }
+        let stream = Type::stream(n.clone());
+        for operation in [CoreOp::StreamTake, CoreOp::StreamDrop] {
+            assert_eq!(
+                for_operation(operation)
+                    .unwrap()
+                    .execution_contract(&[&n, &stream], &stream, None)
+                    .callbacks,
+                CallbackBehavior::DeferredConstruction
+            );
+        }
+    }
+
+    #[test]
+    fn collection_pair_and_entry_construction_has_no_authored_callback() {
+        let z = Type::Prim(Prim::Z);
+        let sequence = Type::Seq(Box::new(z.clone()));
+        let pairs = Type::Seq(Box::new(Type::Tuple(vec![z.clone(), z])));
+        for operation in [CoreOp::Zip, CoreOp::Cartesian] {
+            assert_eq!(
+                for_operation(operation)
+                    .unwrap()
+                    .execution_contract(&[&sequence, &sequence], &pairs, None)
+                    .callbacks,
+                CallbackBehavior::NoCallbacks
+            );
+        }
+        assert_eq!(
+            for_operation(CoreOp::ComprehensionEntries)
+                .unwrap()
+                .execution_contract(&[&sequence], &sequence, None)
+                .callbacks,
+            CallbackBehavior::NoCallbacks
+        );
+        for operation in [
+            CoreOp::Map,
+            CoreOp::Filter,
+            CoreOp::SeqBind,
+            CoreOp::Fold,
+            CoreOp::Scan,
+        ] {
+            assert_eq!(
+                for_operation(operation)
+                    .unwrap()
+                    .execution_contract(&[], &sequence, None)
+                    .callbacks,
+                CallbackBehavior::Opaque
+            );
+        }
+    }
+
+    #[test]
+    fn deferred_construction_does_not_classify_demand_as_callback_free() {
+        let n = Type::Prim(Prim::N);
+        let stream = Type::stream(n.clone());
+        let query = Type::query(Type::Record(crate::types::Row {
+            fields: vec![("id".into(), n.clone())],
+            tail: None,
+        }));
+        for (operation, output) in [
+            (CoreOp::StreamRange, &stream),
+            (CoreOp::StreamMap, &stream),
+            (CoreOp::StreamScan, &stream),
+            (CoreOp::StreamUnfold, &stream),
+            (CoreOp::QueryFrom, &query),
+            (CoreOp::QuerySortAsc, &query),
+            (CoreOp::QueryWindow, &query),
+        ] {
+            let contract = for_operation(operation)
+                .unwrap()
+                .execution_contract(&[], output, None);
+            assert_eq!(
+                contract.callbacks,
+                CallbackBehavior::DeferredConstruction,
+                "{operation:?}"
+            );
+            assert_ne!(contract.callbacks, CallbackBehavior::NoCallbacks);
+            assert_eq!(
+                for_operation(operation)
+                    .unwrap()
+                    .execution_contract(&[], &n, None)
+                    .callbacks,
+                CallbackBehavior::Opaque,
+                "wrong result carrier: {operation:?}"
+            );
+        }
+        for operation in [
+            CoreOp::StreamCollect,
+            CoreOp::StreamFold,
+            CoreOp::QueryMaterialize,
+            CoreOp::QueryProfile,
+        ] {
+            assert_eq!(
+                for_operation(operation)
+                    .unwrap()
+                    .execution_contract(&[], &stream, None)
+                    .callbacks,
+                CallbackBehavior::Opaque,
+                "demand is not construction: {operation:?}"
+            );
+        }
+    }
 
     #[test]
     fn classifies_instantiated_proofs_not_purity_or_aliases() {

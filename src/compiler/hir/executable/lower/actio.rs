@@ -149,8 +149,9 @@ fn actions_with_claims(
                 def,
             );
             if lower.decls.len() != before + 1
-                || (!def.scheme.vars.is_empty() || !def.scheme.constraints.is_empty())
+                || !def.scheme.constraints.is_empty()
                     && !lower.call_evidence.has_named(def.symbol)
+                    && constructor_evidence::definition(def).is_none()
             {
                 return None;
             }
@@ -191,8 +192,8 @@ fn actions_with_claims(
                             def,
                         );
                         if lower.decls.len() != before + 1
-                            || !def.scheme.vars.is_empty()
                             || !def.scheme.constraints.is_empty()
+                                && constructor_evidence::definition(def).is_none()
                         {
                             return None;
                         }
@@ -206,9 +207,6 @@ fn actions_with_claims(
     for index in 0..lower.decls.len() {
         let first_site = lower.image.sites.len();
         let function = lower.emit_body(index)?;
-        if !function.variables.is_empty() {
-            return None;
-        }
         for site in &lower.image.sites[first_site..] {
             graph.observe(index, site.callee);
         }
@@ -227,7 +225,7 @@ fn actions_with_claims(
     {
         return None;
     }
-    lower.image.factory_forces =
+    (lower.image.factory_forces, lower.image.dynamic_forces) =
         super::super::action::action_force_ownership(source, &lower.image, &lower.captura).ok()?;
     Some(lower.image)
 }

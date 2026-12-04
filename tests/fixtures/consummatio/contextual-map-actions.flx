@@ -1,0 +1,18 @@
+<< "res"
+map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x
+!^ =>
+    empty:?z := ?0
+    failed:z^s := ^0 "origin"
+    good:z^s := ^1 8z
+    ! print "begin"
+    optional := map &print (?1 7z)
+    absent := map &print empty
+    result := map &print good
+    stopped := map &print failed
+    ! print "constructed"
+    first := ^? ! (?! optional)
+    again := ^? ! (?! optional)
+    second := ^? ! (?! (res.optional result))
+    ! print absent
+    ! print (res.optional stopped)
+    ! print "end"

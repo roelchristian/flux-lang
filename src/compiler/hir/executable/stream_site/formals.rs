@@ -756,9 +756,14 @@ mod tests {
             .composed_local_return(ir, &imports)
             .unwrap()
             .unwrap();
-        let mut image = ExecutableModule::admit_composed_actions(ir, &startup)
+        let generic = ExecutableModule::admit_composed_actions(ir, &startup)
             .unwrap()
             .expect("composed stream lane");
+        verify::module_with_startup(ir, &generic, Some(&startup)).unwrap();
+        // Exercise the explicit specialization's source/epoch mutations even
+        // though normal selection can now use the general callable protocol.
+        let mut image =
+            lower::actions_with_composed_local_return(ir, imports.clone(), proof).unwrap();
         verify::module_with_composed_local_return(ir, &image, &startup).unwrap();
         assert!(verify::module_with_startup(ir, &image, Some(&startup)).is_err());
 

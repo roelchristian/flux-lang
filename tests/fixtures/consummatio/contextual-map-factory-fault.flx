@@ -1,0 +1,9 @@
+map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x
+factory(bias:z):z -> z :=
+    quotient := // 12z bias
+    \x -> + quotient x
+!^ =>
+    empty:?z := ?0
+    ! print "begin"
+    ! print (map (factory 0z) empty)
+    ! print "end"

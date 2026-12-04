@@ -16,6 +16,9 @@ path = "src/main.rs"
 [features]
 # Developer-only route witness; never selects a backend.
 backend-audit = []
+# Qualification artifact only: compile out recursive HIR expression and action
+# dispatch. This does not change the production default of ordinary builds.
+vm-only-qualification = []
 
 [dependencies]
 arrow-array = { version = "=59.3.3", default-features = false }

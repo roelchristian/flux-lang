@@ -1,0 +1,9 @@
+choose(row:.{value:z, label:s}):b := > (.value row) 0z
+always(value:~a):b := 1b
+rows := #[.{value := -1z, label := "a"} .{value := 2z, label := "b"} .{value := 0z, label := "c"} .{value := 3z, label := "d"}]
+selected := ?: &choose rows
+!^ =>
+    ! print selected
+    ! print (?: [1b 0b 1b 0b] rows)
+    ! print (?: [0b 1b 1b] [.{value := ?1 1z} .{value := ?0} .{value := ?1 3z}])
+    ! print (?: &always [.{value := ?0} .{value := ?1 7z}])

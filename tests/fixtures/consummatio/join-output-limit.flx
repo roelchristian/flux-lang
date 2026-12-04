@@ -1,0 +1,8 @@
+leftkey(row:.{key:z}):z := ? (= (.key row) 99z) (// 1z 0z) (.key row)
+rightkey(row:.{key:z}):z := .key row
+left := #[.{key := 1z} .{key := 1z} .{key := 99z}]
+right := #[.{key := 1z} .{key := 1z}]
+!^ =>
+    ! print "before"
+    ! print (*= &leftkey &rightkey left right)
+    ! print "never"

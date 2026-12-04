@@ -1,0 +1,7 @@
+pair(x:z):[z] := [x (+ x 10z)]
+nested(x:z):[z] := @>> &pair [x (-: x)]
+unused(x:z):[z] := [(// x 0z)]
+empty:[z] := []
+!^ =>
+    ! print (@>> &nested [1z 2z])
+    ! print (@>> &unused empty)

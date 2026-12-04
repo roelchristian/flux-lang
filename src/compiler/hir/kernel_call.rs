@@ -7,7 +7,9 @@ use crate::{
 };
 use std::rc::Rc;
 
+mod host_constructor;
 mod seeded;
+mod tabular_transport;
 pub(crate) use seeded::{SeededMode, SeededSite};
 
 /// The call metadata shared by a source evaluator and a verified executable
@@ -71,6 +73,30 @@ impl<'hir> KernelCallDescriptor<'hir> {
     pub(crate) fn span(&self) -> Span {
         self.source.span
     }
+
+    /// Lowering preserves the authored spelling when a checked collection
+    /// operand selects a stream/query kernel. Reconstruct that selection
+    /// rather than comparing the surface operation with its lowered target.
+    fn source_operation_matches(&self, ir: ExecutionIr<'_>) -> bool {
+        let Some(Operation::Builtin(name)) = &self.source.evidence else {
+            return false;
+        };
+        if crate::builtins::for_operation(self.operation).is_some_and(|spec| name == spec.canonical)
+        {
+            // Internal collection targets need not expose a source alias.
+            return true;
+        }
+        let Some(surface) = crate::builtins::lookup(name).and_then(|spec| spec.op) else {
+            return false;
+        };
+        let selected = surface
+            .collection_operands()
+            .iter()
+            .filter_map(|&index| self.operands.get(index))
+            .find_map(|&operand| surface.collection_kernel(&ir.program().node(operand).ty))
+            .unwrap_or(surface);
+        selected == self.operation
+    }
 }
 
 /// These whole-value calls have no pre-operand HIR rewriting or speculative
@@ -87,6 +113,14 @@ pub(crate) enum KernelFamily {
     Query,
     Stream,
     ClosedOptional,
+    /// A source-bound pure operation which cannot invoke authored code.
+    Leaf,
+    /// Retrieve an existing value with an exact checked payload relation.
+    ValueTransport,
+    /// Inert, source-checked construction; grants belong to a later force.
+    HostConstructor,
+    /// Constructs an inert stream/query plan; this does not own later demand.
+    DeferredConstructor,
 }
 
 /// Small executable site. Its authored origin is independently checked
@@ -99,9 +133,159 @@ pub(crate) struct NativeKernelSite {
 }
 
 impl NativeKernelSite {
+    /// A passive retrieval is separate from numeric leaf dispatch. In
+    /// particular, transporting a nominal/action/callable value does not
+    /// authorize executing any operation belonging to that payload.
+    pub(crate) fn admit_value_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        if call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || call.result() != &call.source.ty
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &ir.program().node(*id).ty)
+            .collect();
+        super::executable::NativeCallableContract::value_transport(
+            call.operation(),
+            &inputs,
+            call.result(),
+            false,
+        )
+        .then_some(Self {
+            origin,
+            operation: call.operation(),
+            family: KernelFamily::ValueTransport,
+        })
+    }
+
+    /// A general post-operand deferred constructor. Capturing a callable is
+    /// not invoking it: consumers must independently own every reached demand
+    /// callback, regardless of where this plan was constructed or stored.
+    pub(crate) fn admit_deferred_constructor(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::{
+            builtins::{Availability, Effect},
+            core::semantics::CallbackBehavior,
+        };
+        let call = ir.kernel_call(origin)?;
+        let spec = crate::builtins::for_operation(call.operation())?;
+        let closed = |ty: &Type| {
+            ty.find_map(|part| {
+                (matches!(
+                    part,
+                    Type::Var(_) | Type::ApplyCtor(..) | Type::Constructor(_) | Type::Nominal(_)
+                ) || matches!(part, Type::Record(row) if row.tail.is_some())
+                    || matches!(part, Type::Applied(..))
+                        && part.array_element().is_none()
+                        && part.stream_element().is_none()
+                        && part.query_row().is_none())
+                .then_some(())
+            })
+            .is_none()
+        };
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &ir.program().node(*id).ty)
+            .collect();
+        let contract = spec.execution_contract(&inputs, call.result(), call.lift());
+        (spec.availability == Availability::Runtime
+            && spec.arity == inputs.len()
+            && call.lift().is_none()
+            && call.source.callee_type.is_none()
+            && call.result() == &call.source.ty
+            && closed(call.result())
+            && inputs.iter().all(|ty| closed(ty))
+            && contract.effect == Effect::Pure
+            && contract.callbacks == CallbackBehavior::DeferredConstruction
+            && call.source_operation_matches(ir))
+        .then_some(Self {
+            origin,
+            operation: call.operation(),
+            family: KernelFamily::DeferredConstructor,
+        })
+    }
+
+    /// Ordinary post-operand execution, independent of the owner's source
+    /// construct. Purity alone does not authorize native execution: the
+    /// operation must also prove it cannot invoke authored computations.
+    pub(crate) fn admit_leaf(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::{
+            builtins::{Availability, Effect},
+            core::semantics::CallbackBehavior,
+        };
+
+        let call = ir.kernel_call(origin)?;
+        let operation = call.operation();
+        let spec = crate::builtins::for_operation(operation)?;
+        // These constructors need their own source/schema certificates.
+        // Callback freedom alone does not establish that boundary.
+        if matches!(
+            operation,
+            CoreOp::ArrayForm | CoreOp::TableFrom | CoreOp::TableRows
+        ) || spec.availability != Availability::Runtime
+            || spec.arity != call.operands().len()
+            || !matches!(call.lift(), None | Some(LiftMode::Scalar))
+            || call.source.callee_type.is_some()
+            || call.result() != &call.source.ty
+        {
+            return None;
+        }
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &ir.program().node(*id).ty)
+            .collect();
+        if !Self::leaf_type_domain(call.result(), false)
+            || inputs.iter().any(|ty| !Self::leaf_type_domain(ty, false))
+        {
+            return None;
+        }
+        let contract = spec.execution_contract(&inputs, call.result(), call.lift());
+        (contract.effect == Effect::Pure && contract.callbacks == CallbackBehavior::NoCallbacks)
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::Leaf,
+            })
+    }
+
+    /// Shared representation boundary for a synchronous callback-free leaf.
+    /// Ordinary type variables may describe a verified template at compile
+    /// time; actual native invocation must use closed instantiated types.
+    pub(crate) fn leaf_type_domain(ty: &Type, template: bool) -> bool {
+        ty.find_map(|part| {
+            ((!template && matches!(part, Type::Var(_)))
+                || matches!(
+                    part,
+                    Type::ApplyCtor(..) | Type::Constructor(_) | Type::Nominal(_)
+                )
+                || matches!(part, Type::Record(row) if row.tail.is_some())
+                || matches!(part, Type::Applied(..))
+                    && part.array_element().is_none()
+                    && part.stream_element().is_none()
+                    && part.query_row().is_none())
+            .then_some(())
+        })
+        .is_none()
+    }
+
     /// Eager constructors whose checked operands have already returned.
     /// Deliberately excludes the HIR form-range and rows/table rewrites.
     pub(crate) fn admit_initializer(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        Self::admit_initializer_constructor(ir, origin)
+            .or_else(|| Self::admit_leaf(ir, origin))
+            .or_else(|| Self::admit_tabular_transport(ir, origin))
+            .or_else(|| Self::admit_value_transport(ir, origin))
+            .or_else(|| Self::admit_host_constructor(ir, origin))
+            .or_else(|| Self::admit_deferred_constructor(ir, origin))
+    }
+
+    fn admit_initializer_constructor(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
         let spec = crate::builtins::for_operation(operation)?;
@@ -554,6 +738,271 @@ mod tests {
     use super::*;
     use crate::semantic::{prepare, Mode};
 
+    const INERT_DEFERRED: &str = r#"<< stream
+<< query
+never(x:n):n := // x 0n
+window_fail(xs:[n]):n := // 1n 0n
+scan_fail(acc:n, item:n):n := // acc 0n
+reject(row:.{id:z}):b := = (// (.id row) 0z) 0z
+sort_fail(row:.{id:z}):z := // (.id row) 0z
+root := stream.range 1n 10n
+mapped := stream.map &never root
+empty := stream.take 0n mapped
+windows := @[] 3n &window_fail root
+blocks := @][ 3n &window_fail root
+prefix := [: 0n windows
+skipped := :] 1n prefix
+scanned := \: &scan_fail 0n skipped
+other := stream.repeat 9n
+merged := stream.concat empty other
+rows := #: .{id := [1z]}
+plan := query.filter &reject (query.from rows)
+ordered := <: &sort_fail plan
+reversed := >: &sort_fail ordered
+limited := query.limit 0n plan
+stored := .{stream := merged, query := limited}
+again := .stream stored
+! =>
+    0n
+"#;
+
+    #[test]
+    fn deferred_constructors_preserve_exact_source_metadata_and_exclude_demand() {
+        with_program(INERT_DEFERRED, |ir| {
+            let mut constructors = Vec::new();
+            for (index, node) in ir.program().arena.iter().enumerate() {
+                if let ExprKind::Call(Target::Builtin(operation), _) = node.kind {
+                    if let Some(site) =
+                        NativeKernelSite::admit_deferred_constructor(ir, ExprId(index))
+                    {
+                        assert_eq!(site.origin, ExprId(index));
+                        assert_eq!(site.operation, operation);
+                        assert_eq!(site.family, KernelFamily::DeferredConstructor);
+                        assert!(NativeKernelSite::admit_leaf(ir, ExprId(index)).is_none());
+                        constructors.push(operation);
+                    }
+                }
+            }
+            for operation in [
+                CoreOp::StreamRange,
+                CoreOp::StreamMap,
+                CoreOp::StreamTake,
+                CoreOp::StreamDrop,
+                CoreOp::StreamWindowMap,
+                CoreOp::StreamBatchMap,
+                CoreOp::StreamScan,
+                CoreOp::StreamRepeat,
+                CoreOp::StreamConcat,
+                CoreOp::QueryFrom,
+                CoreOp::QueryFilter,
+                CoreOp::QuerySortAsc,
+                CoreOp::QuerySortDesc,
+                CoreOp::QueryLimit,
+            ] {
+                assert!(
+                    constructors.contains(&operation),
+                    "missing constructor {operation:?}"
+                );
+            }
+        });
+        with_program("<< stream\n<< query\ns := stream.collect (stream.range 1n 2n)\nrows := #: .{id := [1z]}\nq := query.run (query.from rows)\n", |ir| {
+            let mut demands = 0;
+            for (index, node) in ir.program().arena.iter().enumerate() {
+                if matches!(node.kind, ExprKind::Call(Target::Builtin(CoreOp::StreamCollect | CoreOp::QueryMaterialize), _)) {
+                    assert!(NativeKernelSite::admit_deferred_constructor(ir, ExprId(index)).is_none());
+                    demands += 1;
+                }
+            }
+            assert_eq!(demands, 2);
+        });
+    }
+
+    #[test]
+    fn deferred_constructor_surface_specialization_requires_the_exact_checked_target() {
+        with_program(INERT_DEFERRED, |ir| {
+            let expected = [
+                (CoreOp::StreamWindowMap, "@[]"),
+                (CoreOp::StreamBatchMap, "@]["),
+                (CoreOp::StreamTake, "[:"),
+                (CoreOp::StreamDrop, ":]"),
+                (CoreOp::StreamScan, "\\:"),
+                (CoreOp::QuerySortAsc, ">:"),
+                (CoreOp::QuerySortDesc, "<:"),
+            ];
+            for (operation, spelling) in expected {
+                let origin = (0..ir.program().arena.len())
+                    .map(ExprId)
+                    .find(|&origin| {
+                        ir.kernel_call(origin).is_some_and(|call| {
+                            call.operation() == operation
+                                && call.source.evidence
+                                    == Some(Operation::Builtin(spelling.to_owned()))
+                        })
+                    })
+                    .unwrap_or_else(|| panic!("missing {operation:?} with {spelling:?}"));
+                let original = NativeKernelSite::admit_deferred_constructor(ir, origin).unwrap();
+                assert_eq!(original.operation, operation);
+                assert_eq!(original.family, KernelFamily::DeferredConstructor);
+                assert!(NativeKernelSite::admit_leaf(ir, origin).is_none());
+                assert_ne!(
+                    crate::builtins::lookup(spelling).unwrap().op,
+                    Some(operation)
+                );
+
+                // Internal canonical names are exact operation evidence even
+                // when that typed kernel has no public registry spelling.
+                let mut canonical = ir.program().clone();
+                canonical.arena[origin.0].evidence = Some(Operation::Builtin(
+                    crate::builtins::for_operation(operation)
+                        .unwrap()
+                        .canonical
+                        .to_owned(),
+                ));
+                assert_eq!(
+                    NativeKernelSite::admit_deferred_constructor(
+                        ExecutionIr::from_prepared(&canonical),
+                        origin
+                    ),
+                    Some(original)
+                );
+            }
+
+            let origin = (0..ir.program().arena.len())
+                .map(ExprId)
+                .find(|&origin| {
+                    ir.kernel_call(origin)
+                        .is_some_and(|call| call.operation() == CoreOp::StreamWindowMap)
+                })
+                .unwrap();
+            let rejects = |source: &super::super::HirProgram| {
+                assert!(NativeKernelSite::admit_deferred_constructor(
+                    ExecutionIr::from_prepared(source),
+                    origin
+                )
+                .is_none());
+            };
+            // Batch-map has the same arity and signature as window-map; its
+            // different callback schedule cannot inherit the window proof.
+            let mut forged = ir.program().clone();
+            if let ExprKind::Call(Target::Builtin(operation), _) = &mut forged.arena[origin.0].kind
+            {
+                *operation = CoreOp::StreamBatchMap;
+            }
+            rejects(&forged);
+            for evidence in [
+                None,
+                Some(Operation::Builtin("@][".into())),
+                Some(Operation::Builtin("stream.range".into())),
+                Some(Operation::Builtin("not-a-kernel".into())),
+            ] {
+                let mut forged = ir.program().clone();
+                forged.arena[origin.0].evidence = evidence;
+                rejects(&forged);
+            }
+            let mut forged = ir.program().clone();
+            forged.arena[origin.0].lift_mode = Some(LiftMode::Scalar);
+            rejects(&forged);
+            let mut forged = ir.program().clone();
+            if let ExprKind::Call(_, operands) = &mut forged.arena[origin.0].kind {
+                operands.pop();
+            }
+            rejects(&forged);
+            let mut forged = ir.program().clone();
+            forged.arena[origin.0].ty = Type::Prim(Prim::N);
+            rejects(&forged);
+            // A strict sequence would select SequenceWindowMap itself, not
+            // the deferred stream target. Carrier selection is checked anew.
+            let mut forged = ir.program().clone();
+            let source = match &forged.arena[origin.0].kind {
+                ExprKind::Call(_, operands) => operands[2],
+                _ => unreachable!(),
+            };
+            forged.arena[source.0].ty = Type::Seq(Box::new(Type::Prim(Prim::N)));
+            rejects(&forged);
+        });
+    }
+
+    #[cfg(not(feature = "vm-only-qualification"))]
+    #[test]
+    fn closed_deferred_startup_transports_plans_without_invoking_retained_callbacks() {
+        let syntax = crate::parser::parse(INERT_DEFERRED).unwrap();
+        let ready = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: crate::ExecutionBackend, max_work| {
+                let mut output = Vec::new();
+                let result = backend.during(|| {
+                    ready.run_with_host_execution_metrics(
+                        &mut crate::FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        crate::RuntimeOptions {
+                            optimize,
+                            resources: crate::ResourcePolicy {
+                                max_work,
+                                ..crate::ResourcePolicy::default()
+                            },
+                        },
+                        true,
+                    )
+                });
+                (result, output)
+            };
+            let (hir, output) = run(
+                crate::ExecutionBackend::Hir,
+                crate::ResourcePolicy::default().max_work,
+            );
+            assert!(output.is_empty());
+            let (hir, _, hir_work) = hir.unwrap();
+            let (vm, output) = run(
+                crate::ExecutionBackend::Vm,
+                crate::ResourcePolicy::default().max_work,
+            );
+            assert!(output.is_empty());
+            let (vm, execution, vm_work) = vm.unwrap();
+            assert_eq!(vm.status, hir.status);
+            assert_eq!(vm.status, 0);
+            assert_eq!(vm_work.unwrap().work_units, hir_work.unwrap().work_units);
+            assert!(execution.vm_deferred_plan_constructions >= 8);
+            assert_eq!(execution.hir_dispatches, 0);
+            assert_eq!(execution.hir_fallback_dispatches, 0);
+            assert_eq!(execution.hir_root_action_entries, 0);
+            assert_eq!(execution.vm_stream_callback_entries, 0);
+            assert_eq!(execution.vm_query_callback_entries, 0);
+            let total = hir_work.unwrap().work_units;
+            for cutoff in 1..=total + 1 {
+                let (hir, hir_output) = run(crate::ExecutionBackend::Hir, cutoff);
+                let (vm, vm_output) = run(crate::ExecutionBackend::Vm, cutoff);
+                assert_eq!(vm_output, hir_output, "cutoff={cutoff}");
+                assert_eq!(
+                    vm.map(|(out, _, _)| out.status),
+                    hir.map(|(out, _, _)| out.status),
+                    "cutoff={cutoff}"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "vm-only-qualification")]
+    #[test]
+    fn vm_only_deferred_plan_construction_never_invokes_retained_callbacks() {
+        for optimize in [false, true] {
+            let output = crate::ExecutionBackend::Vm
+                .during(|| {
+                    crate::run_source_with_options(
+                        INERT_DEFERRED,
+                        crate::RuntimeOptions {
+                            optimize,
+                            ..crate::RuntimeOptions::default()
+                        },
+                    )
+                })
+                .unwrap();
+            assert_eq!(output.status, 0);
+            assert!(output.stdout.is_empty());
+        }
+    }
+
     fn with_program(source: &str, run: impl FnOnce(ExecutionIr<'_>)) {
         let parsed = crate::parser::parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
@@ -785,5 +1234,49 @@ approximate(k:n) := lin.eigsh_apply 2n k identity .{basis:=2n,max_restarts:=0n,t
         ] {
             assert!(!closed_optional_signature(op, input, output), "{op:?}");
         }
+    }
+
+    #[test]
+    fn ordinary_native_leaf_certificate_distinguishes_purity_from_callbacks() {
+        with_program(
+            r#"plus(a:z):z -> z := \b -> + a b
+increment(x:z):z := + x 1z
+mapped(xs:[z]):[z] := @: increment xs
+folded(xs:[z]):z := /: plus 0z xs
+applied(f:z -> z, x:z):z := @ f x
+absent:?z := ?0
+present:?(?z) := ?1 absent
+!^ =>
+    ! print (mapped [1z],folded [1z])
+"#,
+            |ir| {
+                let mut accepted = Vec::new();
+                let mut declined = Vec::new();
+                for (index, node) in ir.program().arena.iter().enumerate() {
+                    if let ExprKind::Call(Target::Builtin(op), _) = node.kind {
+                        if let Some(site) = NativeKernelSite::admit_leaf(ir, ExprId(index)) {
+                            assert_eq!(site.origin, ExprId(index));
+                            assert_eq!(site.operation, op);
+                            assert_eq!(site.family, KernelFamily::Leaf);
+                            accepted.push(op);
+                        } else {
+                            declined.push(op);
+                        }
+                    }
+                }
+                for op in [CoreOp::Absent, CoreOp::Present, CoreOp::Add] {
+                    assert!(accepted.contains(&op), "missing safe leaf {op:?}");
+                }
+                for op in [
+                    CoreOp::Map,
+                    CoreOp::Fold,
+                    CoreOp::Apply,
+                    CoreOp::Execute,
+                    CoreOp::IoPrint,
+                ] {
+                    assert!(declined.contains(&op), "missing non-leaf {op:?}");
+                }
+            },
+        );
     }
 }

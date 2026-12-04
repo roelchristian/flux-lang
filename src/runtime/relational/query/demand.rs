@@ -3,11 +3,28 @@
 //! packet on its own return stack instead. Neither path replays a stage.
 pub(in crate::hir_eval) use super::barriers::Demand;
 use super::*;
+use crate::hir::executable::equivalent_type;
 use std::num::NonZeroUsize;
 
 use crate::hir::executable::QUERY_DEMAND_PLAN_LIMIT as OWNED_BARRIERS;
 
 pub(in crate::hir_eval) type CallbackProof<'a> = dyn FnMut(&V, &Type, Span) -> bool + 'a;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[repr(u8)]
+enum Protocol {
+    Barriers,
+    Distinct,
+    GenericUnary,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::hir_eval) enum UnsupportedQueryStage {
+    Project,
+    Filter,
+    Join,
+    Aggregate,
+}
 
 /// Pure preflight and memory admission are distinct. A driver can reject the
 /// known plan before terminal work, then make the normal terminal charge
@@ -15,10 +32,42 @@ pub(in crate::hir_eval) type CallbackProof<'a> = dyn FnMut(&V, &Type, Span) -> b
 pub(in crate::hir_eval) struct Ticket {
     input: Child,
     owned_extent: Option<NonZeroUsize>,
-    distinct: bool,
+    protocol: Protocol,
 }
 
 impl Ticket {
+    /// A pure classification of missing protocols, independent from schema,
+    /// callable, resource and cancellation failures in actual admission.
+    pub(in crate::hir_eval) fn unsupported_stage(
+        input: &Rc<Query>,
+    ) -> Option<(UnsupportedQueryStage, Span)> {
+        let mut node = input;
+        let mut remaining = usize::from(input.depth);
+        for _ in 0..resources::DEPTH_CEILING {
+            if remaining == 0 || usize::from(node.depth) != remaining {
+                return None;
+            }
+            let protocol = match &node.kind {
+                Plan::Source(_) => return None,
+                Plan::Limit(_, child)
+                | Plan::Distinct(child)
+                | Plan::Sort(_, _, child)
+                | Plan::Reshape(_, child)
+                | Plan::Window(_, child) => {
+                    node = child;
+                    remaining -= 1;
+                    continue;
+                }
+                Plan::Project(..) => UnsupportedQueryStage::Project,
+                Plan::Filter(..) => UnsupportedQueryStage::Filter,
+                Plan::Join { .. } => UnsupportedQueryStage::Join,
+                Plan::Aggregate(..) => UnsupportedQueryStage::Aggregate,
+            };
+            return Some((protocol, node.span));
+        }
+        None
+    }
+
     /// Supplying a checker requests the strict cohort: Source, Limit, and
     /// closed whole-table barriers, whose actual callback identities the
     /// caller must prove. An absent checker is for the reference driver only.
@@ -33,7 +82,7 @@ impl Ticket {
         Some(Self {
             input: input.clone(),
             owned_extent,
-            distinct: false,
+            protocol: Protocol::Barriers,
         })
     }
 
@@ -47,7 +96,27 @@ impl Ticket {
         Some(Self {
             input: input.clone(),
             owned_extent: Some(extent),
-            distinct: true,
+            protocol: Protocol::Distinct,
+        })
+    }
+
+    /// Generic callable coverage does not prove a native plan protocol.
+    /// Reconstruct every live unary node, layout and retained callback before
+    /// opening storage or consuming any table. Unsupported stages stay explicit.
+    pub(in crate::hir_eval) fn prepare_generic(
+        input: &Rc<Query>,
+        row: &Type,
+        program: &crate::hir::HirProgram,
+        check: &mut CallbackProof<'_>,
+    ) -> Option<Self> {
+        if !equivalent_type(&input.row, row) {
+            return None;
+        }
+        let extent = admit_generic(input, program, check)?;
+        Some(Self {
+            input: input.clone(),
+            owned_extent: Some(extent),
+            protocol: Protocol::GenericUnary,
         })
     }
 
@@ -91,10 +160,125 @@ impl Ticket {
             tasks,
             values,
             owned: self.owned_extent.is_some(),
-            distinct: self.distinct,
+            protocol: self.protocol,
             _tasks: tasks_memory,
             _values: values_memory,
         })
+    }
+}
+
+fn admit_generic(
+    mut node: &Query,
+    program: &crate::hir::HirProgram,
+    check: &mut CallbackProof<'_>,
+) -> Option<NonZeroUsize> {
+    let depth = usize::from(node.depth);
+    if depth == 0 || depth > usize::from(resources::limits().max_depth) {
+        return None;
+    }
+    let mut callbacks = [None; resources::DEPTH_CEILING as usize];
+    let mut count = 0;
+    let mut extent = 0;
+    loop {
+        let remaining = depth.checked_sub(extent)?;
+        extent += 1;
+        if remaining == 0
+            || usize::from(node.depth) != remaining
+            || node.row.find_map(Type::variable_id).is_some()
+            || !schema_matches_row(program, &node.row, node.schema.as_ref())
+        {
+            return None;
+        }
+        let child = match &node.kind {
+            Plan::Source(table) => {
+                if remaining != 1 || !Rc::ptr_eq(table.schema(), node.schema()) {
+                    return None;
+                }
+                break;
+            }
+            Plan::Limit(_, child) | Plan::Distinct(child) => {
+                if !equivalent_type(&node.row, &child.row)
+                    || !Rc::ptr_eq(node.schema(), child.schema())
+                {
+                    return None;
+                }
+                child
+            }
+            Plan::Sort(mapper, _, child)
+            | Plan::Reshape(mapper, child)
+            | Plan::Window(mapper, child) => {
+                let Type::Fun(input, output) = &mapper.ty else {
+                    return None;
+                };
+                if !matches!(mapper.callback, V::Fun(_))
+                    || mapper.ty.find_map(Type::variable_id).is_some()
+                {
+                    return None;
+                }
+                let valid = match &node.kind {
+                    Plan::Sort(..) => {
+                        equivalent_type(input, &child.row)
+                            && equivalent_type(&node.row, &child.row)
+                            && Rc::ptr_eq(node.schema(), child.schema())
+                    }
+                    Plan::Reshape(..) => {
+                        matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
+                            && matches!(output.as_ref(), Type::Table(after) if equivalent_type(after, &node.row))
+                    }
+                    Plan::Window(..) => {
+                        matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
+                            && matches!((output.as_ref(), &node.row), (Type::Seq(cell), Type::Tuple(fields))
+                            if matches!(fields.as_slice(), [before, after] if equivalent_type(before, &child.row) && equivalent_type(after, cell)))
+                    }
+                    _ => unreachable!("checked unary callback protocol"),
+                };
+                if !valid {
+                    return None;
+                }
+                *callbacks.get_mut(count)? = Some((mapper, node.span));
+                count += 1;
+                child
+            }
+            Plan::Project(..) | Plan::Filter(..) | Plan::Join { .. } | Plan::Aggregate(..) => {
+                return None
+            }
+        };
+        node = child;
+    }
+    // Preserve upstream-to-terminal admission, without preparing applications.
+    callbacks[..count]
+        .iter()
+        .rev()
+        .flatten()
+        .all(|(mapper, span)| check(&mapper.callback, &mapper.ty, *span))
+        .then(|| NonZeroUsize::new(extent))
+        .flatten()
+}
+
+/// A row's logical type relates fields by label; a table keeps its actual
+/// ordered layout. Validate that relation without reordering either value.
+fn schema_matches_row(program: &crate::hir::HirProgram, row: &Type, schema: &TableSchema) -> bool {
+    let Some(expected) = program.instance_schema(&Type::Table(Box::new(row.clone()))) else {
+        return false;
+    };
+    match (expected.as_ref(), schema) {
+        (TableSchema::Named(expected), TableSchema::Named(actual)) => {
+            expected.len() == actual.len()
+                && expected.iter().all(|(name, ty)| {
+                    actual
+                        .iter()
+                        .find(|(field, _)| field == name)
+                        .is_some_and(|(_, actual)| equivalent_type(ty, actual))
+                })
+        }
+        (TableSchema::Positional(expected), TableSchema::Positional(actual)) => {
+            expected.len() == actual.len()
+                && expected
+                    .iter()
+                    .zip(actual)
+                    .all(|(a, b)| equivalent_type(a, b))
+        }
+        _ => false,
     }
 }
 
@@ -188,14 +372,103 @@ pub(in crate::hir_eval) struct Cursor {
     tasks: Vec<Visit>,
     values: Vec<V>,
     owned: bool,
-    distinct: bool,
+    protocol: Protocol,
     _tasks: resources::MemoryReservation,
     _values: resources::MemoryReservation,
 }
 
+// Query pending storage participates in the historical NativeReturn charge.
+// Replacing a bool with the protocol discriminant must not raise that anchor.
+#[allow(dead_code)]
+struct OriginalCursorLayout {
+    tasks: Vec<Visit>,
+    values: Vec<V>,
+    owned: bool,
+    distinct: bool,
+    _tasks: resources::MemoryReservation,
+    _values: resources::MemoryReservation,
+}
+const _: () = assert!(std::mem::size_of::<Cursor>() == std::mem::size_of::<OriginalCursorLayout>());
+
 pub(in crate::hir_eval) enum Step {
     Done(V),
     Call(Demand, Pending),
+    Ordering(OrderingStage),
+}
+
+/// One sort stage and its only native result destination travel together.
+pub(in crate::hir_eval) struct OrderingStage {
+    owner: Child,
+    input: V,
+    cursor: Cursor,
+}
+
+pub(in crate::hir_eval) struct OrderingResume {
+    owner: Child,
+    cursor: Cursor,
+    schema: Rc<TableSchema>,
+}
+
+impl OrderingStage {
+    pub(in crate::hir_eval) fn into_parts(self) -> (V, Type, V, bool, Span, OrderingResume) {
+        let Plan::Sort(mapper, descending, _) = &self.owner.kind else {
+            unreachable!("ordering stage owner");
+        };
+        let (callback, signature, descending, span) = (
+            mapper.callback.clone(),
+            mapper.ty.clone(),
+            *descending,
+            self.owner.span,
+        );
+        let V::Table(table) = &self.input else {
+            unreachable!("ordering input table");
+        };
+        let schema = table.schema().clone();
+        (
+            callback,
+            signature,
+            self.input,
+            descending,
+            span,
+            OrderingResume {
+                owner: self.owner,
+                cursor: self.cursor,
+                schema,
+            },
+        )
+    }
+}
+
+impl OrderingResume {
+    fn validate_output(&self, output: &V) -> R<()> {
+        let span = self.owner.span;
+        let matching_parent = match self.cursor.tasks.last() {
+            None => true,
+            Some(Visit::Execute(parent)) => {
+                parent.kind.children()[0].is_some_and(|child| Rc::ptr_eq(child, &self.owner))
+            }
+            _ => false,
+        };
+        if !self.cursor.owned
+            || self.cursor.protocol != Protocol::GenericUnary
+            || !matches!(self.owner.kind, Plan::Sort(..))
+            || !self.cursor.values.is_empty()
+            || !matching_parent
+            || !matches!(output, V::Table(table) if table.schema().as_ref() == self.schema.as_ref())
+        {
+            return Err(invariant(
+                span,
+                "query ordering returns to a foreign cursor or schema",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn accept(mut self, eval: &mut Eval<'_>, output: V) -> R<Step> {
+        self.validate_output(&output)?;
+        self.cursor.values.push(output);
+        self.cursor.step(eval)
+    }
 }
 
 #[must_use = "a query barrier must either consume its own return or be abandoned"]
@@ -203,6 +476,14 @@ pub(in crate::hir_eval) struct Pending {
     cursor: Cursor,
     returned: barriers::Returned,
 }
+
+#[allow(dead_code)]
+pub(in crate::hir_eval) struct OriginalPendingQueryLayout {
+    cursor: OriginalCursorLayout,
+    returned: barriers::Returned,
+}
+const _: () =
+    assert!(std::mem::size_of::<Pending>() == std::mem::size_of::<OriginalPendingQueryLayout>());
 
 impl Pending {
     /// This is the only way to move past a requested barrier. The VM must
@@ -275,6 +556,25 @@ impl Cursor {
                 Visit::Execute(node) => {
                     let right = node.kind.children()[1].map(|_| self.pop());
                     let left = self.pop();
+                    if self.owned
+                        && self.protocol == Protocol::GenericUnary
+                        && matches!(node.kind, Plan::Sort(..))
+                    {
+                        let child = node.kind.children()[0].expect("sort input");
+                        if !matches!(&left, V::Table(table) if schema_matches_row(eval.p, &child.row, table.schema().as_ref()))
+                        {
+                            return Err(invariant(
+                                node.span,
+                                "query ordering received a foreign input schema",
+                            ));
+                        }
+                        eval.tick(node.span)?;
+                        return Ok(Step::Ordering(OrderingStage {
+                            owner: node,
+                            input: left,
+                            cursor: self,
+                        }));
+                    }
                     if matches!(node.kind, Plan::Reshape(..) | Plan::Window(..)) {
                         let (call, returned) = Demand::prepare(node, left, eval)?;
                         return Ok(Step::Call(
@@ -287,7 +587,8 @@ impl Cursor {
                     }
                     if self.owned
                         && !(matches!(node.kind, Plan::Limit(..))
-                            || self.distinct && matches!(node.kind, Plan::Distinct(..)))
+                            || matches!(self.protocol, Protocol::Distinct | Protocol::GenericUnary)
+                                && matches!(node.kind, Plan::Distinct(..)))
                     {
                         return Err(invariant(
                             node.span,

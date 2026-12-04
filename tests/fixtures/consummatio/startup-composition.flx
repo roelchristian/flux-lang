@@ -1,0 +1,19 @@
+absent:?z := ?0
+choose(flag:b):?z := ? flag (?1 7z) ?0
+selected:?z := choose 1b
+unwrap(x:?z):z := ?= x =>
+    ?0 : 0z
+    ?1 item : item
+factory(bias:z):z -> z := \x -> + (* x x) bias
+saved := factory (unwrap selected)
+snapshot := (absent, selected, @ saved 3z)
+record := .{missing := absent, chosen := selected}
+make(x:n):!n := ! =>
+    seen := ! print x
+    + x 1n
+pending := make 20n
+!^ =>
+    ! print (.missing record, .chosen record, snapshot)
+    first := ! pending
+    second := ! pending
+    ! print (first, second)

@@ -1,0 +1,8 @@
+capture(bias:z):.{key:z, label:s} -> (z,?s) := \row -> ((+ bias (.key row)), ?1 "same")
+bound(bias:z,row:.{key:z, label:s}):(z,?s) := ((+ bias (.key row)), ?1 "same")
+left := #[.{key := 1z, label := "L1"} .{key := 2z, label := "L2"}]
+right := #[.{key := 2z, label := "R2"} .{key := 1z, label := "R1"}]
+joined := *= (@ &bound 10z) (capture 10z) left right
+!^ =>
+    ! print joined
+    ! print (*= &.key &.key left right)

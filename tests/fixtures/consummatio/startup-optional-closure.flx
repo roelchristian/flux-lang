@@ -1,0 +1,15 @@
+absent:?z := ?0
+factory(bias:z):z -> z := \x -> + (* x x) bias
+unwrap(x:?z):z := ?= x =>
+    ?0 : 0z
+    ?1 item : item
+!^ =>
+    ! print "begin"
+    step := ! =>
+        seen := ! print "forced"
+        @ (factory (unwrap absent)) 3z
+    first := ! step
+    ! print first
+    second := ! step
+    ! print second
+    ! print "end"

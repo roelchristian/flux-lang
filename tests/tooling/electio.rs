@@ -10,16 +10,14 @@ use flux_lang::{
 use std::{io, panic::catch_unwind, process::Output};
 
 const CLOSED: &str = "base := + 20n 21n\n! =>\n    + base 1n\n";
-const UNOWNED_STARTUP: &str = r#"collection := .. 1z 2z
+const UNOWNED_STARTUP: &str = r#"collection := # (=: &| [1z -2z])
 !^ =>
     ! print "before"
-    ! print (# collection)
+    ! print collection
 "#;
-const UNOWNED_ROOT: &str = r#"<< io
-!^ =>
+const UNOWNED_ROOT: &str = r#"!^ =>
     ! print "before"
-    exists := ^? ! io.exists "missing.flx"
-    ! print exists
+    ! print (# (=: &| [1z -2z]))
 "#;
 const GUARDED: &str = include_str!("../../benchmarks/transitus/actio-ii/guarded-pid.flx");
 
@@ -166,12 +164,12 @@ fn repl_runs_value_presentation_and_timing_in_the_selected_scope() {
 
     let rejected = piped_output(
         flux().env("FLUX_BACKEND", "vm"),
-        b"base := 20z\ncollection := .. base (+ base 1z)\n:type collection\n# collection\n:reset\n+ 2n 3n\n:quit\n",
+        b"base := 20z\ncollection := # (=: &| [base 22z])\n:type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
     );
     assert!(rejected.status.success(), "{rejected:?}");
     assert!(stderr(&rejected).contains("VM backend cannot own an eager initializer"));
     let out = std::str::from_utf8(&rejected.stdout).unwrap();
-    assert!(out.contains("[z]\n"), "{rejected:?}");
+    assert!(out.starts_with("n\n"), "{rejected:?}");
     assert!(!out.contains("2 : n"), "{rejected:?}");
     assert!(out.contains("5 : n"), "{rejected:?}");
 }

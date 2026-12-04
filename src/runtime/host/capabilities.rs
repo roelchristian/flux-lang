@@ -62,7 +62,10 @@ impl HostCapabilities {
         capability: HostCapability,
         subject: &str,
     ) -> Option<crate::host_fault::IoFault> {
-        (!self.allows(capability)).then(|| {
+        let denied = !self.allows(capability);
+        #[cfg(feature = "backend-audit")]
+        crate::hir_eval::record_authority_guard(denied);
+        denied.then(|| {
             crate::host_fault::IoFault::details(
                 crate::host_fault::IoKind::Denied,
                 subject,

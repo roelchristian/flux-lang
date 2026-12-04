@@ -22,6 +22,11 @@ jobs:
         run: |
           python3 -B tools/transitus_census.py
           python3 -B -m unittest discover -s tools -p test_transitus_census.py
+      - name: Consummatio acceptance and semantic tooling
+        run: |
+          python3 -B benchmarks/consummatio_test.py
+          python3 -B -m unittest discover -s tools -p test_consummatio_semantics.py
+          python3 -B -m unittest discover -s benchmarks -p transitus_perf_test.py
       - name: Install pinned Rust
         run: rustup toolchain install 1.85.0 --profile minimal --component rustfmt --component clippy
       - name: Formatting
@@ -36,6 +41,12 @@ jobs:
           cargo +1.85.0 clippy --locked --all-targets --features backend-audit -- -D warnings
           cargo +1.85.0 test --locked --features backend-audit --test tooling backend_audit
           cargo +1.85.0 test --locked --features backend-audit --lib transitus_b14_injected_reference_bridge
+      - name: Consummatio structural HIR boundary
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          # This artifact deliberately cannot run reference-backend tests.
+          cargo +1.85.0 test --locked --features backend-audit,vm-only-qualification --test tooling vm_only_qualification
+          cargo +1.85.0 test --locked --features backend-audit,vm-only-qualification --lib transitus_b14_injected_reference_bridge
       - name: Release build
         run: cargo +1.85.0 build --locked --release
       - name: Numerical execution equivalence smoke

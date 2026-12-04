@@ -7,11 +7,18 @@ use super::{
 use crate::hir::{ExprId, ExprNode};
 use serde_json::{json, Value};
 use std::{cell::Cell, fs::OpenOptions, io::Write, path::PathBuf};
+mod execution_evidence;
+pub(crate) use execution_evidence::{
+    execution_api_scope, record_authority_guard, record_cancellation_observed, ExecutionApi,
+};
+pub(super) use execution_evidence::{take_execution_api, ExecutionEvidence, ExecutionScope};
 
 thread_local! {
     static ROUTE: Cell<&'static str> = const { Cell::new("embedding") };
     #[cfg(test)]
     static STRICT_TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    #[cfg(test)]
+    static TEST_DISABLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Label a CLI ingress for developer audits; the label never selects code.
@@ -134,6 +141,18 @@ pub(super) struct Request {
 
 impl Request {
     #[cfg(test)]
+    fn during_disabled_test<T>(run: impl FnOnce() -> T) -> T {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                TEST_DISABLED.set(self.0);
+            }
+        }
+        let _restore = Restore(TEST_DISABLED.replace(true));
+        run()
+    }
+
+    #[cfg(test)]
     pub(super) fn during_strict_test<T>(path: PathBuf, run: impl FnOnce() -> T) -> T {
         struct Restore(Option<PathBuf>);
         impl Drop for Restore {
@@ -146,6 +165,10 @@ impl Request {
     }
 
     pub(super) fn current() -> Result<Option<Self>, &'static str> {
+        #[cfg(test)]
+        if TEST_DISABLED.get() {
+            return Ok(None);
+        }
         #[cfg(test)]
         if let Some(path) = STRICT_TEST_PATH.with(|current| current.borrow().clone()) {
             return Ok(Some(Self {
@@ -184,12 +207,14 @@ impl Request {
         counters: &'a Counters,
         image_declined: bool,
         reference: Option<&'a ReferenceAudit>,
+        evidence: Option<&'a ExecutionEvidence>,
     ) -> Observation<'a> {
         Observation {
             request: self,
             counters,
             image_declined,
             reference,
+            evidence,
         }
     }
 }
@@ -199,6 +224,7 @@ pub(super) struct Observation<'a> {
     counters: &'a Counters,
     image_declined: bool,
     reference: Option<&'a ReferenceAudit>,
+    evidence: Option<&'a ExecutionEvidence>,
 }
 
 impl Drop for Observation<'_> {
@@ -268,6 +294,10 @@ impl Drop for Observation<'_> {
             ] {
                 witness["paths"][path] = json!(count);
             }
+            extend_vm_feature_paths(&mut witness, metrics);
+            if let Some(evidence) = self.evidence {
+                evidence.extend(&mut witness);
+            }
             witness["startup"] = json!({
                 "callables_installed": metrics.vm_startup_callable_installs,
                 "initializers_entered": metrics.vm_startup_initializer_entries,
@@ -294,6 +324,69 @@ impl Drop for Observation<'_> {
     }
 }
 
+/// Export actual executed feature events for strict qualification. A planned
+/// source site or a scalar instruction is not evidence for any feature here.
+/// Keep these additions out of the historic, unaudited Preview record.
+fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
+    let total = |counts: &[usize]| counts.iter().copied().fold(0usize, usize::saturating_add);
+    for (path, count) in [
+        ("host_force", metrics.vm_host_leaf_entered),
+        ("suspend", metrics.vm_nested_action_constructed),
+        (
+            "shape_guard",
+            total(&[metrics.vm_shape_calls, metrics.vm_shape_returns]),
+        ),
+        ("pattern_match", metrics.vm_match_dispatched),
+        (
+            "native_callback",
+            total(&[
+                metrics.vm_stream_callback_entries,
+                metrics.vm_query_callback_entries,
+                metrics.vm_traversal_callback_entries,
+                metrics.vm_spectral_callback_entries,
+                metrics.vm_map_callback_entries,
+                metrics.vm_sort_callback_entries,
+                metrics.vm_sequence_bind_callback_entries,
+                metrics.vm_join_callback_entries,
+                metrics.vm_filter_callback_entries,
+                metrics.vm_seeded_prefix_entries,
+                metrics.vm_seeded_element_entries,
+            ]),
+        ),
+        (
+            "native_kernel",
+            total(&[
+                metrics.nucleus_array_calls,
+                metrics.nucleus_relational_calls,
+                metrics.nucleus_stream_calls,
+                metrics.vm_native_leaf_calls,
+                metrics.vm_native_value_transports,
+                metrics.vm_native_host_constructor_calls,
+                metrics.vm_deferred_plan_constructions,
+                metrics.vm_native_spectrum_calls,
+                metrics.vm_owned_spectral_calls,
+            ]),
+        ),
+        ("relational_kernel", metrics.nucleus_relational_calls),
+        ("contextual_evidence", metrics.vm_contextual_map_selections),
+        ("sequence_map_owned", metrics.vm_map_owned),
+        ("sequence_map_published", metrics.vm_map_publications),
+        ("sequence_bind_owned", metrics.vm_sequence_bind_owned),
+        (
+            "sequence_bind_published",
+            metrics.vm_sequence_bind_publications,
+        ),
+        ("join_owned", metrics.vm_join_owned),
+        ("join_published", metrics.vm_join_publications),
+        ("filter_owned", metrics.vm_filter_owned),
+        ("filter_published", metrics.vm_filter_publications),
+        ("sort_owned", metrics.vm_sort_owned),
+        ("sort_published", metrics.vm_sort_publications),
+    ] {
+        witness["paths"][path] = json!(count);
+    }
+}
+
 fn record(route: &str, metrics: ExecutionMetrics, image_declined: bool) -> Value {
     // A request can leave a scalar image and enter the legacy root action
     // driver even when no HIR expression was dispatched (e.g. raw HIR).
@@ -314,9 +407,11 @@ fn record(route: &str, metrics: ExecutionMetrics, image_declined: bool) -> Value
         "hir_eval_entries": metrics.hir_dispatches,
         "hir_root_action_entries": metrics.hir_root_action_entries,
         "hir_fallback_entries": metrics.hir_fallback_dispatches,
-        // A requested image that declined all lowering. Partial lowering is
-        // reported by the actual fallbacks above, not by planned node counts.
-        "unsupported_entries": usize::from(image_declined),
+        // Ingress decline and actual unsupported native continuation routes
+        // are distinct facts. Neither is inferred from an arbitrary error.
+        "unsupported_entries": usize::from(image_declined).saturating_add(metrics.vm_unsupported_routes),
+        "static_unsupported_entries": usize::from(image_declined),
+        "runtime_unsupported_entries": metrics.vm_unsupported_routes,
         "paths": {
             "scalar": metrics.scalar_vm_instructions,
             "root_action_constructed": metrics.vm_root_action_constructed,
@@ -380,6 +475,68 @@ mod tests {
         assert_eq!(mixed["hir_eval_entries"], 1);
         assert_eq!(mixed["hir_fallback_entries"], 1);
         assert!(mixed["paths"].get("native_kernel").is_none());
+    }
+
+    #[test]
+    fn qualification_feature_exports_require_their_executed_events() {
+        use super::super::measure::Event;
+        let counters = Counters::default();
+        counters.record(Event::VmImageEntry);
+        counters.record(Event::ScalarVmInstruction);
+        // A selected legacy arm and prepared lexical frame cannot witness
+        // whole-match orchestration or a host action actually being forced.
+        counters.record(Event::VmMatchSelected);
+        counters.record(Event::PrepareCall);
+        let mut row = record("embedding", counters.snapshot(), false);
+        extend_vm_feature_paths(&mut row, counters.snapshot());
+        for name in [
+            "host_force",
+            "suspend",
+            "shape_guard",
+            "pattern_match",
+            "native_callback",
+            "native_kernel",
+            "relational_kernel",
+        ] {
+            assert_eq!(row["paths"][name], 0, "{name}: {row}");
+        }
+        for (event, name) in [
+            (Event::VmHostLeafEntered, "host_force"),
+            (Event::VmNestedActionConstructed, "suspend"),
+            (Event::VmShapeCall, "shape_guard"),
+            (Event::VmMatchDispatched, "pattern_match"),
+            (Event::VmMapCallbackEnter, "native_callback"),
+            (Event::VmNativeLeafCall, "native_kernel"),
+            (Event::NucleusRelationalCall, "relational_kernel"),
+        ] {
+            counters.record(event);
+            extend_vm_feature_paths(&mut row, counters.snapshot());
+            assert!(row["paths"][name].as_u64().unwrap() > 0, "{name}: {row}");
+        }
+        // No invented proxies for proof obligations without an event ABI.
+        for name in ["typed_propagation", "finalize", "stream_pull"] {
+            assert!(row["paths"].get(name).is_none());
+        }
+        assert_eq!(row["paths"]["tail_transfer"], 0);
+    }
+
+    #[test]
+    fn runtime_refusal_counts_reconcile_without_leaking_to_another_evaluator() {
+        use super::super::measure::Event;
+        let caller = Counters::default();
+        let nested = Counters::default();
+        caller.record(Event::VmImageEntry);
+        caller.record(Event::ScalarVmInstruction);
+        caller.record(Event::VmUnsupportedRoute);
+        let row = record("embedding", caller.snapshot(), false);
+        assert_eq!(row["backend"], "vm");
+        assert_eq!(row["static_unsupported_entries"], 0);
+        assert_eq!(row["runtime_unsupported_entries"], 1);
+        assert_eq!(row["unsupported_entries"], 1);
+        let independent = record("embedding", nested.snapshot(), true);
+        assert_eq!(independent["static_unsupported_entries"], 1);
+        assert_eq!(independent["runtime_unsupported_entries"], 0);
+        assert_eq!(independent["unsupported_entries"], 1);
     }
 
     #[test]

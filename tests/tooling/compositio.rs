@@ -343,8 +343,8 @@ advance(x:n):n := + x 1n
 twice(x:n):n := * x 2n
 !^ =>
     ! print "before"
-    initial := stream.map &advance (stream.range 1n seed)
-    plan := stream.map &twice initial
+    initial := stream.iterate &advance 1n
+    plan := [: seed (stream.map &twice initial)
     ! print (stream.collect plan)
 "#;
     let dir = TempDir::with_script(
@@ -355,18 +355,23 @@ twice(x:n):n := * x 2n
     for generic in [true, false] {
         let hir = cli(&dir, "hir", generic, &[]);
         assert!(hir.status.success(), "{hir:?}");
-        assert_eq!(hir.stdout, b"before\n[4 6 8 10]\n");
+        assert_eq!(hir.stdout, b"before\n[2 4 6 8]\n");
         let vm = cli(&dir, "vm", generic, &[]);
         assert!(!vm.status.success(), "{vm:?}");
-        assert!(vm.stdout.is_empty());
+        assert_eq!(vm.stdout, b"before\n");
         assert!(String::from_utf8(vm.stderr)
             .unwrap()
-            .contains("VM backend cannot own this program entry",));
+            .contains("stream source continuation is not VM-owned"));
         #[cfg(feature = "backend-audit")]
         {
             let (_, row) = strict_row(&dir, generic, &[]);
             no_reference(&row, 1);
-            assert_eq!(row["startup"]["initializers_published"], 0);
+            assert_eq!(row["startup"]["initializers_published"], 1);
+            assert_eq!(row["static_unsupported_entries"], 0);
+            assert_eq!(row["runtime_unsupported_entries"], 1);
+            assert_eq!(row["paths"]["stream_owned"], 0);
+            assert_eq!(row["paths"]["stream_published"], 0);
+            assert!(row["vm_instructions"].as_u64().unwrap() > 0);
         }
     }
 }

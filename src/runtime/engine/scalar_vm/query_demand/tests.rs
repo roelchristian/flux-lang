@@ -116,20 +116,19 @@ fn query_materialization_owns_the_actual_table_callback_and_publication() {
 }
 
 #[test]
-fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_effects() {
-    // Empty materialization is owned, but column projection from a Table
-    // is outside the current closed structural VM projection contract.
+fn query_explicit_backends_own_stored_regions_and_general_callable_producers() {
+    // Both row and column views retain the actual native table layout.
     let empty_rows_only = EMPTY.replace("(:# result, .id result)", "(:# result)");
     assert_ne!(empty_rows_only, EMPTY);
     for (name, source, callbacks) in [
         ("repeat", STORED, Some(2)),
         ("empty row view", empty_rows_only.as_str(), Some(1)),
-        ("empty column projection", EMPTY, None),
+        ("empty column projection", EMPTY, Some(1)),
         ("nested", NESTED, Some(2)),
         ("first fault", EARLIER_FAULT, None),
-        ("opaque formal", OPAQUE, None),
+        ("general formal", OPAQUE, Some(1)),
         ("exact returned Reshape", RETURNED, Some(1)),
-        ("opaque same-schema relay", RELAY, None),
+        ("general same-schema relay", RELAY, Some(1)),
     ] {
         let syntax = parser::parse(source).unwrap();
         let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -176,7 +175,8 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
                 assert_eq!(counts.vm_query_callback_entries, callbacks, "{name}");
                 assert_eq!(counts.vm_query_callback_returns, callbacks, "{name}");
                 assert_eq!(counts.vm_query_publications, callbacks, "{name}");
-            } else if source == EARLIER_FAULT {
+            } else {
+                assert_eq!(source, EARLIER_FAULT);
                 let fault = reference.unwrap_err();
                 assert_eq!(fault.start, source.find("// 1z gate").unwrap());
                 assert_eq!(machine.unwrap_err(), fault, "optimize={optimize}");
@@ -186,20 +186,6 @@ fn query_explicit_backends_own_stored_regions_and_refuse_opaque_plans_before_eff
                     b"before
 "
                 );
-            } else {
-                assert!(reference.is_ok(), "{name}: {reference:?}");
-                let expected = if source == EMPTY {
-                    b"before\n([], [])\nafter\n".as_slice()
-                } else {
-                    b"before\n[{id := 1}]\nafter\n".as_slice()
-                };
-                assert_eq!(expected_stdout, expected, "{name}");
-                assert_eq!(
-                    machine.unwrap_err().message,
-                    "R0001: VM backend cannot own this program entry",
-                    "{name}"
-                );
-                assert!(actual_stdout.is_empty(), "{name}");
             }
         }
     }
@@ -507,18 +493,12 @@ mod window {
     }
 
     #[test]
-    fn preview_does_not_adopt_window_and_strict_refuses_opaque_producers_before_effects() {
+    fn preview_does_not_adopt_window_and_strict_owns_general_callable_producers() {
         let captured_scalar = RETURNED.replace(
             "    scores(t:#.{ id: z }): [z] := [30z 10z 20z]",
             "    score := 30z\n    scores(t:#.{ id: z }): [z] := [score 10z 20z]",
         );
-        for (source, owns) in [
-            (DIRECT, true),
-            (RETURNED, true),
-            (OPAQUE, false),
-            (RELAY, false),
-            (&captured_scalar, false),
-        ] {
+        for source in [DIRECT, RETURNED, OPAQUE, RELAY, &captured_scalar] {
             let syntax = parser::parse(source).unwrap();
             let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
             for optimize in [false, true] {
@@ -545,14 +525,20 @@ mod window {
                 assert!(counts.hir_dispatches > 0);
                 assert_eq!(counts.vm_owned_query_materialize, 0);
                 assert_eq!(counts.vm_query_callback_entries, 0);
-                if !owns {
-                    let (refusal, stdout) = run(ExecutionBackend::Vm);
-                    assert_eq!(
-                        refusal.unwrap_err().message,
-                        "R0001: VM backend cannot own this program entry",
-                    );
-                    assert!(stdout.is_empty());
-                }
+                let (hir, expected) = run(ExecutionBackend::Hir);
+                let (hir, _, work) = hir.unwrap();
+                let (actual, stdout) = run(ExecutionBackend::Vm);
+                let (actual, counts, actual_work) = actual.unwrap();
+                assert_eq!(actual.status, hir.status);
+                assert_eq!(stdout, expected);
+                assert_eq!(actual_work.unwrap().work_units, work.unwrap().work_units);
+                assert_eq!(counts.hir_dispatches, 0);
+                assert_eq!(counts.hir_fallback_dispatches, 0);
+                assert_eq!(counts.hir_root_action_entries, 0);
+                assert_eq!(counts.vm_owned_query_materialize, 1);
+                assert_eq!(counts.vm_query_publications, 1);
+                assert_eq!(counts.vm_query_callback_entries, 1);
+                assert_eq!(counts.vm_query_callback_returns, 1);
             }
         }
     }

@@ -1,0 +1,119 @@
+//! Checked stable sorting uses the ordinary VM callback continuation. The
+//! source fixes the collection and selector protocol; complete-image coverage
+//! and live callable evidence independently authorize each application.
+use super::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SortSite {
+    pub(crate) origin: ExprId,
+    pub(crate) operation: CoreOp,
+}
+
+impl SortSite {
+    pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
+        let [selector, collection] = call.operands() else {
+            return None;
+        };
+        let (Type::Fun(input, _), collection) =
+            (&source.node(*selector).ty, &source.node(*collection).ty)
+        else {
+            return None;
+        };
+        let item = match collection {
+            Type::Seq(item) | Type::Table(item) => item.as_ref(),
+            _ => return None,
+        };
+        (matches!(call.operation(), CoreOp::SortAsc | CoreOp::SortDesc)
+            && call.lift().is_none()
+            && equivalent_type(input, item)
+            && equivalent_type(collection, call.result()))
+        .then_some(Self {
+            origin,
+            operation: call.operation(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_sort_protocol_checks_collection_selector_result_and_operation() {
+        let syntax = crate::parser::parse(
+            "key(x:z):z := -: x\n!^ =>\n    ! print (>: &key [1z 2z])\n    ! print (<: &key [2z 1z])\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.execution_ir().program();
+        let sites: Vec<_> = (0..source.arena.len())
+            .filter_map(|id| SortSite::admit(source, ExprId(id)))
+            .collect();
+        assert_eq!(sites.len(), 2);
+        assert_ne!(sites[0].operation, sites[1].operation);
+        for site in sites {
+            let mut forged = source.clone();
+            forged.arena[site.origin.0].ty = Type::Prim(Prim::Z);
+            assert!(SortSite::admit(&forged, site.origin).is_none());
+            let mut forged = source.clone();
+            let ExprKind::Call(target, operands) = &mut forged.arena[site.origin.0].kind else {
+                panic!("sort call");
+            };
+            *target = Target::Builtin(CoreOp::Map);
+            operands.swap(0, 1);
+            assert!(SortSite::admit(&forged, site.origin).is_none());
+        }
+    }
+
+    #[test]
+    fn stable_sort_rejects_foreign_source_direction_operand_and_return_claims() {
+        let syntax = crate::parser::parse(
+            "key(x:z):z := -: x\n!^ =>\n    ! print (>: &key [1z 2z])\n    ! print (<: &key [2z 1z])\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let admit = || {
+            ExecutableModule::admit_actions(ir)
+                .unwrap()
+                .expect("sort callbacks belong to the complete action image")
+        };
+        let original = admit();
+        verify::module(ir, &original).unwrap();
+        let sites: Vec<_> = original
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, site)| match site.callee {
+                Callee::Sort(proof) => Some((index, proof)),
+                _ => None,
+            })
+            .collect();
+        let [(first, lhs), (_, rhs)] = sites.as_slice() else {
+            panic!("two independent source sorts");
+        };
+        let mut forged = admit();
+        forged.sites[*first].callee = Callee::Sort(*rhs);
+        assert!(verify::module(ir, &forged).is_err());
+        let mut forged = admit();
+        forged.sites[*first].callee = Callee::Sort(SortSite {
+            operation: rhs.operation,
+            ..*lhs
+        });
+        assert!(verify::module(ir, &forged).is_err());
+        let mut forged = admit();
+        forged.sites[*first].operands.first.0 += 1;
+        assert!(verify::module(ir, &forged).is_err());
+        let mut forged = admit();
+        let at = forged
+            .code
+            .iter()
+            .position(
+                |loc| matches!(loc.op, Instruction::Call { site, .. } if site.0 as usize == *first),
+            )
+            .unwrap();
+        forged.code[at + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(verify::module(ir, &forged).is_err());
+    }
+}

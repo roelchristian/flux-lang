@@ -6,13 +6,13 @@ use crate::hir_eval::{
 };
 
 #[derive(Clone, Copy)]
-enum Partial {
+pub(in crate::hir_eval) enum Partial {
     Option,
     Result,
 }
 
 impl Partial {
-    fn open(self, value: &V, span: Span) -> R<Result<&V, V>> {
+    pub(in crate::hir_eval) fn open(self, value: &V, span: Span) -> R<Result<&V, V>> {
         match (self, value) {
             (Self::Option, V::Optional(Some(value))) | (Self::Result, V::Outcome(Ok(value))) => {
                 Ok(Ok(value))
@@ -25,7 +25,7 @@ impl Partial {
         }
     }
 
-    fn close(self, value: V) -> V {
+    pub(in crate::hir_eval) fn close(self, value: V) -> V {
         match self {
             Self::Option => V::Optional(Some(Rc::new(value))),
             Self::Result => succeeded(value),
@@ -54,7 +54,7 @@ fn seq(value: &V, span: Span) -> R<&[V]> {
 /// The pre-Fundamenta vector holds its capacity leases while being built.
 /// When stacked on Fundamenta, finish adopts them into the sequence backing.
 #[derive(Default)]
-struct OutputBuffer {
+pub(in crate::hir_eval) struct OutputBuffer {
     items: Vec<V>,
     leases: Vec<resources::MemoryReservation>,
 }
@@ -95,7 +95,12 @@ impl OutputBuffer {
         Ok(())
     }
 
-    fn append(&mut self, items: &[V], eval: &mut Eval<'_>, span: Span) -> R<()> {
+    pub(in crate::hir_eval) fn append(
+        &mut self,
+        items: &[V],
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<()> {
         self.reserve(items.len(), false, span)?;
         eval.charge_work(items.len(), span)?;
         self.items.extend_from_slice(items);
@@ -113,7 +118,7 @@ impl OutputBuffer {
         }
     }
 
-    fn finish(self) -> V {
+    pub(in crate::hir_eval) fn finish(self) -> V {
         V::Sequence(self.finish_cells())
     }
     fn finish_cells(self) -> resources::SharedValues<V> {

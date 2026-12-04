@@ -32,29 +32,10 @@ impl Verify<'_> {
                 .source
                 .early_callables()
                 .is_some_and(|plan| !plan.positions.is_empty())
-            || self
-                .image
-                .functions
-                .iter()
-                .any(|function| !function.variables.is_empty())
         {
             return Err(invalid("invalid root action claim or evidence"));
         }
-        for def in self.source.groups.iter().flatten() {
-            if def.formals.is_empty() {
-                // The module verifier already matched the exact full import
-                // list to an independently admitted startup schedule.
-                continue;
-            }
-            if (!def.scheme.vars.is_empty() || !def.scheme.constraints.is_empty())
-                && !self.call_evidence.has_named(def.symbol)
-                || !self.callables.contains_key(&def.symbol)
-            {
-                return Err(invalid(
-                    "plain-action image does not own its startup cohort",
-                ));
-            }
-        }
+        self.verify_callable_coverage()?;
         for (index, node) in self.source.arena.iter().enumerate() {
             if matches!(
                 node.kind,
@@ -68,6 +49,33 @@ impl Verify<'_> {
                     "plain-action image is missing an authored suspension",
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// Rederive the exact authored callable universe independently of the
+    /// emitter's completeness claim. Origins and signatures were checked for
+    /// each owner before this set comparison; descriptor keys also cover any
+    /// callable installed by checked contextual declarations.
+    pub(super) fn verify_callable_coverage(&self) -> Result<(), Error> {
+        let invalid = |message| diagnose(Span::default(), message);
+        for def in self.source.groups.iter().flatten() {
+            if def.formals.is_empty() {
+                // The module verifier already matched the exact full import
+                // list to an independently admitted startup schedule.
+                continue;
+            }
+            if !def.scheme.constraints.is_empty()
+                && !self.call_evidence.has_named(def.symbol)
+                && constructor_evidence::definition(def).is_none()
+                || !self.callables.contains_key(&def.symbol)
+            {
+                return Err(invalid(
+                    "plain-action image does not own its startup cohort",
+                ));
+            }
+        }
+        for node in &self.source.arena {
             if let ExprKind::Closure { body, .. } = node.kind {
                 if !self.bodies.contains_key(&body) {
                     return Err(invalid(
@@ -79,8 +87,8 @@ impl Verify<'_> {
                 for item in steps {
                     if let Step::Define(def) = item {
                         if !def.formals.is_empty()
-                            && (!def.scheme.vars.is_empty()
-                                || !def.scheme.constraints.is_empty()
+                            && (!def.scheme.constraints.is_empty()
+                                && constructor_evidence::definition(def).is_none()
                                 || !self.callables.contains_key(&def.symbol))
                         {
                             return Err(invalid(
@@ -90,6 +98,18 @@ impl Verify<'_> {
                     }
                 }
             }
+        }
+        let descriptors = self.source.callable_descriptors();
+        if descriptors.as_ref().map_or(0, |items| items.len()) != self.bodies.len()
+            || self.bodies.keys().any(|body| {
+                !descriptors
+                    .as_ref()
+                    .is_some_and(|items| items.contains_key(body))
+            })
+        {
+            return Err(invalid(
+                "image does not own the exact checked callable universe",
+            ));
         }
         Ok(())
     }

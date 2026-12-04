@@ -1,0 +1,25 @@
+rows := #[
+    .{ major := 1z, minor := 1z, id := 1z }
+    .{ major := 2z, minor := 2z, id := 2z }
+    .{ major := 3z, minor := 0z, id := 3z }
+    .{ major := 0z, minor := 1z, id := 4z }
+    .{ major := 1z, minor := 2z, id := 5z }
+    .{ major := 2z, minor := 0z, id := 6z }
+    .{ major := 3z, minor := 1z, id := 7z }
+    .{ major := 0z, minor := 2z, id := 8z }
+    .{ major := 1z, minor := 0z, id := 9z }
+    .{ major := 2z, minor := 1z, id := 10z }
+    .{ major := 3z, minor := 2z, id := 11z }
+    .{ major := 0z, minor := 0z, id := 12z }
+    .{ major := 1z, minor := 1z, id := 13z }
+    .{ major := 2z, minor := 2z, id := 14z }
+    .{ major := 3z, minor := 0z, id := 15z }
+    .{ major := 0z, minor := 1z, id := 16z }
+    .{ major := 1z, minor := 2z, id := 17z }
+    .{ major := 2z, minor := 0z, id := 18z }
+    .{ major := 3z, minor := 1z, id := 19z }
+    .{ major := 0z, minor := 2z, id := 20z }
+]
+!^ =>
+    ! print (@: .id (>: .major (>: .minor rows)))
+    ! print (@: .id (<: .major (<: .minor rows)))

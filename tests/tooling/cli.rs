@@ -955,7 +955,9 @@ fn registrum_counts_executed_instructions_and_keeps_exact_work_boundary() {
 
 #[test]
 fn registrum_declines_unsupported_cohorts_and_keeps_unselected_atoms_lazy() {
-    let unsupported = script("xs := .. 1z 2z\n!^ =>\n    ! print xs\n");
+    // Group still lacks a VM continuation. A native key keeps the declined
+    // Preview entirely on HIR, without an unrelated authored callback island.
+    let unsupported = script("count := # (=: &| [1z -2z])\n!^ =>\n    ! print count\n");
     let output = flux()
         .env("FLUX_REGISTRUM", "1")
         .env("FLUX_EXECUTION_METRICS", "1")
@@ -965,7 +967,7 @@ fn registrum_declines_unsupported_cohorts_and_keeps_unselected_atoms_lazy() {
         .unwrap();
     assert!(output.status.success());
     assert!(text(&output.stderr).contains("scalar_vm_instructions\t0"));
-    assert!(output.stdout.starts_with(b"[1 2]\n"));
+    assert!(output.stdout.starts_with(b"2\n"));
     let lazy = script(
         "x := ? =>\n    1b : 7z\n    _ : 12345678901234567890123456789012345678901234567890z\n!^ =>\n    ! print x\n",
     );
@@ -1127,7 +1129,9 @@ fn vocatio_matches_partial_captures_and_elides_wide_argument_buffers() {
         assert_eq!(reference.stdout, vm.stdout);
         assert!(vm.stdout.starts_with(b"21\n42\n55\n"));
         assert_eq!(metric(&vm, "vm_direct_calls"), 1);
-        assert_eq!(metric(&vm, "vm_register_calls"), 1);
+        // Generic eager startup uses ordinary call ownership; the scalar
+        // register-only specialization is no longer required for this input.
+        assert_eq!(metric(&vm, "vm_register_calls"), 0);
         assert_eq!(metric(&vm, "vm_indirect_calls"), 5);
         assert_eq!(metric(&vm, "vm_partial_calls"), 2);
         assert_eq!(metric(&vm, "vm_tail_transfers"), 2);
@@ -1138,7 +1142,7 @@ fn vocatio_matches_partial_captures_and_elides_wide_argument_buffers() {
             metric(&reference, "call_preparations")
         );
         assert_eq!(
-            metric(&vm, "direct_value_buffers") + 1 + metric(&vm, "vm_inline_scalar_calls"),
+            metric(&vm, "direct_value_buffers") + metric(&vm, "vm_inline_scalar_calls"),
             metric(&reference, "direct_value_buffers")
         );
     }

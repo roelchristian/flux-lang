@@ -223,6 +223,18 @@ fn module_with_policy(
     startup_claim: StartupClaim,
     admit_seeded_choices: bool,
 ) -> Result<(), Error> {
+    if image.complete_callables
+        && (!image.islands
+            || image.entry.is_some()
+            || !image.action_imports.is_empty()
+            || startup.is_some()
+            || startup_claim != StartupClaim::Ordinary)
+    {
+        return Err(diagnose(
+            Span::default(),
+            "invalid complete ordinary callable claim",
+        ));
+    }
     if image.startup_claim != startup_claim
         || startup_claim != StartupClaim::Ordinary && (!image.islands || image.general_actions())
     {
@@ -299,6 +311,17 @@ fn module_with_policy(
                 })?;
     }
     verifier.verify()?;
+    if image.complete_callables
+        && (VerifiedStartup::claim(ir, image)?.is_none()
+            || image.code.iter().any(|instruction| {
+                matches!(instruction.op, Instruction::Capture(Capture::Pure { .. }))
+            }))
+    {
+        return Err(diagnose(
+            Span::default(),
+            "complete ordinary image lacks an independently owned startup schedule",
+        ));
+    }
     let expected_factory_forces = if image.general_actions() {
         let bindings = super::captura::CapturaBindings::new(ir.program(), true);
         super::action::action_force_ownership(ir.program(), image, &bindings).map_err(|span| {
@@ -308,16 +331,22 @@ fn module_with_policy(
             )
         })?
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
-    if image.factory_forces != expected_factory_forces {
+    if (image.factory_forces.as_slice(), image.dynamic_forces)
+        != (
+            expected_factory_forces.0.as_slice(),
+            expected_factory_forces.1,
+        )
+    {
         return Err(diagnose(
             Span::default(),
             "local factory force ownership differs from admitted source",
         ));
     }
     if image.islands
-        && (!image.action_imports.is_empty()
+        && (image.complete_callables
+            || !image.action_imports.is_empty()
             || image.sites.iter().any(|site| {
                 matches!(
                     site.callee,
@@ -326,6 +355,11 @@ fn module_with_policy(
                         | Callee::Stream(_)
                         | Callee::Query(_)
                         | Callee::Traversal(_)
+                        | Callee::Map(_)
+                        | Callee::Sort(_)
+                        | Callee::SeqBind(_)
+                        | Callee::Join(_)
+                        | Callee::Filter(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
                         | Callee::CapturedChoice(_)
@@ -343,13 +377,14 @@ fn module_with_policy(
                 }
             }
         }
-        if image.general_actions()
-            && (graph.unsafe_dynamic_action_image()
-                || !image.action_imports.is_empty() && graph.has_legacy_demand())
+        if image.complete_callables && graph.has_legacy_demand()
+            || image.general_actions()
+                && (graph.unsafe_dynamic_action_image()
+                    || !image.action_imports.is_empty() && graph.has_legacy_demand())
         {
             return Err(diagnose(
                 Span::default(),
-                "owned action image can reach a deferred native callback",
+                "verified callback image can reach an unowned deferred native callback",
             ));
         }
         let bad = graph.unsafe_seeded_owners().next();
@@ -392,6 +427,8 @@ struct Verify<'a> {
     constant: usize,
     literal_bytes: usize,
     site: usize,
+    evidence_scopes: Option<evidence_scope::EvidenceScopes>,
+    constructor_scopes: Option<constructor_evidence::ConstructorScopes>,
 }
 
 struct Frame<'a> {
@@ -424,6 +461,12 @@ impl<'a> Verify<'a> {
             self.captured_streams
                 .callback_at(Some((owner.origin, owner.body)), id),
         )
+        .or_else(|| {
+            self.image
+                .generic_calls()
+                .then(|| StreamSite::admit_generic(self.source, id))
+                .flatten()
+        })
     }
 
     fn new(source: &'a HirProgram, image: &'a ExecutableModule) -> Result<Self, Error> {
@@ -435,8 +478,11 @@ impl<'a> Verify<'a> {
             || image.callable_types.len() > MAX_CALLABLE_TYPES
             || image.whole_types.len() > MAX_WHOLE_TYPES
             || !image.islands && !image.whole_types.is_empty()
-            || image.constants.len() > source.arena.len()
-            || image.sites.len() > source.arena.len()
+            // A checked source arm can also have an independently owned
+            // entry, duplicating its descriptors in separate code ranges.
+            // Every pool entry must still be consumed by an instruction.
+            || image.constants.len() > image.code.len()
+            || image.sites.len() > image.code.len()
             || !image.islands
                 && source
                     .early_callables()
@@ -487,7 +533,7 @@ impl<'a> Verify<'a> {
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             admit_seeded_choices: false,
-            call_evidence: if image.general_actions() {
+            call_evidence: if image.generic_calls() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
                     .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
             } else {
@@ -501,7 +547,29 @@ impl<'a> Verify<'a> {
             constant: 0,
             literal_bytes: 0,
             site: 0,
+            evidence_scopes: if image.generic_calls() {
+                Some(
+                    evidence_scope::EvidenceScopes::derive(source)
+                        .ok_or_else(|| invalid("unproved source lexical type-evidence scopes"))?,
+                )
+            } else {
+                None
+            },
+            constructor_scopes: None,
         };
+        if image.generic_calls() {
+            result.constructor_scopes = Some(
+                constructor_evidence::ConstructorScopes::derive(
+                    source,
+                    &result
+                        .evidence_scopes
+                        .as_ref()
+                        .expect("complete scopes")
+                        .parents,
+                )
+                .ok_or_else(|| invalid("unproved source constructor-evidence scopes"))?,
+            );
+        }
         if image.islands {
             result.verify_island_owners()?;
             return Ok(result);
@@ -759,6 +827,8 @@ impl<'a> Verify<'a> {
                         .constraints
                         .iter()
                         .any(|witness| witness.class != crate::types::Class::Applicative)
+                        && !(self.image.generic_calls()
+                            && constructor_evidence::definition(def).is_some())
                         || !def.scheme.row_lacks.is_empty()
                         || self.source.shape_contracts(def.symbol).is_some()
                             && shape_call::shaped_declaration(self.source, origin).is_none()
@@ -780,17 +850,24 @@ impl<'a> Verify<'a> {
             if !seen.insert(body) {
                 return Err(invalid("duplicate executable body owner"));
             }
-            let (inputs, result, variables) = island_signature(declared, formals.len(), |ty| {
-                self.image
-                    .admits_whole_type(ty)
-                    .then(|| self.whole_types.get(ty).copied())
-                    .flatten()
-            })
-            .ok_or_else(|| invalid("unsupported island callable signature"))?;
+            let (inputs, result, variables) =
+                island_signature(declared, formals.len(), self.image.generic_calls(), |ty| {
+                    self.image
+                        .admits_whole_type(ty)
+                        .then(|| self.whole_types.get(ty).copied())
+                        .flatten()
+                })
+                .ok_or_else(|| invalid("unsupported island callable signature"))?;
             if function.result != result
                 || usize::from(function.arity) != formals.len()
                 || !function.registers.starts_with(&inputs)
                 || *function.variables != variables
+                || function.constructor_variables.as_ref()
+                    != if self.image.generic_calls() {
+                        constructor_evidence::heads(declared)
+                    } else {
+                        Vec::new()
+                    }
             {
                 return Err(invalid(
                     "island formal, result or compact evidence mismatch",
@@ -809,6 +886,8 @@ impl<'a> Verify<'a> {
         }
         if self.image.general_actions() {
             self.verify_action_coverage()?;
+        } else if self.image.complete_callables {
+            self.verify_callable_coverage()?;
         }
         Ok(())
     }
@@ -822,10 +901,38 @@ impl<'a> Verify<'a> {
     }
 
     fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
+        if self.image.generic_calls()
+            && constructor_evidence::heads(ty)
+                .iter()
+                .any(|head| frame.info.constructor(*head).is_none())
+        {
+            return None;
+        }
+        if self.image.generic_calls()
+            && template_variables(ty).iter().any(|id| {
+                !frame.info.variables.contains(id)
+                    && !frame
+                        .info
+                        .inherited
+                        .iter()
+                        .any(|capture| capture.variable == *id)
+            })
+        {
+            return None;
+        }
         if self.image.islands {
             return scalar(ty).or_else(|| match ty {
                 Type::Never => Some(Ty::Never),
-                Type::Var(id) if frame.info.variables.contains(id) => Some(Ty::Variable(*id)),
+                Type::Var(id)
+                    if frame.info.variables.contains(id)
+                        || frame
+                            .info
+                            .inherited
+                            .iter()
+                            .any(|capture| capture.variable == *id) =>
+                {
+                    Some(Ty::Variable(*id))
+                }
                 _ if self.image.admits_whole_type(ty)
                     || matches!(frame.owner.origin, Origin::Initializer { .. })
                         && self.image.startup_claim.register_type(ty) =>
@@ -926,6 +1033,55 @@ impl<'a> Verify<'a> {
             let owner = self.owners[i];
             let info = &self.image.functions[i];
             let invalid = |message| diagnose(self.source.node(owner.body).span, message);
+            let inherited = self
+                .evidence_scopes
+                .as_ref()
+                .map(|scopes| {
+                    scopes.inherited(
+                        owner.body,
+                        matches!(
+                            owner.origin,
+                            Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
+                        ),
+                    )
+                })
+                .unwrap_or_else(|| Some(Vec::new()))
+                .ok_or_else(|| invalid("invalid inherited type-evidence owner"))?;
+            if info.inherited.as_ref() != inherited {
+                return Err(invalid("inherited type-evidence provenance mismatch"));
+            }
+            let (constructors, inherited_constructors) = self
+                .constructor_scopes
+                .as_ref()
+                .map(|scopes| {
+                    scopes.authority(
+                        owner.body,
+                        matches!(
+                            owner.origin,
+                            Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
+                        ),
+                    )
+                })
+                .unwrap_or_else(|| Some((Vec::new(), Vec::new())))
+                .ok_or_else(|| invalid("invalid constructor-evidence source owner"))?;
+            if info.constructors.as_ref() != constructors
+                || info.inherited_constructors.as_ref() != inherited_constructors
+            {
+                return Err(invalid("constructor-evidence provenance mismatch"));
+            }
+            if self.image.generic_calls()
+                && info
+                    .registers
+                    .iter()
+                    .filter_map(|ty| self.image.checked_type(*ty))
+                    .any(|ty| {
+                        constructor_evidence::heads(&ty)
+                            .iter()
+                            .any(|head| info.constructor(*head).is_none())
+                    })
+            {
+                return Err(invalid("constructor slot lacks source authority"));
+            }
             let end = info.end.0 as usize;
             if info.origin != owner.origin
                 || (!self.image.islands && !info.variables.is_empty())
@@ -987,7 +1143,13 @@ impl<'a> Verify<'a> {
             } else {
                 self.expression(owner.body, &mut frame, 0, None)?
             };
-            if info.registers.get(usize::from(result.0)) != Some(&info.result) {
+            let returned = info.registers.get(usize::from(result.0));
+            let equivalent_return = self.image.generic_calls()
+                && returned
+                    .and_then(|returned| self.image.checked_type(*returned))
+                    .zip(self.image.checked_type(info.result))
+                    .is_some_and(|(returned, declared)| equivalent_type(&returned, &declared));
+            if returned != Some(&info.result) && !equivalent_return {
                 return Err(invalid("function return register type mismatch"));
             }
             self.expect(owner.body, &frame, Instruction::Return(result))?;
@@ -1034,6 +1196,12 @@ impl<'a> Verify<'a> {
                 .then_some(function)
             },
         )
+        .or_else(|| {
+            self.image
+                .generic_calls()
+                .then(|| QuerySite::admit_generic(self.source, source))
+                .flatten()
+        })
     }
 
     fn take(&mut self, id: ExprId, frame: &Frame<'_>) -> Result<&'a Instruction, Error> {
@@ -1211,7 +1379,27 @@ impl<'a> Verify<'a> {
             {
                 self.expect(id, frame, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
+            ExprKind::Reference(Target::Builtin(_) | Target::Projection(_))
+                if self.image.generic_calls() && map_site::leaf_reference(self.source, id) =>
+            {
+                self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
+            }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
+                if self.image.generic_calls() {
+                    if let Some(function) = self.callables.get(symbol) {
+                        let descriptor = self
+                            .source
+                            .callable_descriptor(self.owners[function.0 as usize].body)
+                            .ok_or_else(|| invalid("missing constructor callable descriptor"))?;
+                        if !constructor_evidence::heads(&descriptor.declared).is_empty()
+                            && !signature_instance(&descriptor.declared, &node.ty)
+                        {
+                            return Err(invalid(
+                                "constructor callable reference changed its source instance",
+                            ));
+                        }
+                    }
+                }
                 if !matches!(node.ty, Type::Fun(..))
                     || self
                         .source
@@ -1247,7 +1435,7 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Block {
                 suspended: true, ..
-            } if initializer => {
+            } if self.image.islands && !self.image.general_actions() => {
                 self.expect(
                     id,
                     frame,
@@ -1407,7 +1595,8 @@ impl<'a> Verify<'a> {
                     id,
                     frame,
                     Instruction::BeginTuple {
-                        width: items.len() as u8,
+                        width: u16::try_from(items.len())
+                            .map_err(|_| invalid("tuple stage count overflow"))?,
                     },
                 )?;
                 for (&child, expected) in items.iter().zip(types) {
@@ -1479,7 +1668,7 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
                 if self.image.islands
-                    && (!self.image.general_actions()
+                    && (!self.image.generic_calls()
                         || self.call_evidence.owner_head(
                             self.source,
                             frame.owner.origin,
@@ -1662,6 +1851,49 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
+                    (Target::Contextual(CoreOp::Map, head), Callee::Map(actual))
+                        if self.image.generic_calls()
+                            && actual.head == Some(*head)
+                            && frame.info.constructor(*head).is_some_and(|entry| {
+                                entry.capability.entails(crate::types::Class::Functor)
+                            })
+                            && MapSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap),
+                        Callee::Map(actual),
+                    ) if self.image.generic_calls()
+                        && MapSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc), Callee::Sort(actual))
+                        if self.image.generic_calls()
+                            && SortSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(CoreOp::SeqBind), Callee::SeqBind(actual))
+                        if self.image.generic_calls()
+                            && SeqBindSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(op), Callee::Join(actual))
+                        if self.image.generic_calls()
+                            && JoinSite::supports(*op)
+                            && JoinSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(CoreOp::Filter), Callee::Filter(actual))
+                        if self.image.generic_calls()
+                            && FilterSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
                     (Target::Builtin(op), Callee::Traversal(actual))
                         if self.image.islands
                             && TraversalSite::supports(*op)
@@ -1716,7 +1948,7 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (Target::Symbol(symbol), Callee::WithEvidence(transfer))
-                        if self.image.general_actions()
+                        if self.image.generic_calls()
                             && self.callables.get(symbol) == Some(&transfer.function) =>
                     {
                         let target = &self.image.functions[transfer.function.0 as usize];
@@ -1744,6 +1976,8 @@ impl<'a> Verify<'a> {
                         && !self.call_evidence.has_named(*symbol) =>
                     {
                         let function = &self.image.functions[actual.0 as usize];
+                        let generic =
+                            self.image.generic_calls() && function.has_signature_evidence();
                         let owner = self.owners[actual.0 as usize].origin;
                         let decl = owner
                             .definition(self.source)
@@ -1765,16 +1999,25 @@ impl<'a> Verify<'a> {
                         if args.is_empty()
                             || args.len() > usize::from(function.arity)
                             || self.image.islands
-                                && (!function.variables.is_empty()
+                                && (!function.variables.is_empty() && !generic
                                     || self.image.capture_heads(actual).next().is_some())
                         {
                             return Err(invalid("direct call signature mismatch"));
                         }
-                        let mut signature = &decl.scheme.ty;
-                        if node
-                            .callee_type
-                            .as_ref()
-                            .is_some_and(|checked| checked != signature)
+                        let declared = &decl.scheme.ty;
+                        let mut signature = if generic {
+                            node.callee_type
+                                .as_ref()
+                                .ok_or_else(|| invalid("generic call lacks its checked instance"))?
+                        } else {
+                            declared
+                        };
+                        if generic && !signature_instance(declared, signature)
+                            || !generic
+                                && node
+                                    .callee_type
+                                    .as_ref()
+                                    .is_some_and(|checked| checked != signature)
                         {
                             return Err(invalid("direct call specialization mismatch"));
                         }
@@ -1785,18 +2028,21 @@ impl<'a> Verify<'a> {
                             let register_type = scalar(input)
                                 .or_else(|| self.whole_types.get(input.as_ref()).copied());
                             if self.source.node(*arg).ty != **input
-                                || register_type != Some(*formal)
+                                && !(generic && equivalent_type(input, &self.source.node(*arg).ty))
+                                || !generic && register_type != Some(*formal)
                             {
                                 return Err(invalid("direct call operand type mismatch"));
                             }
                             signature = next;
                         }
-                        if *signature != node.ty {
+                        if *signature != node.ty
+                            && !(generic && equivalent_type(signature, &node.ty))
+                        {
                             return Err(invalid("direct call result type mismatch"));
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
                         let saturated = args.len() == usize::from(function.arity);
-                        if saturated && function.result != ty {
+                        if saturated && function.result != ty && !generic {
                             return Err(invalid("direct call return register type mismatch"));
                         }
                         saturated
@@ -1837,7 +2083,12 @@ impl<'a> Verify<'a> {
                         let Type::Fun(input, output) = &self.source.node(*callee).ty else {
                             return Err(invalid("missing captured callable type"));
                         };
-                        if **input != self.source.node(*operand).ty || **output != node.ty {
+                        if !(**input == self.source.node(*operand).ty
+                            || self.image.generic_calls()
+                                && equivalent_type(input, &self.source.node(*operand).ty))
+                            || !(**output == node.ty
+                                || self.image.generic_calls() && equivalent_type(output, &node.ty))
+                        {
                             return Err(invalid("invalid captured operand or result type"));
                         }
                         let ordinary = self.captura.application_flows(self.source, *callee);
@@ -1919,7 +2170,9 @@ impl<'a> Verify<'a> {
                         }
                         saturated
                     }
-                    (Target::Builtin(CoreOp::Apply), Callee::Indirect) if !self.image.islands => {
+                    (Target::Builtin(CoreOp::Apply), Callee::Indirect)
+                        if !self.image.islands || self.image.generic_calls() =>
+                    {
                         let [callee, arg] = args.as_slice() else {
                             return Err(invalid("indirect call arity mismatch"));
                         };
@@ -1927,13 +2180,16 @@ impl<'a> Verify<'a> {
                         let Type::Fun(input, output) = signature else {
                             return Err(invalid("indirect call requires a typed function"));
                         };
-                        if !callable_type(signature)
-                            || **input != self.source.node(*arg).ty
-                            || **output != node.ty
+                        if !self.image.islands && !callable_type(signature)
+                            || !(**input == self.source.node(*arg).ty
+                                || self.image.generic_calls()
+                                    && equivalent_type(input, &self.source.node(*arg).ty))
+                            || !(**output == node.ty
+                                || self.image.generic_calls() && equivalent_type(output, &node.ty))
                         {
                             return Err(invalid("indirect call signature mismatch"));
                         }
-                        scalar(output).is_some()
+                        self.image.generic_calls() || scalar(output).is_some()
                     }
                     _ => return Err(invalid("invalid or unsupported call target")),
                 };

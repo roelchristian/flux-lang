@@ -242,7 +242,7 @@ fn guarded_root_preserves_ordered_output_typed_failure_and_cancellation() {
 }
 
 #[test]
-fn an_unrelated_guarded_leaf_or_absence_does_not_authorize_an_opaque_force() {
+fn generic_force_preserves_action_formals_with_guarded_leaves_and_absence() {
     const PLAIN: &str = r#"make(x:n):!n := ! =>
     x
 relay(step:!n):!n := ! =>
@@ -258,22 +258,51 @@ relay(step:!n):!n := ! =>
     for (source, expected) in [(guarded, b"before\n".as_slice()), (absence, b"".as_slice())] {
         let parsed = parser::parse(&source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
-        let mut stdout = Vec::new();
-        let refused = Backend::Vm
-            .during(|| prepared.run_with_output(&mut stdout))
-            .unwrap_err();
-        assert!(
-            refused
-                .message
-                .contains("VM backend cannot own this program entry"),
-            "{refused:?}"
-        );
-        assert!(stdout.is_empty());
-        let reference = Backend::Hir
-            .during(|| prepared.run_with_output(&mut stdout))
-            .unwrap();
-        assert_eq!(reference.status, 13);
-        assert_eq!(stdout, expected);
+        for optimize in [false, true] {
+            let run = |backend: Backend, max_work| {
+                let mut stdout = Vec::new();
+                let result = backend.during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut FsInput,
+                        &mut io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            resources: flux_lang::ResourcePolicy {
+                                max_work,
+                                ..flux_lang::ResourcePolicy::default()
+                            },
+                        },
+                        true,
+                    )
+                });
+                (result, stdout)
+            };
+            let (reference, stdout) = run(Backend::Hir, usize::MAX);
+            let (reference, _, logical) = reference.unwrap();
+            assert_eq!(reference.status, 13);
+            assert_eq!(stdout, expected);
+            let work = logical.unwrap().work_units;
+            let (candidate, stdout) = run(Backend::Vm, usize::MAX);
+            let (candidate, metrics, logical) = candidate.unwrap();
+            assert_eq!(candidate.status, 13);
+            assert_eq!(stdout, expected);
+            assert_eq!(logical.unwrap().work_units, work);
+            assert_eq!(
+                metrics.hir_dispatches
+                    + metrics.hir_fallback_dispatches
+                    + metrics.hir_root_action_entries,
+                0
+            );
+            for limit in 1..=work {
+                let outcome = |backend| {
+                    let (result, stdout) = run(backend, limit);
+                    (result.map(|(out, _, _)| out.status), stdout)
+                };
+                assert_eq!(outcome(Backend::Vm), outcome(Backend::Hir), "work={limit}");
+            }
+        }
     }
 }
 

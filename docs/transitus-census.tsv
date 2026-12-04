@@ -3,13 +3,13 @@
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
 policy	ref	unsupported	No enrolled VM owner for this operation/representation as a whole. The reference executor or its native implementation remains required. This is not a language rejection.	src/runtime/engine/execution.rs	fn eval_kind(
-policy	core-gap	unsupported	No independently admitted general VM call descriptor for this CoreOp. Existing HIR/native semantics and incidental callback islands do not count.	src/compiler/hir/executable/lower.rs	_ => return None,
+policy	core-gap	unsupported	No independently admitted general VM call descriptor for this CoreOp. Existing HIR/native semantics and incidental callback islands do not count.	src/compiler/hir/executable/lower.rs	| Target::Projection(_) => return None,
 policy	scalar-payload	native-owned	On admitted closed scalar calls only: the VM transports evaluated operands inline; the scalar implementation and numerical guards remain shared native kernels. Not a claim about other signatures.	src/runtime/engine/scalar_vm.rs	eval.core_inline_scalar(op, args
 policy	native-site	native-owned	A verified whole-value native call site can be entered by an eligible VM island; the native kernel owns the operation, not startup, callbacks or the entire program.	src/compiler/hir/kernel_call.rs	impl NativeKernelSite {
 policy	closed-optional	native-owned	Only injection, absence, presence and unwrap for one Optional layer over an admitted scalar. No abstract dictionaries, nested payloads, actions or callbacks.	src/compiler/hir/kernel_call.rs	fn closed_optional_signature(
 policy	optional-value	mixed	The existing Optional value may cross opt-in VM registers with a single scalar payload; other carriers and nested, opaque or effectful payloads retain their existing owners.	src/compiler/hir/kernel_call.rs	fn optional_scalar(
 policy	entry	mixed	Execution reaches the shared host entry. The verified startup schedule may own scalar initializers; the host otherwise installs globals and orders their initializers through the reference path. The checked HIR driver still handles non-closed roots.	src/runtime/engine/host.rs	eval.execute(v, program.node(id).span)
-policy	startup-claim	mixed	The full scalar image and independently verified lexical schedule must cover every scalar initializer before any startup work. Claimed startup runs initializers directly in VM, with a reference-entry tripwire; other cohorts retain reference startup.	src/runtime/engine/initium.rs	let value = scalar_vm::run(
+policy	startup-claim	mixed	A verified lexical schedule independently binds exact initializer owners, slots, publication order and generation before startup execution. Ordinary complete-callable images and narrower source certificates retain separate invocation/constructor proofs; no schedule or inert value grants action forcing or latent callback ownership.	src/runtime/engine/initium.rs	let value = scalar_vm::run(
 policy	select	mixed	Reference construction, shell, arm selection, frame or continuation orchestration remains outside the VM; an admitted body or selected edge may enter it.	src/runtime/engine/scalar_vm.rs	fn eligible_edge(
 policy	leaf	mixed	On eligible, independently admitted scalar expressions the register loop schedules the expression; other types/shapes or the ordinary backend use HIR.	src/compiler/hir/executable/lower.rs	ExprKind::Cases {
 policy	scalar-value	mixed	Eligible scalar values cross VM registers using the existing runtime representation and guards. Representability is not VM ownership of every producer or consumer.	src/runtime/engine/scalar_vm.rs	Instruction::Constant { dest, value }
@@ -21,14 +21,24 @@ policy	vm-calls	mixed	A verified ordinary call can resume above a live block ret
 policy	shape-return	mixed	Verified direct and finite source-proved indirect shaped calls use the shared shape guards and pending result return within the VM. Unsupported targets and reference-driven outer entry are not enrolled.	src/runtime/engine/scalar_vm.rs	eval.check_shape_return(&mut pending.guard, &value)?
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
-policy	native-demand-edge	vm-owned	A checked unary native callback occupies one ordered VM return entry and resumes its own cursor stage before publication.	src/runtime/engine/scalar_vm/native_demand.rs	fn return_demand(
-policy	query-owned	mixed	Exact inline or same-frame immutable Source/Limit/Reshape plans may own staged whole-table demand. Strict composed images also admit a proved positional Window or named-record Limit/Reshape from the exact saturated return of a closed named donor over its own table formal, and an inline positional Window. Each returned terminal requires its single proven live callback. The strict lane also owns bounded callback-free named Source/Limit/Distinct chains. Opaque plans and other callbacks remain outside this cohort.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
+policy	map-owned	mixed	In an independently verified complete callable image, eager Seq/Table/Dict Map owns canonical reservation and ordered publication. Optional/Result Map uses the shared zero-or-one payload context protocol, preserving empty/error identity without callback preparation or output slots. Exact Map, OptMap and ResMap source identities and live user epoch/signature/body or a distinct native contract are checked. Contextual selection additionally requires source-scoped Functor authority and a live lexical witness; Action/nominal methods and incomplete images remain unqualified.	src/runtime/engine/scalar_vm/map_demand.rs	fn map_operation(
+policy	sort-owned	mixed	In an independently verified complete callable image, stable Seq/Table Sort evaluates selector expressions and keys in authored order, retains the canonical row/key reservation, and publishes through the shared VM callback scheduler and stable permutation. Runtime callable identity, guards and resource checks remain mandatory; a partial image confers no callback authority.	src/runtime/engine/scalar_vm/sort_demand.rs	fn sort_operation(
+policy	sequence-bind-owned	mixed	Complete callable images schedule each strict sequence Bind callback through the shared VM return stack, then append its returned sequence using the same canonical output buffer, per-input tick and append work/limits as HIR. Callback guards, source operation/window/result and live epoch remain independently checked. This grants no deferred or arbitrary constructor-method ownership.	src/runtime/engine/scalar_vm/seq_bind_demand.rs	fn seq_bind_operation(
+policy	filter-owned	mixed	Complete callable images consume strict Seq/Table Filter predicates through checked VM callbacks, then admit each selected row in canonical order. Exact boolean masks retain their separate callback-free gather path. Source predicate or mask type, result carrier, schema, callback guards and cursor destination are verified; purity alone never admits a predicate callback.	src/runtime/engine/scalar_vm/filter_demand.rs	fn filter_operation(
+policy	join-owned	mixed	Complete callable images own the six equijoin key protocols through checked VM callbacks and the shared native index/pair cursor. RHS-first key evaluation, operation-specific per-left output admission, stable multiplicity, exact schemas and physical key budgets retain their canonical order. Cross and as-of joins are separate protocols; accepting table values never grants join callback authority.	src/runtime/engine/scalar_vm/join_demand.rs	fn join_operation(
+policy	native-reference	vm-owned	Construct only a source-bound checked structural projection or builtin function value with an independently checked immediate native value contract. This constructs neither an action nor a host grant and does not own callback-taking native execution.	src/compiler/hir/executable/map_site.rs	fn leaf_reference(
+policy	native-callable	mixed	Immediate native invocation requires the unchanged closed numeric leaf domain, a separately checked inert native host constructor with exact arity/standard error/result/schema identity, or passive Lookup/Unwrap/ResOptional with exact checked carrier/key/payload identity. Transported nominal/callable/action/query values never authorize method dispatch or force; authored callbacks and host grants retain separate obligations.	src/compiler/hir/executable/native_callable.rs	pub(crate) fn admit(
+policy	native-host-action	mixed	Only independently verified VM action/context force destinations consume the exhaustive callback-free Io/CSV/binary-data and known Library host action variants through the existing shared adapters. Construction grants no authority; every actual force repeats current host grants and original cancellation/cleanup. DataFold, authored blocks, contexts and unknown Library operations retain separate protocols.	src/runtime/engine/host_leaf.rs	pub(super) fn execute(
+policy	native-demand-edge	vm-owned	The VM owns checked scheduler transitions. Authored callback bodies occupy ordered return entries; immediate native or partial values resume their cursor iteratively without a body-return entry. Native kernels retain native ownership, and every cursor resumes only its exact checked stage before publication.	src/runtime/engine/scalar_vm/native_demand.rs	fn return_demand(
+policy	query-owned	mixed	Complete callable images can materialize the listed unary Source/Limit/Distinct/Sort/Reshape/Window protocols after independently checking every immutable row/schema/depth edge and retained callback. Stable ordering shares the eager VM selector cursor and permutation, with separately tracked query-resume custody and exact actual input/output schema preservation; logical record relations remain rigid by label. Old source certificates remain optimizations. Project/Filter/Join/Aggregate are explicitly unsupported native query protocols and can refuse after earlier effects, before cursor allocation or any owned/publication receipt.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
 policy	traversal-owned	mixed	Closed Optional and Result traversal over strict primitive sequences owns its exact source-identified unary callback and publication; abstract, opaque, dense, nominal and action traversal retain reference ownership.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn traverse_operation(
 policy	spectral-demand	mixed	Only source-proved unbound, monomorphic real-vector callbacks with an executable body on the same VM are admitted. The shared checked spectral cursor requests each callback and owns numerical work; opaque or unsupported callbacks stay with the ordinary reference route. This is not a whole-program claim.	src/runtime/engine/scalar_vm/spectral_demand.rs	fn spectral_operation(
-policy	stream-owned	mixed	Source-proved linear collect owns its cursor and publication. Explicit VM action images can prove bounded immutable local aliases with at most one deferred callback, and one named unary consumer supplied by such local plans or the specific inert single-map startup publication. One nonescaping scoped collector can consume its exact captured plan. Other stored plans remain outside this cohort.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
+policy	stream-owned	mixed	Complete callable images can collect general linear plans after independently preflighting every live native node and callback. Sequence/Range/Repeat sources and Map/Filter/TakeWhile/Take/Drop/Batch/Window/Scan stages use VM-owned return tokens, including both curried scan applications. Existing static source certificates and closed callback tickets remain optimizations. Graph/Merge/FlatMap/Unfold/Iterate source continuations remain unsupported and explicitly refuse before cursor allocation or pulls, potentially after earlier authored effects; no owned-terminal receipt is emitted on refusal.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
 policy	staged-tuple	mixed	A two- or three-member authored tuple uses a closed verified user-body chain. The full bundle is evaluated before any stage; the tracked VM continuation and shared application retain ordered shapes, work and cleanup. Higher widths, ambiguous residuals and opaque evidence decline.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn start_tuple_application(
 policy	staged-tuple-edge	vm-owned	Only the ordered retained return edge for a checked intermediate tuple application before its next unary stage. Shared application semantics and all reachability limits still apply.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn return_tuple_application(
 policy	lexical-call-evidence	mixed	For a saturated checked named call with a closed result and one Applicative constructor slot, the action image independently proves Optional, Sequence or an exact inherited slot reaching those families. Shared lexical specialization and the frame leases remain authoritative. Other contexts and imported evidence are not established here.	src/runtime/engine/scalar_vm/captura.rs	fn evidence_call(
+policy	polymorphic-instance	mixed	Images with independently verified complete callable coverage admit source-quantified ordinary type variables in nested closed carriers and callables. Separately checked inherited entries name exact enclosing source binders; only the actual retained parent chain may supply them, and prepared instances must agree with captured witnesses. Caller/result templates resolve in their own lexical frames and repeated variables retain one substitution. Earlier body islands retain compact primitive evidence; open rows, arbitrary constructor heads, nominal/contextual callback bridges and unsupported operations are not enrolled by this representation.	src/runtime/engine/scalar_vm.rs	fn prepare_return_instance(
+policy	functor-evidence	mixed	Only exact source-checked contextual Map sites with independently rederived own/inherited Functor constructor grants. Live witness lookup follows the actual retained lexical parent chain and preserves captured head and fixed Result error identity. One consistent head/payload substitution covers all inputs and result. Native Sequence, Optional and Result map through the VM scheduler; other contextual operations, Action heads and authored nominal methods retain separate obligations.	src/compiler/hir/executable/constructor_evidence.rs	pub(super) fn definition(
 policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same order as ordinary and force returns and resumes only its own suspended stage. No reference callback execution is allowed on this edge.	src/runtime/engine/scalar_vm.rs	Return::Seeded(resume)
 policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
@@ -40,9 +50,13 @@ policy	ordinary-dense-unary	mixed	Exact real-array unary Negate and the separate
 policy	effect-cursor	native-owned	Iterative forcing protocol only; callback invocation, host effects and nested HIR expression evaluation retain their respective owners.	src/runtime/engine/contexts.rs	fn interpret_suspension(
 policy	stream-protocol	native-owned	Native stream plan, cursor or pull transition only. Deferred callbacks use the existing checked application machinery.	src/stdlib/streams.rs	fn pull(
 policy	query-plan	native-owned	Native materialization of an already constructed plan, not the upstream table or any internally invoked callback.	src/runtime/relational/query/mod.rs	fn evaluate_stage(
-policy	action	unsupported	No general VM force owner for this whole action value or plan. The bounded image-owner exceptions have separate rows; general force, current host authority, cleanup and errors keep the existing path.	src/runtime/engine/execution.rs	fn execute_action(
+policy	native-protocol-gap	unsupported	These explicitly classified native stream/query protocols still lack a candidate VM continuation. Pure live-plan classification records a runtime unsupported route before cursor allocation or pulls; earlier authored effects may already exist. Schema, callback-evidence, resource and cancellation failures are separate and do not acquire this classification.	src/runtime/relational/query/demand.rs	fn unsupported_stage(
+policy	action	unsupported	No general VM force owner for this whole action value or plan. The bounded image-owner exceptions have separate rows; general force, current host authority, cleanup and errors keep the existing path.	src/runtime/engine/execution.rs	fn execute_action(&mut self, v: V, span: Span)
 policy	noexec	unsupported	Non-executing preparation, inspection, formatting, configuration, documentation or migration API: no runtime owner is applicable.	src/cli/commands.rs	const COMMANDS:
 policy	startup-data	vm-owned	An exact eager owner constructs closed aggregate, callable or inert suspended values before publishing its checked global slot. Constructor kernels consume only already returned operands and do not own action force, latent callbacks or the root entry.	src/compiler/hir/kernel_call.rs	fn admit_initializer(
+policy	value-transport	native-owned	Source-checked passive Lookup/Unwrap/ResOptional preserve exact carrier and payload identity, while separate schema-checked TableRows/Rows/ComprehensionRows sites transport already evaluated rows. Retained nominal, callable, action and query values confer no authority to execute their payloads or producers.	src/compiler/hir/kernel_call.rs	fn admit_value_transport(
+policy	native-leaf	native-owned	An exact admitted source call with Pure and NoCallbacks contracts executes only after its independently verified operands return. No nominal/dynamic evidence or authored callback can pass this certificate; publication and call scheduling remain VM-owned.	src/compiler/hir/kernel_call.rs	fn admit_leaf(
+policy	deferred-construction	native-owned	Only source-bound inert stream/query construction and closed value transport. Retained callback values are not invoked or certified here; every later demand still requires separately verified VM scheduling and ownership.	src/compiler/hir/kernel_call.rs	fn admit_deferred_constructor(
 policy	startup-literal-rows	mixed	Strict VM startup proves an exact eagerly published literal row table with the authored ordered primitive-record schema; the shared constructor retains resource admission. Computed rows, row-generating callbacks, keyed joins, and Preview remain out of scope.	src/compiler/hir/executable/startup/table_rows.rs	fn literal_rows(
 policy	startup-keyed-inner-join	mixed	Strict startup can own one exact kind of inner join over earlier verified literal named tables, using a same-name bare exact-integer key and the shared key and pair materialization kernels. Projected results, arbitrary callbacks, computed sources, and Preview are not claimed.	src/compiler/hir/executable/startup/table_rows.rs	fn keyed_join(
 policy	startup-numeric-data	mixed	Explicit VM startup verifies an exact callback-free integer Range, ArrayForm and dense ToReal recipe with earlier checked root publications. Exact real-array Negate, ordered real dense <=, and real literal right scalar broadcasts of * and + may extend that same recipe. The exact installed real arr.mul wrapper can consume a verified prior slot and its attributed transpose via the ordinary direct-call protocol; shared kernels retain runtime admission and charges. Not a root, packed-fusion or Preview claim.	src/compiler/hir/executable/startup/data.rs	fn derive(
@@ -50,7 +64,7 @@ policy	verified-scalar-entry	vm-owned	Explicit VM selection may evaluate an exac
 policy	closed-action-edge	vm-owned	Independent opt-in construction, force or return for a bounded scalar root or its one nested plain block. This cohort may call checked scalar functions on the same LIFO return stack; general or contextual actions and host effects retain their existing rules.	src/runtime/engine/scalar_vm.rs	fn run_closed_root_action(
 policy	closed-action-form	mixed	Only the independently admitted bounded plain block may use the closed VM root or nested edge. General action construction and force remain on the checked reference path.	src/compiler/hir/executable/lower.rs	self.image.entry = Some(Entry::ClosedAction
 policy	closed-slot	mixed	The verified root prefix orders each admitted local preparation/store/read; lexical storage, work and reclaim rules remain shared. This is not a general slot or initializer claim.	src/runtime/engine/scalar_vm.rs	Instruction::PrepareRootLocal
-policy	closed-structure	mixed	A verified closed tuple/projection path may run in opt-in images; its tracked allocation and checked structural access use shared runtime operations. Other aggregate and view behavior is not inferred.	src/runtime/engine/scalar_vm.rs	Instruction::BeginTuple
+policy	closed-structure	mixed	Closed structural values use the compiler's shared owned-type complexity authority, with no extra VM width or field-label limit. Exact tuple counts use checked u16 storage; compact projection hints fall back by authored field name. Tracked allocation, source ownership, open-row and evidence checks remain separate, and value transport grants neither invocation nor force authority.	src/runtime/engine/scalar_vm.rs	Instruction::BeginTuple
 policy	constructio	mixed	The admitted first-order VM island schedules ordinary block binding and aggregate evaluation. Existing lexical storage, structural value constructors, exact guards and resource policy still apply. Unsupported types and action forms remain on their respective routes.	src/runtime/engine/scalar_vm/constructio.rs	pub(super) fn construct(
 policy	constructio-step	vm-owned	Only the verified structural instruction's scheduling of the authored lexical or aggregate phase in an admitted VM island.	src/runtime/engine/scalar_vm/constructio.rs	Construct::Complete
 policy	captura-step	vm-owned	Only owned closure construction/reification and verified callback-free lexical constructor injection in admitted islands. Shared capture and native value rules still apply.	src/runtime/engine/scalar_vm/captura.rs	pub(super) fn capture(
@@ -74,7 +88,8 @@ hir.ExprKind	exceptio	Fallible Match Recover Raise Propagate
 hir.ExprKind	captura-step	Closure
 hir.ExprKind	vm-calls	Call
 
-hir.Target	ref	Contextual NominalContext OrderedContext
+hir.Target	ref	NominalContext OrderedContext
+hir.Target	functor-evidence	Contextual
 hir.Target	constructio	Constructor
 hir.Target	closed-structure	Projection
 hir.Target	vm-calls	Builtin Symbol
@@ -97,68 +112,65 @@ operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActRes
 operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult
 operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
-operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap All AntiJoin Any ApplyTuple ArrayAt
+operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap ApplyTuple ArrayAt
 operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
 operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
 operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
 operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
 operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
-operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil ArrowRead ArrowWrite AsofJoin Cartesian CheckedDiv CheckedExp CheckedLn
-operation.CoreOp	core-gap	CheckedLog CheckedSqrt ClockMonotonic ComposedUnwrap ComposedWrap ComprehensionDictionary
-operation.CoreOp	core-gap	ComprehensionEntries ComprehensionRows Concat ContextApply ContextBind ContextCollect ContextPure
-operation.CoreOp	core-gap	ContextTraverse Count CrossJoin CsvDecode CsvEncode CsvRead CsvWrite
+operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil AsofJoin CheckedDiv CheckedExp CheckedLn
+operation.CoreOp	core-gap	CheckedLog CheckedSqrt ComposedUnwrap ComposedWrap ComprehensionDictionary
+operation.CoreOp	core-gap	Concat ContextApply ContextBind ContextCollect ContextPure
+operation.CoreOp	core-gap	ContextTraverse CrossJoin CsvDecode CsvEncode
 operation.CoreOp	core-gap	CxAbs CxAdjoint CxArg CxConj CxDot CxExp CxIm CxLn CxMake CxMatMul CxPolar CxRe CxRoot CxSqrt
 operation.CoreOp	core-gap	Default DistBernoulli DistBeta DistBinomial DistCdf DistChisq
 operation.CoreOp	core-gap	DistDuniform DistExponential DistF DistGamma DistGeometric DistMean DistNormal DistPdf DistPoisson
-operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar Distinct DistinctBy Drop DropNa DtDate DtDays Execute
-operation.CoreOp	core-gap	Extend Fill Filter FsBase FsJoin FsList FsMkdir FullJoin Group GroupAll GroupAny GroupCor
+operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar Distinct DistinctBy DropNa DtDate DtDays Execute
+operation.CoreOp	core-gap	Extend Fill FsBase FsJoin Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
-operation.CoreOp	core-gap	IoExists IoWrite Iterate JsonDecode JsonEncode LeftJoin LinCholesky LinCholeskySolver LinDet
+operation.CoreOp	core-gap	Iterate JsonDecode JsonEncode LinCholesky LinCholeskySolver LinDet
 operation.CoreOp	spectral-demand	LinEigshApply
 operation.CoreOp	core-gap	LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinLuSolver LinNorm LinPow LinQr LinQrSolver LinRank LinSolve LinTrace
-operation.CoreOp	exact-root-read	Lookup
-operation.CoreOp	core-gap	Map MaterializeSequence MathAcos MathAcosh MathAsin MathAsinh MathAtan MathAtan2 MathAtanh MathBeta
+operation.CoreOp	map-owned	Map OptMap ResMap
+operation.CoreOp	core-gap	MaterializeSequence MathAcos MathAcosh MathAsin MathAsinh MathAtan MathAtan2 MathAtanh MathBeta
 operation.CoreOp	core-gap	MathCeil MathChoose MathCos MathCosh MathDeg MathDivisors MathE MathErf MathErfc MathExp MathExpm1
 operation.CoreOp	core-gap	MathFact MathFactor MathFib MathFloor MathFrac MathGamma MathGcd MathHypot MathIsqrt MathLcm
 operation.CoreOp	core-gap	MathLgamma MathLn MathLog MathLog10 MathLog1p MathModPow MathPerm MathPi MathPow MathPrime MathRad
 operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh MathTan MathTanh MathTau MathTrunc Max Mean
 operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptCollect OptFilter
-operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptMap OptOrElse OptResult OptZip ParquetRead
-operation.CoreOp	core-gap	ParquetWrite Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
-operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Product Quantize QueryAggregate QueryAnti
-operation.CoreOp	core-gap	QueryExplain QueryFilter QueryJoin QueryLeft QueryProfile QuerySelect QuerySemi
-operation.CoreOp	core-gap	QuerySort QuerySortAsc QuerySortDesc ReadLine RecDrop RecGet RecMerge RecOver
+operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptOrElse OptResult OptZip
+operation.CoreOp	core-gap	Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
+operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Quantize QueryAggregate QueryAnti
+operation.CoreOp	core-gap	QueryExplain QueryJoin QueryLeft QueryProfile QuerySemi
+operation.CoreOp	core-gap	RecDrop RecGet RecMerge RecOver
 operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
-operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMap ResMapErr ResOk
-operation.CoreOp	core-gap	ResOptional ResPartition ResultFailure ResultSuccess Reverse RightJoin RngBootstrap
-operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint Rows RxFind
-operation.CoreOp	core-gap	SemiJoin SeqAp SeqBind SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
-operation.CoreOp	core-gap	SequenceCartesianProduct SequencePairMap SequencePure SequenceWindowMap SequenceZipProduct Slice
-operation.CoreOp	core-gap	SortAsc SortDesc StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
+operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMapErr ResOk
+operation.CoreOp	core-gap	ResPartition ResultFailure ResultSuccess Reverse RngBootstrap
+operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
+operation.CoreOp	core-gap	SeqAp SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
+operation.CoreOp	core-gap	SequenceCartesianProduct SequencePairMap SequencePure SequenceWindowMap SequenceZipProduct
+operation.CoreOp	core-gap	StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
 operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
 operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
 operation.CoreOp	core-gap	StatRollcor StatRollmax StatRollmean StatRollmin StatRollsum StatRollvar StatScale StatSd StatSds
 operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars StatWmean StatWquantile StatWvar StdDev
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
-operation.CoreOp	core-gap	StrUpper StreamBatch StreamBatchMap StreamConcat StreamDrop StreamFilter StreamFlatMap StreamFold
-operation.CoreOp	core-gap	StreamFoldWith StreamFrom StreamInterleave StreamIterate StreamMap StreamScan StreamTakeWhile
-operation.CoreOp	core-gap	StreamUnfold StreamWindow StreamWindowMap StreamZip StructuralRows SuffixWindowMap
-operation.CoreOp	core-gap	SysEnv TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot
-operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot Take ToComplex ToDecimal ToInteger ToNatural
-operation.CoreOp	core-gap	ToRational Variance WindowCumsum WindowDenseRank WindowLag WindowLead
-operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum Zip
+operation.CoreOp	core-gap	StrUpper StreamConcat StreamFold
+operation.CoreOp	core-gap	StreamFoldWith StreamInterleave
+operation.CoreOp	core-gap	StreamZip StructuralRows SuffixWindowMap
+operation.CoreOp	core-gap	TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot
+operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot
+operation.CoreOp	core-gap	Variance WindowCumsum WindowDenseRank WindowLag WindowLead
+operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum
 operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
 operation.CoreOp	seeded	Fold Scan
-operation.CoreOp	startup-literal-rows	TableRows
-operation.CoreOp	startup-keyed-inner-join	InnerJoin
-operation.CoreOp	startup-numeric-data	Range ToReal
+operation.CoreOp	startup-numeric-data	Range
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake Transpose
 operation.CoreOp	action-dense-read	ArrayShape Flatten Sum
-operation.CoreOp	query-owned	QueryDistinct QueryReshape QueryWindow
 operation.CoreOp	closed-optional	Absent Has Present Unwrap
 operation.CoreOp	traversal-owned	OptTraverse ResTraverse
 operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul Negate Not NotEqual Or Pow Quotient Remainder Sqrt
@@ -184,8 +196,8 @@ value.Function	vm-calls	Core User
 
 value.Action	closed-action-form	Block
 value.Action	actio-context	Context
-value.Action	actio-context-leaf	IoPrint IoRead
-value.Action	action	CsvRead CsvWrite DataFold DataRead DataWrite IoExists IoWrite Library
+value.Action	native-host-action	IoPrint IoRead CsvRead CsvWrite DataRead DataWrite IoExists IoWrite Library
+value.Action	action	DataFold
 
 value.ActionFlavor	action	Optional Result
 
@@ -230,6 +242,11 @@ image.Callee	actio-context	Context
 image.Callee	stream-owned	Stream
 image.Callee	query-owned	Query
 image.Callee	traversal-owned	Traversal
+image.Callee	map-owned	Map
+image.Callee	sort-owned	Sort
+image.Callee	sequence-bind-owned	SeqBind
+image.Callee	filter-owned	Filter
+image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
@@ -240,6 +257,12 @@ image.Callee	lexical-call-evidence	WithEvidence
 image.Callee	shape-return	Shaped
 
 image.Binding	read-frame	Capture Formal Global Lexical
+
+image.Ty	scalar-value	Scalar ScalarResult Never
+image.Ty	whole-value	Whole
+image.Ty	captura-flow	Callable
+image.Ty	action	Suspended
+image.Ty	polymorphic-instance	Variable
 
 image.Instruction	vm-calls	Call Reference Resolve
 image.Instruction	read-frame	Read
@@ -255,6 +278,16 @@ image.Origin	actio-plain	ActionBody
 actio.ForceSlots	actio-storage	Disabled Inline Tracked
 image.Capture	captura-step	Make Reify Pure
 image.Capture	startup-keyed-inner-join	JoinKey
+image.Capture	native-reference	Native
+native_callable.NativeCallableContract	native-callable	Leaf
+native_callable.NativeCallableContract	native-callable	InertHostAction
+native_callable.NativeCallableContract	native-callable	ValueTransport
+native_demand.NativeFamily	native-demand-edge	Stream Query Traversal Spectral Map Sort SeqBind Join Filter
+native_demand.NativePending	native-demand-edge	Stream LinearStream Query QueryOrdering Traversal Spectral Map Sort SeqBind Join Filter
+native_demand.NativeStep	native-demand-edge	Done Call
+native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic
+join_demand.JoinStep	join-owned	Done Call
+join_demand.Stage	join-owned	RightIndex RightKeys LeftIndex LeftProbe Done
 image.Instruction	exceptio-edge	Control
 image.ControlEdge	exceptio-edge	Arm UnwrapSuccess Exhausted Open Success Raise Propagate
 image.Construct	constructio-step	OpenBlock InstallCallable PrepareBinding PublishBinding Discard TailBlock LeaveBlock EmptyBlock Begin Push Complete Variant Text
@@ -268,6 +301,10 @@ kernel.KernelFamily	native-site	Dense Query Spectrum Stream
 kernel.KernelFamily	ordinary-dense-unary	OrdinaryDenseUnary
 kernel.KernelFamily	exact-root-read	ExactRootRead
 kernel.KernelFamily	closed-optional	ClosedOptional
+kernel.KernelFamily	native-leaf	Leaf
+kernel.KernelFamily	native-callable	ValueTransport
+kernel.KernelFamily	native-callable	HostConstructor
+kernel.KernelFamily	deferred-construction	DeferredConstructor
 
 stream.Kind	stream-protocol	FlatMap Iterate Merge Range Repeat Sequence Then Unfold
 
@@ -276,8 +313,17 @@ stream.Step	stream-protocol	Batch Drop Filter Map Scan Take TakeWhile Window
 stream.State	stream-protocol	Buffer Drop Pass Scan Take Window
 
 stream.Pull	stream-protocol	End Item Source
+stream.PullStep	stream-protocol	Ready Callback
+stream.CollectArguments	stream-protocol	Unary Dyadic
+stream.CollectStep	stream-protocol	Done Call
+stream.UnsupportedStreamSource	native-protocol-gap	Unfold Iterate Merge FlatMap
 
 query.Plan	query-plan	Aggregate Distinct Filter Join Limit Project Reshape Sort Source Window
+query_demand.Protocol	query-owned	Barriers Distinct GenericUnary
+query_demand.Step	query-owned	Done Call Ordering
+query_demand.Visit	query-plan	Enter Execute FilterProject
+query_demand.UnsupportedQueryStage	native-protocol-gap	Project Filter Join Aggregate
+sort_demand.SortStep	sort-owned	Done Call
 
 repl.Expression	entry	Present Time View
 repl.Expression	noexec	Schema Type
@@ -317,6 +363,11 @@ boundary.entry	entry	file interactive named-repl
 
 boundary.runtime	entry	evaluate-entry initialize
 boundary.runtime	startup-claim	verified-startup
+startup.StartupClaim	startup-claim	Ordinary Stream Matmul
+startup.StartupClaim	startup-numeric-data	ClosedData
+startup.StartupClaim	startup-literal-rows	LiteralRows
+startup.Install	startup-claim	EarlyCallable GroupCallable Initializer
+startup.StartupStep	startup-claim	Callable Initializer
 boundary.runtime	ref	force-entry install-callables
 boundary.runtime	closed-action-edge	force-closed-entry
 boundary.runtime	verified-scalar-entry	run-scalar-entry
@@ -349,3 +400,68 @@ image.Origin	startup-data	Initializer
 image.Construct	startup-data	SuspendInert
 kernel.KernelFamily	startup-data	StartupData
 kernel.KernelFamily	startup-numeric-data	StartupNumericData
+operation.CoreOp	native-leaf	All
+operation.CoreOp	join-owned	AntiJoin
+operation.CoreOp	native-leaf	Any
+operation.CoreOp	native-callable	ArrowRead
+operation.CoreOp	native-callable	ArrowWrite
+operation.CoreOp	native-leaf	Cartesian
+operation.CoreOp	native-callable	ClockMonotonic
+operation.CoreOp	native-leaf	ComprehensionEntries
+operation.CoreOp	value-transport	ComprehensionRows
+operation.CoreOp	native-leaf	Count
+operation.CoreOp	native-callable	CsvRead
+operation.CoreOp	native-callable	CsvWrite
+operation.CoreOp	native-leaf	Drop
+operation.CoreOp	native-callable	FsList
+operation.CoreOp	native-callable	FsMkdir
+operation.CoreOp	join-owned	FullJoin
+operation.CoreOp	join-owned	InnerJoin
+operation.CoreOp	native-callable	IoExists
+operation.CoreOp	native-callable	IoWrite
+operation.CoreOp	join-owned	LeftJoin
+operation.CoreOp	value-transport	Lookup
+operation.CoreOp	native-callable	ParquetRead
+operation.CoreOp	native-callable	ParquetWrite
+operation.CoreOp	native-leaf	Product
+operation.CoreOp	deferred-construction	QueryDistinct
+operation.CoreOp	deferred-construction	QueryFilter
+operation.CoreOp	deferred-construction	QueryReshape
+operation.CoreOp	deferred-construction	QuerySelect
+operation.CoreOp	deferred-construction	QuerySort
+operation.CoreOp	deferred-construction	QuerySortAsc
+operation.CoreOp	deferred-construction	QuerySortDesc
+operation.CoreOp	deferred-construction	QueryWindow
+operation.CoreOp	native-callable	ReadLine
+operation.CoreOp	value-transport	ResOptional
+operation.CoreOp	join-owned	RightJoin
+operation.CoreOp	value-transport	Rows
+operation.CoreOp	join-owned	SemiJoin
+operation.CoreOp	sequence-bind-owned	SeqBind
+operation.CoreOp	native-leaf	Slice
+operation.CoreOp	sort-owned	SortAsc
+operation.CoreOp	sort-owned	SortDesc
+operation.CoreOp	deferred-construction	StreamBatch
+operation.CoreOp	deferred-construction	StreamBatchMap
+operation.CoreOp	deferred-construction	StreamDrop
+operation.CoreOp	deferred-construction	StreamFilter
+operation.CoreOp	deferred-construction	StreamFlatMap
+operation.CoreOp	deferred-construction	StreamFrom
+operation.CoreOp	deferred-construction	StreamIterate
+operation.CoreOp	deferred-construction	StreamMap
+operation.CoreOp	deferred-construction	StreamScan
+operation.CoreOp	deferred-construction	StreamTakeWhile
+operation.CoreOp	deferred-construction	StreamUnfold
+operation.CoreOp	deferred-construction	StreamWindow
+operation.CoreOp	deferred-construction	StreamWindowMap
+operation.CoreOp	native-callable	SysEnv
+operation.CoreOp	value-transport	TableRows
+operation.CoreOp	native-leaf	Take
+operation.CoreOp	native-leaf	ToComplex
+operation.CoreOp	native-leaf	ToDecimal
+operation.CoreOp	native-leaf	ToInteger
+operation.CoreOp	native-leaf	ToNatural
+operation.CoreOp	native-leaf	ToRational
+operation.CoreOp	native-leaf	ToReal
+operation.CoreOp	native-leaf	Zip
+operation.CoreOp	filter-owned	Filter

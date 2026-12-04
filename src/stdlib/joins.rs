@@ -1,13 +1,14 @@
 //! Stable, bounded typed equijoins over checked row and key witnesses.
 use super::{
-    error, invariant, key_with_budget, resources, CoreOp, Eval, HashMap, Key, Rc, Span, Table,
-    TableSchema, Type, KEY_WORK_LIMIT, R, V,
+    error, invariant, resources, CoreOp, Eval, HashMap, Key, Rc, Span, Table, TableSchema, Type, R,
+    V,
 };
 
 #[path = "joins/asof.rs"]
 mod asof;
 #[path = "joins/pairs.rs"]
 mod pairs;
+pub(in crate::hir_eval) use pairs::cursor::{JoinCursor, JoinStep, KeyRequest};
 
 pub(super) fn handles(op: CoreOp) -> bool {
     use CoreOp::*;
@@ -75,16 +76,6 @@ impl<'a> KeyPlan<'a> {
                 )
             }
         }
-    }
-
-    fn key(&self, eval: &mut Eval<'_>, index: usize, remaining: &mut usize, span: Span) -> R<Key> {
-        let value = self.value(eval, index, span)?;
-        key_with_budget(&value, remaining, 0).ok_or_else(|| {
-            error(
-                span,
-                "join key exceeds supported hash complexity or resource limit",
-            )
-        })
     }
 }
 
@@ -156,46 +147,38 @@ pub(super) fn apply_with_key_policy(
             span,
         );
     }
-    let [left_fn, right_fn, V::Table(left), V::Table(right)] = args.as_slice() else {
-        return Err(invariant(
-            span,
-            "join requires two key functions and two tables",
-        ));
-    };
-    let [Type::Fun(_, left_key), Type::Fun(_, right_key), Type::Table(left_ty), Type::Table(right_ty)] =
-        types
-    else {
-        return Err(invariant(
-            span,
-            "join is missing checked argument witnesses",
-        ));
-    };
-    if left_key != right_key {
-        return Err(invariant(span, "join checked key witnesses differ"));
-    }
-    input_limit(left, right, span)?;
-    let mut fixed_left = KeyPlan::new(left_fn, left, left_ty, left_key);
-    let mut fixed_right = KeyPlan::new(right_fn, right, right_ty, right_key);
-    if projection_only {
-        if op != InnerJoin
-            || left.projection_slot(left_fn).is_none()
-            || right.projection_slot(right_fn).is_none()
-        {
-            return Err(invariant(span, "invalid verified eager join projections"));
+    let mut cursor = JoinCursor::open_after_tick(
+        op,
+        args,
+        types,
+        (output, schema),
+        eval,
+        span,
+        projection_only,
+    )?;
+    loop {
+        match cursor.step(eval)? {
+            JoinStep::Done(value) => return Ok(value),
+            JoinStep::Call(request) => {
+                let value = if request.projection_only {
+                    eval.apply_join_projection(
+                        request.callback,
+                        request.argument,
+                        request.input,
+                        request.output,
+                        request.span,
+                    )?
+                } else {
+                    eval.apply_unary(
+                        request.callback,
+                        request.argument,
+                        request.input,
+                        request.output,
+                        request.span,
+                    )?
+                };
+                cursor.accept(eval, value)?;
+            }
         }
-        fixed_left.projection_only = true;
-        fixed_right.projection_only = true;
-    }
-    if matches!(op, SemiJoin | AntiJoin) {
-        pairs::filter(op, &fixed_left, &fixed_right, eval, span)
-    } else {
-        pairs::equi(
-            op,
-            &fixed_left,
-            &fixed_right,
-            output_schema(eval, output, schema, span)?,
-            eval,
-            span,
-        )
     }
 }

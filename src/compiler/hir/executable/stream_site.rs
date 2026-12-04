@@ -16,6 +16,9 @@ pub(crate) struct StreamSite {
     /// reached through a local/captured read or its sealed direct formal suppliers.
     /// For this cohort, callback is the sole deferred target, not a callee.
     pub(crate) stored: bool,
+    /// The complete callable image owns dynamic stage callbacks. The live
+    /// immutable plan is preflighted before any cursor allocation or pull.
+    pub(crate) generic: bool,
 }
 
 struct PlanProof<T> {
@@ -25,6 +28,30 @@ struct PlanProof<T> {
 }
 
 impl StreamSite {
+    /// Ordinary linear-stream collection. This source protocol establishes
+    /// the exact operand/result carrier, not callback execution authority;
+    /// the module verifier must separately require complete callable coverage.
+    pub(super) fn admit_generic(source: &HirProgram, id: ExprId) -> Option<Self> {
+        let call = ExecutionIr::from_prepared(source).kernel_call(id)?;
+        let [plan] = call.operands() else {
+            return None;
+        };
+        let Type::Seq(result) = call.result() else {
+            return None;
+        };
+        (call.operation() == CoreOp::StreamCollect
+            && call.lift().is_none()
+            && source.node(id).callee_type.is_none()
+            && source.node(*plan).ty.stream_element() == Some(result.as_ref()))
+        .then_some(Self {
+            origin: id,
+            operation: CoreOp::StreamCollect,
+            callback: None,
+            stored: false,
+            generic: true,
+        })
+    }
+
     pub(super) fn can_stage(op: CoreOp) -> bool {
         matches!(
             op,
@@ -209,6 +236,7 @@ impl StreamSite {
             operation: call.operation(),
             callback,
             stored,
+            generic: false,
         })
     }
 }
@@ -218,6 +246,65 @@ mod tests {
     use super::*;
 
     const LOCAL: &str = include_str!("../../../../benchmarks/fluxus_b08/local-alias.flx");
+
+    #[test]
+    fn generic_stream_terminal_requires_complete_callables_and_exact_return_custody() {
+        let source = "<< stream\nnext(value:n):n := + value 1n\nplan := stream.map &next (stream.range 1n 2n)\nfirst := stream.collect plan\nsecond := stream.collect plan\n! =>\n    0n\n";
+        let syntax = crate::parser::parse(source).unwrap();
+        let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = ready.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        let terminals: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, site)| match site.callee {
+                Callee::Stream(proof) if proof.generic => Some((index, proof)),
+                _ => None,
+            })
+            .collect();
+        let &[(index, original), (_, foreign)] = terminals.as_slice() else {
+            panic!("both stored terminals need general callback authority");
+        };
+        image.complete_callables = false;
+        assert!(verify::module(ir, &image).is_err());
+        image.complete_callables = true;
+        for forged in [
+            foreign,
+            StreamSite {
+                generic: false,
+                ..original
+            },
+            StreamSite {
+                operation: CoreOp::StreamMap,
+                ..original
+            },
+        ] {
+            image.sites[index].callee = Callee::Stream(forged);
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[index].callee = Callee::Stream(original);
+        let original_window = image.sites[index].operands;
+        image.sites[index].operands.first.0 += 1;
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[index].operands = original_window;
+        let call = image
+            .code
+            .iter()
+            .position(|loc| {
+                matches!(loc.op,
+            Instruction::Call { site, .. } if site.0 as usize == index)
+            })
+            .unwrap();
+        let finish = image.code[call + 1].clone();
+        image.code[call + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(verify::module(ir, &image).is_err());
+        image.code[call + 1] = finish;
+        verify::module(ir, &image).unwrap();
+    }
 
     #[test]
     fn strict_local_stream_terminals_cannot_be_downgraded_or_relabelled() {

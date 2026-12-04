@@ -1,0 +1,20 @@
+<< io
+forward(f:z -> z,x:z):z := @ f x
+!^ =>
+    ! print "begin"
+    ! print (@ &-: 3z)
+    add := @ &+ 7z
+    ! print (@ add 2z)
+    ! print (forward &-: 4z)
+    prefixes := @: &+ [1z 2z]
+    ! print (@ (?! (.: 1n prefixes)) 5z, @ (?! (.: 2n prefixes)) 6z)
+    pending := @: &print [1z 2z]
+    unread := @: &io.read ["never-opened.flx"]
+    ! print "constructed"
+    first := ^? ! (?! (.: 1n pending))
+    again := ^? ! (?! (.: 1n pending))
+    second := ^? ! (?! (.: 2n pending))
+    action := @ &print "dynamic"
+    ! print "prepared"
+    done := ^? ! action
+    ! print "end"

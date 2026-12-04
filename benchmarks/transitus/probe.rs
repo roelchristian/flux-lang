@@ -53,6 +53,22 @@ impl RuntimeInput for Inputs {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => probe(),
+        // The same source must compile against the pinned historical oracle,
+        // which predates explicit backend selection. Only the separately
+        // identified candidate client may name that API or accept this flag.
+        #[cfg(transitus_candidate)]
+        [flag] if flag == "--candidate-vm" => flux_lang::ExecutionBackend::Vm.during(probe),
+        _ => {
+            eprintln!("unexpected embedding probe arguments: {args:?}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn probe() {
     let options = RuntimeOptions {
         optimize: match std::env::var("FLUX_OPTIMIZE").as_deref() {
             Ok("0") => false,

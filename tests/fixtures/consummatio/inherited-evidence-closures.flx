@@ -1,0 +1,18 @@
+factory(x:~a):z -> z := \y -> @ (\unused -> y) x
+value(x:~a):z -> ~a := \unused -> x
+!^ =>
+    first := factory 7z
+    second := factory "late"
+    third := factory .{second := 2z,first := 1z}
+    ! print (@ first 5z)
+    ! print (@ second 6z)
+    ! print (@: first [1z 2z])
+    ! print (@: second [3z 4z])
+    ! print (@: third [5z 6z])
+    ! print (@ first 8z)
+    seven := value 7z
+    text := value "retained"
+    ! print (@ seven 0z)
+    ! print (@ text 0z)
+    ! print (@: seven [1z 2z])
+    ! print (@ seven 0z)

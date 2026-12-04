@@ -1,5 +1,15 @@
 # 0.98.01 Census: who executes an admitted Flux program?
 
+Consummatio updates are recorded in the live
+[`transitus-census.tsv`](transitus-census.tsv) domains and
+[execution remediation record](consummatio-remediation.md). The programme
+adds complete-callable startup, generic invocation, contextual Map,
+sequence Bind, stable Sort, equijoin and linear/query continuations. The
+historical cohort examples below explain earlier boundaries; they are not
+a claim that current startup is scalar-only or host forcing is one leaf.
+Remaining unsupported language/data/method/native protocols still block
+cutover regardless of passing workload counts.
+
 **The checked HIR evaluator remains the default.** Shared startup installs
 global bindings and orders their initializers. `--backend vm` requires
 verified startup and root ownership, and refuses reference execution.

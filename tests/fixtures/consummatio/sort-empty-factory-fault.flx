@@ -1,0 +1,8 @@
+empty:[z] := []
+factory(bias:z):z -> z :=
+    quotient := // 12z bias
+    \x -> + quotient x
+!^ =>
+    ! print "begin"
+    ! print (>: (factory 0z) empty)
+    ! print "end"

@@ -68,12 +68,49 @@ fn transitus_projection_slots_admit_only_bounded_closed_structures() {
         tail: Some(1),
     });
     assert!(!structural_type(&open));
-    assert!(!structural_type(&Type::Tuple(vec![Type::Action(
-        Box::new(integer.clone())
-    )])));
-    assert!(!structural_type(&Type::Tuple(vec![integer.clone(); 33])));
+    assert!(structural_type(&Type::Tuple(vec![Type::Action(Box::new(
+        integer.clone()
+    ))])));
+    assert!(structural_type(&Type::Tuple(vec![integer.clone(); 33])));
     let deep = (0..13).fold(integer, |item, _| Type::Tuple(vec![item]));
-    assert!(!structural_type(&deep));
+    assert!(structural_type(&deep));
+
+    let source = "pick(pair:(!z,z)):!z := .1 pair\n";
+    let syntax = crate::parser::parse(source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = lower::islands(ir).expect("an inert action remains transportable");
+    verify::module(ir, &image).unwrap();
+    let pick = &ir.program().groups[0][0];
+    assert_eq!(image.functions.len(), 1);
+    assert_eq!(
+        image.functions[0]
+            .origin
+            .definition(ir.program())
+            .unwrap()
+            .body,
+        pick.body
+    );
+    let (at, located) = image
+        .code
+        .iter()
+        .enumerate()
+        .find(|(_, located)| matches!(located.op, Instruction::Project { .. }))
+        .unwrap();
+    assert_eq!(located.source, pick.body);
+    let Instruction::Project { dest, .. } = located.op else {
+        unreachable!()
+    };
+    assert!(!image.has_dynamic_forces());
+    assert!(!image.has_factory_forces());
+    // Retaining an action through an exact checked projection does not
+    // authorize an execution instruction or a dynamic-force claim.
+    let mut forged = lower::islands(ir).unwrap();
+    forged.code[at].op = Instruction::Action(ActionInstruction::Force { dest, action: dest });
+    assert!(verify::module(ir, &forged).is_err());
+    let mut forged = lower::islands(ir).unwrap();
+    forged.dynamic_forces = true;
+    assert!(verify::module(ir, &forged).is_err());
 }
 
 #[test]
@@ -398,7 +435,7 @@ pick(a:~a, b:~a, wanted:b):~a := ? =>
 #[test]
 fn captura_declines_incomplete_dependencies_without_losing_unrelated_islands() {
     let source = r#"
-bad(x:z):z := +/ [x]
+bad(x:z):z := +/ (@: &unrelated [x])
 caller(x:z):z := bad x
 unrelated(x:z):z := + x 1z
 !^ =>
@@ -436,11 +473,11 @@ choose(x:?z):z := ?= x =>
     ?0 : 6z
     ?1 value : + value 2z
 mixed(x:b):z := ?= x =>
-    0b : +/ [13z]
+    0b : :z (# (=: &| [13z]))
     1b : 17z
 aggregate(x:b):?z := ?= x =>
     0b : ?0
-    1b : ?1 (+/ [19z])
+    1b : ?1 (:z (# (=: &| [19z])))
 "#;
     let parsed = crate::parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
@@ -458,8 +495,8 @@ aggregate(x:b):?z := ?= x =>
         let inline_owned = image.code.iter().any(|code| {
             code.source == scope && matches!(code.op, Instruction::Control(ControlEdge::Arm { .. }))
         });
-        // Closed absence is admitted, but a reduction nested in the
-        // aggregate branch still prevents the whole-match claim.
+        // Group remains unowned; its native key avoids an unrelated authored
+        // callback island while preserving the partial-match proof boundary.
         assert_eq!(
             inline_owned,
             matches!(ir.program().node(*value).ty, Type::Optional(_))
@@ -480,7 +517,10 @@ aggregate(x:b):?z := ?= x =>
             });
             let node = ir.program().node(checked.body);
             if scalar(&node.ty).is_none()
-                || matches!(&node.kind, ExprKind::Call(_, args) if args.iter().any(|arg| scalar(&ir.program().node(*arg).ty).is_none()))
+                || matches!(&node.kind, ExprKind::Call(_, args) if args.iter().any(|arg|
+                    scalar(&ir.program().node(*arg).ty).is_none()
+                    || matches!(ir.program().node(*arg).kind,
+                        ExprKind::Call(crate::hir::Target::Builtin(CoreOp::Count), _))))
             {
                 assert!(id.is_none(), "unsupported arm acquired a VM owner");
             } else {
@@ -514,7 +554,7 @@ aggregate(x:b):?z := ?= x =>
 
 #[test]
 fn continuatio_rejects_corrupted_match_arm_owner_and_signature() {
-    let source = "choose(x:b):z := ?= (= (+/ [7z]) 7z) =>\n    0b : 1z\n    1b : 2z\n";
+    let source = "choose(x:b):z := ?= (= (# (=: &| [7z])) 1n) =>\n    0b : 1z\n    1b : 2z\n";
     let parsed = crate::parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     let ir = prepared.execution_ir();
@@ -584,7 +624,7 @@ problem ::
 recover(value:z^problem):z := ^= value =>
     plain : 7z
     detail payload : + payload 1z
-    other : +/ [11z]
+    other : :z (# (=: &| [11z]))
 "#;
     let parsed = crate::parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

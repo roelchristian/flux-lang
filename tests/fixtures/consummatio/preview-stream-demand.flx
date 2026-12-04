@@ -1,0 +1,12 @@
+<< stream
+inc(x:z):z := + x 1z
+bad(x:n):stream[z] := stream.repeat (// (:z x) 0z)
+choose(x:n):stream[z] := ? (= x 1n) (stream.iterate &inc 8z) (bad x)
+plan := stream[y ; x: stream.range 1n 2n, y: choose x]
+prefix(input:stream[z]):[z] := stream.collect (stream.take 4000n input)
+first := prefix plan
+again := prefix plan
+! =>
+    ? =>
+        && (== first again) (&& (= (# first) 4000n) (= (+/ first) 8030000z)) : 0n
+        _ : 1n

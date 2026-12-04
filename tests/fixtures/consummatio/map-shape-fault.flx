@@ -1,0 +1,9 @@
+<< arr
+erase(a:[|z]):[|z] := a
+first(a:[|z | 2]):z :=
+    value := arr.get [1n] a
+    ? (< value 0z) (// 1z 0z) value
+samples := [erase [|1z 2z] erase [|3z] erase [|-1z 2z]]
+!^ =>
+    ! print "begin"
+    ! print (@: &first samples)

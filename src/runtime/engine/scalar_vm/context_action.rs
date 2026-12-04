@@ -51,6 +51,9 @@ impl Machine<'_> {
             };
             self.check_context_callback(callee, function, &eval.p.node(operand).ty, span)?;
         }
+        if ContextSite::leaf(site.op) {
+            eval.record(Event::VmNativeHostConstructorCall);
+        }
         eval.record(Event::DirectValueBuffer);
         let mut value =
             eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
@@ -125,7 +128,7 @@ impl Machine<'_> {
                     return Ok(());
                 }
                 ContextStep::Request(Demand::Force(V::Action(action)), token)
-                    if matches!(action.as_ref(), Action::IoRead(_) | Action::IoPrint(_)) =>
+                    if super::super::host_leaf::operation(action.as_ref()).is_some() =>
                 {
                     // This leaf cannot invoke Flux. Consume it in the shared
                     // checked host adapter, not via recursive force or replay.

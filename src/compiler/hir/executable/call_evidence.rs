@@ -38,14 +38,22 @@ impl CallEvidence {
         let mut lane = Self::default();
         for (group, defs) in source.groups.iter().enumerate() {
             for (slot, def) in defs.iter().enumerate() {
-                if def.scheme.vars.is_empty() && def.scheme.constraints.is_empty() {
+                // Ordinary value polymorphism is fitted by the common user
+                // application protocol. Only actual constrained constructor
+                // witnesses belong to this separate guarded evidence lane.
+                if def.scheme.constraints.is_empty() {
                     continue;
                 }
                 let origin = Origin::Named {
                     group: u32::try_from(group).ok()?,
                     slot: u32::try_from(slot).ok()?,
                 };
-                let (head, returns_callable) = Self::signature(source, def)?;
+                let Some((head, returns_callable)) = Self::signature(source, def) else {
+                    // Functor execution has a separate independently checked
+                    // source scope and ordinary invocation protocol.
+                    constructor_evidence::definition(def)?;
+                    continue;
+                };
                 let owner = Owner {
                     origin,
                     body: def.body,
