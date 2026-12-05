@@ -1,0 +1,10 @@
+zip_three(a:[z], b:[s], c:[b]):[(z,s,b)] := *.3 a b c
+cross : [z] -> [s] -> [b] -> [(z,s,b)] := &*:3
+
+!^ =>
+    ! print (*.3 [1z 2z] ["a" "b"] [0b 1b])
+    ! print (*:3 [1z 2z] ["a" "b"] [0b])
+    ! print (zip_three [1z] ["t"] [1b])
+    ! print (@@ cross ([1z], ["t"], [1b]))
+    ! print (*:3 [1z] ([: 0n ["a"]) [0b])
+    ! print ([(k, v) ; (k, v): #{"x": 1z, "y": 2z}])

@@ -1695,3 +1695,11 @@ fn staged_window_mapping_rejects_forged_result_type() {
     forged.arena[origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
     assert!(WindowMapSite::admit(&forged, origin).is_none());
 }
+
+#[test]
+fn sequence_products_preserve_flat_tuples_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/sequence-products.flx"),
+        b"[(1, a, 0b) (2, b, 1b)]\n[(1, a, 0b) (1, b, 0b) (2, a, 0b) (2, b, 0b)]\n[(1, t, 1b)]\n[(1, t, 1b)]\n[]\n[(x, 1) (y, 2)]\n",
+    );
+}

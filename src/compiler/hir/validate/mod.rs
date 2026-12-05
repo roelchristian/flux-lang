@@ -971,22 +971,11 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         op,
                         CoreOp::SequenceZipProduct | CoreOp::SequenceCartesianProduct
                     ) {
-                        let accepted = match (&p.node(ids[0]).ty, &node.ty) {
-                            (Type::Never, Type::Never) => true,
-                            (Type::Tuple(sources), Type::Seq(item)) => match item.as_ref() {
-                                Type::Tuple(output) => {
-                                    crate::core::comprehensio::PRODUCT_WIDTH
-                                        .contains(&sources.len())
-                                        && sources.len() == output.len()
-                                        && sources.iter().zip(output).all(|(source, out)| {
-                                            matches!(source, Type::Seq(input)
-                                                if operations::relational_same(input, out))
-                                        })
-                                }
-                                _ => false,
-                            },
-                            _ => false,
-                        };
+                        let accepted = checked_sequence_product_signature(
+                            *op,
+                            &[&p.node(ids[0]).ty],
+                            &node.ty,
+                        );
                         if !accepted {
                             return Err(invalid(
                                 at,
@@ -995,19 +984,11 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         }
                     }
                     if *op == CoreOp::ComprehensionEntries {
-                        let accepted = match (&p.node(ids[0]).ty, &node.ty) {
-                            (Type::Never, Type::Never) => true,
-                            (Type::Seq(source), Type::Seq(output))
-                            | (Type::Table(source), Type::Table(output)) => {
-                                operations::relational_same(source, output)
-                            }
-                            (Type::Dict(key, value), Type::Seq(item)) => match item.as_ref() {
-                                Type::Tuple(pair) => matches!(pair.as_slice(), [k, v]
-                                    if operations::relational_same(key, k) && operations::relational_same(value, v)),
-                                _ => false,
-                            },
-                            _ => false,
-                        };
+                        let accepted = checked_sequence_product_signature(
+                            *op,
+                            &[&p.node(ids[0]).ty],
+                            &node.ty,
+                        );
                         if !accepted {
                             return Err(invalid(
                                 at,
@@ -1431,6 +1412,49 @@ fn validate_steps(
         edge(tail, limit, span)?;
     }
     Ok(())
+}
+
+/// Counted products and dictionary iteration construct tuples with a
+/// statically known field at each position.
+pub(super) fn checked_sequence_product_signature(
+    op: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    use operations::relational_same;
+    match (op, inputs, output) {
+        (
+            CoreOp::SequenceZipProduct
+            | CoreOp::SequenceCartesianProduct
+            | CoreOp::ComprehensionEntries,
+            [Type::Never],
+            Type::Never,
+        ) => true,
+        (
+            CoreOp::SequenceZipProduct | CoreOp::SequenceCartesianProduct,
+            [Type::Tuple(sources)],
+            Type::Seq(item),
+        ) => {
+            let Type::Tuple(fields) = item.as_ref() else {
+                return false;
+            };
+            crate::core::comprehensio::PRODUCT_WIDTH.contains(&sources.len())
+                && sources.len() == fields.len()
+                && sources.iter().zip(fields).all(|(source, field)| {
+                    matches!(source, Type::Seq(input) if relational_same(input, field))
+                })
+        }
+        (CoreOp::ComprehensionEntries, [Type::Seq(source)], Type::Seq(output))
+        | (CoreOp::ComprehensionEntries, [Type::Table(source)], Type::Table(output)) => {
+            relational_same(source, output)
+        }
+        (CoreOp::ComprehensionEntries, [Type::Dict(key, value)], Type::Seq(item)) => {
+            matches!(item.as_ref(), Type::Tuple(fields) if matches!(
+                fields.as_slice(), [k, v] if relational_same(key, k) && relational_same(value, v)
+            ))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
