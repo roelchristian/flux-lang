@@ -259,6 +259,7 @@ fn module_with_policy(
     image.verify_action_imports(ir, startup)?;
     let mut verifier = Verify::new(ir.program(), image)?;
     verifier.local_stream_aliases = stream_claims == StreamClaims::Local && image.general_actions();
+    verifier.admit_dynamic_actions = stream_claims != StreamClaims::None && image.general_actions();
     if stream_claims == StreamClaims::ComposedLocalReturned {
         let proof = startup
             .map(|plan| plan.composed_local_return(ir, &image.action_imports))
@@ -419,6 +420,7 @@ struct Verify<'a> {
     captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     admit_seeded_choices: bool,
+    admit_dynamic_actions: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -534,6 +536,7 @@ impl<'a> Verify<'a> {
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             admit_seeded_choices: false,
+            admit_dynamic_actions: false,
             call_evidence: if image.generic_calls() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
                     .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
@@ -1839,8 +1842,7 @@ impl<'a> Verify<'a> {
                                 .then_some(function)
                             })
                             .or_else(|| {
-                                self.image
-                                    .generic_calls()
+                                self.admit_dynamic_actions
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
                                     .flatten()
                             }) == Some(actual) =>

@@ -121,6 +121,9 @@ fn actions_with_claims(
         _ => {}
     }
     lower.admit_seeded_choices = admit_seeded_choices;
+    // Only the explicit VM and composed lanes request additional action
+    // ownership. The legacy preview entry uses StreamClaims::None.
+    lower.admit_dynamic_actions = !matches!(stream, StreamClaims::None);
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
     }

@@ -49,6 +49,7 @@ struct Lower<'a> {
     captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     admit_seeded_choices: bool,
+    admit_dynamic_actions: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -190,6 +191,7 @@ impl<'a> Lower<'a> {
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             admit_seeded_choices: false,
+            admit_dynamic_actions: false,
             call_evidence: Default::default(),
             bodies: HashMap::new(),
             actions: HashMap::new(),
@@ -1124,8 +1126,7 @@ impl<'a> Lower<'a> {
                                     .then_some(function)
                             })
                             .or_else(|| {
-                                self.image
-                                    .generic_calls()
+                                self.admit_dynamic_actions
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
                                     .flatten()
                             })?,
