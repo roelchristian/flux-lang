@@ -1,0 +1,13 @@
+<< arr
+rank_pair(a:array[z],b:array[z]):n := + (* (# a) 10n) (# b)
+rank_three(a:array[z],b:array[z],c:array[z]):n := + (+ (* (# a) 100n) (* (# b) 10n)) (# c)
+digits(a:z,b:z,c:z):z := + (+ (* a 100z) (* b 10z)) c
+left := #* [2n 1n 2n] [1z 2z 3z 4z]
+right := #* [1n 2n 3n] [5z 6z 7z 8z 9z 10z]
+one := #* [1n] [9z]
+pair := arr.rank2 [1n 1n] &rank_pair left right
+!^ =>
+    ! print pair
+    ! print (@:[1 1 1] rank_three left right one)
+    ! print (@*:3 digits (#* [2n] [1z 2z]) (#* [1n] [3z]) (#* [2n] [4z 5z]))
+    ! print (arr.rank2 [1n 1n] &rank_pair (#* [0n 1n] []) one)

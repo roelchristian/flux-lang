@@ -2,6 +2,8 @@
 use super::{dense, element, invariant, rankmap, CoreOp, Dense, Eval, Rc, Span, Type, R, V};
 
 mod contract;
+mod multi_input;
+pub(in crate::hir_eval) use multi_input::MultiInput;
 mod index;
 mod layout;
 mod ordered;
@@ -72,29 +74,25 @@ pub(super) fn apply(
         return rankmap(rank, &f, &view, t, element(output, span)?, eval, span);
     }
     match (op, args.as_slice(), types) {
-        (ArrayRankPair, [ranks, f, a, b], [_, _, ta, tb]) => rank::rank2(
-            ranks,
-            f,
-            (dense(a, span)?, ta),
-            (dense(b, span)?, tb),
+        (ArrayRankPair, [ranks, callback, left, right], [_, _, ta, tb]) => MultiInput::rank_pair(
+            ranks, left, right, eval, span,
+        )?
+        .apply_rank_pair(callback, [ta, tb], element(output, span)?, eval, span),
+        (
+            ArrayRankMany,
+            [ranks, callback, V::Tuple(inputs)],
+            [_, signature, Type::Tuple(types)],
+        ) => MultiInput::rank_many(ranks, inputs, types.len(), eval, span)?.apply_reference(
+            callback,
+            signature,
             element(output, span)?,
             eval,
             span,
         ),
-        (ArrayRankMany, [ranks, f, V::Tuple(inputs)], [_, callback_ty, Type::Tuple(types)]) => {
-            rank::rank_many(
-                ranks,
-                (f, callback_ty),
-                (inputs, types),
-                element(output, span)?,
-                eval,
-                span,
-            )
-        }
-        (ArrayCartesianMany, [f, V::Tuple(inputs)], [callback_ty, Type::Tuple(types)]) => {
-            rank::cartesian_many(
-                (f, callback_ty),
-                (inputs, types.len()),
+        (ArrayCartesianMany, [callback, V::Tuple(inputs)], [signature, Type::Tuple(types)]) => {
+            MultiInput::cartesian(inputs, types.len(), eval, span)?.apply_reference(
+                callback,
+                signature,
                 element(output, span)?,
                 eval,
                 span,

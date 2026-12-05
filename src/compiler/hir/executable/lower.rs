@@ -1266,6 +1266,11 @@ impl<'a> Lower<'a> {
                     {
                         Callee::CellMap(CellMapSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(
+                        CoreOp::ArrayRankPair | CoreOp::ArrayRankMany | CoreOp::ArrayCartesianMany,
+                    ) if self.strict_action_claims || self.image.complete_callables => {
+                        Callee::MultiInput(MultiInputSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::DistinctBy)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -2015,7 +2020,8 @@ impl<'a> Lower<'a> {
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (TableReshapeSite::admit(self.source, body, Some(origin)).is_some()
                         || PairwiseSite::admit(self.source, body).is_some()
-                        || CellMapSite::admit(self.source, body).is_some())
+                        || CellMapSite::admit(self.source, body).is_some()
+                        || MultiInputSite::admit(self.source, body).is_some())
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())

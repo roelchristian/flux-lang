@@ -62,6 +62,7 @@ mod filter_demand;
 mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
+mod multi_input_demand;
 mod pairwise_demand;
 mod record_update_demand;
 mod seeded;
@@ -256,6 +257,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Sort(_)
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
+                    | Callee::MultiInput(_)
                     | Callee::SeqBind(_)
                     | Callee::Join(_)
                     | Callee::Filter(_)
@@ -1733,6 +1735,7 @@ impl<'a> Machine<'a> {
                             Callee::Sort(_) => "stable_sort",
                             Callee::Pairwise(_) => "array_pairwise",
                             Callee::CellMap(_) => "array_cell_map",
+                            Callee::MultiInput(_) => "array_multi_input",
                             Callee::SeqBind(_) => "sequence_bind",
                             Callee::Join(_) => "join_keys",
                             Callee::Filter(_) => "filter_rows",
@@ -2143,6 +2146,10 @@ impl<'a> Machine<'a> {
                         Callee::CellMap(site) => {
                             scope.builtin = true;
                             self.cell_map_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::MultiInput(site) => {
+                            scope.builtin = true;
+                            self.multi_input_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;

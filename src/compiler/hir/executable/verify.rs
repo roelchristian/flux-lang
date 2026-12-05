@@ -367,6 +367,7 @@ fn module_with_policy(
                         | Callee::TableReshape(_)
                         | Callee::Pairwise(_)
                         | Callee::CellMap(_)
+                        | Callee::MultiInput(_)
                         | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
@@ -2037,6 +2038,18 @@ impl<'a> Verify<'a> {
                         Callee::CellMap(site),
                     ) if (self.strict_action_claims || self.image.complete_callables)
                         && CellMapSite::admit(self.source, id) == Some(site) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(
+                            CoreOp::ArrayRankPair
+                            | CoreOp::ArrayRankMany
+                            | CoreOp::ArrayCartesianMany,
+                        ),
+                        Callee::MultiInput(site),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && MultiInputSite::admit(self.source, id) == Some(site) =>
                     {
                         false
                     }
