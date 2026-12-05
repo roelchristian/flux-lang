@@ -1,0 +1,24 @@
+<< num
+<< infer
+<< rng
+
+quartic(x:r):r := * (* x x) (* x x)
+statistic(xs:[r]):r := +/ xs
+opts := .{ tol:=1e-5r, max:=32n }
+tight := .{ tol:=1e-12r, max:=5n }
+area := num.integrate &quartic 1r 0r opts
+
+!^ =>
+    ! print (area, num.integrate &quartic 0r 1r tight)
+    ! print (^ =>
+        seed := ^? rng.seed 17n
+        a := ^? infer.bootstrap seed 3n 0.5r &statistic [1r 4r]
+        b := ^? infer.bootstrap seed 3n 0.5r &statistic [1r 4r]
+        x := rng.real .2 a
+        y := rng.real .2 b
+        (.1 a, == .1 a .1 b, == .1 x .1 y)
+    )
+    ! print (^ =>
+        seed := ^? rng.seed 17n
+        infer.bootstrap seed 0n 0.5r &statistic [1r 4r]
+    )

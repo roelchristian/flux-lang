@@ -11,7 +11,7 @@ pub(in crate::hir_eval) mod numerical;
 mod polynomial;
 mod probability;
 mod random;
-mod regression;
+pub(in crate::hir_eval) mod regression;
 mod special;
 pub(super) mod statistica;
 pub(in crate::hir_eval) mod statistical;
