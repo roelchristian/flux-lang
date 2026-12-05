@@ -1060,8 +1060,9 @@ last := df.drop 1n (rev rows)
     ! print (df.schema (df.take 0n last))
     ! print (sect 2n 5n [1z 2z 3z])
     ! print (rev ([: 2n "éλx"))
+    ! print (,. [[1z 2z] [] [3z]])
 "#,
-        "#[{label := a; id := 1}]\n[(label, s) (id, z)]\n[2 3]\nλé\n".as_bytes(),
+        "#[{label := a; id := 1}]\n[(label, s) (id, z)]\n[2 3]\nλé\n[1 2 3]\n".as_bytes(),
     );
 }
 
