@@ -162,6 +162,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[3 5 4 8]\n([], [])\n[4 3 5 4]\n[4 5 5 6]\n([], [])\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/sequence-traversal.flx"),
+                0,
+                "[[1 2] [1 12] [11 2] [11 12]]\n[[]]\n[[3] [13]]\n?1 [4 6]\nok [5 7]\n([], ?0, err stop)\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

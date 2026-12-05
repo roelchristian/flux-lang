@@ -8,7 +8,7 @@ use crate::hir_eval::resources::{SharedValues, TrackedVec};
 #[path = "contexts.rs"]
 mod contexts;
 pub(in crate::hir_eval) use contexts::{
-    OutputBuffer, Partial, PartialPending, PartialSequence, PartialStep,
+    OutputBuffer, Partial, PartialPending, PartialSequence, PartialStep, SequenceChoices,
 };
 
 pub(super) fn handles(op: CoreOp) -> bool {

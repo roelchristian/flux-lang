@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     hir::executable::TraversalSite,
-    hir_eval::combinators::{PartialPending, PartialSequence, PartialStep},
+    hir_eval::combinators::{PartialPending, PartialSequence, PartialStep, SequenceChoices},
 };
 
 struct Callback {
@@ -99,3 +99,135 @@ impl Machine<'_> {
 
 #[cfg(test)]
 mod tests;
+
+struct SequenceCallback {
+    value: V,
+    origin: ExprId,
+    env: usize,
+    span: Span,
+}
+
+enum SequenceTraversalStage {
+    Partial(PartialPending),
+    Choices {
+        source: crate::hir_eval::resources::SharedValues<V>,
+        prefix: SequenceChoices,
+        next: usize,
+    },
+}
+
+pub(super) struct SequenceTraversalPending {
+    callback: SequenceCallback,
+    stage: SequenceTraversalStage,
+}
+
+impl SequenceTraversalPending {
+    pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        match self.stage {
+            SequenceTraversalStage::Partial(prefix) => {
+                let next = prefix.accept(eval, value)?;
+                self.callback.partial(eval, next)
+            }
+            SequenceTraversalStage::Choices {
+                source,
+                mut prefix,
+                next,
+            } => {
+                if let Some(empty) = prefix.accept(value, self.callback.span)? {
+                    return Ok(NativeStep::Done(empty));
+                }
+                self.callback.choices(eval, source, prefix, next)
+            }
+        }
+    }
+}
+
+impl SequenceCallback {
+    fn request(self, eval: &Eval<'_>, argument: V, stage: SequenceTraversalStage) -> R<NativeStep> {
+        let signature = eval.type_for_dispatch(&eval.p.node(self.origin).ty, self.env);
+        let request =
+            NativeRequest::checked(&self.value, &signature, argument, self.span, eval.backend)?;
+        Ok(NativeStep::Call(
+            request,
+            NativePending::SequenceTraversal(SequenceTraversalPending {
+                callback: self,
+                stage,
+            }),
+        ))
+    }
+
+    fn partial(self, eval: &Eval<'_>, next: PartialStep) -> R<NativeStep> {
+        match next {
+            PartialStep::Done(value) => Ok(NativeStep::Done(value)),
+            PartialStep::Call(argument, prefix) => {
+                self.request(eval, argument, SequenceTraversalStage::Partial(prefix))
+            }
+        }
+    }
+
+    fn choices(
+        self,
+        eval: &mut Eval<'_>,
+        source: crate::hir_eval::resources::SharedValues<V>,
+        prefix: SequenceChoices,
+        next: usize,
+    ) -> R<NativeStep> {
+        let Some(value) = source.get(next) else {
+            return prefix.finish(eval, self.span).map(NativeStep::Done);
+        };
+        eval.tick(self.span)?;
+        self.request(
+            eval,
+            value.clone(),
+            SequenceTraversalStage::Choices {
+                source,
+                prefix,
+                next: next + 1,
+            },
+        )
+    }
+}
+
+impl Machine<'_> {
+    pub(super) fn sequence_traversal_operation(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        site: crate::hir::executable::SequenceTraversalSite,
+        args: CallArgs<V>,
+        dest: Reg,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || invariant(span, "invalid verified sequence traversal");
+        let ExprKind::Call(_, nodes) = &eval.p.node(site.origin).kind else {
+            return Err(invalid());
+        };
+        let [origin, _] = nodes.as_slice() else {
+            return Err(invalid());
+        };
+        let CallArgs::Binary([value, V::Sequence(source)]) = args else {
+            return Err(invalid());
+        };
+        let destination = self
+            .image
+            .code
+            .demand_return_site(self.active.function, at, Callee::SequenceTraversal(site))
+            .filter(|site| site.resume == self.active.pc && site.dest == dest)
+            .ok_or_else(invalid)?;
+        eval.tick(span)?;
+        eval.record(Event::VmOwnedTraversal);
+        let callback = SequenceCallback {
+            value,
+            origin: *origin,
+            env: self.active.env,
+            span,
+        };
+        let next = if site.operation == CoreOp::SeqTraverse {
+            callback.choices(eval, source, SequenceChoices::new(), 0)?
+        } else {
+            let next = PartialSequence::open(site.operation, source, span)?.step(eval)?;
+            callback.partial(eval, next)?
+        };
+        self.advance_native(eval, destination, NativeFamily::Traversal, next, None, span)
+    }
+}

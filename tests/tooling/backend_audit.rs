@@ -2315,3 +2315,48 @@ fn sequence_applicative_finishes_left_stages_before_right_callbacks() {
         assert_eq!(v["paths"]["sequence_applicative_published"], 0);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn sequence_traversal_stops_at_the_first_failed_or_empty_choice() {
+    for (module, body, expected) in [
+        ("opt", "? (= x 9z) ?0 (?1 (// 32z x))", "?0\n"),
+        (
+            "res",
+            "? (= x 9z) (^0 \"stop\") (^1 (// 32z x))",
+            "err stop\n",
+        ),
+        ("seq", "? (= x 9z) empty [(// 32z x)]", "[]\n"),
+    ] {
+        let result_type = match module {
+            "opt" => "?z",
+            "res" => "z^s",
+            _ => "[z]",
+        };
+        let source = format!(
+            "<< {module}\nempty : [z] := []\nchoose(x:z):{result_type} := {body}\n!^ =>\n    ! print ({module}.traverse &choose [2z 9z 0z])\n"
+        );
+        let dir = TempDir::with_script("sequence-traversal-audit", "main.flx", &source);
+        let proof = dir.join("vm.jsonl");
+        let result = flux()
+            .current_dir(dir.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(result.stdout, expected.as_bytes());
+        let rows = read(&proof);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["paths"]["traversal_callback_entered"], 2);
+        assert_eq!(row["paths"]["traversal_callback_returned"], 2);
+        assert_eq!(row["paths"]["traversal_published"], 1);
+    }
+}

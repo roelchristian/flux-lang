@@ -106,6 +106,19 @@ impl<'hir> KernelCallDescriptor<'hir> {
             };
             return self.operation == selected;
         }
+        if surface == CoreOp::ContextTraverse
+            && matches!(
+                self.operation,
+                CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse
+            )
+        {
+            return matches!(
+                (self.operation, self.result()),
+                (CoreOp::OptTraverse, Type::Optional(_))
+                    | (CoreOp::ResTraverse, Type::Result(..))
+                    | (CoreOp::SeqTraverse, Type::Seq(_))
+            );
+        }
         let selected = surface
             .collection_operands()
             .iter()

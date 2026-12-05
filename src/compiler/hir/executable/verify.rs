@@ -361,6 +361,7 @@ fn module_with_policy(
                         | Callee::WindowMap(_)
                         | Callee::PartialContext(_)
                         | Callee::SequenceApplicative(_)
+                        | Callee::SequenceTraversal(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
                         | Callee::Filter(_)
@@ -2143,6 +2144,16 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(CoreOp::InclusiveScan), Callee::InclusiveScan(actual))
                         if self.image.generic_calls()
                             && InclusiveScanSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(
+                            CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse,
+                        ),
+                        Callee::SequenceTraversal(actual),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && SequenceTraversalSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

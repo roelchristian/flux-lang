@@ -263,6 +263,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::WindowMap(_)
                     | Callee::PartialContext(_)
                     | Callee::SequenceApplicative(_)
+                    | Callee::SequenceTraversal(_)
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
                     | Callee::AxisReduction(_)
@@ -1748,7 +1749,9 @@ impl<'a> Machine<'a> {
                             }
                             Callee::Stream(_) => "stream_demand",
                             Callee::Query(_) => "query_demand",
-                            Callee::Traversal(_) => "traversal_demand",
+                            Callee::Traversal(_) | Callee::SequenceTraversal(_) => {
+                                "traversal_demand"
+                            }
                             Callee::Map(_) => "sequence_map",
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
@@ -2229,6 +2232,10 @@ impl<'a> Machine<'a> {
                         Callee::InclusiveScan(site) => {
                             scope.builtin = true;
                             self.inclusive_scan_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::SequenceTraversal(site) => {
+                            scope.builtin = true;
+                            self.sequence_traversal_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Traversal(site) => {
                             scope.builtin = true;
