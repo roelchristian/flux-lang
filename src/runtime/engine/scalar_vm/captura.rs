@@ -68,10 +68,10 @@ pub(super) fn checked_fold_callback(callable: &V, signature: &Type, span: Span) 
         return Ok(false);
     };
     if !matches!(fun.code, Function::Core(op, ..) if op.stream_fold_seed().is_some())
-        || !fun
+        || fun
             .bound
             .as_ref()
-            .is_some_and(|bound| bound.values.len() == 2)
+            .is_none_or(|bound| bound.values.len() != 2)
     {
         return Ok(false);
     }
