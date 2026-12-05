@@ -26,10 +26,9 @@ struct RowStorage {
 
 mod aggregate;
 pub(super) mod profile;
-mod projection;
+use super::table_select_demand::{ProjectPending, ProjectStep};
 use aggregate::AggregatePending;
 use profile::Profile;
-use projection::ProjectPending;
 
 enum RowPending {
     Sort(SortPending),
@@ -62,6 +61,17 @@ impl From<FilterStep> for RowStep {
     }
 }
 
+impl From<ProjectStep> for RowStep {
+    fn from(step: ProjectStep) -> Self {
+        match step {
+            ProjectStep::Done(value) => Self::Done(value),
+            ProjectStep::Call(request, pending) => {
+                Self::Call(request, RowPending::Project(pending))
+            }
+        }
+    }
+}
+
 pub(super) struct QueryRowPending {
     row: RowPending,
     storage: Box<RowStorage>,
@@ -72,7 +82,7 @@ impl QueryRowPending {
         let next = match self.row {
             RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
             RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
-            RowPending::Project(project) => project.accept(eval, value)?,
+            RowPending::Project(project) => RowStep::from(project.accept(eval, value)?),
             RowPending::Aggregate(aggregate) => aggregate.accept(eval, value)?,
             RowPending::Join(mut join, memory) => {
                 join.accept(eval, value)?;
@@ -290,9 +300,9 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                         collection(source, span)?,
                         span,
                     )?),
-                    RowOperation::Project(target) => {
-                        ProjectPending::start(eval, callback, signature, source, target, span)?
-                    }
+                    RowOperation::Project(target) => RowStep::from(ProjectPending::start(
+                        eval, callback, signature, source, target, span,
+                    )?),
                     RowOperation::Aggregate {
                         summarize,
                         signature: summary_signature,

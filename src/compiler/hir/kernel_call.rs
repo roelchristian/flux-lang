@@ -403,6 +403,24 @@ impl NativeKernelSite {
         if operation == CoreOp::RecMerge {
             return Self::admit_record_merge(ir, origin, false);
         }
+        if operation == CoreOp::TableSchemaInfo {
+            let [table] = call.operands() else {
+                return None;
+            };
+            return (matches!(&ir.program().node(*table).ty, Type::Table(_))
+                && matches!(call.result(), Type::Seq(item)
+                    if matches!(item.as_ref(), Type::Tuple(fields)
+                        if fields == &[Type::Prim(Prim::S), Type::Prim(Prim::S)]))
+                && call.lift().is_none()
+                && call.source.callee_type.is_none()
+                && call.schema().is_none()
+                && call.source_operation_matches(ir))
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::Leaf,
+            });
+        }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.
         // Callback freedom alone does not establish that boundary.

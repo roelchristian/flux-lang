@@ -27,6 +27,8 @@ policy	sort-owned	mixed	In an independently verified complete callable image, st
 policy	sequence-bind-owned	mixed	Complete callable images schedule each strict sequence Bind callback through the shared VM return stack, then append its returned sequence using the same canonical output buffer, per-input tick and append work/limits as HIR. Callback guards, source operation/window/result and live epoch remain independently checked. This grants no deferred or arbitrary constructor-method ownership.	src/runtime/engine/scalar_vm/seq_bind_demand.rs	fn seq_bind_operation(
 policy	filter-owned	mixed	Complete callable images consume strict Seq/Table Filter predicates through checked VM callbacks, then admit each selected row in canonical order. Exact boolean masks retain their separate callback-free gather path. Source predicate or mask type, result carrier, schema, callback guards and cursor destination are verified; purity alone never admits a predicate callback.	src/runtime/engine/scalar_vm/filter_demand.rs	fn filter_operation(
 policy	inclusive-scan-owned	mixed	Complete callable images verify a homogeneous eager sequence reducer and its return destination. The VM schedules ordered reducer applications and publishes the tracked prefix only after success.	src/runtime/engine/scalar_vm/inclusive_scan_demand.rs	fn inclusive_scan_operation(
+policy	table-select-owned	mixed	Strict images verify eager table projection signatures and output layouts. The shared native row cursor drives callbacks through the VM and retains the schema for empty tables. The existing pure column projection remains available.	src/runtime/engine/scalar_vm/table_select_demand.rs	fn table_select_operation(
+policy	table-schema-owned	native-owned	A callback-free table inspection reads the existing native schema and returns ordered name and type pairs.	src/compiler/hir/kernel_call.rs	if operation == CoreOp::TableSchemaInfo {
 policy	record-update-owned	mixed	Strict images verify the record lens and callback signature. The VM retains the selected record path, executes the callback once, and publishes after reconstruction. Optional absence skips the callback.	src/runtime/engine/scalar_vm/record_update_demand.rs	fn record_update_operation(
 policy	record-replacement	native-owned	Complete callable images admit named field lenses and same-type replacement on closed structural records. Strict images also own replacement on open records and checked lens composition and reads including optional preview. Strict images also own checked field removal when a direct formal establishes the open row exclusions. Disjoint closed merges are ordinary native leaves. Strict images also merge an open row with a closed empty operand, or prefix a direct open-record formal when the complete return signature proves the exclusions. The record kernel owns path lookup, reading, removal, merging, and immutable replacement.	src/compiler/hir/kernel_call.rs	fn admit_record_lens(
 policy	join-owned	mixed	Complete callable images own the six equijoin key protocols through checked VM callbacks and the shared native index/pair cursor. RHS-first key evaluation, operation-specific per-left output admission, stable multiplicity, exact schemas and physical key budgets retain their canonical order. Cross and as-of joins are separate protocols; accepting table values never grants join callback authority.	src/runtime/engine/scalar_vm/join_demand.rs	fn join_operation(
@@ -168,7 +170,9 @@ operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc 
 operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
 operation.CoreOp	core-gap	StreamZip StructuralRows SuffixWindowMap
 operation.CoreOp	core-gap	TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot
-operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot
+operation.CoreOp	core-gap	TableUnion TableUnpivot
+operation.CoreOp	table-schema-owned	TableSchemaInfo
+operation.CoreOp	table-select-owned	TableSelect
 operation.CoreOp	core-gap	Variance WindowCumsum WindowDenseRank WindowLag WindowLead
 operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum
 operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
@@ -258,6 +262,7 @@ image.Callee	sequence-bind-owned	SeqBind
 image.Callee	filter-owned	Filter
 image.Callee	inclusive-scan-owned	InclusiveScan
 image.Callee	record-update-owned	RecordUpdate
+image.Callee	table-select-owned	TableSelect
 image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
@@ -295,8 +300,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

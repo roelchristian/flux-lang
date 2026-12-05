@@ -42,6 +42,8 @@ mod join_site;
 pub(crate) use join_site::JoinSite;
 mod filter_site;
 pub(crate) use filter_site::FilterSite;
+mod table_select_site;
+pub(crate) use table_select_site::TableSelectSite;
 mod record_update_site;
 pub(crate) use record_update_site::RecordUpdateSite;
 mod inclusive_scan_site;
@@ -300,6 +302,7 @@ pub(crate) enum Callee {
     Filter(FilterSite),
     InclusiveScan(InclusiveScanSite),
     RecordUpdate(RecordUpdateSite),
+    TableSelect(TableSelectSite),
     Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),

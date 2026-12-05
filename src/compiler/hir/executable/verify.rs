@@ -362,6 +362,7 @@ fn module_with_policy(
                         | Callee::Join(_)
                         | Callee::Filter(_)
                         | Callee::InclusiveScan(_)
+                        | Callee::TableSelect(_)
                         | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
@@ -2012,6 +2013,12 @@ impl<'a> Verify<'a> {
                         Callee::RecordUpdate(actual),
                     ) if self.strict_action_claims
                         && RecordUpdateSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(CoreOp::TableSelect), Callee::TableSelect(actual))
+                        if self.strict_action_claims
+                            && TableSelectSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

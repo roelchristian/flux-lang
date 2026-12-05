@@ -327,6 +327,14 @@ the kernel publishes a value, the VM checks the two physical layouts for
 overlap. Other producers of open right operands still need an exclusion
 proof.
 
+Eager `df.select` reuses the deferred query projection cursor and the
+checked callback scheduler. The verifier checks the row signature against
+the input and output tables and ties the result to its checked layout.
+An empty table retains that layout without invoking the mapper. A mapper
+fault leaves the partially built output unpublished. The existing pure
+column projection is available under the same optimizer policy, and
+`df.schema` reads the native result schema without forcing a callback.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

@@ -22,6 +22,7 @@ pub(super) enum NativeFamily {
     Filter,
     InclusiveScan,
     RecordUpdate,
+    TableSelect,
 }
 
 impl NativeFamily {
@@ -38,6 +39,7 @@ impl NativeFamily {
             Self::Join => Event::VmJoinCallbackEnter,
             Self::Filter => Event::VmFilterCallbackEnter,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackEnter,
+            Self::TableSelect => Event::VmTableSelectCallbackEnter,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackEnter,
         }
     }
@@ -54,6 +56,7 @@ impl NativeFamily {
             Self::Join => Event::VmJoinCallbackReturn,
             Self::Filter => Event::VmFilterCallbackReturn,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackReturn,
+            Self::TableSelect => Event::VmTableSelectCallbackReturn,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackReturn,
         }
     }
@@ -71,6 +74,7 @@ impl NativeFamily {
             Self::Join => Event::VmJoinPublication,
             Self::Filter => Event::VmFilterPublication,
             Self::InclusiveScan => Event::VmInclusiveScanPublication,
+            Self::TableSelect => Event::VmTableSelectPublication,
             Self::RecordUpdate => Event::VmRecordUpdatePublication,
         }
     }
@@ -94,6 +98,7 @@ pub(super) enum NativePending {
     Join(super::join_demand::JoinPending),
     Filter(super::filter_demand::FilterPending),
     InclusiveScan(super::inclusive_scan_demand::ScanPending),
+    TableSelect(super::table_select_demand::ProjectPending),
     RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
 }
 
@@ -119,6 +124,7 @@ impl NativePending {
                 pending.accept(eval, value)?,
             )),
             Self::InclusiveScan(pending) => pending.accept(eval, value),
+            Self::TableSelect(pending) => Ok(pending.accept(eval, value)?.into()),
             Self::RecordUpdate(update, span) => {
                 Ok(NativeStep::Done(update.finish(value, eval, span)?))
             }
@@ -363,6 +369,7 @@ impl NativeReturn {
             NativeFamily::Filter => "collection_filter",
             NativeFamily::InclusiveScan => "inclusive_scan",
             NativeFamily::RecordUpdate => "record_update",
+            NativeFamily::TableSelect => "table_select",
         }
     }
 }

@@ -623,6 +623,25 @@ fn record_merge_prefix_proof_rejects_forged_exclusions_or_formal() {
 }
 
 #[test]
+fn table_select_preserves_prefix_schema_and_callback_work() {
+    compare_instances(
+        r#"
+<< rec
+<< df
+prefix(row) := rec.merge .{ label := "site" } row
+project(row:.{y:z,x:z}):.{copy:z} := .{ copy := .x row }
+empty:#.{y:z,x:z} := #[]
+rows:#.{y:z,x:z} := #[.{y := 2z, x := 1z} .{y := 4z, x := 3z}]
+!^ =>
+    ! print (df.schema (df.select &prefix empty))
+    ! print (df.select &prefix rows)
+    ! print (df.select &project rows)
+"#,
+        b"[(label, s) (y, z) (x, z)]\n#[{label := site; y := 2; x := 1} {label := site; y := 4; x := 3}]\n#[{copy := 1} {copy := 3}]\n",
+    );
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

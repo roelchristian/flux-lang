@@ -154,6 +154,7 @@ impl ExecutableModule {
             Callee::Join(site) => (site.origin, 4),
             Callee::Filter(site) => (site.origin, 2),
             Callee::InclusiveScan(site) => (site.origin, 2),
+            Callee::TableSelect(site) => (site.origin, 2),
             Callee::RecordUpdate(site) => (site.origin, 3),
             Callee::Spectral(site) => (site.origin, SpectralSite::WIDTH),
             _ => return None,

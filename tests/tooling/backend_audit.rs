@@ -1508,3 +1508,45 @@ fn strict_record_update_does_not_publish_after_a_callback_fault_or_force_an_abse
         }
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_table_select_publishes_the_empty_schema_and_suppresses_partial_output_on_fault() {
+    let source = r#"
+<< df
+divide(row:.{x:z}):.{result:z} := .{result := // 8z (.x row)}
+empty:#.{x:z} := #[]
+!^ =>
+    ! print (df.schema (df.select &divide empty))
+    ! print (df.select &divide #[.{x := 2z} .{x := 0z} .{x := 1z}])
+"#;
+    let dir = TempDir::with_script("table-select-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(result.stdout, b"[(result, z)]\n");
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["table_select_owned"], 2);
+        assert_eq!(v["paths"]["table_select_callback_entered"], 2);
+        assert_eq!(v["paths"]["table_select_callback_returned"], 1);
+        assert_eq!(v["paths"]["table_select_published"], 1);
+    }
+}
