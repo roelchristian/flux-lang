@@ -2032,7 +2032,8 @@ impl<'a> Verify<'a> {
                         ),
                         Callee::TableReshape(actual),
                     ) if (self.strict_action_claims || self.image.complete_callables)
-                        && TableReshapeSite::admit(self.source, id) == Some(actual) =>
+                        && TableReshapeSite::admit(self.source, id, Some(frame.owner.origin))
+                            == Some(actual) =>
                     {
                         false
                     }

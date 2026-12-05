@@ -1049,6 +1049,46 @@ combine(a:#.{id:z,value:?s},b:#.{id:z,value:?s}) := df.concat a b
 }
 
 #[test]
+fn table_pivot_uses_lexically_constrained_hash_keys() {
+    let script = r#"
+<< df
+pivot(rows:#(~a,s,z)):#.{key:~a,cells:{s:z}} | hash ~a :=
+    df.pivot &.1 &.2 &.3 rows
+!^ =>
+    ! print (pivot #[(2z,"left",1z) (2z,"right",3z)])
+    ! print (pivot #[("key","field",5z)])
+"#;
+    let parsed = parser::parse(script).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let (group, slot, body) = source
+        .groups
+        .iter()
+        .enumerate()
+        .find_map(|(group, definitions)| {
+            definitions.iter().enumerate().find_map(|(slot, def)| {
+                matches!(
+                    &source.node(def.body).kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::TablePivot), _)
+                )
+                .then_some((group, slot, def.body))
+            })
+        })
+        .unwrap();
+    let owner = Origin::Named {
+        group: group as u32,
+        slot: slot as u32,
+    };
+    assert!(TableReshapeSite::admit(source, body, None).is_none());
+    assert!(TableReshapeSite::admit(source, body, Some(owner)).is_some());
+
+    compare_instances(
+        script,
+        b"#[{key := 2; cells := #{left : 1; right : 3}}]\n#[{key := key; cells := #{field : 5}}]\n",
+    );
+}
+
+#[test]
 fn table_pivot_preserves_first_keys_labels_and_work() {
     compare_instances(
         r#"

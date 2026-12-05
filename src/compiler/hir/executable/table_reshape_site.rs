@@ -16,10 +16,19 @@ impl TableReshapeSite {
         }
     }
 
-    pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
+    pub(super) fn admit(
+        source: &HirProgram,
+        origin: ExprId,
+        owner: Option<Origin>,
+    ) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
         if call.operation() == CoreOp::TablePivot {
-            return Self::admit_pivot(source, origin, call);
+            return Self::admit_pivot(
+                source,
+                origin,
+                call,
+                owner.and_then(|owner| owner.definition(source)),
+            );
         }
         let [callback, table] = call.operands() else {
             return None;
@@ -68,6 +77,7 @@ impl TableReshapeSite {
         source: &HirProgram,
         origin: ExprId,
         call: super::super::KernelCallDescriptor<'_>,
+        owner: Option<&Definition>,
     ) -> Option<Self> {
         let [key, label, cell, table] = call.operands() else {
             return None;
@@ -95,7 +105,7 @@ impl TableReshapeSite {
             && result.fields.len() == 2
             && equivalent_type(key, &output_key.1)
             && crate::types::admissible_owned_type(cell)
-            && super::distinct_by_site::checked_hash_key(key, None)
+            && super::distinct_by_site::checked_hash_key(key, owner)
             && equivalent_type(cell, cell_type)
             && **label_type == Type::Prim(Prim::S)
             && callback_result(*label)? == label_type.as_ref()
