@@ -613,3 +613,57 @@ run(f:(n -> n -> n) -> n -> stream[n] -> n, reducer:n -> n -> n):n :=
         );
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn dynamic_tuple_tail_transfers_reuse_the_authored_frame() {
+    let source = r#"
+scalar(x:n, acc:n):n :=
+    ? =>
+        = x 0n : acc
+        _ : @@ &scalar (- x 1n, + acc 1n)
+pair(state:(n,n), step:n):n :=
+    ? =>
+        = (.1 state) 0n : .2 state
+        _ : @@ &pair ((- (.1 state) 1n, + (.2 state) step), step)
+!^ =>
+    ! print (scalar 2000n 0n)
+    ! print (pair (2000n, 0n) 1n)
+"#;
+    let directory = TempDir::with_script("consummatio-tuple-tail", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("tuple-tail-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let vm = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(vm.status.success(), "{vm:?}");
+        assert_eq!(vm.stdout, b"2000\n2000\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert!(row["paths"]["tail_transfer"]
+            .as_u64()
+            .is_some_and(|count| count >= 4000));
+        let mut hir = flux();
+        configure_execution(&mut hir, generic, &[]);
+        let hir = hir
+            .current_dir(directory.path())
+            .args(["--backend", "hir", "main.flx"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            (vm.status, vm.stdout, vm.stderr),
+            (hir.status, hir.stdout, hir.stderr)
+        );
+    }
+}

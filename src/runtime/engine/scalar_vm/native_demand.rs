@@ -704,6 +704,13 @@ impl Machine<'_> {
                                 Eval::application_frame_free(&callback, 1, Some(&output));
                             let partial = partial_request(&callback);
                             let expected_output = output.clone();
+                            let tail = target.filter(|_| !partial).and_then(|target| {
+                                self.dynamic_tuple_tail_site(&drive, mode, target)
+                                    .map(|at| (at, target))
+                            });
+                            if let Some((at, target)) = tail {
+                                self.prepare_return_instance(eval, at, target, span)?;
+                            }
                             if captura::saturated_host_constructor(&callback) {
                                 eval.record(Event::VmNativeHostConstructorCall);
                             }
@@ -724,6 +731,19 @@ impl Machine<'_> {
                                 span,
                                 (mode == ApplicationMode::TupleFinal).then_some(&mut mark),
                             )?;
+                            if let Some((at, target)) = tail {
+                                drop(token);
+                                drop(reuse);
+                                drop(drive);
+                                return self.enter_dynamic_tuple_tail(
+                                    eval,
+                                    at,
+                                    target,
+                                    pending,
+                                    (mark, frame_free),
+                                    span,
+                                );
+                            }
                             let (body, env) = match pending {
                                 Evaluation::Value(value) => {
                                     if partial {
@@ -797,6 +817,10 @@ impl Machine<'_> {
                             // here; the shared helper retains two logical calls.
                             self.preflight_inherited_callable(eval, target, &callback, span)?;
                             eval.record(Event::VmIndirectCall);
+                            let tail = self.dynamic_tuple_tail_site(&drive, mode, target);
+                            if let Some(at) = tail {
+                                self.prepare_return_instance(eval, at, target, span)?;
+                            }
                             let pending = if mode == ApplicationMode::TupleFinal {
                                 eval.elide_scalar_prefix(span)?;
                                 eval.prepare_apply(
@@ -817,6 +841,19 @@ impl Machine<'_> {
                                     span,
                                 )?
                             };
+                            if let Some(at) = tail {
+                                drop(token);
+                                drop(reuse);
+                                drop(drive);
+                                return self.enter_dynamic_tuple_tail(
+                                    eval,
+                                    at,
+                                    target,
+                                    pending,
+                                    (mark, true),
+                                    span,
+                                );
+                            }
                             let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) =
                                 pending
                             else {
@@ -883,6 +920,70 @@ impl Machine<'_> {
                 }
             }
         }
+    }
+
+    fn dynamic_tuple_tail_site(
+        &self,
+        drive: &DemandDrive,
+        mode: ApplicationMode,
+        target: FunctionId,
+    ) -> Option<Pc> {
+        if mode != ApplicationMode::TupleFinal
+            || self.active_is_action()
+            || self.scopes.len().checked_sub(1) != Some(self.active.scopes_base)
+        {
+            return None;
+        }
+        let caller = self.active.function;
+        let at = Pc(drive.destination.resume.0.checked_sub(1)?);
+        let image = &self.image.code;
+        let evidence = image.functions[caller.0 as usize].has_type_evidence()
+            || image.functions[target.0 as usize].has_type_evidence();
+        let site = if evidence {
+            image.instantiated_return_site(caller, at, target)
+        } else {
+            image.return_site(caller, at, target)
+        }?;
+        (site.dest == drive.destination.dest).then_some(at)
+    }
+
+    fn enter_dynamic_tuple_tail(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        target: FunctionId,
+        pending: Evaluation,
+        (mark, frame_free): (usize, bool),
+        span: Span,
+    ) -> R<()> {
+        let (body, env, guarded, shape) = match pending {
+            Evaluation::Next(body, env) => (body, env, false, None),
+            Evaluation::Guarded(body, env) => (body, env, true, None),
+            Evaluation::ShapeReturn(body, env, shape) => {
+                eval.record(Event::VmShapeCall);
+                (body, env, false, Some(shape))
+            }
+            _ => {
+                return Err(invariant(
+                    span,
+                    "dynamic tuple tail lost its verified authored body",
+                ))
+            }
+        };
+        if self.image.body(body) != Some(target) {
+            return Err(invariant(
+                span,
+                "dynamic tuple tail resolved to a different body",
+            ));
+        }
+        self.enter_checked_call(
+            eval,
+            target,
+            env,
+            at,
+            (mark, guarded, frame_free, shape),
+            span,
+        )
     }
 
     #[inline(never)]

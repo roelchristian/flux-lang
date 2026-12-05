@@ -2092,7 +2092,7 @@ impl<'a> Verify<'a> {
                         {
                             return Err(invalid("staged tuple targets, prefixes or result differ"));
                         }
-                        actual.final_target().is_some()
+                        actual.transfers_call()
                     }
                     (
                         Target::Builtin(CoreOp::Apply),

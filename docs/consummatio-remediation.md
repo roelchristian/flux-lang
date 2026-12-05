@@ -178,6 +178,8 @@ uses the same continuation after evaluating the operand tuple. The complete nati
 scope while a saturated fold reference executes as its callback. A complete image can also resolve callable parameters and retained values
 at each tuple application stage. The whole tuple is evaluated before its
 first application, and callback returns use the verified tuple destination.
+A terminal authored application transfers the current VM frame when the
+return proof permits it and retains ordinary guarded-return semantics.
 
 Generic query materialization also covers Project, Filter, Join, and
 Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.

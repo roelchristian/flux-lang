@@ -1395,7 +1395,7 @@ impl<'a> Lower<'a> {
                                         .find_map(Type::variable_id)
                                         .is_some())
                     }
-                    Callee::StagedTuple(plan) => plan.final_target().is_some(),
+                    Callee::StagedTuple(plan) => plan.transfers_call(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
                     Callee::Indirect => self.image.generic_calls() || matches!(ty, Ty::Scalar(_)),
                     _ => false,

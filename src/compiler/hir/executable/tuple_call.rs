@@ -78,6 +78,10 @@ impl TuplePlan {
         }
     }
 
+    pub(super) fn transfers_call(self) -> bool {
+        matches!(self, Self::Dynamic { .. }) || self.final_target().is_some()
+    }
+
     pub(crate) fn final_target(self) -> Option<CapturedTarget> {
         let (target, saturated) = self.stage(self.width().checked_sub(1)?)?;
         saturated.then_some(target)

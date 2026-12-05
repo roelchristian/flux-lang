@@ -66,11 +66,13 @@ impl ExecutableModule {
         };
         let descriptor = self.sites.get(site.0 as usize)?;
         let finish = self.code.get(resume.0 as usize)?;
+        let transfer_matches = match plan {
+            TuplePlan::StreamFold { .. } => transfer.is_none(),
+            TuplePlan::Dynamic { .. } => transfer == resume.0.checked_add(1).map(Pc),
+            _ => true,
+        };
         (descriptor.callee == Callee::StagedTuple(plan)
-            && (!matches!(
-                plan,
-                TuplePlan::StreamFold { .. } | TuplePlan::Dynamic { .. }
-            ) || transfer.is_none())
+            && transfer_matches
             && descriptor.operands.len() == 2
             && finish.source == call.source
             && finish.op == Instruction::Finish(dest))
@@ -272,6 +274,11 @@ impl ExecutableModule {
                     Callee::CapturedChoice(targets) => targets.iter().any(|t| {
                         t.function == callee && t.bound.checked_add(1) == Some(target.arity)
                     }),
+                    Callee::StagedTuple(TuplePlan::Dynamic { .. }) => {
+                        self.generic_calls()
+                            && descriptor.operands.len() == 2
+                            && resume.0 == at.0.checked_add(2)?
+                    }
                     Callee::StagedTuple(plan) => plan.final_target().is_some_and(|t| {
                         t.function == callee && t.bound.checked_add(1) == Some(target.arity)
                     }),
