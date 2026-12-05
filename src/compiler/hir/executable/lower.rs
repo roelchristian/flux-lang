@@ -1919,8 +1919,8 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
 impl<'a> Lower<'a> {
     fn add_initializer(&mut self, origin: Origin, def: &'a Definition) -> Option<()> {
         if self.decls.len() >= MAX_NODES
-            || !def.scheme.vars.is_empty()
-                && !(self.image.complete_callables && startup::callable_template(self.source, def))
+            || !(def.scheme.vars.is_empty()
+                || self.image.complete_callables && startup::callable_template(self.source, def))
             || !def.scheme.constraints.is_empty()
             || !def.scheme.row_lacks.is_empty()
             || def.scheme.ty != self.source.node(def.body).ty

@@ -804,8 +804,8 @@ impl<'a> Verify<'a> {
                     || !seen.insert(body)
                     || function.arity != 0
                     || !function.variables.is_empty()
-                    || !def.scheme.vars.is_empty()
-                        && !(self.image.complete_callables
+                    || !(def.scheme.vars.is_empty()
+                        || self.image.complete_callables
                             && startup::callable_template(self.source, def))
                     || !def.scheme.constraints.is_empty()
                     || !def.scheme.row_lacks.is_empty()
