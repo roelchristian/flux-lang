@@ -1208,6 +1208,14 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn aligned_multi_input_preserves_sequences_arrays_and_derived_pairs() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/aligned-multi-input.flx"),
+        b"[135 246]\narray [2 2] [135 145 235 245]\n37\n[]\n",
+    );
+}
+
+#[test]
 fn dense_multi_input_preserves_broadcast_and_cartesian_order() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-multi-input.flx"),

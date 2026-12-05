@@ -2045,7 +2045,9 @@ impl<'a> Verify<'a> {
                         Target::Builtin(
                             CoreOp::ArrayRankPair
                             | CoreOp::ArrayRankMany
-                            | CoreOp::ArrayCartesianMany,
+                            | CoreOp::ArrayCartesianMany
+                            | CoreOp::AlignedMap
+                            | CoreOp::SequencePairMap,
                         ),
                         Callee::MultiInput(site),
                     ) if (self.strict_action_claims || self.image.complete_callables)

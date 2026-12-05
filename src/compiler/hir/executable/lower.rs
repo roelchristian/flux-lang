@@ -1267,7 +1267,11 @@ impl<'a> Lower<'a> {
                         Callee::CellMap(CellMapSite::admit(self.source, id)?)
                     }
                     Target::Builtin(
-                        CoreOp::ArrayRankPair | CoreOp::ArrayRankMany | CoreOp::ArrayCartesianMany,
+                        CoreOp::ArrayRankPair
+                        | CoreOp::ArrayRankMany
+                        | CoreOp::ArrayCartesianMany
+                        | CoreOp::AlignedMap
+                        | CoreOp::SequencePairMap,
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::MultiInput(MultiInputSite::admit(self.source, id)?)
                     }
