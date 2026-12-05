@@ -1553,6 +1553,43 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn dense_native_kernels_match_geometry_faults_without_reference_dispatch() {
+    for expression in [
+        "arr.window [1n] [0n] a",
+        "arr.scatter 1n [1n 2n] a a",
+        "arr.contract [1n] [1n] a (#* [2n] [4z 5z])",
+    ] {
+        let source =
+            format!("<< arr\na := #* [3n] [1z 2z 3z]\n!^ =>\n    ! print ({expression})\n");
+        let dir = TempDir::with_script("dense-native-audit", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert!(result.stdout.is_empty());
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn aligned_multi_input_validates_carriers_and_drops_failed_rows() {
     for (expression, entered, returned) in [
         ("@:2 divide [1z 2z] [0z]", 0, 0),

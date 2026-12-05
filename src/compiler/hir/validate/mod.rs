@@ -32,6 +32,10 @@ use operations::{
 };
 use std::collections::{HashMap, HashSet};
 
+pub(super) fn checked_tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    operations::tensor_signature(op, inputs, output) == Some(true)
+}
+
 fn invalid(span: Span, detail: impl Into<String>) -> Error {
     Diagnostic::new(Category::InvalidHir, span, detail).into_error()
 }

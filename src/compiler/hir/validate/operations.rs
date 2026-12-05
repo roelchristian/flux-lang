@@ -303,7 +303,7 @@ fn is_tensor_operation(op: CoreOp) -> bool {
     )
 }
 
-fn tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> Option<bool> {
+pub(super) fn tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> Option<bool> {
     use CoreOp::*;
     let natural = |ty: &Type| *ty == Type::Prim(Prim::N);
     let axes = |ty: &Type| matches!(ty, Type::Seq(n) if natural(n));

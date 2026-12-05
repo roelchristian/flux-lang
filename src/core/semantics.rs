@@ -130,11 +130,27 @@ fn deferred_construction(op: CoreOp, output: &Type) -> bool {
             )
 }
 
+impl CoreOp {
+    /// These tensor kernels validate their layouts and consume values directly.
+    /// None can invoke an authored callable.
+    pub(crate) fn callback_free_tensor(self) -> bool {
+        matches!(
+            self,
+            Self::ArrayContract
+                | Self::ArrayConvolve
+                | Self::ArrayGather
+                | Self::ArrayScatter
+                | Self::ArrayWindow
+        )
+    }
+}
+
 fn callback_free(op: CoreOp) -> bool {
     use CoreOp::*;
-    matches!(
-        op,
-        Add | Sub
+    op.callback_free_tensor()
+        || matches!(
+            op,
+            Add | Sub
             | Mul
             | Div
             | Quotient
@@ -244,7 +260,7 @@ fn callback_free(op: CoreOp) -> bool {
             | LinEigh
             | LinEigvalshRange
             | LinEighRange
-    )
+        )
 }
 
 fn checked_total(op: CoreOp, operands: &[&Type], output: &Type) -> bool {
