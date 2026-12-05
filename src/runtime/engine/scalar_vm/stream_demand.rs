@@ -183,6 +183,26 @@ impl Machine<'_> {
         signature: FoldSignature,
         span: Span,
     ) -> R<()> {
+        let step =
+            self.stream_fold_step(eval, [first, second, plan], seed_position, signature, span)?;
+        self.advance_native(
+            eval,
+            destination,
+            NativeFamily::StreamFold,
+            step,
+            None,
+            span,
+        )
+    }
+
+    pub(super) fn stream_fold_step(
+        &self,
+        eval: &mut Eval<'_>,
+        [first, second, plan]: [V; 3],
+        seed_position: usize,
+        signature: FoldSignature,
+        span: Span,
+    ) -> R<NativeStep> {
         let V::Stream(plan) = plan else {
             return Err(invariant(span, "verified fold lost its stream operand"));
         };
@@ -204,15 +224,7 @@ impl Machine<'_> {
             },
         )?;
         eval.record(Event::VmOwnedStreamFold);
-        let step = graph::GraphStreamPending::start(reader.step(eval)?, eval, span)?;
-        self.advance_native(
-            eval,
-            destination,
-            NativeFamily::StreamFold,
-            step,
-            None,
-            span,
-        )
+        graph::GraphStreamPending::start(reader.step(eval)?, eval, span)
     }
 
     #[inline(never)]

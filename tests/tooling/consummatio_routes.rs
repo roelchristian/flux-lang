@@ -505,3 +505,57 @@ plan := stream.range 1n 2n
         );
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn nested_fold_callbacks_publish_only_completed_consumers() {
+    let source = r#"<< stream
+bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+held := @ (@ fold &bad) 4n
+first := stream.range 1n 1n
+last := stream.range 2n 1n
+empty := stream.take 0n first
+!^ =>
+    ! print (@: held [first empty])
+    ! print (@: held [first last])
+    ! print "after"
+"#;
+    let directory = TempDir::with_script("consummatio-nested-fold", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("nested-fold-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let vm = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(!vm.status.success());
+        assert_eq!(vm.stdout, b"[4 4]\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["stream_fold_owned"], 4);
+        assert_eq!(row["paths"]["stream_fold_published"], 3);
+        assert_eq!(row["paths"]["sequence_map_owned"], 2);
+        assert_eq!(row["paths"]["sequence_map_published"], 1);
+        let mut hir = flux();
+        configure_execution(&mut hir, generic, &[]);
+        let hir = hir
+            .current_dir(directory.path())
+            .args(["--backend", "hir", "main.flx"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            (vm.status, vm.stdout, vm.stderr),
+            (hir.status, hir.stdout, hir.stderr)
+        );
+    }
+}

@@ -174,8 +174,9 @@ of child preflight. Direct stream fold and foldwith calls reuse that reader
 and the checked two-stage return, including when the prefix executes an
 authored body. First-class fold references can saturate through checked unary application.
 Tuple application of immutable fold references and their verified partials
-uses the same continuation after evaluating the operand tuple. Fold
-references passed as native callbacks still need continuation support.
+uses the same continuation after evaluating the operand tuple. The complete native scheduler also retains the outer demand and its result
+scope while a saturated fold reference executes as its callback. Tuple
+calls through unresolved producers remain open.
 
 Generic query materialization also covers Project, Filter, Join, and
 Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.

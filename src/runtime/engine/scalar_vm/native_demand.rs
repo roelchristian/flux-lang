@@ -243,15 +243,15 @@ enum OriginalNativePending {
     Spectral(SpectralPending),
 }
 
-pub(super) struct NativeReturn<Pending = NativePending> {
+pub(super) struct NativeReturn<Pending = NativePending, Parents = Option<Box<DemandParents>>> {
     destination: ReturnSite,
     family: NativeFamily,
     site_span: Span,
-    awaiting: Option<(Activation, Pending, CallbackLease)>,
+    awaiting: Option<(Activation, Pending, CallbackLease<Parents>)>,
     _storage: resources::MemoryReservation,
 }
 
-const NATIVE_RETURN_CHARGE: usize = std::mem::size_of::<NativeReturn<OriginalNativePending>>();
+const NATIVE_RETURN_CHARGE: usize = std::mem::size_of::<NativeReturn<OriginalNativePending, ()>>();
 const _: () = assert!(std::mem::size_of::<NativeReturn>() <= NATIVE_RETURN_CHARGE);
 
 #[cfg(feature = "backend-audit")]
@@ -272,11 +272,58 @@ impl NativeReturn {
     }
 }
 
-struct CallbackLease {
+/// A native callback may open another native cursor without re-entering the
+/// Rust evaluator. Keep the outer cursor and its result scope until that
+/// inner cursor publishes, even when an authored callback suspends the drive.
+struct DemandParent {
+    family: NativeFamily,
+    span: Span,
+    token: NativePending,
+    mark: usize,
+    frame_free: bool,
+}
+
+pub(super) struct DemandParents {
+    entries: resources::TrackedVec<DemandParent>,
+    _storage: resources::MemoryReservation,
+}
+
+struct DemandDrive {
+    destination: ReturnSite,
+    family: NativeFamily,
+    span: Span,
+    parents: Option<Box<DemandParents>>,
+}
+
+impl DemandDrive {
+    fn push_parent(&mut self, parent: DemandParent, call_span: Span) -> R<()> {
+        if self.parents.is_none() {
+            let storage =
+                resources::reserve_for::<DemandParents>(1).map_err(|why| error(call_span, why))?;
+            self.parents = Some(Box::new(DemandParents {
+                entries: resources::TrackedVec::new(),
+                _storage: storage,
+            }));
+        }
+        self.parents
+            .as_mut()
+            .expect("reserved native parents")
+            .entries
+            .try_push(parent)
+            .map_err(|why| error(call_span, why))
+    }
+
+    fn pop_parent(&mut self) -> Option<DemandParent> {
+        self.parents.as_mut()?.entries.pop()
+    }
+}
+
+struct CallbackLease<Parents> {
     register_base: usize,
     scope_base: usize,
     mark: usize,
     frame_free: bool,
+    parents: Parents,
 }
 
 fn partial_request(callback: &V) -> bool {
@@ -319,8 +366,18 @@ impl Machine<'_> {
             let Type::Fun(input, output) = signature else {
                 return Err(invariant(span, "native callback has no unary signature"));
             };
-            self.check_native_leaf_callback(value, input, output, span)?;
+            if !self.checked_fold_demand(value, signature, span)? {
+                self.check_native_leaf_callback(value, input, output, span)?;
+            }
             Ok(None)
+        }
+    }
+
+    fn checked_fold_demand(&self, callable: &V, signature: &Type, span: Span) -> R<bool> {
+        if self.image.code.generic_calls() {
+            captura::checked_fold_callback(callable, signature, span)
+        } else {
+            Ok(false)
         }
     }
 
@@ -424,15 +481,44 @@ impl Machine<'_> {
         eval: &mut Eval<'_>,
         destination: ReturnSite,
         family: NativeFamily,
+        step: NativeStep,
+        reuse: Option<Box<NativeReturn>>,
+        site_span: Span,
+    ) -> R<()> {
+        self.drive_native(
+            eval,
+            DemandDrive {
+                destination,
+                family,
+                span: site_span,
+                parents: None,
+            },
+            step,
+            reuse,
+        )
+    }
+
+    fn drive_native(
+        &mut self,
+        eval: &mut Eval<'_>,
+        mut drive: DemandDrive,
         mut step: NativeStep,
         mut reuse: Option<Box<NativeReturn>>,
-        site_span: Span,
     ) -> R<()> {
         loop {
             match step {
                 NativeStep::Done(value) => {
-                    self.put(destination.dest, value, site_span)?;
-                    eval.record(family.publication());
+                    if let Some(parent) = drive.pop_parent() {
+                        eval.record(drive.family.publication());
+                        eval.finish_frame_scope(parent.mark, &value, |_| parent.frame_free);
+                        eval.record(parent.family.returned());
+                        drive.family = parent.family;
+                        drive.span = parent.span;
+                        step = parent.token.accept(self, eval, value)?;
+                        continue;
+                    }
+                    self.put(drive.destination.dest, value, drive.span)?;
+                    eval.record(drive.family.publication());
                     return Ok(());
                 }
                 NativeStep::Call(request, token) => {
@@ -492,6 +578,32 @@ impl Machine<'_> {
                         } => {
                             let signature =
                                 Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
+                            if self.checked_fold_demand(&callback, &signature, span)? {
+                                let frame_free =
+                                    Eval::application_frame_free(&callback, 1, Some(&output));
+                                drive.push_parent(
+                                    DemandParent {
+                                        family: drive.family,
+                                        span: drive.span,
+                                        token,
+                                        mark,
+                                        frame_free,
+                                    },
+                                    span,
+                                )?;
+                                eval.record(drive.family.entered());
+                                step = self.prepare_saturated_fold(
+                                    eval,
+                                    (callback, argument),
+                                    &signature,
+                                    None,
+                                    false,
+                                    span,
+                                )?;
+                                drive.family = NativeFamily::StreamFold;
+                                drive.span = span;
+                                continue;
+                            }
                             let target =
                                 self.checked_native_callable(eval, &callback, &signature, span)?;
                             let frame_free =
@@ -516,8 +628,8 @@ impl Machine<'_> {
                                         eval.record(Event::VmPartialCall);
                                     }
                                     eval.finish_frame_scope(mark, &value, |_| frame_free);
-                                    eval.record(family.entered());
-                                    eval.record(family.returned());
+                                    eval.record(drive.family.entered());
+                                    eval.record(drive.family.returned());
                                     step = token.accept(self, eval, value)?;
                                     // Immediate native leaves and partial prefixes
                                     // resume this loop, never the Rust call stack.
@@ -623,14 +735,16 @@ impl Machine<'_> {
                     let mut packet = match reuse.take() {
                         Some(packet) => packet,
                         None => Box::new(NativeReturn {
-                            destination,
-                            family,
-                            site_span,
+                            destination: drive.destination,
+                            family: drive.family,
+                            site_span: drive.span,
                             awaiting: None,
                             _storage: resources::reserve(NATIVE_RETURN_CHARGE)
                                 .map_err(|why| error(span, why))?,
                         }),
                     };
+                    packet.family = drive.family;
+                    packet.site_span = drive.span;
                     let register_base = self.regs.len();
                     let scope_base = self.scopes.len();
                     let next = self.image.start(target, env, register_base, scope_base);
@@ -642,6 +756,7 @@ impl Machine<'_> {
                             frame_free,
                             register_base,
                             scope_base,
+                            parents: drive.parents.take(),
                         },
                     ));
                     self.entering_mark = Some(eval.frames.len());
@@ -649,7 +764,7 @@ impl Machine<'_> {
                     if !verify_body {
                         eval.record(Event::VmStreamCallbackTicketEnter);
                     }
-                    eval.record(family.entered());
+                    eval.record(drive.family.entered());
                     return Ok(());
                 }
             }
@@ -688,7 +803,17 @@ impl Machine<'_> {
         eval.record(family.returned());
         let step = token.accept(self, eval, value)?;
         let site_span = packet.site_span;
-        self.advance_native(eval, destination, family, step, Some(packet), site_span)
+        self.drive_native(
+            eval,
+            DemandDrive {
+                destination,
+                family,
+                span: site_span,
+                parents: lease.parents,
+            },
+            step,
+            Some(packet),
+        )
     }
 }
 

@@ -138,9 +138,10 @@ impl Eval<'_> {
         function: Rc<Fun>,
         argument: V,
         input: &Type,
+        tail_target: bool,
         span: Span,
     ) -> R<BoundArgs> {
-        self.begin_application(span, true)?;
+        self.begin_application(span, tail_target)?;
         if self.execution_metrics.is_some() && Rc::strong_count(&function) > 1 {
             self.record(Event::SharedCallableCopy);
         }

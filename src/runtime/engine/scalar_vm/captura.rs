@@ -61,6 +61,24 @@ pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span:
     checked_core_callable(callable, signature, false, span)
 }
 
+/// Only a complete consumer scheduler can use this proof. Ordinary native
+/// applications still reject a saturated fold as an immediate value call.
+pub(super) fn checked_fold_callback(callable: &V, signature: &Type, span: Span) -> R<bool> {
+    let V::Fun(fun) = callable else {
+        return Ok(false);
+    };
+    if !matches!(fun.code, Function::Core(op, ..) if op.stream_fold_seed().is_some())
+        || !fun
+            .bound
+            .as_ref()
+            .is_some_and(|bound| bound.values.len() == 2)
+    {
+        return Ok(false);
+    }
+    checked_core_callable(callable, signature, true, span)?;
+    Ok(true)
+}
+
 fn checked_core_callable(
     callable: &V,
     signature: &Type,
@@ -252,8 +270,29 @@ impl Machine<'_> {
         tuple: Option<crate::hir_eval::resources::SharedValues<V>>,
         span: Span,
     ) -> R<()> {
+        let step =
+            self.prepare_saturated_fold(eval, (callable, argument), signature, tuple, true, span)?;
+        self.advance_native(
+            eval,
+            owner,
+            super::native_demand::NativeFamily::StreamFold,
+            step,
+            None,
+            span,
+        )
+    }
+
+    pub(super) fn prepare_saturated_fold(
+        &self,
+        eval: &mut Eval<'_>,
+        (callable, argument): (V, V),
+        signature: &Type,
+        tuple: Option<crate::hir_eval::resources::SharedValues<V>>,
+        tail_target: bool,
+        span: Span,
+    ) -> R<super::native_demand::NativeStep> {
         let invalid = || invariant(span, "invalid verified fold saturation");
-        if checked_core_callable(&callable, signature, true, span)? {
+        if !checked_fold_callback(&callable, signature, span)? {
             return Err(invalid());
         }
         let (V::Fun(fun), Type::Fun(input, _)) = (callable, signature) else {
@@ -268,7 +307,7 @@ impl Machine<'_> {
             values,
             mut types,
             _memory,
-        } = eval.prepare_native_saturation(fun, argument, input, span)?;
+        } = eval.prepare_native_saturation(fun, argument, input, tail_target, span)?;
         // The canonical witnessed stream application charges the terminal
         // after preparing the complete argument bundle.
         eval.tick(span)?;
@@ -278,7 +317,7 @@ impl Machine<'_> {
             _memory,
             _tuple: tuple,
         };
-        self.start_stream_fold(eval, owner, values, seed, signature, span)
+        self.stream_fold_step(eval, values, seed, signature, span)
     }
 
     #[allow(clippy::too_many_arguments)]

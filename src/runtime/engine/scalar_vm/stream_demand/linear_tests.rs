@@ -317,6 +317,36 @@ fold : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold
     ! print (@@ fold (4n, &bad, stream.range 1n 2n))
 "#;
 
+const FOLD_CALLBACK: &str = r#"<< stream
+add(acc:n):(n -> n) := \item -> + acc item
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+fold_streams : (n -> stream[n] -> n) -> n -> stream[stream[n]] -> n := &stream.foldwith
+with_reducer := @ fold &add
+held := @ with_reducer 0n
+nested := @ (@ fold_streams with_reducer) 0n
+left := stream.range 1n 2n
+right := stream.range 4n 2n
+empty := stream.take 0n left
+plans := stream.from [left right empty]
+!^ =>
+    ! print (@: held [left empty right])
+    ! print (stream.collect (stream.map held plans))
+    ! print (@: nested [plans (stream.from [right])])
+    ! print (@: held [left])
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const FOLD_CALLBACK_FAULT: &str = r#"<< stream
+good(acc:n,item:n):n := + acc item
+bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+held := @ (@ fold &bad) 4n
+!^ =>
+    ! print (stream.fold 1n &good (stream.range 1n 1n))
+    ! print (@: held [(stream.range 1n 1n) (stream.range 2n 1n)])
+    ! print "after"
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 const FOLD_REFERENCE_FAULT: &str = r#"<< stream
 bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
@@ -380,6 +410,8 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
     compare_every_boundary(FOLD_REFERENCE_FAULT, Some(b"before\n"));
     compare_every_boundary(FOLD_TUPLE, Some(b"41\n4122334\n4123\n4\n4123\n"));
     compare_every_boundary(FOLD_TUPLE_FAULT, Some(b"before\n"));
+    compare_every_boundary(FOLD_CALLBACK, Some(b"[3 0 9]\n[3 9 0]\n[12 9]\n[3]\n"));
+    compare_every_boundary(FOLD_CALLBACK_FAULT, Some(b"2\n"));
     let tuple_operand_fault =
         FOLD_TUPLE_FAULT.replace("stream.range 1n 2n", "stream.range 1n (// 1n 0n)");
     compare_every_boundary(&tuple_operand_fault, Some(b"before\n"));
@@ -417,6 +449,7 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
         FOLD,
         FOLD_REFERENCE,
         FOLD_TUPLE,
+        FOLD_CALLBACK,
     ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm
