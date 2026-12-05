@@ -15,7 +15,10 @@ use crate::{
     },
     hir_eval::{
         joins::{JoinCursor, JoinStep},
-        relational::query::demand::{GraphAdmission, RowOperation, Step, Ticket},
+        relational::query::{
+            demand::{GraphAdmission, RowOperation, Step, Ticket},
+            Query,
+        },
     },
 };
 
@@ -177,16 +180,7 @@ impl Machine<'_> {
         let CallArgs::Unary([V::Query(plan)]) = args else {
             return Err(invariant(span, "verified query terminal lost its plan"));
         };
-        let window = self.image.code.query_window_lane()
-            && matches!(call.result(), Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_)));
-        let mut expected = site.callback;
-        let ticket = if site.generic {
-            if !self.image.code.generic_calls() {
-                return Err(invariant(
-                    span,
-                    "generic query demand has no complete callable image",
-                ));
-            }
+        if site.generic {
             let row = if site.operation == CoreOp::QueryProfile {
                 let [input] = call.operands() else {
                     return Err(invariant(span, "generic query profile lost its operand"));
@@ -200,19 +194,13 @@ impl Machine<'_> {
                 None
             }
             .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
-            let mut check = |callback: &V, signature: &Type, at| {
-                self.checked_native_callable(eval, callback, signature, at)
-                    .is_ok()
-            };
-            if Ticket::requires_graph(&plan) {
-                match Ticket::prepare_graph(&plan, &row, eval.p, &mut check)? {
-                    GraphAdmission::Owned(ticket) => Some(ticket),
-                    GraphAdmission::Invalid => None,
-                }
-            } else {
-                Ticket::prepare_generic(&plan, &row, eval.p, &mut check)
-            }
-        } else if site.distinct_terminal {
+            let step = self.prepare_generic_query(eval, site.operation, plan, &row, span)?;
+            return self.advance_native(eval, destination, NativeFamily::Query, step, None, span);
+        }
+        let window = self.image.code.query_window_lane()
+            && matches!(call.result(), Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_)));
+        let mut expected = site.callback;
+        let ticket = if site.distinct_terminal {
             let Type::Table(row) = call.result() else {
                 return Err(invariant(
                     span,
@@ -241,22 +229,62 @@ impl Machine<'_> {
             .filter(|_| expected.is_none())
         }
         .ok_or_else(|| invariant(span, "verified query materialization lost its closed plan"))?;
-        // Same terminal admission before stack reservation and first source.
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedQueryMaterialize);
-        let profile = (site.operation == CoreOp::QueryProfile)
-            .then(|| Profile::new(plan, eval.fuel.remaining(), span));
-        let cursor = if eval.backend == ExecutionBackend::Vm {
-            ticket.open_compact_owned(span)?
-        } else {
-            ticket.open(span)?
-        };
-        let step = query_step(cursor.step(eval)?, eval)?;
-        let step = match profile {
-            Some(profile) => profile.start(step, eval)?,
-            None => step,
-        };
+        let step = open_query_terminal(eval, site.operation, plan, ticket, span)?;
         self.advance_native(eval, destination, NativeFamily::Query, step, None, span)
+    }
+
+    pub(super) fn prepare_generic_query(
+        &self,
+        eval: &mut Eval<'_>,
+        operation: CoreOp,
+        plan: Rc<Query>,
+        row: &Type,
+        span: Span,
+    ) -> R<NativeStep> {
+        if !self.image.code.generic_calls() {
+            return Err(invariant(
+                span,
+                "generic query demand has no complete callable image",
+            ));
+        }
+        let mut check = |callback: &V, signature: &Type, at| {
+            self.checked_native_callable(eval, callback, signature, at)
+                .is_ok()
+        };
+        let ticket = if Ticket::requires_graph(&plan) {
+            match Ticket::prepare_graph(&plan, row, eval.p, &mut check)? {
+                GraphAdmission::Owned(ticket) => Some(ticket),
+                GraphAdmission::Invalid => None,
+            }
+        } else {
+            Ticket::prepare_generic(&plan, row, eval.p, &mut check)
+        }
+        .ok_or_else(|| invariant(span, "verified query materialization lost its closed plan"))?;
+        open_query_terminal(eval, operation, plan, ticket, span)
+    }
+}
+
+fn open_query_terminal(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    plan: Rc<Query>,
+    ticket: Ticket,
+    span: Span,
+) -> R<NativeStep> {
+    // Same terminal admission before stack reservation and first source.
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedQueryMaterialize);
+    let profile = (operation == CoreOp::QueryProfile)
+        .then(|| Profile::new(plan, eval.fuel.remaining(), span));
+    let cursor = if eval.backend == ExecutionBackend::Vm {
+        ticket.open_compact_owned(span)?
+    } else {
+        ticket.open(span)?
+    };
+    let step = query_step(cursor.step(eval)?, eval)?;
+    match profile {
+        Some(profile) => profile.start(step, eval),
+        None => Ok(step),
     }
 }
 

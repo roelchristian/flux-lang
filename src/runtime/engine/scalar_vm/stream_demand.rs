@@ -10,7 +10,7 @@ use crate::{
     hir::{executable::StreamSite, CoreOp},
     hir_eval::streams::{
         CollectArguments, CollectCursor, CollectStep, FoldSignature, GraphDemand, PendingCollect,
-        UnsupportedStreamSource,
+        Plan, UnsupportedStreamSource,
     },
 };
 
@@ -295,46 +295,54 @@ impl Machine<'_> {
         let CallArgs::Unary([V::Stream(plan)]) = args else {
             return Err(invariant(span, "verified collect lost its stream operand"));
         };
-        if let Some((source, at)) = CollectCursor::unsupported_source(&plan, site.generic) {
-            if site.generic
+        let step = self.open_verified_stream(
+            eval,
+            &plan,
+            (site.generic, site.stored.then_some(site.callback)),
+            span,
+        )?;
+        self.advance_native(eval, destination, NativeFamily::Stream, step, None, span)
+    }
+
+    pub(super) fn open_verified_stream(
+        &self,
+        eval: &mut Eval<'_>,
+        plan: &Rc<Plan>,
+        (generic, mut expected): (bool, Option<Option<FunctionId>>),
+        span: Span,
+    ) -> R<NativeStep> {
+        if let Some((source, at)) = CollectCursor::unsupported_source(plan, generic) {
+            if generic
                 && matches!(
                     source,
                     UnsupportedStreamSource::Merge | UnsupportedStreamSource::FlatMap
                 )
             {
                 let reader =
-                    GraphDemand::open(&plan, eval, span, |callback, signature, at, eval| {
+                    GraphDemand::open(plan, eval, span, |callback, signature, at, eval| {
                         self.checked_native_callable(eval, callback, signature, at)
                             .map(|_| ())
                     })?;
                 eval.record(Event::VmOwnedStreamCollect);
-                let step = graph::GraphStreamPending::start(reader.step(eval)?, eval, span)?;
-                return self.advance_native(
-                    eval,
-                    destination,
-                    NativeFamily::Stream,
-                    step,
-                    None,
-                    span,
-                );
+                return graph::GraphStreamPending::start(reader.step(eval)?, eval, span);
             }
             eval.record(Event::VmUnsupportedRoute);
             return Err(invariant(at, "stream source continuation is not VM-owned"));
         }
-        let mut expected = site.stored.then_some(site.callback);
+        let stored = expected.is_some();
         let mut tickets: Tickets = [None, None];
         let explicit_vm = eval.backend == ExecutionBackend::Vm;
-        let reader = CollectCursor::open(&plan, eval, span, site.generic, |callback, eval| {
+        let reader = CollectCursor::open(plan, eval, span, generic, |callback, eval| {
             if let Some((ordinal, f, ty, at)) = callback {
-                let owner = if site.generic {
+                let owner = if generic {
                     self.checked_native_callable(eval, f, ty, at)?
                 } else {
                     Some(self.native_callback(f, ty, at)?)
                 };
-                if site.stored && expected.take() != Some(owner) {
+                if stored && expected.take() != Some(owner) {
                     return Err(invariant(at, "stored stream reaches a foreign callback"));
                 }
-                if explicit_vm && !site.generic {
+                if explicit_vm && !generic {
                     if let (Some(owner), Some(slot)) =
                         (owner, tickets.iter_mut().find(|slot| slot.is_none()))
                     {
@@ -350,12 +358,11 @@ impl Machine<'_> {
             eval.record(Event::VmStreamCallbackTicketBind);
         }
         eval.record(Event::VmOwnedStreamCollect);
-        let step = if site.generic {
-            linear_stream_step(reader.step(eval)?, eval)?
+        if generic {
+            linear_stream_step(reader.step(eval)?, eval)
         } else {
-            stream_step(reader.step(eval)?, tickets, eval)?
-        };
-        self.advance_native(eval, destination, NativeFamily::Stream, step, None, span)
+            stream_step(reader.step(eval)?, tickets, eval)
+        }
     }
 }
 #[cfg(test)]

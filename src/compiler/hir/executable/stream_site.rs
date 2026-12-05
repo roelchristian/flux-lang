@@ -38,14 +38,8 @@ impl StreamSite {
         let operation = call.operation();
         let ty = |id| &source.node(id).ty;
         match (operation, call.operands()) {
-            (CoreOp::StreamCollect, [plan]) => {
-                let Type::Seq(item) = call.result() else {
-                    return None;
-                };
-                if ty(*plan).stream_element()? != item.as_ref() {
-                    return None;
-                }
-            }
+            (CoreOp::StreamCollect, [plan])
+                if Self::collect_signature(ty(*plan), call.result()) => {}
             (CoreOp::StreamFold | CoreOp::StreamFoldWith, [first, second, plan]) => {
                 Self::fold_operands(
                     operation,
@@ -62,6 +56,10 @@ impl StreamSite {
             stored: false,
             generic: true,
         })
+    }
+
+    pub(super) fn collect_signature(input: &Type, output: &Type) -> bool {
+        matches!(output, Type::Seq(item) if input.stream_element() == Some(item.as_ref()))
     }
 
     /// A reference may be constructed and partially applied using the

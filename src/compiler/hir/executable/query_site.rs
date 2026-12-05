@@ -111,8 +111,23 @@ impl QuerySite {
         let [input] = call.operands() else {
             return None;
         };
-        let input_row = source.node(*input).ty.query_row()?;
-        let valid = match (call.operation(), call.result()) {
+        (Self::terminal_signature(call.operation(), &source.node(*input).ty, call.result())
+            && call.lift().is_none()
+            && source.node(origin).callee_type.is_none())
+        .then_some(Self {
+            origin,
+            operation: call.operation(),
+            callback: None,
+            distinct_terminal: false,
+            generic: true,
+        })
+    }
+
+    pub(super) fn terminal_signature(operation: CoreOp, input: &Type, output: &Type) -> bool {
+        let Some(input_row) = input.query_row() else {
+            return false;
+        };
+        match (operation, output) {
             (CoreOp::QueryMaterialize, Type::Table(row)) => equivalent_type(input_row, row),
             (CoreOp::QueryProfile, Type::Record(record)) => {
                 record.tail.is_none()
@@ -130,16 +145,7 @@ impl QuerySite {
                         .all(|name| record.fields.iter().any(|(field, _)| field == name))
             }
             _ => false,
-        };
-        (valid && call.lift().is_none() && source.node(origin).callee_type.is_none()).then_some(
-            Self {
-                origin,
-                operation: call.operation(),
-                callback: None,
-                distinct_terminal: false,
-                generic: true,
-            },
-        )
+        }
     }
 
     pub(super) fn can_stage(op: CoreOp, window_lane: bool) -> bool {
