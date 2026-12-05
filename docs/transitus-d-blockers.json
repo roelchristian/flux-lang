@@ -44,8 +44,8 @@
           "reason": "All current query materialization stages own their keys and summaries. General aggregate image capacity and broader callable and row evidence still require qualification."
         },
         {
-          "reproduction": "Run open_record_instances_preserve_residual_rows_across_call_forms and open_record_signature_requires_fixed_fields_and_consistent_residuals.",
-          "reason": "Strict composed actions now own the open-row projection example, including direct, forwarded, indirect and partial calls and returns. Callable contracts with additional row exclusions and other row operations still need qualification."
+          "reproduction": "Run open_record_instances_preserve_residual_rows_across_call_forms and open_record_fields_preserve_ordinary_and_residual_type_evidence.",
+          "reason": "Strict composed actions now own the open-row projection example, including independently quantified field types, forwarded prefixes, indirect and partial calls, and callbacks. Collection-lifted projection and callable contracts with additional row exclusions still need qualification."
         },
         {
           "reproduction": "Run checked_numeric_operators_preserve_authored_domains and constrained_operators_reject_forged_operand_and_class_evidence.",

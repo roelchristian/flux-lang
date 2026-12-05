@@ -278,8 +278,10 @@ rows. Call admission verifies every fixed field and the consistency of
 repeated residual rows. Definition admission permits quantified row
 exclusions supplied by the fixed fields of every occurrence. Open-row
 projection uses the checked label, and return specialization uses the
-existing invocation evidence. Differential tests cover reordered fields,
-forwarding, partial application and returned rows. Additional row
+existing invocation evidence. Fixed fields can carry quantified value
+types, including aggregate values. Differential tests cover reordered
+fields, forwarding with a larger fixed prefix, indirect calls, partial
+application, callback invocation, and returned rows. Additional row
 exclusions and other row operations still need qualification.
 
 ## Constrained scalar arithmetic — D-B02

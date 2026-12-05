@@ -78,6 +78,49 @@ prefixed(seed:z,row:.{x:z, | ~r}):z := + seed (.x row)
 }
 
 #[test]
+fn open_record_fields_preserve_ordinary_and_residual_type_evidence() {
+    compare_instances(
+        r#"
+get(row:.{value:~a, | ~r}):~a := .value row
+forward(row:.{value:~a, flag:b, | ~r}):~a := get row
+keep(row:.{value:~a, | ~r}):.{value:~a, | ~r} := row
+!^ =>
+    ! print (get .{extra := "left", value := 7z})
+    ! print (forward .{value := "payload", flag := 1b, spare := 0z})
+    ! print (@ &get .{extra := 9z, value := ?1 11z})
+    ! print (keep .{extra := "retained", value := [2z 3z]})
+    ! print (@: &get [.{value := 4z, flag := 0b} .{value := 6z, flag := 1b}])
+"#,
+        b"7\npayload\n?1 11\n{extra := retained; value := [2 3]}\n[4 6]\n",
+    );
+}
+
+#[test]
+fn open_record_projection_requires_its_fixed_field_and_type() {
+    let field_type = Type::Var(1);
+    let row = Type::Record(crate::types::Row {
+        fields: vec![("value".into(), field_type.clone())],
+        tail: Some(2),
+    });
+    assert_eq!(
+        structural_projection(&row, "value", &field_type, true),
+        Some(u8::MAX)
+    );
+    assert_eq!(
+        structural_projection(&row, "value", &field_type, false),
+        None
+    );
+    assert_eq!(
+        structural_projection(&row, "other", &field_type, true),
+        None
+    );
+    assert_eq!(
+        structural_projection(&row, "value", &Type::Var(3), true),
+        None
+    );
+}
+
+#[test]
 fn open_record_signature_requires_fixed_fields_and_consistent_residuals() {
     let parsed = parser::parse("get(row:.{x:z, | ~r}):z := .x row").unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

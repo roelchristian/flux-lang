@@ -1036,11 +1036,21 @@ fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool) -> bool {
                 visit(key, actions, open_rows) && visit(value, actions, open_rows)
             }
             Type::Action(item) if actions => visit(item, actions, open_rows),
+            // Callable admission independently checks that both the value
+            // variable and the residual row have lexical signature evidence.
+            Type::Var(_) => open_rows,
             Type::Prim(_) | Type::Nominal(_) => true,
             _ => false,
         }
     }
-    crate::types::admissible_owned_type(ty) && visit(ty, actions, open_rows)
+    if !crate::types::admissible_owned_type(ty) {
+        return false;
+    }
+    let open_rows = open_rows
+        && ty
+            .find_map(|part| matches!(part, Type::Record(row) if row.tail.is_some()).then_some(()))
+            .is_some();
+    visit(ty, actions, open_rows)
 }
 
 fn structural_type(ty: &Type) -> bool {
