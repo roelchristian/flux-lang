@@ -165,13 +165,18 @@ prepare or invoke its callback; a failing callback factory still fails
 before the consumer is entered. Immediate native results and partial
 applications use the same scheduler handoff.
 
-Linear stream demand supports sequence/range/repeat sources and composed
-Map, Filter, TakeWhile, Take, Drop, Batch, Window and Scan stages. Generic
-query demand supports Source, Limit, Distinct, Sort, Reshape and Window.
-Neither list establishes closure: stream generators, merge and flat-map,
-plus query Project, Filter, Join and Aggregate still lack generic owned
-demand. Typed preflight rejects these plans before cursor allocation or
-pull; it does not delegate them to HIR.
+Generic stream collection supports Sequence, Range, Repeat, Iterate,
+Unfold, Zip, Concat, Interleave, and dependent FlatMap sources with
+Map, Filter, TakeWhile, Take, Drop, Batch, Window, and Scan stages.
+The graph cursor verifies callbacks in a generated child against the
+active image before opening it. The dependent depth check remains ahead
+of child preflight. Stream fold and foldwith still need VM continuations.
+
+Generic query materialization also covers Project, Filter, Join, and
+Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.
+The owned query path supports profiling, and verified plan descriptions
+can be returned without materialization. These changes leave the full
+language coverage and controlled resource gates open.
 
 Table row transport and structural projection preserve physical schema
 and render order while permitting closed tuples, records, nominal values
@@ -361,8 +366,8 @@ the eligible startup owner rather than trusting physical initializer
 counts. Four focused tests pass exact output/errors, logical work, every
 work/poll cutoff in bounded cases, malformed-source metadata and unchanged
 strict refusal. A separate 48-observation replay matches clean baseline
-HIR/Preview results and logical/wire counters. The unsupported graph
-protocol remains unsupported; reference guards are unchanged.
+HIR/Preview results and logical/wire counters. At that checkpoint the graph protocol still lacked VM ownership. Later
+graph collection changes preserve the same reference guards.
 
 The D-B08 evidence fix records actual outer public ingress once for each
 evaluation, consumes provenance before delegated wrappers or host reentry
