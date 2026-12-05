@@ -1,0 +1,28 @@
+<< stream
+<< query
+inc(x:n):n := + x 1n
+divide(x:n):n := // 10n x
+project(row:.{k:~a, note:s}):.{key:~a} := .{key := .k row}
+key(row:.{key:n}):n := .key row
+from_values := &stream.from
+push := &stream.map
+limit := &stream.take
+fresh := @ from_values [3n 1n 2n]
+moved := @ (@ push &inc) fresh
+trim := @ limit 2n
+bad_tail := @ (@ push &divide) (@ from_values [0n])
+rows := &query.from
+select : (.{k:~a, note:s} -> .{key:~a}) -> query[.{k:~a, note:s}] -> query[.{key:~a}] := &query.select
+assemble := @ select &project
+plan := @ assemble (@ rows #[.{k := 2n, note := "b"} .{k := 1n, note := "a"}])
+ordered := @@ &query.sort (&key, 0b, plan)
+paired := @@ &query.left (&key, &key, ordered, @ rows #[.{key := 2n}])
+!^ =>
+    ! print "constructed"
+    ! print (stream.collect (@ trim moved))
+    ! print (stream.collect (@ (@ limit 0n) bad_tail))
+    ! print (stream.collect (@@ &stream.zip (@ trim moved, @ from_values ["x" "y"])))
+    ! print (query.run ordered)
+    ! print (query.run paired)
+    ! print (@: &stream.collect (@: from_values [[2n] [5n]]))
+    ! print (query.run (@@ select (&project, @ rows #[.{k := "x", note := "other"}])))

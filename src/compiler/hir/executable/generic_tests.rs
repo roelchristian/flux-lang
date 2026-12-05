@@ -2327,6 +2327,14 @@ fn terminal_references_preserve_nested_demand_and_work() {
 }
 
 #[test]
+fn deferred_plan_references_preserve_inert_construction_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/deferred-plan-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/deferred-plan-references.stdout"),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"

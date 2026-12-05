@@ -299,11 +299,14 @@ pub(super) fn leaf_reference(
             if !complete_demand && matches!(op, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil) {
                 return false;
             }
-            let schema_verified = op != CoreOp::CsvDecode
-                || node.table_schema.is_some()
-                    && source.instance_schema(&node.ty) == node.table_schema;
-            (schema_verified
-                && NativeCallableContract::admit_in(Some(source), op, &node.ty, true).is_some())
+            NativeCallableContract::admit_reference(
+                Some(source),
+                op,
+                &node.ty,
+                node.table_schema.as_deref(),
+                true,
+            )
+            .is_some()
                 || StreamSite::fold_reference(op, &node.ty).is_some()
                 || complete_demand
                     && CollectionReference::admit(

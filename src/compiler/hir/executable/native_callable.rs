@@ -1,6 +1,6 @@
 //! Reference-independent contracts for immediate native value invocation.
-//! Constructing an inert host action and executing that action are separate
-//! obligations. This module never grants authority or owns a force.
+//! Constructing an action or a deferred plan only retains its operands.
+//! Execution and demand have separate ownership proofs.
 use super::*;
 use crate::{
     builtins::{Availability, Effect},
@@ -13,6 +13,7 @@ pub(crate) enum NativeCallableContract {
     Leaf,
     InertHostAction,
     InertContext,
+    DeferredConstructor,
     ValueTransport,
 }
 
@@ -61,6 +62,16 @@ impl NativeCallableContract {
             return Self::host_constructor(program, operation, &inputs, output, template)
                 .then_some(Self::InertHostAction);
         }
+        if contract.effect == Effect::Pure
+            && contract.callbacks == CallbackBehavior::DeferredConstruction
+        {
+            return (passive_input(output, template)
+                && inputs.iter().all(|input| passive_input(input, template))
+                && super::super::validate::deferred_signature(
+                    program, operation, &inputs, output,
+                ))
+            .then_some(Self::DeferredConstructor);
+        }
         if contract.callbacks != CallbackBehavior::NoCallbacks {
             return None;
         }
@@ -80,6 +91,31 @@ impl NativeCallableContract {
             )
         };
         (contract.effect == Effect::Pure && leaf).then_some(Self::Leaf)
+    }
+
+    /// Verify any attached physical layout against the same checked type.
+    pub(crate) fn admit_reference(
+        program: Option<&HirProgram>,
+        operation: CoreOp,
+        signature: &Type,
+        schema: Option<&crate::hir::TableSchema>,
+        template: bool,
+    ) -> Option<Self> {
+        let contract = Self::admit_in(program, operation, signature, template)?;
+        let layout = || program.and_then(|program| program.instance_schema(signature));
+        let matches_layout = match contract {
+            Self::DeferredConstructor if operation.deferred_query() => {
+                let expected = layout();
+                (expected.is_some() || template && signature.find_map(Type::variable_id).is_some())
+                    && schema.is_none_or(|schema| expected.as_deref() == Some(schema))
+            }
+            Self::DeferredConstructor => schema.is_none(),
+            _ if operation == CoreOp::CsvDecode => {
+                schema.is_some() && layout().as_deref() == schema
+            }
+            _ => true,
+        };
+        matches_layout.then_some(contract)
     }
 
     /// Retrieve an existing checked value without changing its nominal,
@@ -142,6 +178,68 @@ fn passive_input(ty: &Type, template: bool) -> bool {
 mod tests {
     use super::*;
     use crate::types::NominalId;
+
+    #[test]
+    fn deferred_references_require_exact_callback_and_query_layout_witnesses() {
+        let arrow = |a, b| Type::Fun(Box::new(a), Box::new(b));
+        let n = Type::Prim(Prim::N);
+        let stream = Type::stream(n.clone());
+        let filter = |output| {
+            arrow(
+                arrow(n.clone(), output),
+                arrow(stream.clone(), stream.clone()),
+            )
+        };
+        assert_eq!(
+            NativeCallableContract::admit(
+                CoreOp::StreamFilter,
+                &filter(Type::Prim(Prim::B)),
+                false
+            ),
+            Some(NativeCallableContract::DeferredConstructor)
+        );
+        assert_eq!(
+            NativeCallableContract::admit(CoreOp::StreamFilter, &filter(n.clone()), false),
+            None
+        );
+        assert_eq!(
+            NativeCallableContract::admit(
+                CoreOp::StreamCollect,
+                &arrow(stream, Type::Seq(Box::new(n.clone()))),
+                false,
+            ),
+            None
+        );
+
+        let parsed = crate::parser::parse("value := 1n").unwrap();
+        let prepared = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let row = Type::Record(crate::types::Row {
+            fields: vec![("key".into(), n.clone())],
+            tail: None,
+        });
+        let signature = arrow(Type::Table(Box::new(row.clone())), Type::query(row));
+        let schema = program.instance_schema(&signature).unwrap();
+        let wrong_layout = crate::hir::TableSchema::Positional(vec![n]);
+        for (layout, expected) in [
+            (
+                Some(schema.as_ref()),
+                Some(NativeCallableContract::DeferredConstructor),
+            ),
+            (Some(&wrong_layout), None),
+        ] {
+            assert_eq!(
+                NativeCallableContract::admit_reference(
+                    Some(program),
+                    CoreOp::QueryFrom,
+                    &signature,
+                    layout,
+                    false,
+                ),
+                expected
+            );
+        }
+    }
 
     fn print_signature() -> Type {
         Type::Fun(

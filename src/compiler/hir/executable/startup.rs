@@ -118,17 +118,24 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
             ExprKind::Reference(Target::Builtin(operation)) => {
                 node.lift_mode.is_none()
                     && node.callee_type.is_none()
-                    && (node.table_schema.is_none()
-                        && super::NativeCallableContract::admit(operation, &node.ty, true)
-                            .is_some()
-                        || super::CollectionReference::admit(
-                            source,
-                            operation,
-                            &node.ty,
-                            node.table_schema.as_deref(),
-                            None,
-                        )
-                        .is_some())
+                    && (super::NativeCallableContract::admit_reference(
+                        Some(source),
+                        operation,
+                        &node.ty,
+                        node.table_schema.as_deref(),
+                        true,
+                    )
+                    .is_some_and(|contract| {
+                        node.table_schema.is_none()
+                            || contract == super::NativeCallableContract::DeferredConstructor
+                    }) || super::CollectionReference::admit(
+                        source,
+                        operation,
+                        &node.ty,
+                        node.table_schema.as_deref(),
+                        None,
+                    )
+                    .is_some())
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
                 map_site::leaf_reference(source, id, false, false, None)

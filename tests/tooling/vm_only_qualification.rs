@@ -179,6 +179,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/terminal-references.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/deferred-plan-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/deferred-plan-references.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/sequence-products.flx"),
                 0,
                 "[(1, a, 0b) (2, b, 1b)]\n[(1, a, 0b) (1, b, 0b) (2, a, 0b) (2, b, 0b)]\n[(1, t, 1b)]\n[(1, t, 1b)]\n[]\n[(x, 1) (y, 2)]\n",

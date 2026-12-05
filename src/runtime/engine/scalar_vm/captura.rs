@@ -80,8 +80,16 @@ pub(super) fn instantiate_native_reference(
         return Ok(value);
     };
     let admissible = |signature: &Type, layout: Option<&crate::hir::TableSchema>, template| {
-        layout.is_none() && NativeCallableContract::admit(*operation, signature, template).is_some()
-            || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
+        NativeCallableContract::admit_reference(
+            Some(program),
+            *operation,
+            signature,
+            layout,
+            template,
+        )
+        .is_some_and(|contract| {
+            layout.is_none() || contract == NativeCallableContract::DeferredConstructor
+        }) || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
     };
     if fun.bound.is_some()
         || declared.find_map(Type::variable_id).is_none()
@@ -212,28 +220,27 @@ fn checked_core_callable(
                 .is_some()
         });
     if count >= spec.arity
-        || *operation == CoreOp::CsvDecode
-            && (schema.is_none()
-                || program
-                    .and_then(|source| source.instance_schema(declared))
-                    .as_ref()
-                    != schema.as_ref())
         || !verified_fold
             && !verified_map
             && !verified_collection
-            && !NativeCallableContract::admit_in(program, *operation, declared, false).is_some_and(
-                |contract| {
-                    contract != NativeCallableContract::InertContext
-                        || program
-                            .zip(fun.context_origin)
-                            .is_some_and(|(source, origin)| {
-                                ContextSite::admit_reference_instance(
-                                    source, origin, *operation, declared,
-                                )
-                                .is_some()
-                            })
-                },
+            && !NativeCallableContract::admit_reference(
+                program,
+                *operation,
+                declared,
+                schema.as_deref(),
+                false,
             )
+            .is_some_and(|contract| {
+                contract != NativeCallableContract::InertContext
+                    || program
+                        .zip(fun.context_origin)
+                        .is_some_and(|(source, origin)| {
+                            ContextSite::admit_reference_instance(
+                                source, origin, *operation, declared,
+                            )
+                            .is_some()
+                        })
+            })
         || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
         || fun
             .instance
