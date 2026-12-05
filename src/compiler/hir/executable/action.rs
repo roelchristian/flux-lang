@@ -88,6 +88,23 @@ impl ContextSite {
                     if equivalent_type(input, &source.node(*argument).ty)
                         && equivalent_type(output, &node.ty))
             }
+            ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands)
+                if self.op == CoreOp::ActionMap =>
+            {
+                let [callable, argument] = operands.as_slice() else {
+                    return false;
+                };
+                let Type::Tuple(arguments) = &source.node(*argument).ty else {
+                    return false;
+                };
+                let [first, second] = arguments.as_slice() else {
+                    return false;
+                };
+                matches!(&source.node(*callable).ty, Type::Fun(callback, residual)
+                    if equivalent_type(callback, first)
+                        && matches!(residual.as_ref(), Type::Fun(input, output)
+                            if equivalent_type(input, second) && equivalent_type(output, &node.ty)))
+            }
             ExprKind::Call(Target::Builtin(operation), _) => self.op == *operation,
             ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
             _ => false,

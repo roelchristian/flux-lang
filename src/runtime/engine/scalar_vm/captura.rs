@@ -1,4 +1,5 @@
 //! Use the checked reference-independent callable primitives, not Eval::eval.
+use super::super::call_args::CallArgs;
 use super::*;
 use crate::hir::CoreOp;
 
@@ -86,6 +87,13 @@ pub(super) fn is_saturated_eager_map(callable: &V) -> bool {
         if fun.bound.is_some()
             && matches!(&fun.code, Function::Core(operation, declared, None)
                 if crate::hir::executable::eager_map_reference(*operation, declared)))
+}
+
+pub(super) fn is_saturated_action_map(callable: &V) -> bool {
+    matches!(callable, V::Fun(fun)
+        if fun.bound.is_some()
+            && matches!(&fun.code, Function::Core(CoreOp::ActionMap, declared, None)
+                if crate::hir::executable::action_map_reference(declared)))
 }
 
 fn checked_core_callable(
@@ -186,7 +194,6 @@ impl Machine<'_> {
         mut mark: usize,
         span: Span,
     ) -> R<()> {
-        use super::super::call_args::CallArgs;
         let invalid = || invariant(span, "dynamic VM callable has no verified body or leaf");
         let source = self.image.code.code[at.0 as usize].source;
         let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &eval.p.node(source).kind else {
@@ -262,32 +269,16 @@ impl Machine<'_> {
                     span,
                 )
             }
-            Function::Core(CoreOp::ActionMap, declared, None)
-                if fun.bound.is_some()
-                    && crate::hir::executable::action_map_reference(declared) =>
-            {
-                if checked_core_callable(&callable, &signature, true, span)? {
-                    return Err(invalid());
-                }
-                eval.record(Event::VmIndirectCall);
-                let pending = eval.prepare_apply(
-                    callable,
-                    CallArgs::unary(argument),
-                    Some(CallArgs::unary(input.as_ref().clone())),
-                    Some(output.as_ref().clone()),
-                    span,
-                    Some(&mut mark),
-                )?;
-                let Evaluation::Value(mut value) = pending else {
-                    return Err(invalid());
-                };
+            Function::Core(..) if is_saturated_action_map(&callable) => {
                 let source = self.image.code.code[at.0 as usize].source;
-                let owner = crate::hir::executable::ContextSite::action_functor(source);
-                if !owner.owns_dynamic_origin(eval.p) {
-                    return Err(invalid());
-                }
-                super::super::contexts::own_context(&mut value, owner, span)?;
-                eval.record(Event::VmContextActionConstructed);
+                let value = Self::prepare_action_map(
+                    eval,
+                    (callable, argument),
+                    &signature,
+                    source,
+                    span,
+                    &mut mark,
+                )?;
                 self.put(dest, value, span)
             }
             // The checked Core contract distinguishes ordinary leaf values
@@ -326,6 +317,42 @@ impl Machine<'_> {
             }
             Function::OrderedCarrier(_) => Err(invalid()),
         }
+    }
+
+    pub(super) fn prepare_action_map(
+        eval: &mut Eval<'_>,
+        (callable, argument): (V, V),
+        signature: &Type,
+        source: ExprId,
+        span: Span,
+        mark: &mut usize,
+    ) -> R<V> {
+        let invalid = || invariant(span, "invalid verified Action map application");
+        let Type::Fun(input, output) = signature else {
+            return Err(invalid());
+        };
+        let owner = crate::hir::executable::ContextSite::action_functor(source);
+        if !is_saturated_action_map(&callable)
+            || checked_core_callable(&callable, signature, true, span)?
+            || !owner.owns_dynamic_origin(eval.p)
+        {
+            return Err(invalid());
+        }
+        eval.record(Event::VmIndirectCall);
+        let pending = eval.prepare_apply(
+            callable,
+            CallArgs::unary(argument),
+            Some(CallArgs::unary(input.as_ref().clone())),
+            Some(output.as_ref().clone()),
+            span,
+            Some(mark),
+        )?;
+        let Evaluation::Value(mut value) = pending else {
+            return Err(invalid());
+        };
+        super::super::contexts::own_context(&mut value, owner, span)?;
+        eval.record(Event::VmContextActionConstructed);
+        Ok(value)
     }
 
     pub(super) fn prepare_saturated_map(
@@ -715,7 +742,6 @@ impl Machine<'_> {
         mut mark: usize,
         span: Span,
     ) -> R<()> {
-        use super::super::call_args::CallArgs;
         let invalid = || invariant(span, "verified captured call left its operand ownership");
         let V::Fun(fun) = &callable else {
             return Err(invalid());

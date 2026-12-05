@@ -1642,7 +1642,11 @@ impl<'a> Verify<'a> {
                 let Type::Tuple(types) = &node.ty else {
                     return Err(invalid("tuple result lacks a closed tuple type"));
                 };
-                if !structural_type(&node.ty) || items.len() != types.len() {
+                if !(structural_type(&node.ty)
+                    || self.strict_action_claims
+                        && constructor_evidence::carrier_template(&node.ty))
+                    || items.len() != types.len()
+                {
                     return Err(invalid(
                         "tuple operands do not match the closed result type",
                     ));

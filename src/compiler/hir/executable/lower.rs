@@ -913,7 +913,11 @@ impl<'a> Lower<'a> {
                 let Type::Tuple(types) = &node.ty else {
                     return None;
                 };
-                if !structural_type(&node.ty) || items.len() != types.len() {
+                if !(structural_type(&node.ty)
+                    || self.strict_action_claims
+                        && constructor_evidence::carrier_template(&node.ty))
+                    || items.len() != types.len()
+                {
                     return None;
                 }
                 self.emit(

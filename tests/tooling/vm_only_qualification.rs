@@ -40,7 +40,7 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
             (
                 include_str!("../fixtures/consummatio/lexical-action-map-reference.flx"),
                 0,
-                "constructed\nsource\n7\nsource\n7\nsource\n8\n?1 4\n[5 7]\n",
+                "constructed\nsource\n7\nsource\n7\nsource\n8\nsource\n9\n?1 4\n[5 7]\n",
             ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
