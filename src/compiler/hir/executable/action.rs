@@ -47,6 +47,54 @@ impl<'a> PlainAction<'a> {
     }
 }
 
+/// A checked block finalizes by forcing primary and cleanup actions in
+/// order, then passing both typed outcomes to its settlement call.
+pub(crate) fn finalization_body(source: &HirProgram, scope: ExprId) -> bool {
+    let Some(action) = PlainAction::admit(source, scope) else {
+        return false;
+    };
+    let [Step::Define(primary), Step::Define(cleanup)] = action.steps else {
+        return false;
+    };
+    let forced_binding = |definition: &Definition| {
+        let node = source.node(definition.body);
+        let ExprKind::Call(Target::Builtin(CoreOp::Execute), operands) = &node.kind else {
+            return None;
+        };
+        let [operand] = operands.as_slice() else {
+            return None;
+        };
+        let operand_id = *operand;
+        let operand = source.node(operand_id);
+        let ExprKind::Load(binding) = operand.kind else {
+            return None;
+        };
+        (definition.formals.is_empty() && action_force_type(source, definition.body, operand_id))
+            .then_some((binding, &node.ty))
+    };
+    let (
+        Some((first, Type::Result(primary_value, _))),
+        Some((second, Type::Result(cleanup_value, _))),
+    ) = (forced_binding(primary), forced_binding(cleanup))
+    else {
+        return false;
+    };
+    let Some(tail) = action.tail else {
+        return false;
+    };
+    let ExprKind::Call(Target::Symbol(_), operands) = &source.node(tail).kind else {
+        return false;
+    };
+    let [outcome, cleanup_outcome] = operands.as_slice() else {
+        return false;
+    };
+    first != second
+        && **cleanup_value == Type::Prim(Prim::Unit)
+        && matches!(action.payload, Type::Result(output, _) if equivalent_type(primary_value, output))
+        && matches!(source.node(*outcome).kind, ExprKind::Load(symbol) if symbol == primary.symbol)
+        && matches!(source.node(*cleanup_outcome).kind, ExprKind::Load(symbol) if symbol == cleanup.symbol)
+}
+
 /// A suspended, ordinary contextual operation with no traversal, open
 /// evidence, or native callback. The callback register gets a separate
 /// checked executable owner, not just a matching type.

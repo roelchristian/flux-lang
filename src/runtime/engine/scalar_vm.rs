@@ -2590,6 +2590,15 @@ impl<'a> Machine<'a> {
                             self.regs.truncate(self.active.base);
                             self.active = resume.caller;
                             self.put(resume.dest, value, span)?;
+                            if eval.backend == ExecutionBackend::Vm
+                                && eval.execution_metrics.is_some()
+                                && crate::hir::executable::finalization_body(
+                                    eval.p,
+                                    resume.target.scope,
+                                )
+                            {
+                                eval.record(Event::VmFinalizationReturned);
+                            }
                         }
                         Return::Root => {
                             if let Some(handler) = &mut on_root_return {

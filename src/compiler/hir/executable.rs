@@ -10,8 +10,8 @@ mod captura;
 pub(crate) use call_evidence::{CallWitness, EvidenceSite};
 mod host_leaf;
 
-pub(crate) use action::ContextSite;
 use action::{action_force_type, PlainAction};
+pub(crate) use action::{finalization_body, ContextSite};
 use startup::StartupImport;
 mod lower;
 pub(crate) mod ownership;

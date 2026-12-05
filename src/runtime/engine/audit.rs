@@ -357,6 +357,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
             ]),
         ),
         ("host_force", metrics.vm_host_leaf_entered),
+        ("finalize", metrics.vm_finalization_returns),
         (
             "suspend",
             total(&[
@@ -551,6 +552,7 @@ mod tests {
         extend_vm_feature_paths(&mut row, counters.snapshot());
         for name in [
             "host_force",
+            "finalize",
             "suspend",
             "shape_guard",
             "pattern_match",
@@ -564,6 +566,7 @@ mod tests {
         }
         for (event, name) in [
             (Event::VmHostLeafEntered, "host_force"),
+            (Event::VmFinalizationReturned, "finalize"),
             (Event::VmNestedActionConstructed, "suspend"),
             (Event::VmShapeCall, "shape_guard"),
             (Event::VmMatchDispatched, "pattern_match"),
@@ -583,7 +586,6 @@ mod tests {
         assert_eq!(row["paths"]["relational_kernel"], 2);
         assert_eq!(row["paths"]["suspend"], 2);
         // No invented proxies for proof obligations without an event ABI.
-        assert!(row["paths"].get("finalize").is_none());
         assert_eq!(row["paths"]["tail_transfer"], 0);
     }
 

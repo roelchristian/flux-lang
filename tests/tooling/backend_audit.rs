@@ -281,6 +281,34 @@ fn embedding_child() {
 
 #[cfg(feature = "backend-audit")]
 #[test]
+fn strict_audit_witnesses_completed_authored_finalizations() {
+    let dir = TempDir::new("strict-finalization-audit");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("benchmarks/qualification/transitus/finalization.flx");
+    for optimize in ["0", "1"] {
+        let proof = dir.join(format!("finalization-{optimize}.jsonl"));
+        let result = flux()
+            .args(["--backend", "vm"])
+            .arg(&source)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert_eq!(
+            result.stdout,
+            b"suspended\nwork\ncleanup\nok 19\nwork\ncleanup\nerr primary_failed primary\nwork\ncleanup\nerr cleanup_failed 11\nwork\ncleanup\nerr both_failed primary err 11\nwork\ncleanup\nerr both_failed primary err 11\n",
+        );
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(proof).unwrap()).unwrap();
+        assert_eq!(row["paths"]["finalize"], 5);
+        assert_eq!(row["hir_eval_entries"], 0);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
 fn strict_audit_witnesses_a_vm_input_shape_guard_that_rejects() {
     let dir = TempDir::new("strict-shape-fault-audit");
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
