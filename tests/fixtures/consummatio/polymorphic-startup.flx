@@ -1,0 +1,13 @@
+<< arr
+cross := &*:3
+windows := &arr.windows
+id(x:~a):~a := x
+identity := &id
+
+!^ =>
+    ! print (@@ cross ([1z 2z], ["a"], [1b]))
+    ! print (@@ cross (["a"], [4z], [0b]))
+    ! print (@@ windows (2n, [1z 2z 3z]))
+    ! print (@@ windows (2n, ["a" "b"]))
+    ! print (@ identity "ok")
+    ! print (@ identity 8z)

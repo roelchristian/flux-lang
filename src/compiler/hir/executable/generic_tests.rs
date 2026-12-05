@@ -1711,3 +1711,11 @@ fn generic_sequence_kernels_preserve_types_and_work_across_instances() {
         b"[(1, t, 1b)]\n[(u, 2, 0b)]\n[(1, x, 1b) (1, y, 1b) (2, x, 1b) (2, y, 1b)]\n[[2 3] [3 4]]\n[[hi there]]\n?1 [b a]\n[2 4]\n",
     );
 }
+
+#[test]
+fn polymorphic_startup_publishes_callables_once_for_distinct_instances() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/polymorphic-startup.flx"),
+        b"[(1, a, 1b) (2, a, 1b)]\n[(a, 4, 0b)]\n[[1 2] [2 3]]\n[[a b]]\nok\n8\n",
+    );
+}

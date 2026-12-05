@@ -2,11 +2,11 @@
 //! Describing or claiming a schedule does not reserve runtime slots, call a
 //! function, evaluate a global, force the entry action or grant host authority.
 use super::{
-    diagnose, scalar, vm_whole_type, Error, ExecutableModule, ExecutionIr, ExprId, FunctionId,
-    Origin, Span, Ty, MAX_NODES,
+    diagnose, generic_value_template, map_site, scalar, signature_variables, vm_whole_type, Error,
+    ExecutableModule, ExecutionIr, ExprId, FunctionId, Origin, Span, Ty, MAX_NODES,
 };
 use crate::{
-    hir::{Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite},
+    hir::{Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite, Target},
     types::Type,
 };
 use std::{borrow::Cow, fmt::Write, rc::Rc};
@@ -63,7 +63,9 @@ impl StartupClaim {
     }
 
     pub(super) fn register_type(&self, ty: &Type) -> bool {
-        value_type(ty) || matches!(self, Self::LiteralRows(proof) if proof.contains_result(ty))
+        value_type(ty)
+            || callable_template_type(ty)
+            || matches!(self, Self::LiteralRows(proof) if proof.contains_result(ty))
     }
 
     fn kernel(&self, ir: ExecutionIr<'_>, owner: Origin, id: ExprId) -> Option<NativeKernelSite> {
@@ -88,6 +90,45 @@ pub(super) fn value_type(ty: &Type) -> bool {
             .is_none()
 }
 
+fn callable_template_type(ty: &Type) -> bool {
+    matches!(ty, Type::Fun(..)) && generic_value_template(ty)
+}
+
+/// A generalized eager value can construct one inert callable without having
+/// an instance. Any body or native reference is verified by its ordinary owner.
+pub(super) fn callable_template(source: &HirProgram, def: &Definition) -> bool {
+    let node = source.node(def.body);
+    !def.scheme.vars.is_empty()
+        && def.scheme.constraints.is_empty()
+        && def.scheme.row_lacks.is_empty()
+        && def.formals.is_empty()
+        && def.scheme.ty == node.ty
+        && callable_template_type(&node.ty)
+        && signature_variables(&node.ty)
+            .iter()
+            .all(|id| def.scheme.vars.contains(id))
+        && match node.kind {
+            ExprKind::Closure { .. } | ExprKind::Reference(Target::Symbol(_)) => true,
+            ExprKind::Reference(Target::Builtin(operation)) => {
+                node.table_schema.is_none()
+                    && node.lift_mode.is_none()
+                    && node.callee_type.is_none()
+                    && super::NativeCallableContract::admit(operation, &node.ty, true).is_some()
+            }
+            ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
+                map_site::leaf_reference(source, def.body, false)
+            }
+            _ => false,
+        }
+}
+
+pub(super) fn callable_template_register(source: &HirProgram, owner: Origin, ty: &Type) -> bool {
+    matches!(owner, Origin::Initializer { .. })
+        && owner
+            .definition(source)
+            .is_some_and(|def| &def.scheme.ty == ty && callable_template(source, def))
+}
+
 /// Classify only the current expression. The iterative executable verifier
 /// separately proves exact child order, checked operand types and return.
 pub(super) fn may_evaluate(
@@ -97,7 +138,7 @@ pub(super) fn may_evaluate(
     claim: &StartupClaim,
 ) -> bool {
     let source = ir.program();
-    let Some(_) = owner.definition(source) else {
+    let Some(def) = owner.definition(source) else {
         return false;
     };
     if claim
@@ -114,7 +155,9 @@ pub(super) fn may_evaluate(
     // executable verifier must prove the same instructions, child ordering,
     // lexical reads and call returns as for any other VM owner. A second
     // source-construct whitelist prevents otherwise valid compositions.
-    value_type(&source.node(id).ty) || source.node(id).ty == Type::Never
+    value_type(&source.node(id).ty)
+        || source.node(id).ty == Type::Never
+        || id == def.body && callable_template(source, def)
 }
 
 pub(super) fn initializer_kernel(
@@ -135,6 +178,7 @@ pub(super) fn initializer_value(
     claim: &StartupClaim,
 ) -> bool {
     value_type(&def.scheme.ty)
+        || callable_template(ir.program(), def)
         || claim.join_result(owner, def.body)
         || claim
             .stream()

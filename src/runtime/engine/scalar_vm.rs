@@ -1857,6 +1857,13 @@ impl<'a> Machine<'a> {
                         let (env, symbol) = self.binding(eval.p, binding, span)?;
                         eval.load_at(env, instruction.source, symbol, span)?
                     };
+                    let value = captura::instantiate_native_reference(
+                        eval,
+                        instruction.source,
+                        self.active.env,
+                        value,
+                        span,
+                    )?;
                     self.put(dest, value, span)?;
                 }
                 Instruction::Construct(op) => self.construct(eval, instruction.source, op, span)?,
