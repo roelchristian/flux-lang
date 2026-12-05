@@ -17,7 +17,7 @@ pub(super) fn uses_contextual_signature(op: CoreOp) -> bool {
         || matches!(op, Map | ResOk | ResultFailure | Iterate | Fold | Execute)
 }
 
-pub(super) fn contextual_signature(
+pub(in crate::compiler::hir) fn contextual_signature(
     op: CoreOp,
     inputs: &[&Type],
     output: &Type,

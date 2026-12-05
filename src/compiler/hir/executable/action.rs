@@ -2,7 +2,7 @@
 //! raw-HIR boundary does not, on its own, prove the exact payload relation.
 
 use super::*;
-use crate::core::operation::ContextForm;
+use crate::core::operation::{ContextForm, TraversalShape};
 use crate::hir::{DirectSlot, LexicalSlots};
 use std::{collections::HashMap, rc::Rc};
 
@@ -118,7 +118,7 @@ impl ContextSite {
     }
 
     pub(crate) fn is_dynamic_action(self) -> bool {
-        matches!(self.op, CoreOp::ActionMap | CoreOp::ActionBind) && self.callback.is_none()
+        Self::supports_dynamic(self.op) && self.callback.is_none()
     }
 
     pub(crate) fn owns_dynamic_origin(self, source: &HirProgram) -> bool {
@@ -154,10 +154,9 @@ impl ContextSite {
                             if equivalent_type(input, second) && equivalent_type(output, &node.ty)))
             }
             ExprKind::Call(Target::Builtin(operation), _) => {
-                self.op == *operation
+                self.op == *operation && Self::supports_dynamic(*operation)
                     || self.op == CoreOp::ActionMap
-                        && (*operation == CoreOp::ActionBind
-                            && Self::admit_dynamic(source, self.origin).is_some()
+                        && (Self::admit_dynamic(source, self.origin).is_some()
                             || MapSite::admit(source, self.origin).is_some())
             }
             ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
@@ -165,50 +164,60 @@ impl ContextSite {
         }
     }
 
-    /// Complete callable images may resolve ordinary map/bind callbacks
-    /// at force time. Verify the constructor and its payload relation here.
+    /// Complete images resolve callbacks when the checked plan requests them.
     pub(super) fn admit_dynamic(source: &HirProgram, id: ExprId) -> Option<Self> {
-        let node = source.arena.get(id.0)?;
-        let ExprKind::Call(Target::Builtin(op @ (CoreOp::ActionMap | CoreOp::ActionBind)), args) =
-            &node.kind
-        else {
-            return None;
-        };
-        let [callback, child] = args.as_slice() else {
-            return None;
-        };
-        if node.lift_mode.is_some()
-            || node.callee_type.is_some()
-            || !matches!(&node.evidence, Some(Operation::Builtin(name))
-                if crate::builtins::for_operation(*op).is_some_and(|entry| name == entry.canonical))
+        let ir = ExecutionIr::from_prepared(source);
+        let call = ir.kernel_call(id)?;
+        let op = call.operation();
+        let context = op
+            .context_signature()
+            .filter(|_| Self::supports_dynamic(op))?;
+        let builtin = crate::builtins::for_operation(op)?;
+        if builtin.arity != call.operands().len()
+            || call.lift().is_some()
+            || call.schema() != source.instance_schema(call.result()).as_ref()
+            || source.node(id).callee_type.is_some()
+            || !call.source_operation_matches(ir)
         {
             return None;
         }
-        let (Type::Fun(from, to), Type::Action(input), Type::Action(output)) = (
-            &source.node(*callback).ty,
-            &source.node(*child).ty,
-            &node.ty,
-        ) else {
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        if context.form.collects()
+            && inputs.last().is_some_and(|source| {
+                matches!(
+                    context.traversal_shape(source),
+                    Some(TraversalShape::Abstract(_))
+                )
+            })
+        {
             return None;
-        };
-        let expected = if *op == CoreOp::ActionMap {
-            output.as_ref()
-        } else {
-            &node.ty
-        };
-        (equivalent_type(from, input) && equivalent_type(to, expected)).then_some(Self {
+        }
+        super::super::validate::contextual_signature(op, &inputs, call.result(), call.span())
+            .ok()?;
+        Some(Self {
             origin: id,
-            op: *op,
+            op,
             callback: None,
         })
+    }
+
+    fn supports_dynamic(op: CoreOp) -> bool {
+        op != CoreOp::ActionPure && op.action_combinator()
     }
 
     pub(crate) fn leaf(op: CoreOp) -> bool {
         matches!(op, CoreOp::IoRead | CoreOp::IoPrint)
     }
 
-    pub(super) fn supports(op: CoreOp) -> bool {
-        Self::leaf(op) || matches!(op, CoreOp::ActionPure | CoreOp::Absent) || Self::callback_op(op)
+    pub(super) fn supports(op: CoreOp, complete: bool) -> bool {
+        Self::leaf(op)
+            || matches!(op, CoreOp::ActionPure | CoreOp::Absent)
+            || Self::callback_op(op)
+            || complete && Self::supports_dynamic(op)
     }
 
     pub(super) fn callback_op(op: CoreOp) -> bool {

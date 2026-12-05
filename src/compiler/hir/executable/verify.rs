@@ -1926,9 +1926,16 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (Target::Builtin(op), Callee::Context(actual))
-                        if self.image.general_actions()
-                            && ContextSite::supports(*op)
+                        if self.image.generic_calls()
+                            && ContextSite::supports(
+                                *op,
+                                self.strict_action_claims || self.image.complete_callables,
+                            )
                             && ContextSite::admit(self.source, id, &self.captura, |body| {
+                                // An eager plan survives into another image.
+                                if self.image.complete_callables {
+                                    return None;
+                                }
                                 let function = *self.bodies.get(&body)?;
                                 let code = self.image.functions.get(function.0 as usize)?;
                                 (code.arity == 1
@@ -1937,7 +1944,7 @@ impl<'a> Verify<'a> {
                                 .then_some(function)
                             })
                             .or_else(|| {
-                                self.strict_action_claims
+                                (self.strict_action_claims || self.image.complete_callables)
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
                                     .flatten()
                             }) == Some(actual) =>

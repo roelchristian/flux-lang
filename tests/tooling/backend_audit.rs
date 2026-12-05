@@ -2530,3 +2530,47 @@ fn dictionary_comprehension_preserves_key_and_value_failure_order() {
         assert_eq!(v["reference_eval_entries"], 0);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn action_lift2_does_not_force_right_after_a_left_callback_fault() {
+    let source = r#"<< act
+
+fail_first(x:z):z -> z :=
+    doomed := // x 0z
+    \y -> + doomed y
+left:!z := ! =>
+    notice := ! print "left"
+    9z
+right:!z := ! =>
+    notice := ! print "right"
+    4z
+plan := act.lift2 &fail_first left right
+
+!^ =>
+    ! print "constructed"
+    ! print (! plan)
+"#;
+    let dir = TempDir::with_script("action-lift2-audit", "main.flx", source);
+    let run = |backend: &str, mode: &str| {
+        let proof = dir.join(format!("{backend}.jsonl"));
+        let result = flux()
+            .current_dir(dir.path())
+            .args(["--backend", backend, "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(result.stdout, b"constructed\nleft\n");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("division by zero"));
+        let mut rows = read(&proof);
+        assert_eq!(rows.len(), 1);
+        (result.stderr, rows.pop().unwrap())
+    };
+    let (hir, h) = run("hir", "observe");
+    let (vm, v) = run("vm", "strict");
+    assert_eq!(hir, vm);
+    assert_eq!(h["logical_charges"], v["logical_charges"]);
+    assert_eq!(v["reference_eval_entries"], 0);
+}
