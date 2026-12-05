@@ -9,10 +9,18 @@ use crate::{
 const MANDATORY: &str = include_str!("../../../../benchmarks/qualification/transitus/evidence.flx");
 const COMPOSED: &str = include_str!("../../../../tests/fixtures/consummatio/constructor-map.flx");
 
+const EAGER_REFERENCE: &str =
+    include_str!("../../../../tests/fixtures/consummatio/eager-map-reference.flx");
+const DENSE_MAP: &str = include_str!("../../../../tests/fixtures/consummatio/dense-map.flx");
+const NOMINAL: &str = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+
 #[test]
-fn constructor_map_owns_mandatory_forwarded_partial_and_captured_builtin_heads() {
+fn constructor_map_owns_builtin_and_authored_methods() {
     for (source, expected) in [
         (MANDATORY, b"?1 42\n[2 3 4]\n".as_slice()),
+        (DENSE_MAP, b"array [0] []\narray [2] [2 10]\narray [3 2] [2 5 3 6 4 7]\narray [2] [12 24]\narray [2] [14 18]\n".as_slice()),
+        (EAGER_REFERENCE, b"[2 5]\n?1 4\n?0\nok 9\nerr err\n[[3] [5 7]]\n#{b : 3; a : 2}\n[2 1]\n".as_slice()),
+        (NOMINAL, b"5\n3\n(key, 4, 5)\n10\n(value, 5, 6)\n5\n(key, 4, 5)\n?1 8\n20\n(ref, 5, 6)\n".as_slice()),
         (COMPOSED, b"?0\n?1 42\n[2 3]\n?1 9\nok 5\nerr original\n?1 7\nok 5\nerr original\n?1 11\n9\n9\n5\n[6 7]\n8\n[21 31]\n?1 11\n".as_slice()),
     ] {
         let syntax = parser::parse(source).unwrap();
@@ -37,7 +45,18 @@ fn constructor_map_owns_mandatory_forwarded_partial_and_captured_builtin_heads()
                 assert_eq!(exit.status, 0);
                 assert_eq!(output, expected);
                 assert_eq!(logical.unwrap().work_units, work);
-                assert!(metrics.vm_contextual_map_selections >= 2);
+                if source == EAGER_REFERENCE {
+                    assert_eq!(metrics.vm_partial_calls, 8);
+                    assert_eq!(metrics.vm_map_owned, 10);
+                } else if source == DENSE_MAP {
+                    assert_eq!(metrics.vm_map_owned, 5);
+                    assert_eq!(metrics.vm_map_callback_entries, 12);
+                } else {
+                    assert!(metrics.vm_contextual_map_selections >= 2);
+                }
+                if source == NOMINAL {
+                    assert_eq!(metrics.vm_startup_callable_installs, 11);
+                }
                 assert_eq!(metrics.hir_dispatches + metrics.hir_fallback_dispatches + metrics.hir_root_action_entries, 0);
             }
             for cutoff in 1..=work + 1 {
@@ -50,7 +69,7 @@ fn constructor_map_owns_mandatory_forwarded_partial_and_captured_builtin_heads()
 
 #[test]
 fn constructor_map_preserves_every_controlled_cancellation_checkpoint() {
-    for source in [MANDATORY, COMPOSED] {
+    for source in [MANDATORY, COMPOSED, NOMINAL, EAGER_REFERENCE, DENSE_MAP] {
         let syntax = parser::parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
         for optimize in [false, true] {
@@ -110,6 +129,9 @@ fn constructor_map_preserves_original_typed_failure_and_callback_fault_provenanc
     let sources = [
         format!("{generic}inc(x:z):z := + x 1z\n! =>\n    observed := ! print \"before\"\n    ^ =>\n        original:z^s := ^0 \"kept\"\n        unused := ^? map &inc original\n        ()\n"),
         format!("{generic}bad(x:z):z := // x 0z\n!^ =>\n    none:?z := ?0\n    ! print (map &bad none)\n    ! print (map &bad (?1 7z))\n"),
+        format!("{}bad(x:z):z := // x 0z\n!^ =>\n    ! print \"before\"\n    ! print (unbox (@: &bad (boxed 7z)))\n", NOMINAL.split_once("!^ =>").unwrap().0),
+        format!("{}bad(x:z):z := // x 0z\n!^ =>\n    ! print \"before\"\n    ! print (@: (make_seq &bad) [[7z]])\n", EAGER_REFERENCE.split_once("!^ =>").unwrap().0),
+        "bad(x:z):z := // 1z x\n!^ =>\n    ! print \"before\"\n    ! print (@: &bad [|2z 0z 3z])\n".into(),
     ];
     for (index, source) in sources.iter().enumerate() {
         let syntax = parser::parse(source).unwrap();
@@ -154,10 +176,10 @@ fn constructor_map_preserves_original_typed_failure_and_callback_fault_provenanc
             assert_eq!(error.start, origin);
             assert_eq!(
                 expected.1,
-                if index == 0 {
-                    b"before\n".as_slice()
-                } else {
+                if index == 1 {
                     b"?0\n".as_slice()
+                } else {
+                    b"before\n".as_slice()
                 }
             );
             assert_eq!(run(ExecutionBackend::Vm, usize::MAX, None), expected);
@@ -307,6 +329,7 @@ fn constructor_map_rejects_counterfeit_captured_heads_and_fixed_result_error_typ
             // retained source binder can detect this counterfeit capture.
             let (target, _) = captura::checked_user_callable(
                 image,
+                eval.p,
                 eval.callable_descriptors.as_deref(),
                 &forged,
                 &expected,

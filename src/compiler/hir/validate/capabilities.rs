@@ -253,7 +253,12 @@ impl<'a> CheckedCapabilities<'a> {
         self.definitions().get(&id).map(|def| &def.scheme)
     }
 
-    pub(super) fn visit(&self, i: usize, node: &ExprNode) -> Result<(), Error> {
+    pub(super) fn visit(
+        &self,
+        i: usize,
+        node: &ExprNode,
+        strict_scalar: bool,
+    ) -> Result<(), Error> {
         self.current.set(i);
         let (id, actual) = match &node.kind {
             ExprKind::Reference(Target::Symbol(id)) | ExprKind::Load(id) => (id, Some(&node.ty)),
@@ -275,6 +280,7 @@ impl<'a> CheckedCapabilities<'a> {
                 matches!(c.class, Class::Eq | Class::Hash | Class::Exact)
                     || c.class.contextual().is_some()
                     || (scalar_lift && c.class == Class::Num)
+                    || (strict_scalar && matches!(c.class, Class::Num | Class::Ord))
             })
             .peekable();
         let has_constructor = def.scheme.ty.contains_abstract_constructor();

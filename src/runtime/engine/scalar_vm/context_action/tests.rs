@@ -322,3 +322,134 @@ fn guarded_cleanup_success_and_cancel_cannot_enter_the_recursive_evaluator() {
         assert_eq!(run(true, true), run(false, true));
     }
 }
+
+const ACTION_FUNCTOR: &str =
+    include_str!("../../../../../tests/fixtures/consummatio/contextual-action-map.flx");
+
+const ACTION_FUNCTOR_FAILURE: &str = r#"
+map(f:~a -> ~b, x:~m[~a]):~m[~b] | functor ~m := @: f x
+fail(x:z):z := // x 0z
+!^ =>
+    child := ! =>
+        printed := ! print "source"
+        3z
+    doomed := map &fail child
+    ! print "constructed"
+    ! print (! doomed)
+    ! print "after"
+"#;
+
+const DYNAMIC_ACTIONS: &str =
+    include_str!("../../../../../tests/fixtures/consummatio/dynamic-action-map-bind.flx");
+
+#[test]
+fn action_functor_matches_reference_work_polls_and_effects() {
+    let map_reference =
+        include_str!("../../../../../tests/fixtures/consummatio/lexical-action-map-reference.flx");
+    let native_map_reference =
+        include_str!("../../../../../tests/fixtures/consummatio/native-action-map.flx");
+    let deferred_callback =
+        include_str!("../../../../../tests/fixtures/consummatio/deferred-action-map-callback.flx");
+    let deferred_callback_failure = deferred_callback.replace("+ x 1z", "// x 0z");
+    let native_map_failure = native_map_reference.replace("+ x 1z", "// x 0z");
+    let map_reference_failure = map_reference.replace("+ x 1z", "// x 0z");
+    let pure_reference = r#"
+inc(x:n):n := + x 1n
+lift(f:~a -> ~b): ~m[~a] -> ~m[~b] | functor ~m := @ &@: f
+! =>
+    child := ! =>
+        6n
+    mapped := @ (lift &inc) child
+    ! mapped
+"#;
+    let bind_failure = DYNAMIC_ACTIONS.replace("+ x 10z", "// x 0z");
+    for (source, expected) in [
+        (
+            ACTION_FUNCTOR,
+            b"constructed\nsource\n7\nsource\n7\nsource\n10\n".as_slice(),
+        ),
+        (
+            map_reference,
+            b"constructed\nsource\n7\nsource\n7\nsource\n8\nsource\n9\n?1 4\n[5 7]\n".as_slice(),
+        ),
+        (&map_reference_failure, b"constructed\nsource\n".as_slice()),
+        (pure_reference, b"".as_slice()),
+        (
+            native_map_reference,
+            b"constructed\nsource\n7\nsource\n7\nsource\n9\nsource\n11\n".as_slice(),
+        ),
+        (
+            deferred_callback,
+            b"constructed\nouter\nsource\n7\nouter\nsource\n7\n".as_slice(),
+        ),
+        (
+            &deferred_callback_failure,
+            b"constructed\nouter\nsource\n".as_slice(),
+        ),
+        (&native_map_failure, b"constructed\nsource\n".as_slice()),
+        (ACTION_FUNCTOR_FAILURE, b"constructed\nsource\n".as_slice()),
+        (
+            DYNAMIC_ACTIONS,
+            b"constructed\nsource\nnext\n14\nsource\nnext\n14\n".as_slice(),
+        ),
+        (&bind_failure, b"constructed\nsource\nnext\n".as_slice()),
+    ] {
+        let syntax = parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend, work, poll| {
+                let mut output = Vec::new();
+                let token = CancellationToken::new();
+                let mut execute = || {
+                    backend.during(|| {
+                        prepared
+                            .run_with_host_cancellation(
+                                &mut FsInput,
+                                &mut std::io::empty(),
+                                &[],
+                                &mut output,
+                                RuntimeOptions {
+                                    optimize,
+                                    resources: crate::ResourcePolicy {
+                                        max_work: work,
+                                        ..Default::default()
+                                    },
+                                },
+                                &token,
+                            )
+                            .map(|result| result.status)
+                    })
+                };
+                let outcome = match poll {
+                    Some(poll) => during_poll_countdown(poll, &mut execute),
+                    None => execute(),
+                };
+                (outcome, output)
+            };
+            let full = run(ExecutionBackend::Hir, usize::MAX, None);
+            assert_eq!(full.1, expected);
+            assert_eq!(run(ExecutionBackend::Vm, usize::MAX, None), full);
+            for measure_poll in [false, true] {
+                let mut completed = false;
+                for cutoff in usize::from(!measure_poll)..=512 {
+                    let (work, poll) = if measure_poll {
+                        (usize::MAX, Some(cutoff))
+                    } else {
+                        (cutoff, None)
+                    };
+                    let reference = run(ExecutionBackend::Hir, work, poll);
+                    assert_eq!(
+                        run(ExecutionBackend::Vm, work, poll),
+                        reference,
+                        "optimize={optimize} work={work} poll={poll:?}"
+                    );
+                    if reference == full {
+                        completed = true;
+                        break;
+                    }
+                }
+                assert!(completed);
+            }
+        }
+    }
+}

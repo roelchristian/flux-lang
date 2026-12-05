@@ -84,9 +84,10 @@ fn actions_with_claims(
     PlainAction::admit(source, scope)?;
     if source.arena.len() > MAX_NODES
         || source.groups.len() > MAX_NODES
-        || source
-            .early_callables()
-            .is_some_and(|plan| !plan.positions.is_empty())
+        || matches!(stream, StreamClaims::None)
+            && source
+                .early_callables()
+                .is_some_and(|plan| !plan.positions.is_empty())
     {
         return None;
     }
@@ -121,10 +122,17 @@ fn actions_with_claims(
         _ => {}
     }
     lower.admit_seeded_choices = admit_seeded_choices;
+    // Only the explicit VM and composed lanes request additional action
+    // ownership. The legacy preview entry uses StreamClaims::None.
+    lower.strict_action_claims = !matches!(stream, StreamClaims::None);
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
     }
-    lower.call_evidence = call_evidence::CallEvidence::admit(source, !imports.is_empty())?;
+    lower.call_evidence = call_evidence::CallEvidence::admit(
+        source,
+        !imports.is_empty(),
+        lower.strict_action_claims,
+    )?;
     lower.image.action_imports = imports;
     // Set the root mode before interning any action-bearing checked types.
     let root = FunctionId(0);
@@ -149,9 +157,9 @@ fn actions_with_claims(
                 def,
             );
             if lower.decls.len() != before + 1
-                || !def.scheme.constraints.is_empty()
-                    && !lower.call_evidence.has_named(def.symbol)
-                    && constructor_evidence::definition(def).is_none()
+                || !lower
+                    .call_evidence
+                    .covers_contract(def, lower.strict_action_claims)
             {
                 return None;
             }
@@ -192,8 +200,9 @@ fn actions_with_claims(
                             def,
                         );
                         if lower.decls.len() != before + 1
-                            || !def.scheme.constraints.is_empty()
-                                && constructor_evidence::definition(def).is_none()
+                            || !lower
+                                .call_evidence
+                                .covers_contract(def, lower.strict_action_claims)
                         {
                             return None;
                         }

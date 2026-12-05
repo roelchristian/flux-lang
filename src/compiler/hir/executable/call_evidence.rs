@@ -34,14 +34,24 @@ pub(super) struct CallEvidence {
 }
 
 impl CallEvidence {
-    pub(super) fn admit(source: &HirProgram, imported_startup: bool) -> Option<Self> {
+    pub(super) fn covers_contract(&self, def: &Definition, strict: bool) -> bool {
+        def.scheme.constraints.is_empty()
+            || self.has_named(def.symbol)
+            || constructor_evidence::definition(def).is_some()
+            || strict && scalar_evidence::definition(def)
+    }
+
+    pub(super) fn admit(source: &HirProgram, imported_startup: bool, strict: bool) -> Option<Self> {
+        if strict {
+            super::super::validate::scalar_callable_instances(source).ok()?;
+        }
         let mut lane = Self::default();
         for (group, defs) in source.groups.iter().enumerate() {
             for (slot, def) in defs.iter().enumerate() {
                 // Ordinary value polymorphism is fitted by the common user
                 // application protocol. Only actual constrained constructor
                 // witnesses belong to this separate guarded evidence lane.
-                if def.scheme.constraints.is_empty() {
+                if def.scheme.constraints.is_empty() || strict && scalar_evidence::definition(def) {
                     continue;
                 }
                 let origin = Origin::Named {

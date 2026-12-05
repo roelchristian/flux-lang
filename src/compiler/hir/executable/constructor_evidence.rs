@@ -67,14 +67,19 @@ pub(super) struct ConstructorScopes {
 }
 
 impl ConstructorScopes {
-    pub(super) fn derive(source: &HirProgram, parents: &[Option<usize>]) -> Option<Self> {
+    pub(super) fn derive(
+        source: &HirProgram,
+        parents: &[Option<usize>],
+        strict: bool,
+    ) -> Option<Self> {
         let mut binders = vec![None; source.arena.len()];
         let mut include = |def: &Definition| {
-            if !def.formals.is_empty() {
-                let own = definition(def)?;
-                if !own.is_empty() {
-                    *binders.get_mut(def.body.0)? = Some(own);
-                }
+            if def.formals.is_empty() || strict && scalar_evidence::definition(def) {
+                return Some(());
+            }
+            let own = definition(def)?;
+            if !own.is_empty() {
+                *binders.get_mut(def.body.0)? = Some(own);
             }
             Some(())
         };
@@ -311,9 +316,13 @@ outer(seed:~m[z]):n | functor ~m := =>
             )
         ));
         let action = |ty| Type::Action(Box::new(ty));
-        assert!(!signature_instance(
+        assert!(signature_instance(
             &template,
             &signature(action(z.clone()), action(string.clone()))
+        ));
+        assert!(!signature_instance(
+            &template,
+            &signature(action(z.clone()), Type::Optional(Box::new(string.clone())))
         ));
         assert!(!signature_instance(
             &template,

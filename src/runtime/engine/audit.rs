@@ -4,7 +4,10 @@ use super::{
     audit_trace as trace,
     measure::{Counters, ExecutionMetrics},
 };
-use crate::hir::{ExprId, ExprNode};
+use crate::{
+    hir::{ExprId, ExprNode},
+    hir_eval::{io_budget, resources::WorkBudget},
+};
 use serde_json::{json, Value};
 use std::{cell::Cell, fs::OpenOptions, io::Write, path::PathBuf};
 mod execution_evidence;
@@ -215,6 +218,7 @@ impl Request {
             image_declined,
             reference,
             evidence,
+            logical: Cell::new(None),
         }
     }
 }
@@ -225,6 +229,45 @@ pub(super) struct Observation<'a> {
     image_declined: bool,
     reference: Option<&'a ReferenceAudit>,
     evidence: Option<&'a ExecutionEvidence>,
+    logical: Cell<Option<LogicalCharges>>,
+}
+
+#[derive(Clone, Copy)]
+struct LogicalCharges {
+    work_units: usize,
+    io: io_budget::IoMetrics,
+}
+
+/// Snapshot while this evaluator's ledgers are active, including early
+/// returns from eager initialization, root execution, and cancellation.
+pub(super) struct LogicalChargeScope<'a> {
+    observation: &'a Cell<Option<LogicalCharges>>,
+    budget: WorkBudget,
+    limit: usize,
+}
+
+impl Drop for LogicalChargeScope<'_> {
+    fn drop(&mut self) {
+        self.observation.set(Some(LogicalCharges {
+            work_units: self.limit - self.budget.remaining(),
+            io: io_budget::metrics(),
+        }));
+    }
+}
+
+impl Observation<'_> {
+    pub(super) fn logical_scope(
+        &self,
+        budget: impl FnOnce() -> WorkBudget,
+        limit: usize,
+    ) -> Option<LogicalChargeScope<'_>> {
+        self.reference.as_ref()?;
+        Some(LogicalChargeScope {
+            observation: &self.logical,
+            budget: budget(),
+            limit,
+        })
+    }
 }
 
 impl Drop for Observation<'_> {
@@ -237,6 +280,13 @@ impl Drop for Observation<'_> {
         let mut witness = record(self.request.route, metrics, self.image_declined);
         if let Some(reference) = self.reference {
             reference.extend(&mut witness);
+            if let Some(logical) = self.logical.get() {
+                witness["logical_charges"] = json!({
+                    "work_units": logical.work_units,
+                    "input_bytes": logical.io.input_bytes,
+                    "output_bytes": logical.io.output_bytes,
+                });
+            }
             // These are actual transitions on the composed owner stack.
             // Keep the historic schema-2 preview inventory unchanged.
             for (path, count) in [
@@ -256,7 +306,18 @@ impl Drop for Observation<'_> {
                 ("query_callback_entered", metrics.vm_query_callback_entries),
                 ("query_callback_returned", metrics.vm_query_callback_returns),
                 ("query_published", metrics.vm_query_publications),
+                (
+                    "tuple_apply_stage_entered",
+                    metrics.vm_tuple_apply_stage_entries,
+                ),
+                (
+                    "tuple_apply_stage_returned",
+                    metrics.vm_tuple_apply_stage_returns,
+                ),
+                ("tuple_apply_published", metrics.vm_tuple_apply_publications),
                 ("stream_owned", metrics.vm_owned_stream_collects),
+                ("stream_fold_owned", metrics.vm_owned_stream_folds),
+                ("stream_fold_published", metrics.vm_stream_fold_publications),
                 (
                     "stream_callback_entered",
                     metrics.vm_stream_callback_entries,
@@ -330,13 +391,42 @@ impl Drop for Observation<'_> {
 fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
     let total = |counts: &[usize]| counts.iter().copied().fold(0usize, usize::saturating_add);
     for (path, count) in [
+        (
+            "indirect_call",
+            total(&[
+                metrics.vm_indirect_calls,
+                metrics.vm_seeded_prefix_entries,
+                metrics.vm_seeded_element_entries,
+            ]),
+        ),
+        (
+            "strict_fold_vm_returns",
+            total(&[
+                metrics.vm_fold_callback_vm_returns,
+                metrics.vm_seeded_fold_body_returns,
+            ]),
+        ),
         ("host_force", metrics.vm_host_leaf_entered),
-        ("suspend", metrics.vm_nested_action_constructed),
+        ("finalize", metrics.vm_finalization_returns),
+        (
+            "suspend",
+            total(&[
+                metrics.vm_nested_action_constructed,
+                metrics.vm_inert_suspensions,
+            ]),
+        ),
         (
             "shape_guard",
-            total(&[metrics.vm_shape_calls, metrics.vm_shape_returns]),
+            total(&[
+                metrics.vm_input_shape_guards,
+                metrics.vm_shape_calls,
+                metrics.vm_shape_returns,
+            ]),
         ),
         ("pattern_match", metrics.vm_match_dispatched),
+        ("typed_raise", metrics.vm_raise),
+        ("typed_propagation", metrics.vm_propagate),
+        ("stream_pull", metrics.vm_stream_pulls),
         (
             "native_callback",
             total(&[
@@ -349,7 +439,10 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_sequence_bind_callback_entries,
                 metrics.vm_join_callback_entries,
                 metrics.vm_filter_callback_entries,
+                metrics.vm_dropna_callback_entries,
                 metrics.vm_inclusive_scan_callback_entries,
+                metrics.vm_record_update_callback_entries,
+                metrics.vm_table_select_callback_entries,
                 metrics.vm_seeded_prefix_entries,
                 metrics.vm_seeded_element_entries,
             ]),
@@ -368,7 +461,13 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_owned_spectral_calls,
             ]),
         ),
-        ("relational_kernel", metrics.nucleus_relational_calls),
+        (
+            "relational_kernel",
+            total(&[
+                metrics.nucleus_relational_calls,
+                metrics.vm_join_publications,
+            ]),
+        ),
         ("contextual_evidence", metrics.vm_contextual_map_selections),
         ("sequence_map_owned", metrics.vm_map_owned),
         ("sequence_map_published", metrics.vm_map_publications),
@@ -380,7 +479,43 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         ("join_owned", metrics.vm_join_owned),
         ("join_published", metrics.vm_join_publications),
         ("filter_owned", metrics.vm_filter_owned),
+        ("dropna_owned", metrics.vm_dropna_owned),
+        (
+            "dropna_callback_entered",
+            metrics.vm_dropna_callback_entries,
+        ),
+        (
+            "dropna_callback_returned",
+            metrics.vm_dropna_callback_returns,
+        ),
+        ("dropna_published", metrics.vm_dropna_publications),
         ("filter_published", metrics.vm_filter_publications),
+        ("table_select_owned", metrics.vm_table_select_owned),
+        (
+            "table_select_callback_entered",
+            metrics.vm_table_select_callback_entries,
+        ),
+        (
+            "table_select_callback_returned",
+            metrics.vm_table_select_callback_returns,
+        ),
+        (
+            "table_select_published",
+            metrics.vm_table_select_publications,
+        ),
+        ("record_update_owned", metrics.vm_record_update_owned),
+        (
+            "record_update_callback_entered",
+            metrics.vm_record_update_callback_entries,
+        ),
+        (
+            "record_update_callback_returned",
+            metrics.vm_record_update_callback_returns,
+        ),
+        (
+            "record_update_published",
+            metrics.vm_record_update_publications,
+        ),
         ("inclusive_scan_owned", metrics.vm_inclusive_scan_owned),
         (
             "inclusive_scan_published",
@@ -501,24 +636,37 @@ mod tests {
         // whole-match orchestration or a host action actually being forced.
         counters.record(Event::VmMatchSelected);
         counters.record(Event::PrepareCall);
+        counters.record(Event::VmOwnedJoin);
+        counters.record(Event::VmRootActionConstructed);
         let mut row = record("embedding", counters.snapshot(), false);
         extend_vm_feature_paths(&mut row, counters.snapshot());
         for name in [
             "host_force",
+            "finalize",
             "suspend",
             "shape_guard",
             "pattern_match",
+            "typed_raise",
+            "typed_propagation",
+            "stream_pull",
             "native_callback",
             "native_kernel",
             "relational_kernel",
         ] {
             assert_eq!(row["paths"][name], 0, "{name}: {row}");
         }
+        counters.record(Event::VmRaise);
+        extend_vm_feature_paths(&mut row, counters.snapshot());
+        assert_eq!(row["paths"]["typed_raise"], 1);
+        assert_eq!(row["paths"]["typed_propagation"], 0);
         for (event, name) in [
             (Event::VmHostLeafEntered, "host_force"),
+            (Event::VmFinalizationReturned, "finalize"),
             (Event::VmNestedActionConstructed, "suspend"),
             (Event::VmShapeCall, "shape_guard"),
             (Event::VmMatchDispatched, "pattern_match"),
+            (Event::VmPropagate, "typed_propagation"),
+            (Event::VmStreamPull, "stream_pull"),
             (Event::VmMapCallbackEnter, "native_callback"),
             (Event::VmNativeLeafCall, "native_kernel"),
             (Event::NucleusRelationalCall, "relational_kernel"),
@@ -527,10 +675,12 @@ mod tests {
             extend_vm_feature_paths(&mut row, counters.snapshot());
             assert!(row["paths"][name].as_u64().unwrap() > 0, "{name}: {row}");
         }
+        counters.record(Event::VmJoinPublication);
+        counters.record(Event::VmInertSuspension);
+        extend_vm_feature_paths(&mut row, counters.snapshot());
+        assert_eq!(row["paths"]["relational_kernel"], 2);
+        assert_eq!(row["paths"]["suspend"], 2);
         // No invented proxies for proof obligations without an event ABI.
-        for name in ["typed_propagation", "finalize", "stream_pull"] {
-            assert!(row["paths"].get(name).is_none());
-        }
         assert_eq!(row["paths"]["tail_transfer"], 0);
     }
 

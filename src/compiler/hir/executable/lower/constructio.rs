@@ -116,7 +116,9 @@ impl Lower<'_> {
         let width = u16::try_from(width).ok()?;
         self.construct(owner, Construct::Begin { kind, width })?;
         let mut push = |this: &mut Self, index: u16, part, child, expected: &Type| -> Option<()> {
-            if &this.source.node(child).ty != expected {
+            let actual = &this.source.node(child).ty;
+            let owner_origin = this.active_owner.as_ref().map(|(origin, _, _)| *origin);
+            if !kind.accepts_child(actual, expected, owner_origin, this.strict_action_claims) {
                 return None;
             }
             let operand = this.expr(child, locals, registers, depth + 1, None)?;

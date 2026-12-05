@@ -205,7 +205,12 @@ fn exact_root_reads_verify_owner_overload_and_authored_operands() {
     // of a caller. The instruction verifier separately validates that caller's
     // origin, lexical environment and exact operand window below.
     assert!(image
-        .post_operand_site(ir, Origin::Anonymous(original.origin), original.origin)
+        .post_operand_site(
+            ir,
+            Origin::Anonymous(original.origin),
+            original.origin,
+            false
+        )
         .is_some_and(|site| site.origin == original.origin && site.family == KernelFamily::Leaf));
 
     let authored = image.sites[slot].clone();

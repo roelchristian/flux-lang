@@ -28,36 +28,32 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the compiler's shared type authority for width, depth and arity. Canonical reconciliation exercises VM-owned inclusive sequence Scan, closed record replacement and a tuple application that fully saturates one checked callable. Full HIR/native totality and aggregate image bounds remain open."
+        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the compiler's shared type authority for width, depth and arity. Canonical reconciliation exercises VM-owned inclusive sequence Scan, closed record replacement and a tuple application that fully saturates one checked callable. Full HIR/native totality and aggregate image bounds remain open. Lexically witnessed Action Map constructs and forces a VM-owned suspension."
       },
       "remaining_examples": [
         {
-          "program": "map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x\ninc(x:z):z := + x 1z\n!^ =>\n    ! print \"before\"\n    task := ! =>\n        1z\n    mapped := map &inc task\n    ! print (! mapped)\n",
-          "reason": "Action Functor method lacks the generic VM-owned contextual method route; HIR prints before then 2, while the reviewed VM artifact refuses entry admission."
+          "reproduction": "Run the strict dependent stream case in tests/tooling/consummatio_routes.rs and the work and cancellation sweep in stream_demand/linear_tests.rs.",
+          "reason": "Bounded Iterate, Unfold, and FlatMap use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. Direct stream fold and foldwith terminals use the same verified reader. The complete native demand scheduler also owns saturated fold callbacks. Complete images own typed tuple applications through dynamically resolved verified producers. Controlled resource qualification remains open."
         },
         {
-          "program": "<< stream\ninc(x:z):z := + x 1z\nplan := [: 3n (stream.iterate &inc 1z)\n!^ =>\n    ! print \"before\"\n    ! print (stream.collect plan)\n",
-          "reason": "Stream generator continuations remain unsupported at live native preflight; merge, unfold and flat-map also remain obligations."
+          "reproduction": "Run distinct_global_record_types_fit_the_verified_whole_type_pool in tests/tooling/consummatio_whole_types.rs under backend-audit and vm-only-qualification.",
+          "reason": "The reported 1,025-record program now fits the verified whole-type index range. Broader aggregate source, code and image limits still need qualification."
         },
         {
-          "reproduction": "Generate vN := .{fN := Nz} for N=0..1024 as distinct global initializers, then !^ => ! print (.f1024 v1024). Exact source and both-policy observations: /tmp/qualification-type-pool/summary.json.",
-          "reason": "The separate 1,024-entry whole-type pool bound refuses a valid checked program; the compiler's per-type budget remediation does not address aggregate image capacity."
+          "reproduction": "Run the strict query differential regressions in src/runtime/engine/scalar_vm/query_demand/ordering_tests.rs.",
+          "reason": "All current query materialization stages own their keys and summaries. General aggregate image capacity and broader callable and row evidence still require qualification."
         },
         {
-          "reproduction": "Inspect UnsupportedQueryStage in src/runtime/relational/query/demand.rs and its Project/Filter/Join/Aggregate frontier regressions; run the supported generic Sort/Limit/Distinct/Reshape/Window controls alongside them.",
-          "reason": "These callback-taking query stages still lack generic VM-owned native demand. Authored nominal higher-kinded methods and wider tuple applications that transfer through multiple callable bodies also need coverage review."
+          "reproduction": "Run open_record_instances_preserve_residual_rows_across_call_forms and open_record_fields_preserve_ordinary_and_residual_type_evidence.",
+          "reason": "Strict composed actions now own the open-row projection example, including independently quantified field types, forwarded prefixes, indirect and partial calls, and callbacks. Sequence projection also accepts rigidly equivalent element types with reordered record labels. Open table projection, lens reads, and same-type open-record replacement are covered by focused tests. Field removal preserves the residual tail where a direct formal witnesses all row exclusions. Strict record updates own rec.over and rec.over_some callbacks and preserve the result path across nested demand. Strict merges cover disjoint closed rows and an open row paired with a closed empty row. A unary prefix merge can use its direct open-record formal when its complete return signature proves the residual exclusions. Eager df.select can apply the prefix callable to table rows and retain its checked schema for an empty table. Strict df.dropna preserves the live layout and original rows selected by an optional-returning callback. Verified df.fill and df.present own checked optional-sequence processing through the existing native kernel. Verified df.describe uses the shared native inspection kernel for named and positional tables, including empty inputs. Other producers of open right operands, row contracts without a direct witness, and broader collection routes still need qualification."
         },
         {
-          "program": "get(row:.{x:z, | ~r}):z := .x row\n!^ =>\n    ! print (get .{x := 7z, other := \"kept\"})\n",
-          "reason": "Open-row evidence is not covered by closed ordinary polymorphism. Both-policy independent reproduction: /tmp/qualification-remaining-contract/summary.json."
+          "reproduction": "Run checked_numeric_operators_preserve_authored_domains and constrained_operators_reject_forged_operand_and_class_evidence.",
+          "reason": "Strict composed actions own checked addition, subtraction, multiplication, absolute value, natural-exponent powers and exact rational division. Whole-value equality and scalar ordering use checked Eq and Ord constraints. Other constrained operations and combinations of capability constraints still require qualification."
         },
         {
-          "program": "twice(x:~a):~a | num ~a := + x x\n!^ =>\n    ! print (twice 7z)\n",
-          "reason": "Numeric class evidence still lacks a generic VM route; unconstrained ordinary variables and supported constructor heads do not supply that authority."
-        },
-        {
-          "program": "inc(x:z):z := + x 1z\n!^ =>\n    ! print (@: &inc [|1z 2z])\n",
-          "reason": "Eager dense-array callbacks need an owned general traversal; Seq/Table/Dict Map does not qualify this representation."
+          "reproduction": "Run tests/fixtures/consummatio/dense-map.flx with strict VM audit or the VM-only CLI qualification test.",
+          "reason": "Strict images own direct and typed first-class dense-array Map and arr.map. Additional dense callback protocols still require qualification."
         }
       ]
     },
@@ -76,24 +72,24 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Stream generators/merge/flat-map, additional query stages and Action/nominal contextual methods remain open."
+        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Verified native continuations also cover stream generators, merge and dependent FlatMap collection. Direct stream fold and foldwith terminals have verified continuations. The complete native scheduler also owns saturated fold callbacks. Complete images also own typed tuple applications through dynamically resolved verified producers. Action Functor Map uses the verified force cursor. Other Action methods and authored nominal contextual methods remain open."
       },
       "remaining_examples": [
         {
-          "reproduction": "Run the bounded stream.iterate source in D-B02 and the stream Unfold/Merge/FlatMap native frontier regressions.",
-          "reason": "These deferred source/graph callbacks need VM-owned generator and composition continuations."
+          "reproduction": "Run the bounded FlatMap, Merge and generator-failure differential regressions in stream_demand/linear_tests.rs.",
+          "reason": "FlatMap now verifies the retained callbacks in each dynamically returned child before opening it. Iterate, Unfold and static merge branches retain their existing VM coverage."
         },
         {
-          "reproduction": "Run the Action Functor source in D-B02 and inspect constructor_evidence.rs supported contextual method classification.",
-          "reason": "A generic representation and captured head witness alone do not supply the Action or authored nominal method's continuation."
+          "reproduction": "Run action_functor_matches_reference_work_polls_and_effects in src/runtime/engine/scalar_vm/context_action/tests.rs and inspect the callback check in context_action.rs.",
+          "reason": "Lexically witnessed Action Map owns authored and immediate native callbacks. A callback that begins a nested native terminal, such as a stream fold, still needs a force continuation that can accept that demand."
         },
         {
-          "reproduction": "Run query Project/Filter/Join/Aggregate frontier tests in src/runtime/relational/query/demand/tests.rs and strict native preflight.",
-          "reason": "A complete query constructor image does not establish ownership of later callback demand."
+          "reproduction": "Run the query graph and aggregate preflight tests in src/runtime/relational/query/demand/tests.rs.",
+          "reason": "Filter and Project now use verified VM row continuations. Deferred equijoins and aggregates now own keys and curried summaries. Controlled memory and complete callable qualification remain open."
         },
         {
-          "reproduction": "Run the mandatory fixed finalization.flx corpus case with strict audit at both policies; it uses res.maperr.",
-          "reason": "The Result error-mapping callback protocol is distinct from Optional/Result success Map and remains unqualified."
+          "reproduction": "Run the mandatory fixed finalization.flx corpus case with strict audit at both policies.",
+          "reason": "Canonical finalization now runs with no reference entries or refusals and matches HIR output and logical work. The fixed-corpus positive witness requirements and full resource qualification remain open."
         }
       ]
     },
@@ -234,7 +230,7 @@
       "remediation": {
         "state": "implemented-pending-integrated-review",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "Authored returns, Map guards, generic query ordering rows/barriers and equijoin declared keys use existing rigid equivalent_type while retaining actual physical field/schema order. Focused work/cancellation/provenance tests pass. Join replay preserves and explains the old oracle's reordered-key failure rather than asserting universal historical equality."
+        "scope": "Authored returns, Map guards, generic query ordering rows/barriers, equijoin declared keys, and closed record sequences in startup use existing rigid equivalent_type while retaining actual physical field/schema order. Focused work/cancellation/provenance tests pass. Join replay preserves and explains the old oracle's reordered-key failure rather than asserting universal historical equality."
       }
     },
     {
@@ -247,7 +243,7 @@
       ],
       "status": "open",
       "problem": "Live stream/query native protocol refusals after an owned VM prefix were absent from unsupported_entries, which counted only static ingress declines. Zero of that field could not establish that no runtime route was refused.",
-      "reproduction": "The immutable phase-2 engineering binary dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04 prints before, then refuses collecting a bounded stream.iterate plan with unsupported_entries=0. Reproduce with tests/tooling/consummatio_routes.rs under strict backend audit; query Project/Filter/Join/Aggregate frontier tests cover the same boundary.",
+      "reproduction": "The immutable phase-2 engineering binary dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04 prints before, then refuses collecting a bounded stream.iterate plan with unsupported_entries=0. Reproduce with tests/tooling/consummatio_routes.rs under strict backend audit; the remaining stream graph negatives cover the same boundary.",
       "closure_criterion": "Typed live protocol preflight emits a per-evaluator runtime decline event before allocation/pull or owned/publication receipts. Static/runtime integer counters exactly reconcile to the total; static decline forbids image execution, observation mode retains reliable runtime failures after a prefix, and strict qualification rejects any decline or missing/inconsistent breakdown. Resource, cancellation, semantic and forged-proof failures do not manufacture unsupported events.",
       "remediation": {
         "state": "implemented-pending-integrated-review",

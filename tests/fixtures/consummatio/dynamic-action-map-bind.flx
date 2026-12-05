@@ -1,0 +1,16 @@
+<< act
+inc(x:z):z := + x 1z
+step(x:z):!z := ! =>
+    printed := ! print "next"
+    + x 10z
+map(f:z -> z, child:!z):!z := act.map f child
+bind(f:z -> !z, child:!z):!z := act.bind f child
+!^ =>
+    child := ! =>
+        printed := ! print "source"
+        3z
+    mapped := map &inc child
+    combined := bind &step mapped
+    ! print "constructed"
+    ! print (! combined)
+    ! print (! combined)

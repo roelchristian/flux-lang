@@ -31,7 +31,7 @@ ENUMS = {
     "inclusive_scan": ("src/runtime/engine/scalar_vm/inclusive_scan_demand.rs", "Stage"),
     "tuple_call": ("src/compiler/hir/executable/tuple_call.rs", "TuplePlan"),
     "sort_demand": ("src/runtime/engine/scalar_vm/sort_demand.rs", "SortStep"),
-    "query_demand": ("src/runtime/relational/query/demand.rs", "Protocol UnsupportedQueryStage Visit Step"),
+    "query_demand": ("src/runtime/relational/query/demand.rs", "Protocol Visit Step"),
     "join_demand": ("src/stdlib/joins/pairs/cursor.rs", "JoinStep Stage"),
     "seeded": ("src/compiler/hir/kernel_call/seeded.rs", "SeededMode"),
     "stream": ("src/stdlib/streams.rs", "Kind Step State Pull PullStep CollectStep CollectArguments UnsupportedStreamSource"),
@@ -242,10 +242,11 @@ def require_route_selection(root):
     require("src/runtime/engine/scalar_vm.rs",
             "ExecutionBackend::during_registrum(enabled, run)",
             "if image.has_factory_forces() || image.has_dynamic_forces() || image.sites.iter()"
-            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_) | Callee::InclusiveScan(_)) "
+            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_) | Callee::InclusiveScan(_) | Callee::RecordUpdate(_) | Callee::TableSelect(_)) "
+            "|| matches!(call.callee, Callee::Context(site) if site.is_dynamic_action()) "
             "|| matches!(call.callee, Callee::Stream(site) if site.generic) "
             "|| matches!(call.callee, Callee::Query(site) if site.generic) "
-            "|| matches!(call.callee, Callee::StagedTuple(crate::hir::executable::TuplePlan::Saturating { .. })) }) { return false; }",
+            "|| matches!(call.callee, Callee::StagedTuple(crate::hir::executable::TuplePlan::Saturating { .. } | crate::hir::executable::TuplePlan::StreamFold { .. } | crate::hir::executable::TuplePlan::Dynamic { .. } )) }) { return false; }",
             "if image.sites.iter().any(|call| { matches!(call.callee, Callee::Native(site)"
             " if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)"
             " || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead | KernelFamily::HostConstructor)"

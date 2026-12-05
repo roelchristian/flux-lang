@@ -1,0 +1,46 @@
+box[~a] ::
+    | boxed ~a
+
+map_box(f: ~a -> ~b, input: box[~a]): box[~b] := ?= input =>
+    boxed x : boxed (@ f x)
+
+functor box ::
+    map := &map_box
+
+unbox(input: box[~a]): ~a := ?= input =>
+    boxed x : x
+
+tag[~l, ~a, ~r] ::
+    | packed ~l ~a ~r
+
+map_tag(f: ~a -> ~b, input: tag[~l, ~a, ~r]): tag[~l, ~b, ~r] := ?= input =>
+    packed l x r : packed l (@ f x) r
+
+functor tag[2] ::
+    map := &map_tag
+
+fields(input: tag[~l, ~a, ~r]): (~l, ~a, ~r) := ?= input =>
+    packed l x r : (l, x, r)
+
+inc(x: z): z := + x 1z
+size(x: s): n := # x
+
+prepare_box(f: ~a -> ~b): box[~a] -> box[~b] := @ &@: f
+prepare_tag(f: s -> n): tag[s, s, n] -> tag[s, n, n] := @ &@: f
+
+lift_map(f: ~a -> ~b, input: ~m[~a]): ~m[~b] | functor ~m := @: f input
+relay_map(f: ~a -> ~b, input: ~m[~a]): ~m[~b] | functor ~m := lift_map f input
+
+lift_reference(f: ~a -> ~b): ~m[~a] -> ~m[~b] | functor ~m := @ &@: f
+
+!^ =>
+    ! print (unbox (@: &inc (boxed 4z)))
+    ! print (unbox (@: &size (boxed "abc")))
+    ! print (fields (@: &size (packed "key" "four" 5n)))
+    ! print (unbox (@ (prepare_box &inc) (boxed 9z)))
+    ! print (fields (@ (prepare_tag &size) (packed "value" "three" 6n)))
+    ! print (unbox (lift_map &inc (boxed 4z)))
+    ! print (fields (relay_map &size (packed "key" "four" 5n)))
+    ! print (relay_map &inc (?1 7z))
+    ! print (unbox (@ (lift_reference &inc) (boxed 19z)))
+    ! print (fields (@ (lift_reference &size) (packed "ref" "three" 6n)))

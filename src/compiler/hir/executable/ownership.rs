@@ -134,7 +134,9 @@ impl CallClaim {
                 DeferredConstruction(None)
             }
             Callee::Native(site) => match site.operation {
-                CoreOp::StreamCollect | CoreOp::QueryMaterialize => LegacyDemand,
+                CoreOp::StreamCollect | CoreOp::QueryMaterialize | CoreOp::QueryProfile => {
+                    LegacyDemand
+                }
                 CoreOp::StreamRange
                 | CoreOp::StreamFrom
                 | CoreOp::StreamMap
@@ -155,6 +157,8 @@ impl CallClaim {
                 CapturedChoice(targets.map(|target| (qualify(target.function), target.bound)))
             }
             Callee::Indirect => DynamicIndirect,
+            Callee::StagedTuple(plan) if plan.owns_native_demand() => VerifiedDemand(None),
+            Callee::StagedTuple(TuplePlan::StreamFold { .. }) => NativeLeaf,
             Callee::StagedTuple(plan) => StagedTuple(region, plan),
             Callee::Seeded(plan) => Seeded {
                 first: qualify(plan.first.prefix.function),
@@ -167,11 +171,19 @@ impl CallClaim {
                 }),
             },
             Callee::Context(site) => DeferredConstruction(site.callback.map(qualify)),
-            Callee::Stream(site) if site.operation == CoreOp::StreamCollect => {
+            Callee::Stream(site)
+                if site.operation == CoreOp::StreamCollect
+                    || site.operation.stream_fold_seed().is_some() =>
+            {
                 VerifiedDemand(site.callback.map(qualify))
             }
             Callee::Stream(site) => DeferredConstruction(site.callback.map(qualify)),
-            Callee::Query(site) if site.operation == CoreOp::QueryMaterialize => {
+            Callee::Query(site)
+                if matches!(
+                    site.operation,
+                    CoreOp::QueryMaterialize | CoreOp::QueryProfile
+                ) =>
+            {
                 VerifiedDemand(site.callback.map(qualify))
             }
             Callee::Query(site) => DeferredConstruction(site.callback.map(qualify)),
@@ -181,7 +193,9 @@ impl CallClaim {
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)
-            | Callee::InclusiveScan(_) => VerifiedDemand(None),
+            | Callee::InclusiveScan(_)
+            | Callee::TableSelect(_)
+            | Callee::RecordUpdate(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),
         }
     }
@@ -649,9 +663,19 @@ pub(crate) fn assemble_with_startup(
     selection: StartupSelection,
 ) -> Result<Ownership, Error> {
     let StartupSelection {
-        owner: scheduled,
-        plan: startup,
+        owner: mut scheduled,
+        plan: mut startup,
     } = selection;
+    // A strict action region with early callable shells can own startup
+    // after composition has ruled out a separate initializer image.
+    if scheduled == StartupOwner::NoInitializers {
+        if let Some(image) = images[Region::Action.slot()] {
+            if let Some(plan) = VerifiedStartup::claim(ir, image)? {
+                scheduled = StartupOwner::Verified(Region::Action);
+                startup = Some(plan);
+            }
+        }
+    }
     let mut regions = [None, None, None];
     for region in Region::ORDER {
         let Some(image) = images[region.slot()] else {
@@ -779,7 +803,7 @@ fn verify_ingress(
     // requiring the corresponding owner. A genuinely qualified plan still
     // cannot be demoted or switched to overlapping sibling coordinates.
     let mut expected_startup = None;
-    for region in [Region::Full, Region::Island] {
+    for region in Region::ORDER {
         if let Some(image) = images[region.slot()] {
             if VerifiedStartup::claim(ir, image)?.is_some() {
                 expected_startup = Some(region);
@@ -802,7 +826,8 @@ fn verify_ingress(
             StartupOwner::Verified(region @ (Region::Full | Region::Island)),
             Some(schedule),
             Some(_),
-        ) => {
+        )
+        | (StartupOwner::Verified(region @ Region::Action), Some(schedule), None) => {
             schedule.verify_attachment(
                 ir,
                 images[region.slot()]

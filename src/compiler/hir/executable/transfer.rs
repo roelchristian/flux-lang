@@ -56,12 +56,56 @@ impl ExecutableModule {
             return None;
         }
         let call = self.code.get(at.0 as usize)?;
-        let Instruction::Call { dest, site, .. } = call.op else {
+        let Instruction::Call {
+            dest,
+            site,
+            resume: transfer,
+        } = call.op
+        else {
             return None;
         };
         let descriptor = self.sites.get(site.0 as usize)?;
         let finish = self.code.get(resume.0 as usize)?;
+        let transfer_matches = match plan {
+            TuplePlan::StreamFold { .. } => transfer.is_none(),
+            TuplePlan::Dynamic { .. } => transfer == resume.0.checked_add(1).map(Pc),
+            _ => true,
+        };
         (descriptor.callee == Callee::StagedTuple(plan)
+            && transfer_matches
+            && descriptor.operands.len() == 2
+            && finish.source == call.source
+            && finish.op == Instruction::Finish(dest))
+        .then_some(ReturnSite {
+            caller,
+            dest,
+            resume,
+        })
+    }
+
+    pub(crate) fn indirect_demand_return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+    ) -> Option<ReturnSite> {
+        let owner = self.functions.get(caller.0 as usize)?;
+        let resume = Pc(at.0.checked_add(1)?);
+        if !self.generic_calls() || at.0 < owner.start.0 || resume.0 >= owner.end.0 {
+            return None;
+        }
+        let call = self.code.get(at.0 as usize)?;
+        let Instruction::Call {
+            dest,
+            site,
+            resume: Some(after),
+        } = call.op
+        else {
+            return None;
+        };
+        let descriptor = self.sites.get(site.0 as usize)?;
+        let finish = self.code.get(resume.0 as usize)?;
+        (after.0 == resume.0.checked_add(1)?
+            && descriptor.callee == Callee::Indirect
             && descriptor.operands.len() == 2
             && finish.source == call.source
             && finish.op == Instruction::Finish(dest))
@@ -94,10 +138,15 @@ impl ExecutableModule {
                 ..
             })
             | Callee::Query(QuerySite {
-                operation: CoreOp::QueryMaterialize,
+                operation: CoreOp::QueryMaterialize | CoreOp::QueryProfile,
                 origin,
                 ..
             }) => (origin, 1),
+            Callee::Stream(StreamSite {
+                operation: CoreOp::StreamFold | CoreOp::StreamFoldWith,
+                origin,
+                ..
+            }) => (origin, 3),
             Callee::Traversal(site) => (site.origin, 2),
             Callee::Map(site) => (site.origin, 2),
             Callee::Sort(site) => (site.origin, 2),
@@ -105,6 +154,8 @@ impl ExecutableModule {
             Callee::Join(site) => (site.origin, 4),
             Callee::Filter(site) => (site.origin, 2),
             Callee::InclusiveScan(site) => (site.origin, 2),
+            Callee::TableSelect(site) => (site.origin, 2),
+            Callee::RecordUpdate(site) => (site.origin, 3),
             Callee::Spectral(site) => (site.origin, SpectralSite::WIDTH),
             _ => return None,
         };
@@ -117,11 +168,18 @@ impl ExecutableModule {
         let Instruction::Call {
             dest,
             site,
-            resume: None,
+            resume: authored_resume,
         } = located.op
         else {
             return None;
         };
+        let expected_resume = match terminal {
+            Callee::Map(site) if site.nominal_witness => Some(Pc(at.0.checked_add(2)?)),
+            _ => None,
+        };
+        if authored_resume != expected_resume {
+            return None;
+        }
         let descriptor = self.sites.get(site.0 as usize)?;
         let finish = self.code.get(resume.0 as usize)?;
         (descriptor.callee == terminal
@@ -222,9 +280,23 @@ impl ExecutableModule {
                             && matches!(target.origin, Origin::Named { .. })
                             && resume.0 == at.0.checked_add(2)?
                     }
+                    Callee::Map(site) => {
+                        site.origin == instruction.source
+                            && (site.nominal_witness
+                                || site.method.is_some_and(|(_, function)| function == callee))
+                            && matches!(target.origin, Origin::Named { .. })
+                            && target.arity == 2
+                            && descriptor.operands.len() == 2
+                            && resume.0 == at.0.checked_add(2)?
+                    }
                     Callee::CapturedChoice(targets) => targets.iter().any(|t| {
                         t.function == callee && t.bound.checked_add(1) == Some(target.arity)
                     }),
+                    Callee::StagedTuple(TuplePlan::Dynamic { .. }) => {
+                        self.generic_calls()
+                            && descriptor.operands.len() == 2
+                            && resume.0 == at.0.checked_add(2)?
+                    }
                     Callee::StagedTuple(plan) => plan.final_target().is_some_and(|t| {
                         t.function == callee && t.bound.checked_add(1) == Some(target.arity)
                     }),

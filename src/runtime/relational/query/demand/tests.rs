@@ -302,21 +302,34 @@ fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work(
         .is_none()
     );
 
-    for kind in [
-        Plan::Project(mapper(row(), row()), input.clone()),
-        Plan::Filter(mapper(row(), Type::Prim(Prim::B)), input.clone()),
+    let wrong_projection = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Project(mapper(row(), Type::Prim(Prim::Z)), input.clone()),
+        70,
+    );
+    assert!(!Ticket::requires_graph(&wrong_projection));
+    assert!(
+        Ticket::prepare_generic(&wrong_projection, &row(), program, &mut |_, _, _| panic!(
+            "projection output must match the checked row"
+        ))
+        .is_none()
+    );
+
+    for (domain, result) in [
+        (Type::Prim(Prim::Z), Type::Prim(Prim::B)),
+        (row(), Type::Prim(Prim::Z)),
     ] {
-        let unowned = node(&row(), input.schema.clone(), kind, 70);
-        let limit = node(
+        let forged = node(
             &row(),
             input.schema.clone(),
-            Plan::Limit(exact_i128(0, Domain::Natural), unowned),
-            80,
+            Plan::Filter(mapper(domain, result), input.clone()),
+            90,
         );
-        assert!(Ticket::unsupported_stage(&limit).is_some());
+        assert!(!Ticket::requires_graph(&forged));
         assert!(
-            Ticket::prepare_generic(&limit, &row(), program, &mut |_, _, _| panic!(
-                "no partial callback admission"
+            Ticket::prepare_generic(&forged, &row(), program, &mut |_, _, _| panic!(
+                "no callback admission for a forged predicate signature"
             ))
             .is_none()
         );
@@ -382,8 +395,9 @@ fn generic_query_ordering_return_rejects_foreign_owner_schema_and_stack() {
             .unwrap();
         cursor.tasks.clear();
         cursor.tasks.push(Visit::Execute(parent.clone()));
-        OrderingResume {
+        RowResume {
             owner: owner.clone(),
+            parked_values: 0,
             cursor,
             schema: input.schema.clone(),
         }
@@ -463,5 +477,78 @@ fn generic_query_schema_relates_labels_rigidly_without_changing_actual_order() {
         program,
         &nominal_row,
         &TableSchema::Named(vec![("value".into(), second)])
+    ));
+}
+
+#[test]
+fn shared_join_preflight_visits_each_identity_once_and_reserves_both_stacks() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let mut plan = source();
+    let joins = 50;
+    for at in 0..joins {
+        plan = node(
+            &row(),
+            plan.schema.clone(),
+            Plan::Join {
+                op: CoreOp::SemiJoin,
+                left_key: mapper(row(), Type::Prim(Prim::Z)),
+                right_key: mapper(row(), Type::Prim(Prim::Z)),
+                left: plan.clone(),
+                right: plan,
+            },
+            at,
+        );
+    }
+    let mut checks = 0;
+    let GraphAdmission::Owned(ticket) =
+        Ticket::prepare_graph(&plan, &row(), program, &mut |_, _, _| {
+            checks += 1;
+            true
+        })
+        .ok()
+        .unwrap()
+    else {
+        panic!("shared query graph must admit");
+    };
+    assert_eq!(checks, 2 * joins);
+    assert_eq!(ticket.owned_extent, NonZeroUsize::new(2 * joins + 1));
+    assert_eq!(ticket.owned_values.get(), joins + 1);
+}
+
+#[test]
+fn aggregate_preflight_rejects_a_foreign_summary_table_before_any_callback() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let input = source();
+    let forged = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Aggregate(
+            mapper(row(), Type::Prim(Prim::Z)),
+            mapper(
+                Type::Prim(Prim::Z),
+                Type::Fun(
+                    Box::new(Type::Table(Box::new(Type::Prim(Prim::Z)))),
+                    Box::new(row()),
+                ),
+            ),
+            input,
+        ),
+        10,
+    );
+    assert!(matches!(
+        Ticket::prepare_graph(
+            &forged,
+            &row(),
+            ready.execution_ir().program(),
+            &mut |_, _, _| panic!("malformed aggregate reached callback proof"),
+        )
+        .ok()
+        .unwrap(),
+        GraphAdmission::Invalid
     ));
 }

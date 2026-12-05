@@ -1,0 +1,19 @@
+inc(x:z):z := + x 1z
+source(x:z):!z := ! =>
+    printed := ! print "source"
+    x
+make_action(f:z -> z): !z -> !z := @ &@: f
+select_plan(value: ?(!z)): !z := ?= value =>
+    ?1 plan : plan
+    ?0 : source 0z
+make_eager(f: !z -> !z): ?(!z) -> ?(!z) := @ &@: f
+!^ =>
+    mapped := @: (make_action &inc) (?1 (source 6z))
+    plan := select_plan mapped
+    ! print "constructed"
+    ! print (! plan)
+    ! print (! plan)
+    indirect := @ (make_eager (make_action &inc)) (?1 (source 8z))
+    bundled := @@ &@: (make_action &inc, ?1 (source 10z))
+    ! print (! (select_plan indirect))
+    ! print (! (select_plan bundled))

@@ -53,6 +53,21 @@ python3 -B benchmarks/qualification/transitus.py "$REFERENCE/release/flux" "$CAN
   --consummatio-receipt /absolute/path/to/consummatio-review.json
 ```
 
+The fuel cases bracket the first tail transfer at work limits 24 and 25.
+Both require the authored fault and an exact transfer count. The original
+boundary case requires a direct typed raise and a selected recovery arm.
+Its companion exercises a nested suspension, typed Result propagation,
+and an ordered match. The fatal recovery case requires the authored
+division error and zero typed raises, propagations, and recovery arm
+entries. Every case still requires strict VM ownership.
+
+The generated packed expression and comparison cases require dense VM
+dispatch and exact counts for completed startup initializers and numeric
+calls. The comparison must commit its ready kernel once with optimization
+enabled. With optimization disabled it must execute the authored operations
+without attempting a ready comparison. The optimized matrix case also
+requires a completed packed matrix product.
+
 Without `--cutover`, stdout/stderr, exit, exact source spans and profile
 charges are still checked. Use `--registrum-preview` to opt into the existing
 scalar route on the CLI, `--audit-preview` to verify real sidecar rows

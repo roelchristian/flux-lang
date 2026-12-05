@@ -172,6 +172,24 @@ impl Scheme {
 }
 
 impl Type {
+    pub(crate) fn table_description() -> Self {
+        let text = Self::Prim(Prim::S);
+        let count = Self::Prim(Prim::N);
+        Self::Table(Box::new(Self::Record(Row {
+            fields: [
+                ("column", text.clone()),
+                ("type", text.clone()),
+                ("rows", count.clone()),
+                ("missing", count),
+                ("mean", Self::Optional(Box::new(text))),
+            ]
+            .into_iter()
+            .map(|(name, ty)| (name.into(), ty))
+            .collect(),
+            tail: None,
+        })))
+    }
+
     /// Declaration identity and positional actual arguments. Builtins also carry
     /// nominal identities; a schema catalogue lookup distinguishes record types.
     pub(crate) fn nominal_parts(&self) -> Option<(&NominalId, &[Type])> {

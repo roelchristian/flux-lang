@@ -142,7 +142,13 @@ impl Verify<'_> {
         let width = u16::try_from(count).map_err(|_| invalid("aggregate stage count overflow"))?;
         self.construct(owner, frame, Construct::Begin { kind, width })?;
         let mut check = |this: &mut Self, index: u16, part, child, expected: &Type| {
-            if &this.source.node(child).ty != expected {
+            let actual = &this.source.node(child).ty;
+            if !kind.accepts_child(
+                actual,
+                expected,
+                Some(frame.owner.origin),
+                this.strict_action_claims,
+            ) {
                 return Err(invalid("aggregate child type mismatch"));
             }
             let operand = this.expression(child, frame, depth + 1, None)?;

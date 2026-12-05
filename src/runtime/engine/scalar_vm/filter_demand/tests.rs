@@ -230,6 +230,7 @@ mod storage {
 
     fn pending(signature: Type, source: SharedValues<V>) -> FilterPending {
         FilterPending {
+            mode: FilterMode::Predicate,
             source: Collection::Sequence(source),
             output: TrackedVec::new(),
             predicate: function(Function::Identity),
@@ -240,8 +241,8 @@ mod storage {
             span: SPAN,
         }
     }
-    fn call(step: NativeStep) -> FilterPending {
-        let NativeStep::Call(request, NativePending::Filter(pending)) = step else {
+    fn call(step: FilterStep) -> FilterPending {
+        let FilterStep::Call(request, pending) = step else {
             panic!("filter request")
         };
         drop(request);
@@ -277,7 +278,7 @@ mod storage {
                     );
                     assert_eq!(scope.tracked_live_bytes(), bytes);
                     assert_eq!(scope.allocation_events().reservation_acquires, 1);
-                    let NativeStep::Done(value) = pending
+                    let FilterStep::Done(value) = pending
                         .accept(eval, V::Bool(false))
                         .map_err(Control::into_error)
                         .unwrap()
@@ -308,7 +309,7 @@ mod storage {
             assert_eq!(error.structured().unwrap().primary, SPAN);
             assert_eq!(eval.fuel.remaining(), work, "no extra per-row tick");
             assert_eq!(scope.tracked_live_bytes(), 0);
-            let NativeStep::Done(value) = pending(signature, SharedValues::from(Vec::new()))
+            let FilterStep::Done(value) = pending(signature, SharedValues::from(Vec::new()))
                 .step(eval)
                 .map_err(Control::into_error)
                 .unwrap()

@@ -8,8 +8,44 @@ use super::{
 };
 use crate::{
     hir::{executable::StreamSite, CoreOp},
-    hir_eval::streams::{CollectArguments, CollectCursor, CollectStep, PendingCollect},
+    hir_eval::streams::{
+        CollectArguments, CollectCursor, CollectStep, FoldSignature, GraphDemand, PendingCollect,
+        UnsupportedStreamSource,
+    },
 };
+
+pub(super) mod graph;
+
+fn scan_request(
+    callback: &V,
+    signature: &Type,
+    [accumulator, item]: [V; 2],
+    span: Span,
+    backend: ExecutionBackend,
+) -> R<(NativeRequest, Option<V>)> {
+    let Type::Fun(first, residual) = signature else {
+        return Err(invariant(span, "stream scan lacks its first argument"));
+    };
+    let Type::Fun(second, output) = residual.as_ref() else {
+        return Err(invariant(span, "stream scan lacks its second argument"));
+    };
+    if backend == ExecutionBackend::Vm
+        && super::super::application::scalar_dyadic_prefix(callback, first, second, output)
+    {
+        let request = NativeRequest::checked_scalar_dyadic(
+            callback,
+            signature,
+            || [accumulator, item],
+            span,
+            backend,
+        )?
+        .ok_or_else(|| invariant(span, "stream scan lost its checked scalar prefix"))?;
+        Ok((request, None))
+    } else {
+        let request = NativeRequest::checked(callback, signature, accumulator, span, backend)?;
+        Ok((request, Some(item)))
+    }
+}
 
 /// Keep the exact common two-stage cohort inline in the existing return
 /// envelope. Extra eligible stages retain the original checked request.
@@ -67,30 +103,12 @@ fn linear_stream_step(step: CollectStep, eval: &mut Eval<'_>) -> R<NativeStep> {
             mut pending,
         } => {
             let (callback, signature, span) = pending.callback()?;
-            let Type::Fun(first, residual) = signature else {
-                return Err(invariant(span, "stream scan lacks its first argument"));
-            };
-            let Type::Fun(second, output) = residual.as_ref() else {
-                return Err(invariant(span, "stream scan lacks its second argument"));
-            };
             let scan_mark = Some(eval.frames.len());
-            let request = if eval.backend == ExecutionBackend::Vm
-                && super::super::application::scalar_dyadic_prefix(callback, first, second, output)
-            {
-                NativeRequest::checked_scalar_dyadic(
-                    callback,
-                    signature,
-                    || [accumulator, item],
-                    span,
-                    eval.backend,
-                )?
-                .ok_or_else(|| invariant(span, "stream scan lost its checked scalar prefix"))?
-            } else {
-                let request =
-                    NativeRequest::checked(callback, signature, accumulator, span, eval.backend)?;
+            let (request, item) =
+                scan_request(callback, signature, [accumulator, item], span, eval.backend)?;
+            if let Some(item) = item {
                 pending.hold_scan_item(item)?;
-                request
-            };
+            }
             NativeStep::Call(
                 request,
                 NativePending::LinearStream(LinearStreamPending { pending, scan_mark }),
@@ -156,6 +174,59 @@ fn stream_step(step: CollectStep, tickets: Tickets, eval: &mut Eval<'_>) -> R<Na
 }
 
 impl Machine<'_> {
+    pub(super) fn start_stream_fold(
+        &mut self,
+        eval: &mut Eval<'_>,
+        destination: ReturnSite,
+        [first, second, plan]: [V; 3],
+        seed_position: usize,
+        signature: FoldSignature,
+        span: Span,
+    ) -> R<()> {
+        let step =
+            self.stream_fold_step(eval, [first, second, plan], seed_position, signature, span)?;
+        self.advance_native(
+            eval,
+            destination,
+            NativeFamily::StreamFold,
+            step,
+            None,
+            span,
+        )
+    }
+
+    pub(super) fn stream_fold_step(
+        &self,
+        eval: &mut Eval<'_>,
+        [first, second, plan]: [V; 3],
+        seed_position: usize,
+        signature: FoldSignature,
+        span: Span,
+    ) -> R<NativeStep> {
+        let V::Stream(plan) = plan else {
+            return Err(invariant(span, "verified fold lost its stream operand"));
+        };
+        let (seed, callback) = if seed_position == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let reader = GraphDemand::fold(
+            &plan,
+            callback,
+            signature,
+            seed,
+            eval,
+            span,
+            |callback, signature, at, eval| {
+                self.checked_native_callable(eval, callback, signature, at)
+                    .map(|_| ())
+            },
+        )?;
+        eval.record(Event::VmOwnedStreamFold);
+        graph::GraphStreamPending::start(reader.step(eval)?, eval, span)
+    }
+
     #[inline(never)]
     pub(super) fn stream_operation(
         &mut self,
@@ -172,7 +243,8 @@ impl Machine<'_> {
             .ok_or_else(|| invariant(span, "invalid verified stream call origin"))?;
         eval.record(Event::DirectValueBuffer);
         eval.record(Event::NucleusStreamCall);
-        if site.operation != CoreOp::StreamCollect {
+        let fold_seed = site.operation.stream_fold_seed();
+        if site.operation != CoreOp::StreamCollect && fold_seed.is_none() {
             if let Some(owner) = site.callback {
                 let (Some(f), Some(&id)) = (args.iter().next(), call.operands().first()) else {
                     return Err(invariant(span, "missing verified stream callback operand"));
@@ -191,26 +263,67 @@ impl Machine<'_> {
             .code
             .stream_return_site(self.active.function, at, site)
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
-            .ok_or_else(|| invariant(span, "missing verified stream collect return owner"))?;
-        let CallArgs::Unary([V::Stream(plan)]) = args else {
-            return Err(invariant(span, "verified collect lost its stream operand"));
-        };
+            .ok_or_else(|| invariant(span, "missing verified stream terminal return owner"))?;
         // The ordinary native invocation charges the terminal before opening
         // a cursor. The whole immutable plan is checked before the first pull.
         eval.tick(span)?;
-        if let Some((_, at)) = CollectCursor::unsupported_source(&plan) {
-            eval.record(Event::VmUnsupportedRoute);
-            return Err(invariant(at, "stream source continuation is not VM-owned"));
-        }
-        let mut expected = site.stored.then_some(site.callback);
-        let mut tickets: Tickets = [None, None];
-        let explicit_vm = eval.backend == ExecutionBackend::Vm;
         if site.generic && !self.image.code.generic_calls() {
             return Err(invariant(
                 span,
                 "generic stream demand has no complete callable image",
             ));
         }
+        if let Some(seed_position) = fold_seed {
+            if !site.generic {
+                return Err(invariant(span, "stream fold has no generic demand owner"));
+            }
+            let mut values = args.into_iter();
+            let (Some(first), Some(second), Some(plan), None) =
+                (values.next(), values.next(), values.next(), values.next())
+            else {
+                return Err(invariant(span, "verified fold lost its operands"));
+            };
+            return self.start_stream_fold(
+                eval,
+                destination,
+                [first, second, plan],
+                seed_position,
+                FoldSignature::Source(call.operands()[1 - seed_position]),
+                span,
+            );
+        }
+        let CallArgs::Unary([V::Stream(plan)]) = args else {
+            return Err(invariant(span, "verified collect lost its stream operand"));
+        };
+        if let Some((source, at)) = CollectCursor::unsupported_source(&plan, site.generic) {
+            if site.generic
+                && matches!(
+                    source,
+                    UnsupportedStreamSource::Merge | UnsupportedStreamSource::FlatMap
+                )
+            {
+                let reader =
+                    GraphDemand::open(&plan, eval, span, |callback, signature, at, eval| {
+                        self.checked_native_callable(eval, callback, signature, at)
+                            .map(|_| ())
+                    })?;
+                eval.record(Event::VmOwnedStreamCollect);
+                let step = graph::GraphStreamPending::start(reader.step(eval)?, eval, span)?;
+                return self.advance_native(
+                    eval,
+                    destination,
+                    NativeFamily::Stream,
+                    step,
+                    None,
+                    span,
+                );
+            }
+            eval.record(Event::VmUnsupportedRoute);
+            return Err(invariant(at, "stream source continuation is not VM-owned"));
+        }
+        let mut expected = site.stored.then_some(site.callback);
+        let mut tickets: Tickets = [None, None];
+        let explicit_vm = eval.backend == ExecutionBackend::Vm;
         let reader = CollectCursor::open(&plan, eval, span, site.generic, |callback, eval| {
             if let Some((ordinal, f, ty, at)) = callback {
                 let owner = if site.generic {

@@ -9,7 +9,9 @@ use crate::hir_eval::{
 
 #[derive(Clone, Copy)]
 pub(super) enum NativeFamily {
+    Tuple,
     Stream,
+    StreamFold,
     Query,
     Traversal,
     Spectral,
@@ -18,13 +20,17 @@ pub(super) enum NativeFamily {
     SeqBind,
     Join,
     Filter,
+    DropNa,
     InclusiveScan,
+    RecordUpdate,
+    TableSelect,
 }
 
 impl NativeFamily {
     fn entered(self) -> Event {
         match self {
-            Self::Stream => Event::VmStreamCallbackEnter,
+            Self::Tuple => Event::VmTupleApplyStageEnter,
+            Self::Stream | Self::StreamFold => Event::VmStreamCallbackEnter,
             Self::Query => Event::VmQueryCallbackEnter,
             Self::Traversal => Event::VmTraversalCallbackEnter,
             Self::Spectral => Event::VmSpectralCallbackEnter,
@@ -33,12 +39,16 @@ impl NativeFamily {
             Self::SeqBind => Event::VmSequenceBindCallbackEnter,
             Self::Join => Event::VmJoinCallbackEnter,
             Self::Filter => Event::VmFilterCallbackEnter,
+            Self::DropNa => Event::VmDropNaCallbackEnter,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackEnter,
+            Self::TableSelect => Event::VmTableSelectCallbackEnter,
+            Self::RecordUpdate => Event::VmRecordUpdateCallbackEnter,
         }
     }
     fn returned(self) -> Event {
         match self {
-            Self::Stream => Event::VmStreamCallbackReturn,
+            Self::Tuple => Event::VmTupleApplyStageReturn,
+            Self::Stream | Self::StreamFold => Event::VmStreamCallbackReturn,
             Self::Query => Event::VmQueryCallbackReturn,
             Self::Traversal => Event::VmTraversalCallbackReturn,
             Self::Spectral => Event::VmSpectralCallbackReturn,
@@ -47,12 +57,17 @@ impl NativeFamily {
             Self::SeqBind => Event::VmSequenceBindCallbackReturn,
             Self::Join => Event::VmJoinCallbackReturn,
             Self::Filter => Event::VmFilterCallbackReturn,
+            Self::DropNa => Event::VmDropNaCallbackReturn,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackReturn,
+            Self::TableSelect => Event::VmTableSelectCallbackReturn,
+            Self::RecordUpdate => Event::VmRecordUpdateCallbackReturn,
         }
     }
     fn publication(self) -> Event {
         match self {
+            Self::Tuple => Event::VmTupleApplyPublication,
             Self::Stream => Event::VmStreamPublication,
+            Self::StreamFold => Event::VmStreamFoldPublication,
             Self::Query => Event::VmQueryPublication,
             Self::Traversal => Event::VmTraversalPublication,
             Self::Spectral => Event::VmSpectralPublication,
@@ -61,7 +76,10 @@ impl NativeFamily {
             Self::SeqBind => Event::VmSequenceBindPublication,
             Self::Join => Event::VmJoinPublication,
             Self::Filter => Event::VmFilterPublication,
+            Self::DropNa => Event::VmDropNaPublication,
             Self::InclusiveScan => Event::VmInclusiveScanPublication,
+            Self::TableSelect => Event::VmTableSelectPublication,
+            Self::RecordUpdate => Event::VmRecordUpdatePublication,
         }
     }
 }
@@ -69,10 +87,13 @@ impl NativeFamily {
 // Pending storage belongs to the already tracked return envelope.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum NativePending {
+    Tuple(super::staged_tuple::DynamicTuplePending),
     Stream(super::stream_demand::StreamPending),
     LinearStream(super::stream_demand::LinearStreamPending),
+    GraphStream(Box<super::stream_demand::graph::GraphStreamPending>),
     Query(PendingQuery),
-    QueryOrdering(super::query_demand::QueryOrderingPending),
+    QueryRows(super::query_demand::QueryRowPending),
+    QueryProfile(Box<super::query_demand::profile::ProfilePending>),
     Traversal(TraversalPending),
     Spectral(SpectralPending),
     Map(super::map_demand::MapPending),
@@ -81,25 +102,36 @@ pub(super) enum NativePending {
     Join(super::join_demand::JoinPending),
     Filter(super::filter_demand::FilterPending),
     InclusiveScan(super::inclusive_scan_demand::ScanPending),
+    TableSelect(super::table_select_demand::ProjectPending),
+    RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
 }
 
 impl NativePending {
-    fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+    fn accept(self, machine: &Machine<'_>, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match self {
+            Self::Tuple(pending) => pending.next(value),
             Self::Stream(pending) => pending.accept(eval, value),
             Self::LinearStream(pending) => pending.accept(eval, value),
+            Self::GraphStream(pending) => pending.accept(machine, eval, value),
             Self::Query(pending) => {
                 super::query_demand::query_step(pending.accept(eval, value)?, eval)
             }
-            Self::QueryOrdering(pending) => pending.accept(eval, value),
+            Self::QueryRows(pending) => pending.accept(eval, value),
+            Self::QueryProfile(pending) => pending.accept(eval, value),
             Self::Traversal(pending) => pending.accept(eval, value),
             Self::Spectral(pending) => pending.accept(eval, value),
             Self::Map(pending) => pending.accept(eval, value),
             Self::Sort(pending) => Ok(super::sort_demand::sort_step(pending.accept(eval, value)?)),
             Self::SeqBind(pending) => pending.accept(eval, value),
             Self::Join(pending) => pending.accept(eval, value),
-            Self::Filter(pending) => pending.accept(eval, value),
+            Self::Filter(pending) => Ok(super::filter_demand::filter_step(
+                pending.accept(eval, value)?,
+            )),
             Self::InclusiveScan(pending) => pending.accept(eval, value),
+            Self::TableSelect(pending) => Ok(pending.accept(eval, value)?.into()),
+            Self::RecordUpdate(update, span) => {
+                Ok(NativeStep::Done(update.finish(value, eval, span)?))
+            }
         }
     }
 }
@@ -137,10 +169,18 @@ pub(super) struct VerifiedStreamCallback {
     pub(super) ordinal: u8,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ApplicationMode {
+    Callback,
+    TupleIntermediate,
+    TupleFinal,
+}
+
 pub(super) struct NativeRequest {
     callable: NativeCallable,
     argument: V,
     span: Span,
+    mode: ApplicationMode,
 }
 
 impl NativeRequest {
@@ -151,6 +191,36 @@ impl NativeRequest {
         span: Span,
         backend: ExecutionBackend,
     ) -> R<Option<Self>> {
+        Self::scalar_dyadic(
+            callback,
+            signature,
+            arguments,
+            span,
+            backend == ExecutionBackend::Vm,
+        )
+    }
+
+    pub(super) fn tuple_dyadic(
+        callback: &V,
+        signature: &Type,
+        arguments: impl FnOnce() -> [V; 2],
+        span: Span,
+    ) -> R<Option<Self>> {
+        Ok(
+            Self::scalar_dyadic(callback, signature, arguments, span, true)?.map(|mut request| {
+                request.mode = ApplicationMode::TupleFinal;
+                request
+            }),
+        )
+    }
+
+    fn scalar_dyadic(
+        callback: &V,
+        signature: &Type,
+        arguments: impl FnOnce() -> [V; 2],
+        span: Span,
+        enabled: bool,
+    ) -> R<Option<Self>> {
         let Type::Fun(a, residual) = signature else {
             return Err(invariant(span, "dyadic native callback has no first arrow"));
         };
@@ -160,9 +230,7 @@ impl NativeRequest {
                 "dyadic native callback has no second arrow",
             ));
         };
-        if backend != ExecutionBackend::Vm
-            || !super::super::application::scalar_dyadic_prefix(callback, a, b, output)
-        {
+        if !enabled || !super::super::application::scalar_dyadic_prefix(callback, a, b, output) {
             return Ok(None);
         }
         let [first, second] = arguments();
@@ -175,6 +243,7 @@ impl NativeRequest {
             },
             argument: first,
             span,
+            mode: ApplicationMode::Callback,
         }))
     }
 
@@ -187,6 +256,7 @@ impl NativeRequest {
             callable: NativeCallable::StreamTicket(ticket.clone()),
             argument,
             span,
+            mode: ApplicationMode::Callback,
         }
     }
 
@@ -221,6 +291,47 @@ impl NativeRequest {
             callable,
             argument,
             span,
+            mode: ApplicationMode::Callback,
+        })
+    }
+
+    pub(super) fn tuple_stage(
+        callback: V,
+        signature: &Type,
+        argument: V,
+        actual: Type,
+        span: Span,
+        final_result: Option<&Type>,
+    ) -> R<Self> {
+        let Type::Fun(input, output) = signature else {
+            return Err(invariant(span, "tuple application lost its checked arrow"));
+        };
+        if !crate::hir::executable::equivalent_type(input, &actual) {
+            return Err(invariant(
+                span,
+                "tuple application lost its checked operand type",
+            ));
+        }
+        let result = final_result.unwrap_or(output);
+        if !crate::hir::executable::equivalent_type(output, result) {
+            return Err(invariant(
+                span,
+                "tuple application lost its checked result type",
+            ));
+        }
+        Ok(Self {
+            callable: NativeCallable::Generic {
+                callback,
+                input: actual,
+                output: result.clone(),
+            },
+            argument,
+            span,
+            mode: if final_result.is_some() {
+                ApplicationMode::TupleFinal
+            } else {
+                ApplicationMode::TupleIntermediate
+            },
         })
     }
 }
@@ -235,22 +346,23 @@ enum OriginalNativePending {
     Spectral(SpectralPending),
 }
 
-pub(super) struct NativeReturn<Pending = NativePending> {
+pub(super) struct NativeReturn<Pending = NativePending, Parents = Option<Box<DemandParents>>> {
     destination: ReturnSite,
     family: NativeFamily,
     site_span: Span,
-    awaiting: Option<(Activation, Pending, CallbackLease)>,
+    awaiting: Option<(Activation, Pending, CallbackLease<Parents>)>,
     _storage: resources::MemoryReservation,
 }
 
-const NATIVE_RETURN_CHARGE: usize = std::mem::size_of::<NativeReturn<OriginalNativePending>>();
+const NATIVE_RETURN_CHARGE: usize = std::mem::size_of::<NativeReturn<OriginalNativePending, ()>>();
 const _: () = assert!(std::mem::size_of::<NativeReturn>() <= NATIVE_RETURN_CHARGE);
 
 #[cfg(feature = "backend-audit")]
 impl NativeReturn {
     pub(super) fn trace_family(&self) -> &'static str {
         match self.family {
-            NativeFamily::Stream => "stream_demand",
+            NativeFamily::Tuple => "staged_tuple",
+            NativeFamily::Stream | NativeFamily::StreamFold => "stream_demand",
             NativeFamily::Query => "query_demand",
             NativeFamily::Traversal => "sequence_traversal",
             NativeFamily::Spectral => "spectral_operator",
@@ -259,16 +371,66 @@ impl NativeReturn {
             NativeFamily::SeqBind => "sequence_bind",
             NativeFamily::Join => "equijoin",
             NativeFamily::Filter => "collection_filter",
+            NativeFamily::DropNa => "table_dropna",
             NativeFamily::InclusiveScan => "inclusive_scan",
+            NativeFamily::RecordUpdate => "record_update",
+            NativeFamily::TableSelect => "table_select",
         }
     }
 }
 
-struct CallbackLease {
+/// A native callback may open another native cursor without re-entering the
+/// Rust evaluator. Keep the outer cursor and its result scope until that
+/// inner cursor publishes, even when an authored callback suspends the drive.
+struct DemandParent {
+    family: NativeFamily,
+    span: Span,
+    token: NativePending,
+    mark: usize,
+    frame_free: bool,
+}
+
+pub(super) struct DemandParents {
+    entries: resources::TrackedVec<DemandParent>,
+    _storage: resources::MemoryReservation,
+}
+
+struct DemandDrive {
+    destination: ReturnSite,
+    family: NativeFamily,
+    span: Span,
+    parents: Option<Box<DemandParents>>,
+}
+
+impl DemandDrive {
+    fn push_parent(&mut self, parent: DemandParent, call_span: Span) -> R<()> {
+        if self.parents.is_none() {
+            let storage =
+                resources::reserve_for::<DemandParents>(1).map_err(|why| error(call_span, why))?;
+            self.parents = Some(Box::new(DemandParents {
+                entries: resources::TrackedVec::new(),
+                _storage: storage,
+            }));
+        }
+        self.parents
+            .as_mut()
+            .expect("reserved native parents")
+            .entries
+            .try_push(parent)
+            .map_err(|why| error(call_span, why))
+    }
+
+    fn pop_parent(&mut self) -> Option<DemandParent> {
+        self.parents.as_mut()?.entries.pop()
+    }
+}
+
+struct CallbackLease<Parents> {
     register_base: usize,
     scope_base: usize,
     mark: usize,
     frame_free: bool,
+    parents: Parents,
 }
 
 fn partial_request(callback: &V) -> bool {
@@ -300,6 +462,7 @@ impl Machine<'_> {
         if matches!(value, V::Fun(fun) if matches!(fun.code, Function::User { .. })) {
             let (target, _) = captura::checked_user_callable(
                 self.image,
+                eval.p,
                 eval.callable_descriptors.as_deref(),
                 value,
                 signature,
@@ -311,8 +474,18 @@ impl Machine<'_> {
             let Type::Fun(input, output) = signature else {
                 return Err(invariant(span, "native callback has no unary signature"));
             };
-            self.check_native_leaf_callback(value, input, output, span)?;
+            if !self.checked_fold_demand(value, signature, span)? {
+                self.check_native_leaf_callback(value, input, output, span)?;
+            }
             Ok(None)
+        }
+    }
+
+    fn checked_fold_demand(&self, callable: &V, signature: &Type, span: Span) -> R<bool> {
+        if self.image.code.generic_calls() {
+            captura::checked_fold_callback(callable, signature, span)
+        } else {
+            Ok(false)
         }
     }
 
@@ -416,15 +589,49 @@ impl Machine<'_> {
         eval: &mut Eval<'_>,
         destination: ReturnSite,
         family: NativeFamily,
+        step: NativeStep,
+        reuse: Option<Box<NativeReturn>>,
+        site_span: Span,
+    ) -> R<()> {
+        self.drive_native(
+            eval,
+            DemandDrive {
+                destination,
+                family,
+                span: site_span,
+                parents: None,
+            },
+            step,
+            reuse,
+        )
+    }
+
+    fn drive_native(
+        &mut self,
+        eval: &mut Eval<'_>,
+        mut drive: DemandDrive,
         mut step: NativeStep,
         mut reuse: Option<Box<NativeReturn>>,
-        site_span: Span,
     ) -> R<()> {
         loop {
             match step {
                 NativeStep::Done(value) => {
-                    self.put(destination.dest, value, site_span)?;
-                    eval.record(family.publication());
+                    if let Some(parent) = drive.pop_parent() {
+                        let value = if matches!(drive.family, NativeFamily::Map) {
+                            wide::guard_embedded(value).map_err(|why| error(drive.span, why))?
+                        } else {
+                            value
+                        };
+                        eval.record(drive.family.publication());
+                        eval.finish_frame_scope(parent.mark, &value, |_| parent.frame_free);
+                        eval.record(parent.family.returned());
+                        drive.family = parent.family;
+                        drive.span = parent.span;
+                        step = parent.token.accept(self, eval, value)?;
+                        continue;
+                    }
+                    self.put(drive.destination.dest, value, drive.span)?;
+                    eval.record(drive.family.publication());
                     return Ok(());
                 }
                 NativeStep::Call(request, token) => {
@@ -432,8 +639,16 @@ impl Machine<'_> {
                         callable,
                         argument,
                         span,
+                        mode,
                     } = request;
-                    let mark = eval.frames.len();
+                    let mut mark = if mode == ApplicationMode::TupleFinal {
+                        self.scopes
+                            .last_mut()
+                            .ok_or_else(|| invariant(span, "missing final tuple expression scope"))?
+                            .mark
+                    } else {
+                        eval.frames.len()
+                    };
                     let (target, body, env, frame_free, verify_body) = match callable {
                         NativeCallable::StreamTicket(ticket) => {
                             let body = ticket.callback.body();
@@ -484,33 +699,131 @@ impl Machine<'_> {
                         } => {
                             let signature =
                                 Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
+                            if captura::is_saturated_action_map(&callback) {
+                                let source = self.image.code.code
+                                    [drive.destination.resume.0 as usize]
+                                    .source;
+                                // The checked demand destination retains the
+                                // authored origin even across nested cursors.
+                                let owns_origin = mode == ApplicationMode::TupleFinal
+                                    || mode == ApplicationMode::Callback
+                                        && matches!(drive.family, NativeFamily::Map);
+                                if !owns_origin {
+                                    return Err(invariant(
+                                        span,
+                                        "Action map callback has no verified construction origin",
+                                    ));
+                                }
+                                let frame_free =
+                                    Eval::application_frame_free(&callback, 1, Some(&output));
+                                let value = Self::prepare_action_map(
+                                    eval,
+                                    (callback, argument),
+                                    &signature,
+                                    source,
+                                    span,
+                                    Some(&mut mark),
+                                )?;
+                                eval.finish_frame_scope(mark, &value, |_| frame_free);
+                                eval.record(drive.family.entered());
+                                eval.record(drive.family.returned());
+                                step = token.accept(self, eval, value)?;
+                                continue;
+                            }
+                            let eager_map = captura::is_saturated_eager_map(&callback);
+                            if eager_map || self.checked_fold_demand(&callback, &signature, span)? {
+                                let frame_free =
+                                    Eval::application_frame_free(&callback, 1, Some(&output));
+                                drive.push_parent(
+                                    DemandParent {
+                                        family: drive.family,
+                                        span: drive.span,
+                                        token,
+                                        mark,
+                                        frame_free,
+                                    },
+                                    span,
+                                )?;
+                                eval.record(drive.family.entered());
+                                let tail_target = mode == ApplicationMode::TupleFinal;
+                                if eager_map {
+                                    step = Self::prepare_saturated_map(
+                                        eval,
+                                        (callback, argument),
+                                        &signature,
+                                        tail_target,
+                                        span,
+                                    )?;
+                                    drive.family = NativeFamily::Map;
+                                } else {
+                                    step = self.prepare_saturated_fold(
+                                        eval,
+                                        (callback, argument),
+                                        &signature,
+                                        None,
+                                        tail_target,
+                                        span,
+                                    )?;
+                                    drive.family = NativeFamily::StreamFold;
+                                }
+                                drive.span = span;
+                                continue;
+                            }
                             let target =
                                 self.checked_native_callable(eval, &callback, &signature, span)?;
                             let frame_free =
                                 Eval::application_frame_free(&callback, 1, Some(&output));
                             let partial = partial_request(&callback);
                             let expected_output = output.clone();
+                            let tail = target.filter(|_| !partial).and_then(|target| {
+                                self.dynamic_tuple_tail_site(&drive, mode, target)
+                                    .map(|at| (at, target))
+                            });
+                            if let Some((at, target)) = tail {
+                                self.prepare_return_instance(eval, at, target, span)?;
+                            }
                             if captura::saturated_host_constructor(&callback) {
                                 eval.record(Event::VmNativeHostConstructorCall);
                             }
                             eval.record(Event::VmIndirectCall);
+                            let args = if mode == ApplicationMode::TupleIntermediate
+                                && matches!(&callback, V::Fun(fun) if matches!(fun.code, Function::Core(..)))
+                            {
+                                eval.record(Event::UnaryValueBuffer);
+                                CallArgs::Owned(vec![argument])
+                            } else {
+                                CallArgs::unary(argument)
+                            };
                             let pending = eval.prepare_apply(
                                 callback,
-                                CallArgs::unary(argument),
+                                args,
                                 Some(CallArgs::unary(input)),
                                 Some(output),
                                 span,
-                                None,
+                                (mode == ApplicationMode::TupleFinal).then_some(&mut mark),
                             )?;
+                            if let Some((at, target)) = tail {
+                                drop(token);
+                                drop(reuse);
+                                drop(drive);
+                                return self.enter_dynamic_tuple_tail(
+                                    eval,
+                                    at,
+                                    target,
+                                    pending,
+                                    (mark, frame_free),
+                                    span,
+                                );
+                            }
                             let (body, env) = match pending {
                                 Evaluation::Value(value) => {
                                     if partial {
                                         eval.record(Event::VmPartialCall);
                                     }
                                     eval.finish_frame_scope(mark, &value, |_| frame_free);
-                                    eval.record(family.entered());
-                                    eval.record(family.returned());
-                                    step = token.accept(eval, value)?;
+                                    eval.record(drive.family.entered());
+                                    eval.record(drive.family.returned());
+                                    step = token.accept(self, eval, value)?;
                                     // Immediate native leaves and partial prefixes
                                     // resume this loop, never the Rust call stack.
                                     continue;
@@ -564,6 +877,7 @@ impl Machine<'_> {
                             );
                             let (target, _) = captura::checked_user_callable(
                                 self.image,
+                                eval.p,
                                 eval.callable_descriptors.as_deref(),
                                 &callback,
                                 &signature,
@@ -575,14 +889,43 @@ impl Machine<'_> {
                             // here; the shared helper retains two logical calls.
                             self.preflight_inherited_callable(eval, target, &callback, span)?;
                             eval.record(Event::VmIndirectCall);
-                            let pending = eval.prepare_scalar_dyadic(
-                                &callback,
-                                (argument, &first),
-                                || Ok(second),
-                                &second_type,
-                                &output,
-                                span,
-                            )?;
+                            let tail = self.dynamic_tuple_tail_site(&drive, mode, target);
+                            if let Some(at) = tail {
+                                self.prepare_return_instance(eval, at, target, span)?;
+                            }
+                            let pending = if mode == ApplicationMode::TupleFinal {
+                                eval.elide_scalar_prefix(span)?;
+                                eval.prepare_apply(
+                                    callback,
+                                    CallArgs::Binary([argument, second]),
+                                    Some(CallArgs::Binary([first, second_type])),
+                                    Some(output.clone()),
+                                    span,
+                                    Some(&mut mark),
+                                )?
+                            } else {
+                                eval.prepare_scalar_dyadic(
+                                    &callback,
+                                    (argument, &first),
+                                    || Ok(second),
+                                    &second_type,
+                                    &output,
+                                    span,
+                                )?
+                            };
+                            if let Some(at) = tail {
+                                drop(token);
+                                drop(reuse);
+                                drop(drive);
+                                return self.enter_dynamic_tuple_tail(
+                                    eval,
+                                    at,
+                                    target,
+                                    pending,
+                                    (mark, true),
+                                    span,
+                                );
+                            }
                             let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) =
                                 pending
                             else {
@@ -615,14 +958,16 @@ impl Machine<'_> {
                     let mut packet = match reuse.take() {
                         Some(packet) => packet,
                         None => Box::new(NativeReturn {
-                            destination,
-                            family,
-                            site_span,
+                            destination: drive.destination,
+                            family: drive.family,
+                            site_span: drive.span,
                             awaiting: None,
                             _storage: resources::reserve(NATIVE_RETURN_CHARGE)
                                 .map_err(|why| error(span, why))?,
                         }),
                     };
+                    packet.family = drive.family;
+                    packet.site_span = drive.span;
                     let register_base = self.regs.len();
                     let scope_base = self.scopes.len();
                     let next = self.image.start(target, env, register_base, scope_base);
@@ -634,6 +979,7 @@ impl Machine<'_> {
                             frame_free,
                             register_base,
                             scope_base,
+                            parents: drive.parents.take(),
                         },
                     ));
                     self.entering_mark = Some(eval.frames.len());
@@ -641,11 +987,75 @@ impl Machine<'_> {
                     if !verify_body {
                         eval.record(Event::VmStreamCallbackTicketEnter);
                     }
-                    eval.record(family.entered());
+                    eval.record(drive.family.entered());
                     return Ok(());
                 }
             }
         }
+    }
+
+    fn dynamic_tuple_tail_site(
+        &self,
+        drive: &DemandDrive,
+        mode: ApplicationMode,
+        target: FunctionId,
+    ) -> Option<Pc> {
+        if mode != ApplicationMode::TupleFinal
+            || self.active_is_action()
+            || self.scopes.len().checked_sub(1) != Some(self.active.scopes_base)
+        {
+            return None;
+        }
+        let caller = self.active.function;
+        let at = Pc(drive.destination.resume.0.checked_sub(1)?);
+        let image = &self.image.code;
+        let evidence = image.functions[caller.0 as usize].has_type_evidence()
+            || image.functions[target.0 as usize].has_type_evidence();
+        let site = if evidence {
+            image.instantiated_return_site(caller, at, target)
+        } else {
+            image.return_site(caller, at, target)
+        }?;
+        (site.dest == drive.destination.dest).then_some(at)
+    }
+
+    fn enter_dynamic_tuple_tail(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        target: FunctionId,
+        pending: Evaluation,
+        (mark, frame_free): (usize, bool),
+        span: Span,
+    ) -> R<()> {
+        let (body, env, guarded, shape) = match pending {
+            Evaluation::Next(body, env) => (body, env, false, None),
+            Evaluation::Guarded(body, env) => (body, env, true, None),
+            Evaluation::ShapeReturn(body, env, shape) => {
+                eval.record(Event::VmShapeCall);
+                (body, env, false, Some(shape))
+            }
+            _ => {
+                return Err(invariant(
+                    span,
+                    "dynamic tuple tail lost its verified authored body",
+                ))
+            }
+        };
+        if self.image.body(body) != Some(target) {
+            return Err(invariant(
+                span,
+                "dynamic tuple tail resolved to a different body",
+            ));
+        }
+        self.enter_checked_call(
+            eval,
+            target,
+            env,
+            at,
+            (mark, guarded, frame_free, shape),
+            span,
+        )
     }
 
     #[inline(never)]
@@ -678,9 +1088,19 @@ impl Machine<'_> {
         self.active = caller;
         let family = packet.family;
         eval.record(family.returned());
-        let step = token.accept(eval, value)?;
+        let step = token.accept(self, eval, value)?;
         let site_span = packet.site_span;
-        self.advance_native(eval, destination, family, step, Some(packet), site_span)
+        self.drive_native(
+            eval,
+            DemandDrive {
+                destination,
+                family,
+                span: site_span,
+                parents: lease.parents,
+            },
+            step,
+            Some(packet),
+        )
     }
 }
 

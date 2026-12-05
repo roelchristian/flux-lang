@@ -25,7 +25,7 @@ fn check_return_boundary(
     // Fault-inject only after checking the authentic declaration metadata,
     // so the body walk must cross-check its result rather than relying on
     // either the producer or the earlier metadata check. Never run the image.
-    let mut verifier = Verify::new(ir.program(), &image).expect("authentic owner metadata");
+    let mut verifier = Verify::new(ir.program(), &image, false).expect("authentic owner metadata");
     verifier.image = &altered;
     assert_eq!(
         verifier.verify().expect_err("result contract drift"),

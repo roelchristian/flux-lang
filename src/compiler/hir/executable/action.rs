@@ -47,6 +47,54 @@ impl<'a> PlainAction<'a> {
     }
 }
 
+/// A checked block finalizes by forcing primary and cleanup actions in
+/// order, then passing both typed outcomes to its settlement call.
+pub(crate) fn finalization_body(source: &HirProgram, scope: ExprId) -> bool {
+    let Some(action) = PlainAction::admit(source, scope) else {
+        return false;
+    };
+    let [Step::Define(primary), Step::Define(cleanup)] = action.steps else {
+        return false;
+    };
+    let forced_binding = |definition: &Definition| {
+        let node = source.node(definition.body);
+        let ExprKind::Call(Target::Builtin(CoreOp::Execute), operands) = &node.kind else {
+            return None;
+        };
+        let [operand] = operands.as_slice() else {
+            return None;
+        };
+        let operand_id = *operand;
+        let operand = source.node(operand_id);
+        let ExprKind::Load(binding) = operand.kind else {
+            return None;
+        };
+        (definition.formals.is_empty() && action_force_type(source, definition.body, operand_id))
+            .then_some((binding, &node.ty))
+    };
+    let (
+        Some((first, Type::Result(primary_value, _))),
+        Some((second, Type::Result(cleanup_value, _))),
+    ) = (forced_binding(primary), forced_binding(cleanup))
+    else {
+        return false;
+    };
+    let Some(tail) = action.tail else {
+        return false;
+    };
+    let ExprKind::Call(Target::Symbol(_), operands) = &source.node(tail).kind else {
+        return false;
+    };
+    let [outcome, cleanup_outcome] = operands.as_slice() else {
+        return false;
+    };
+    first != second
+        && **cleanup_value == Type::Prim(Prim::Unit)
+        && matches!(action.payload, Type::Result(output, _) if equivalent_type(primary_value, output))
+        && matches!(source.node(*outcome).kind, ExprKind::Load(symbol) if symbol == primary.symbol)
+        && matches!(source.node(*cleanup_outcome).kind, ExprKind::Load(symbol) if symbol == cleanup.symbol)
+}
+
 /// A suspended, ordinary contextual operation with no traversal, open
 /// evidence, or native callback. The callback register gets a separate
 /// checked executable owner, not just a matching type.
@@ -58,6 +106,103 @@ pub(crate) struct ContextSite {
 }
 
 impl ContextSite {
+    /// A contextual Action map derives its construction authority from
+    /// the independently verified MapSite and live Functor witness. Its
+    /// callback is resolved against the image when the suspension is forced.
+    pub(crate) fn action_functor(origin: ExprId) -> Self {
+        Self {
+            origin,
+            op: CoreOp::ActionMap,
+            callback: None,
+        }
+    }
+
+    pub(crate) fn is_dynamic_action(self) -> bool {
+        matches!(self.op, CoreOp::ActionMap | CoreOp::ActionBind) && self.callback.is_none()
+    }
+
+    pub(crate) fn owns_dynamic_origin(self, source: &HirProgram) -> bool {
+        let Some(node) = source.arena.get(self.origin.0) else {
+            return false;
+        };
+        match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::Apply), operands)
+                if self.op == CoreOp::ActionMap =>
+            {
+                let [callable, argument] = operands.as_slice() else {
+                    return false;
+                };
+                matches!(&source.node(*callable).ty, Type::Fun(input, output)
+                    if equivalent_type(input, &source.node(*argument).ty)
+                        && equivalent_type(output, &node.ty))
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands)
+                if self.op == CoreOp::ActionMap =>
+            {
+                let [callable, argument] = operands.as_slice() else {
+                    return false;
+                };
+                let Type::Tuple(arguments) = &source.node(*argument).ty else {
+                    return false;
+                };
+                let [first, second] = arguments.as_slice() else {
+                    return false;
+                };
+                matches!(&source.node(*callable).ty, Type::Fun(callback, residual)
+                    if equivalent_type(callback, first)
+                        && matches!(residual.as_ref(), Type::Fun(input, output)
+                            if equivalent_type(input, second) && equivalent_type(output, &node.ty)))
+            }
+            ExprKind::Call(Target::Builtin(operation), _) => {
+                self.op == *operation
+                    || self.op == CoreOp::ActionMap
+                        && (*operation == CoreOp::ActionBind
+                            && Self::admit_dynamic(source, self.origin).is_some()
+                            || MapSite::admit(source, self.origin).is_some())
+            }
+            ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
+            _ => false,
+        }
+    }
+
+    /// Complete callable images may resolve ordinary map/bind callbacks
+    /// at force time. Verify the constructor and its payload relation here.
+    pub(super) fn admit_dynamic(source: &HirProgram, id: ExprId) -> Option<Self> {
+        let node = source.arena.get(id.0)?;
+        let ExprKind::Call(Target::Builtin(op @ (CoreOp::ActionMap | CoreOp::ActionBind)), args) =
+            &node.kind
+        else {
+            return None;
+        };
+        let [callback, child] = args.as_slice() else {
+            return None;
+        };
+        if node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || !matches!(&node.evidence, Some(Operation::Builtin(name))
+                if crate::builtins::for_operation(*op).is_some_and(|entry| name == entry.canonical))
+        {
+            return None;
+        }
+        let (Type::Fun(from, to), Type::Action(input), Type::Action(output)) = (
+            &source.node(*callback).ty,
+            &source.node(*child).ty,
+            &node.ty,
+        ) else {
+            return None;
+        };
+        let expected = if *op == CoreOp::ActionMap {
+            output.as_ref()
+        } else {
+            &node.ty
+        };
+        (equivalent_type(from, input) && equivalent_type(to, expected)).then_some(Self {
+            origin: id,
+            op: *op,
+            callback: None,
+        })
+    }
+
     pub(crate) fn leaf(op: CoreOp) -> bool {
         matches!(op, CoreOp::IoRead | CoreOp::IoPrint)
     }
@@ -131,9 +276,9 @@ impl ContextSite {
             return None;
         }
         let callback = match (*op, args.as_slice()) {
-            // Closed Optional absence belongs to this cohort solely so
-            // Optional action phases can test an authored short circuit.
-            (CoreOp::Absent, []) if matches!(&node.ty, Type::Optional(item) if scalar(item).is_some()) => {
+            // Absence does not execute or store a payload. The image still
+            // verifies the exact Optional type, including generator tuples.
+            (CoreOp::Absent, []) if matches!(&node.ty, Type::Optional(item) if vm_whole_type(item, true)) => {
                 None
             }
             (CoreOp::ActionPure, [value]) if matches!(&node.ty, Type::Action(output) if source.node(*value).ty == **output) => {
@@ -342,7 +487,17 @@ pub(super) fn action_force_ownership(
     let guarded = image
         .sites
         .iter()
-        .any(|call| matches!(call.callee, Callee::Context(_)));
+        .any(|call| matches!(call.callee, Callee::Context(_)))
+        || image.code.iter().any(|instruction| {
+            matches!(
+                instruction.op,
+                Instruction::Capture(Capture::FunctorMap { .. })
+            ) || matches!(instruction.op, Instruction::Capture(Capture::Native { .. }))
+                && matches!(
+                    source.node(instruction.source).kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::ActionMap))
+                )
+        });
     if !guarded {
         return Ok((Vec::new(), false));
     }

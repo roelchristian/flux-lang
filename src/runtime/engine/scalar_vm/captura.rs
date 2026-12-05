@@ -1,4 +1,5 @@
 //! Use the checked reference-independent callable primitives, not Eval::eval.
+use super::super::call_args::CallArgs;
 use super::*;
 use crate::hir::CoreOp;
 
@@ -7,6 +8,7 @@ use crate::hir::CoreOp;
 /// invocation and native-demand callbacks use this check.
 pub(super) fn checked_user_callable(
     image: &Image,
+    program: &HirProgram,
     descriptors: Option<&crate::hir::CallableDescriptors>,
     callable: &V,
     signature: &Type,
@@ -39,7 +41,8 @@ pub(super) fn checked_user_callable(
             )
         } else {
             !image.code.generic_calls()
-                || !crate::hir::executable::signature_instance(
+                || !crate::hir::executable::signature_instance_in(
+                    image.code.general_actions().then_some(program),
                     result_type(&descriptor.declared, bound),
                     signature,
                 )
@@ -58,6 +61,47 @@ pub(super) fn checked_user_callable(
 /// application and for a native-demand callback. Neither a matching runtime
 /// tag nor a partial prefix grants permission to invoke authored code.
 pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span: Span) -> R<bool> {
+    checked_core_callable(callable, signature, false, span)
+}
+
+/// Only a complete consumer scheduler can use this proof. Ordinary native
+/// applications still reject a saturated fold as an immediate value call.
+pub(super) fn checked_fold_callback(callable: &V, signature: &Type, span: Span) -> R<bool> {
+    let V::Fun(fun) = callable else {
+        return Ok(false);
+    };
+    if !matches!(fun.code, Function::Core(op, ..) if op.stream_fold_seed().is_some())
+        || fun
+            .bound
+            .as_ref()
+            .is_none_or(|bound| bound.values.len() != 2)
+    {
+        return Ok(false);
+    }
+    checked_core_callable(callable, signature, true, span)?;
+    Ok(true)
+}
+
+pub(super) fn is_saturated_eager_map(callable: &V) -> bool {
+    matches!(callable, V::Fun(fun)
+        if fun.bound.is_some()
+            && matches!(&fun.code, Function::Core(operation, declared, None)
+                if crate::hir::executable::eager_map_reference(*operation, declared)))
+}
+
+pub(super) fn is_saturated_action_map(callable: &V) -> bool {
+    matches!(callable, V::Fun(fun)
+        if fun.bound.is_some()
+            && matches!(&fun.code, Function::Core(CoreOp::ActionMap, declared, None)
+                if crate::hir::executable::action_map_reference(declared)))
+}
+
+fn checked_core_callable(
+    callable: &V,
+    signature: &Type,
+    demand_continuation: bool,
+    span: Span,
+) -> R<bool> {
     use super::super::evidence::{fun_arg, result_type};
     let invalid = || {
         invariant(
@@ -68,15 +112,27 @@ pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span:
     let V::Fun(fun) = callable else {
         return Err(invalid());
     };
-    let Function::Core(operation, declared, _) = &fun.code else {
+    let Function::Core(operation, declared, schema) = &fun.code else {
         return Err(invalid());
     };
     let spec = crate::builtins::for_operation(*operation).ok_or_else(invalid)?;
     let prefix = fun.bound.as_ref();
     let count = prefix.map_or(0, |bound| bound.values.len());
+    let partial = count + 1 < spec.arity;
+    let verified_fold = (partial || demand_continuation)
+        && operation.stream_fold_seed().is_some()
+        && declared.find_map(Type::variable_id).is_none()
+        && crate::hir::executable::StreamSite::fold_reference(*operation, declared).is_some();
+    let verified_map = (partial || demand_continuation)
+        && schema.is_none()
+        && (crate::hir::executable::eager_map_reference(*operation, declared)
+            || *operation == CoreOp::ActionMap
+                && crate::hir::executable::action_map_reference(declared));
     if count >= spec.arity
-        || crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
-            .is_none()
+        || !verified_fold
+            && !verified_map
+            && crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
+                .is_none()
         || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
         || fun
             .instance
@@ -93,7 +149,7 @@ pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span:
     {
         return Err(invalid());
     }
-    Ok(count + 1 < spec.arity)
+    Ok(partial)
 }
 
 /// Called only after checking the native contract, at an actual application.
@@ -138,7 +194,6 @@ impl Machine<'_> {
         mut mark: usize,
         span: Span,
     ) -> R<()> {
-        use super::super::call_args::CallArgs;
         let invalid = || invariant(span, "dynamic VM callable has no verified body or leaf");
         let source = self.image.code.code[at.0 as usize].source;
         let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &eval.p.node(source).kind else {
@@ -158,6 +213,7 @@ impl Machine<'_> {
             Function::User { .. } => {
                 let (function, bound) = checked_user_callable(
                     self.image,
+                    eval.p,
                     eval.callable_descriptors.as_deref(),
                     &callable,
                     &signature,
@@ -172,6 +228,58 @@ impl Machine<'_> {
                     mark,
                     span,
                 )
+            }
+            Function::Core(operation, ..)
+                if operation.stream_fold_seed().is_some()
+                    && fun
+                        .bound
+                        .as_ref()
+                        .is_some_and(|bound| bound.values.len() == 2) =>
+            {
+                let owner = self
+                    .image
+                    .code
+                    .indirect_demand_return_site(self.active.function, at)
+                    .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
+                    .ok_or_else(|| {
+                        invariant(span, "missing verified indirect fold return owner")
+                    })?;
+                self.apply_saturated_fold(eval, owner, (callable, argument), &signature, None, span)
+            }
+            Function::Core(..) if is_saturated_eager_map(&callable) => {
+                let owner = self
+                    .image
+                    .code
+                    .indirect_demand_return_site(self.active.function, at)
+                    .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
+                    .ok_or_else(|| invariant(span, "missing verified indirect map return owner"))?;
+                let step = Self::prepare_saturated_map(
+                    eval,
+                    (callable, argument),
+                    &signature,
+                    true,
+                    span,
+                )?;
+                self.advance_native(
+                    eval,
+                    owner,
+                    super::native_demand::NativeFamily::Map,
+                    step,
+                    None,
+                    span,
+                )
+            }
+            Function::Core(..) if is_saturated_action_map(&callable) => {
+                let source = self.image.code.code[at.0 as usize].source;
+                let value = Self::prepare_action_map(
+                    eval,
+                    (callable, argument),
+                    &signature,
+                    source,
+                    span,
+                    Some(&mut mark),
+                )?;
+                self.put(dest, value, span)
             }
             // The checked Core contract distinguishes ordinary leaf values
             // from inert host-action construction. Both complete without an
@@ -209,6 +317,146 @@ impl Machine<'_> {
             }
             Function::OrderedCarrier(_) => Err(invalid()),
         }
+    }
+
+    pub(super) fn prepare_action_map(
+        eval: &mut Eval<'_>,
+        (callable, argument): (V, V),
+        signature: &Type,
+        source: ExprId,
+        span: Span,
+        mark: Option<&mut usize>,
+    ) -> R<V> {
+        let invalid = || invariant(span, "invalid verified Action map application");
+        let Type::Fun(input, output) = signature else {
+            return Err(invalid());
+        };
+        let owner = crate::hir::executable::ContextSite::action_functor(source);
+        if !is_saturated_action_map(&callable)
+            || checked_core_callable(&callable, signature, true, span)?
+            || !owner.owns_dynamic_origin(eval.p)
+        {
+            return Err(invalid());
+        }
+        eval.record(Event::VmIndirectCall);
+        let arguments = if mark.is_some() {
+            CallArgs::unary(argument)
+        } else {
+            eval.record(Event::UnaryValueBuffer);
+            CallArgs::Owned(vec![argument])
+        };
+        let pending = eval.prepare_apply(
+            callable,
+            arguments,
+            Some(CallArgs::unary(input.as_ref().clone())),
+            Some(output.as_ref().clone()),
+            span,
+            mark,
+        )?;
+        let Evaluation::Value(mut value) = pending else {
+            return Err(invalid());
+        };
+        super::super::contexts::own_context(&mut value, owner, span)?;
+        eval.record(Event::VmContextActionConstructed);
+        Ok(value)
+    }
+
+    pub(super) fn prepare_saturated_map(
+        eval: &mut Eval<'_>,
+        (callable, argument): (V, V),
+        signature: &Type,
+        tail_target: bool,
+        span: Span,
+    ) -> R<super::native_demand::NativeStep> {
+        let invalid = || invariant(span, "invalid verified map saturation");
+        if checked_core_callable(&callable, signature, true, span)? {
+            return Err(invalid());
+        }
+        let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
+            return Err(invalid());
+        };
+        let Function::Core(operation, declared, None) = &fun.code else {
+            return Err(invalid());
+        };
+        if !crate::hir::executable::eager_map_reference(*operation, declared) {
+            return Err(invalid());
+        }
+        let operation = *operation;
+        eval.record(Event::VmIndirectCall);
+        let crate::hir_eval::value::BoundArgs {
+            values,
+            types,
+            _memory,
+        } = eval.prepare_native_saturation(fun, argument, input, tail_target, span)?;
+        let [callback, source] = values.try_into().map_err(|_| invalid())?;
+        let [callback_type, input_type] = types.try_into().map_err(|_| invalid())?;
+        Self::prepare_eager_map(
+            eval,
+            operation,
+            (callback, source),
+            (callback_type, input_type, output.as_ref().clone()),
+            Some(_memory),
+            span,
+        )
+    }
+
+    pub(super) fn apply_saturated_fold(
+        &mut self,
+        eval: &mut Eval<'_>,
+        owner: ReturnSite,
+        (callable, argument): (V, V),
+        signature: &Type,
+        tuple: Option<crate::hir_eval::resources::SharedValues<V>>,
+        span: Span,
+    ) -> R<()> {
+        let step =
+            self.prepare_saturated_fold(eval, (callable, argument), signature, tuple, true, span)?;
+        self.advance_native(
+            eval,
+            owner,
+            super::native_demand::NativeFamily::StreamFold,
+            step,
+            None,
+            span,
+        )
+    }
+
+    pub(super) fn prepare_saturated_fold(
+        &self,
+        eval: &mut Eval<'_>,
+        (callable, argument): (V, V),
+        signature: &Type,
+        tuple: Option<crate::hir_eval::resources::SharedValues<V>>,
+        tail_target: bool,
+        span: Span,
+    ) -> R<super::native_demand::NativeStep> {
+        let invalid = || invariant(span, "invalid verified fold saturation");
+        if !checked_fold_callback(&callable, signature, span)? {
+            return Err(invalid());
+        }
+        let (V::Fun(fun), Type::Fun(input, _)) = (callable, signature) else {
+            return Err(invalid());
+        };
+        let Function::Core(operation, ..) = &fun.code else {
+            return Err(invalid());
+        };
+        let seed = operation.stream_fold_seed().ok_or_else(invalid)?;
+        eval.record(Event::VmIndirectCall);
+        let crate::hir_eval::value::BoundArgs {
+            values,
+            mut types,
+            _memory,
+        } = eval.prepare_native_saturation(fun, argument, input, tail_target, span)?;
+        // The canonical witnessed stream application charges the terminal
+        // after preparing the complete argument bundle.
+        eval.tick(span)?;
+        let values = values.try_into().map_err(|_| invalid())?;
+        let signature = crate::hir_eval::streams::FoldSignature::Applied {
+            ty: types.swap_remove(1 - seed),
+            _memory,
+            _tuple: tuple,
+        };
+        self.stream_fold_step(eval, values, seed, signature, span)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -280,6 +528,40 @@ impl Machine<'_> {
         )
     }
 
+    fn reify_nominal_map(
+        &self,
+        eval: &Eval<'_>,
+        method: crate::resolve::SymbolId,
+        known: Option<FunctionId>,
+        signature: Type,
+        span: Span,
+    ) -> R<V> {
+        let invalid = || invariant(span, "invalid verified authored map reference");
+        if !crate::hir::executable::nominal_map_arrow(eval.p, method, &signature) {
+            return Err(invalid());
+        }
+        let callable = eval.load(0, method, span)?;
+        let (function, bound) = checked_user_callable(
+            self.image,
+            eval.p,
+            eval.callable_descriptors.as_deref(),
+            &callable,
+            &signature,
+            span,
+        )?;
+        if bound != 0
+            || known.is_some_and(|known| known != function)
+            || self
+                .image
+                .declaration(eval.p, function)
+                .map(|def| def.symbol)
+                != Some(method)
+        {
+            return Err(invalid());
+        }
+        Ok(Eval::specialize_result(callable, signature))
+    }
+
     pub(super) fn capture(
         &mut self,
         eval: &mut Eval<'_>,
@@ -299,6 +581,55 @@ impl Machine<'_> {
                 eval.snapshot_named_reference(eval.load_at(env, source, symbol, span)?),
                 Event::VmNamedReification,
             ),
+            Capture::NominalMap {
+                dest,
+                method,
+                function,
+            } => {
+                use crate::core::operation::ContextMethod;
+                let node = eval.p.node(source);
+                if !matches!(node.kind, ExprKind::Reference(Target::NominalContext(ContextMethod::Map, selected)) if selected == method)
+                {
+                    return Err(invariant(span, "invalid verified authored map reference"));
+                }
+                let signature = eval.type_at(&node.ty, env);
+                let value =
+                    self.reify_nominal_map(eval, method, Some(function), signature, span)?;
+                (dest, value, Event::VmNamedReification)
+            }
+            Capture::FunctorMap { dest, head } => {
+                use super::super::evidence::ContextualMethod;
+                use crate::hir::executable::{action_map_reference, eager_map_reference};
+                let invalid = || invariant(span, "invalid verified lexical map reference");
+                let node = eval.p.node(source);
+                if !matches!(node.kind, ExprKind::Reference(Target::Contextual(CoreOp::Map, actual)) if actual == head)
+                {
+                    return Err(invalid());
+                }
+                let signature = eval.type_at(&node.ty, env);
+                let method = eval
+                    .contextual_method(CoreOp::Map, head, env)
+                    .ok_or_else(invalid)?;
+                eval.record(Event::VmContextualMapSelection);
+                match method {
+                    ContextualMethod::Source(method) => {
+                        let value = self.reify_nominal_map(eval, method, None, signature, span)?;
+                        (dest, value, Event::VmNamedReification)
+                    }
+                    ContextualMethod::Native(operation)
+                        if eager_map_reference(operation, &signature)
+                            || operation == CoreOp::ActionMap
+                                && action_map_reference(&signature) =>
+                    {
+                        return self.put(
+                            dest,
+                            crate::hir_eval::function(Function::Core(operation, signature, None)),
+                            span,
+                        );
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
             Capture::Native { dest } => {
                 let node = eval.p.node(source);
                 let code = match &node.kind {
@@ -307,6 +638,14 @@ impl Machine<'_> {
                     }
                     ExprKind::Reference(Target::Projection(field)) => {
                         Function::Projection(field.clone(), eval.p.record_slot(source))
+                    }
+                    ExprKind::Reference(Target::Constructor(ctor)) => {
+                        let signature = eval.type_at(&node.ty, env);
+                        let arity = crate::hir::executable::constructor_reference_arity(
+                            eval.p, *ctor, &signature,
+                        )
+                        .ok_or_else(|| invariant(span, "invalid verified constructor reference"))?;
+                        Function::Constructor(*ctor, arity)
                     }
                     _ => {
                         return Err(invariant(
@@ -409,7 +748,6 @@ impl Machine<'_> {
         mut mark: usize,
         span: Span,
     ) -> R<()> {
-        use super::super::call_args::CallArgs;
         let invalid = || invariant(span, "verified captured call left its operand ownership");
         let V::Fun(fun) = &callable else {
             return Err(invalid());

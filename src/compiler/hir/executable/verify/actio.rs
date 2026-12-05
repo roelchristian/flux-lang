@@ -28,10 +28,11 @@ impl Verify<'_> {
         let (scope, root) = self.image.closed_root_action().expect("action mode");
         if self.source.entry != Some(scope)
             || self.actions.get(&scope) != Some(&root)
-            || self
-                .source
-                .early_callables()
-                .is_some_and(|plan| !plan.positions.is_empty())
+            || !self.strict_action_claims
+                && self
+                    .source
+                    .early_callables()
+                    .is_some_and(|plan| !plan.positions.is_empty())
         {
             return Err(invalid("invalid root action claim or evidence"));
         }
@@ -65,9 +66,9 @@ impl Verify<'_> {
                 // list to an independently admitted startup schedule.
                 continue;
             }
-            if !def.scheme.constraints.is_empty()
-                && !self.call_evidence.has_named(def.symbol)
-                && constructor_evidence::definition(def).is_none()
+            if !self
+                .call_evidence
+                .covers_contract(def, self.strict_action_claims)
                 || !self.callables.contains_key(&def.symbol)
             {
                 return Err(invalid(
@@ -87,8 +88,9 @@ impl Verify<'_> {
                 for item in steps {
                     if let Step::Define(def) = item {
                         if !def.formals.is_empty()
-                            && (!def.scheme.constraints.is_empty()
-                                && constructor_evidence::definition(def).is_none()
+                            && (!self
+                                .call_evidence
+                                .covers_contract(def, self.strict_action_claims)
                                 || !self.callables.contains_key(&def.symbol))
                         {
                             return Err(invalid(
@@ -248,6 +250,38 @@ second := #: .{ id := [3z 4z] }
 
     const SOURCE: &str =
         include_str!("../../../../../benchmarks/qualification/transitus/actio-ii/mixed.flx");
+
+    #[test]
+    fn dynamic_action_sites_reject_foreign_operation_and_payload() {
+        let source =
+            include_str!("../../../../../tests/fixtures/consummatio/dynamic-action-map-bind.flx");
+        let parsed = crate::parser::parse(source).unwrap();
+        let checked = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let mut image = lower::actions_with_imports(ir, Vec::new()).unwrap();
+        super::super::module_with_local_streams(ir, &image).unwrap();
+        let (index, site) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::Context(site)
+                    if site.op == CoreOp::ActionMap && site.is_dynamic_action() =>
+                {
+                    Some((index, site))
+                }
+                _ => None,
+            })
+            .unwrap();
+        image.sites[index].callee = Callee::Context(ContextSite {
+            op: CoreOp::ActionBind,
+            ..site
+        });
+        assert!(super::super::module_with_local_streams(ir, &image).is_err());
+        let mut forged = ir.program().clone();
+        forged.arena[site.origin.0].ty = Type::Action(Box::new(Type::Prim(Prim::S)));
+        assert!(ContextSite::admit_dynamic(&forged, site.origin).is_none());
+    }
 
     #[test]
     fn rejects_a_guarded_root_leaf_claimed_for_a_different_force() {

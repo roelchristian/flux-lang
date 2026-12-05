@@ -1,42 +1,110 @@
 //! Adapt a source-owned whole-table query to the shared native demand
 //! protocol. A suspended barrier cannot re-enter the HIR evaluator.
 use super::super::call_args::CallArgs;
+use super::filter_demand::{start_filter, FilterPending, FilterStep};
+use super::join_demand::key_request;
 use super::native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep};
 use super::sort_demand::{start_sort, SortPending, SortStep};
 use super::*;
-use crate::hir_eval::{relational::query::demand::OrderingResume, resources};
+use crate::hir_eval::{relational::query::demand::RowResume, resources, value::collection};
 use crate::{
     hir::{
         executable::{query_window_signature, QuerySite},
         CoreOp,
     },
-    hir_eval::relational::query::demand::{Step, Ticket},
+    hir_eval::{
+        joins::{JoinCursor, JoinStep},
+        relational::query::demand::{GraphAdmission, RowOperation, Step, Ticket},
+    },
 };
 
-/// Keep ordering custody outside the unchanged historical query pending
-/// layout. The boxed cursor and its metadata have an explicit tracked lease.
-struct OrderingStorage {
-    resume: OrderingResume,
+/// Keep row-stage custody outside the historical query return layout.
+struct RowStorage {
+    resume: RowResume,
     _memory: resources::MemoryReservation,
 }
 
-pub(super) struct QueryOrderingPending {
-    sort: SortPending,
-    storage: Box<OrderingStorage>,
+mod aggregate;
+pub(super) mod profile;
+use super::table_select_demand::{ProjectPending, ProjectStep};
+use aggregate::AggregatePending;
+use profile::Profile;
+
+enum RowPending {
+    Sort(SortPending),
+    Filter(FilterPending),
+    Project(ProjectPending),
+    Join(Box<JoinCursor>, resources::MemoryReservation),
+    Aggregate(AggregatePending),
 }
 
-impl QueryOrderingPending {
-    pub(super) fn accept(self, eval: &mut Eval<'_>, key: V) -> R<NativeStep> {
-        match self.sort.accept(eval, key)? {
-            SortStep::Call(request, sort) => Ok(NativeStep::Call(
+enum RowStep {
+    Done(V),
+    Call(NativeRequest, RowPending),
+}
+
+impl From<SortStep> for RowStep {
+    fn from(step: SortStep) -> Self {
+        match step {
+            SortStep::Done(value) => Self::Done(value),
+            SortStep::Call(request, pending) => Self::Call(request, RowPending::Sort(pending)),
+        }
+    }
+}
+
+impl From<FilterStep> for RowStep {
+    fn from(step: FilterStep) -> Self {
+        match step {
+            FilterStep::Done(value) => Self::Done(value),
+            FilterStep::Call(request, pending) => Self::Call(request, RowPending::Filter(pending)),
+        }
+    }
+}
+
+impl From<ProjectStep> for RowStep {
+    fn from(step: ProjectStep) -> Self {
+        match step {
+            ProjectStep::Done(value) => Self::Done(value),
+            ProjectStep::Call(request, pending) => {
+                Self::Call(request, RowPending::Project(pending))
+            }
+        }
+    }
+}
+
+pub(super) struct QueryRowPending {
+    row: RowPending,
+    storage: Box<RowStorage>,
+}
+
+impl QueryRowPending {
+    pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        let next = match self.row {
+            RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
+            RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
+            RowPending::Project(project) => RowStep::from(project.accept(eval, value)?),
+            RowPending::Aggregate(aggregate) => aggregate.accept(eval, value)?,
+            RowPending::Join(mut join, memory) => {
+                join.accept(eval, value)?;
+                match join.step(eval)? {
+                    JoinStep::Done(value) => RowStep::Done(value),
+                    JoinStep::Call(request) => RowStep::Call(
+                        key_request(request, eval.backend)?,
+                        RowPending::Join(join, memory),
+                    ),
+                }
+            }
+        };
+        match next {
+            RowStep::Call(request, row) => Ok(NativeStep::Call(
                 request,
-                NativePending::QueryOrdering(Self {
-                    sort,
+                NativePending::QueryRows(Self {
+                    row,
                     storage: self.storage,
                 }),
             )),
-            SortStep::Done(value) => {
-                let OrderingStorage { resume, _memory } = *self.storage;
+            RowStep::Done(value) => {
+                let RowStorage { resume, _memory } = *self.storage;
                 drop(_memory);
                 query_step(resume.accept(eval, value)?, eval)
             }
@@ -87,7 +155,7 @@ impl Machine<'_> {
                     eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
                 return self.put(dest, value, span);
             }
-            CoreOp::QueryMaterialize => {}
+            CoreOp::QueryMaterialize | CoreOp::QueryProfile => {}
             _ => return Err(invariant(span, "invalid verified query operation")),
         }
         let destination = self
@@ -109,21 +177,31 @@ impl Machine<'_> {
                     "generic query demand has no complete callable image",
                 ));
             }
-            if let Some((_, at)) = Ticket::unsupported_stage(&plan) {
-                eval.record(Event::VmUnsupportedRoute);
-                return Err(invariant(at, "query stage protocol is not VM-owned"));
+            let row = if site.operation == CoreOp::QueryProfile {
+                let [input] = call.operands() else {
+                    return Err(invariant(span, "generic query profile lost its operand"));
+                };
+                eval.type_at(&eval.p.node(*input).ty, self.active.env)
+                    .query_row()
+                    .cloned()
+            } else if let Type::Table(row) = eval.type_at(call.result(), self.active.env) {
+                Some(*row)
+            } else {
+                None
             }
-            let output = eval.type_at(call.result(), self.active.env);
-            let Type::Table(row) = output else {
-                return Err(invariant(
-                    span,
-                    "generic query terminal lost its row witness",
-                ));
-            };
-            Ticket::prepare_generic(&plan, &row, eval.p, &mut |callback, signature, at| {
+            .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
+            let mut check = |callback: &V, signature: &Type, at| {
                 self.checked_native_callable(eval, callback, signature, at)
                     .is_ok()
-            })
+            };
+            if Ticket::requires_graph(&plan) {
+                match Ticket::prepare_graph(&plan, &row, eval.p, &mut check)? {
+                    GraphAdmission::Owned(ticket) => Some(ticket),
+                    GraphAdmission::Invalid => None,
+                }
+            } else {
+                Ticket::prepare_generic(&plan, &row, eval.p, &mut check)
+            }
         } else if site.distinct_terminal {
             let Type::Table(row) = call.result() else {
                 return Err(invariant(
@@ -156,12 +234,18 @@ impl Machine<'_> {
         // Same terminal admission before stack reservation and first source.
         eval.tick(span)?;
         eval.record(Event::VmOwnedQueryMaterialize);
+        let profile = (site.operation == CoreOp::QueryProfile)
+            .then(|| Profile::new(plan, eval.fuel.remaining(), span));
         let cursor = if eval.backend == ExecutionBackend::Vm {
             ticket.open_compact_owned(span)?
         } else {
             ticket.open(span)?
         };
         let step = query_step(cursor.step(eval)?, eval)?;
+        let step = match profile {
+            Some(profile) => profile.start(step, eval)?,
+            None => step,
+        };
         self.advance_native(eval, destination, NativeFamily::Query, step, None, span)
     }
 }
@@ -180,20 +264,70 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                 )?;
                 return Ok(NativeStep::Call(request, NativePending::Query(pending)));
             }
-            Step::Ordering(stage) => {
-                let (callback, signature, source, descending, span, resume) = stage.into_parts();
-                match start_sort(eval, callback, signature, source, descending, span)? {
-                    SortStep::Done(value) => step = resume.accept(eval, value)?,
-                    SortStep::Call(request, sort) => {
-                        let memory = resources::reserve_for::<OrderingStorage>(1)
+            Step::Join(stage) => {
+                let (mut join, resume, span) = stage.into_parts();
+                match join.step(eval)? {
+                    JoinStep::Done(value) => step = resume.accept(eval, value)?,
+                    JoinStep::Call(request) => {
+                        let bytes = join.retained_bytes().map_err(|why| error(span, why))?;
+                        let join_memory =
+                            resources::reserve(bytes).map_err(|why| error(span, why))?;
+                        let memory = resources::reserve_for::<RowStorage>(1)
                             .map_err(|why| error(span, why))?;
-                        let storage = Box::new(OrderingStorage {
+                        return Ok(NativeStep::Call(
+                            key_request(request, eval.backend)?,
+                            NativePending::QueryRows(QueryRowPending {
+                                row: RowPending::Join(Box::new(join), join_memory),
+                                storage: Box::new(RowStorage {
+                                    resume,
+                                    _memory: memory,
+                                }),
+                            }),
+                        ));
+                    }
+                }
+            }
+            Step::Rows(stage) => {
+                let (callback, signature, source, operation, span, resume) = stage.into_parts();
+                let row = match operation {
+                    RowOperation::Sort { descending } => RowStep::from(start_sort(
+                        eval, callback, signature, source, descending, span,
+                    )?),
+                    RowOperation::Filter => RowStep::from(start_filter(
+                        eval,
+                        callback,
+                        signature,
+                        collection(source, span)?,
+                        span,
+                    )?),
+                    RowOperation::Project(target) => RowStep::from(ProjectPending::start(
+                        eval, callback, signature, source, target, span,
+                    )?),
+                    RowOperation::Aggregate {
+                        summarize,
+                        signature: summary_signature,
+                        target,
+                    } => AggregatePending::start(
+                        eval,
+                        (callback, signature),
+                        (summarize, summary_signature),
+                        source,
+                        target,
+                        span,
+                    )?,
+                };
+                match row {
+                    RowStep::Done(value) => step = resume.accept(eval, value)?,
+                    RowStep::Call(request, row) => {
+                        let memory = resources::reserve_for::<RowStorage>(1)
+                            .map_err(|why| error(span, why))?;
+                        let storage = Box::new(RowStorage {
                             resume,
                             _memory: memory,
                         });
                         return Ok(NativeStep::Call(
                             request,
-                            NativePending::QueryOrdering(QueryOrderingPending { sort, storage }),
+                            NativePending::QueryRows(QueryRowPending { row, storage }),
                         ));
                     }
                 }

@@ -6,90 +6,295 @@ use super::*;
 pub(crate) struct MapSite {
     pub(crate) origin: ExprId,
     pub(crate) head: Option<u32>,
+    pub(crate) method: Option<(SymbolId, FunctionId)>,
+    pub(crate) nominal_witness: bool,
 }
 
 impl MapSite {
+    pub(super) fn admit_authored(
+        source: &HirProgram,
+        origin: ExprId,
+        declaration: Origin,
+        function: FunctionId,
+    ) -> Option<Self> {
+        let node = source.arena.get(origin.0)?;
+        let ExprKind::Call(
+            Target::NominalContext(crate::core::operation::ContextMethod::Map, method),
+            operands,
+        ) = &node.kind
+        else {
+            return None;
+        };
+        let [callback, collection] = operands.as_slice() else {
+            return None;
+        };
+        let definition = declaration.definition(source)?;
+        let callback = &source.node(*callback).ty;
+        let collection = &source.node(*collection).ty;
+        if !matches!(declaration, Origin::Named { .. })
+            || definition.symbol != *method
+            || definition.formals.len() != 2
+            || node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || !map_evidence(&node.evidence, CoreOp::Map)
+            || !nominal_map(source, *method, callback, collection, &node.ty)
+        {
+            return None;
+        }
+        signature_instance(
+            &definition.scheme.ty,
+            &map_signature(callback, collection, &node.ty),
+        )
+        .then_some(Self {
+            origin,
+            head: None,
+            method: Some((*method, function)),
+            nominal_witness: false,
+        })
+    }
+
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        Self::admit_with_witness(source, origin, false)
+    }
+
+    pub(super) fn admit_with_witness(
+        source: &HirProgram,
+        origin: ExprId,
+        strict_action_claims: bool,
+    ) -> Option<Self> {
         let node = source.arena.get(origin.0)?;
         let ExprKind::Call(target, operands) = &node.kind else {
             return None;
         };
         let (operation, head) = match target {
-            Target::Builtin(operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap)) => {
-                (*operation, None)
-            }
+            Target::Builtin(
+                operation @ (CoreOp::Map
+                | CoreOp::ArrayMap
+                | CoreOp::OptMap
+                | CoreOp::ResMap
+                | CoreOp::ResMapErr),
+            ) => (*operation, None),
             Target::Contextual(CoreOp::Map, head) => (CoreOp::Map, Some(*head)),
             _ => return None,
         };
         if node.lift_mode.is_some()
             || node.callee_type.is_some()
-            || !matches!(&node.evidence, Some(Operation::Builtin(name))
-                if crate::builtins::for_operation(operation).is_some_and(|spec| name == spec.canonical)
-                    || crate::builtins::lookup(name).is_some_and(|spec| spec.op == Some(operation)))
+            || !map_evidence(&node.evidence, operation)
         {
             return None;
         }
         let [callback, collection] = operands.as_slice() else {
             return None;
         };
-        let Type::Fun(input, output) = &source.node(*callback).ty else {
-            return None;
-        };
-        let (item, mapped) = match (&source.node(*collection).ty, &node.ty) {
-            (Type::ApplyCtor(input_head, item), Type::ApplyCtor(output_head, mapped))
-                if head == Some(*input_head) && input_head == output_head =>
-            {
-                (item, mapped)
-            }
-            (Type::Optional(item), Type::Optional(mapped))
-                if head.is_none() && matches!(operation, CoreOp::Map | CoreOp::OptMap) =>
-            {
-                (item, mapped)
-            }
-            (Type::Result(item, error), Type::Result(mapped, output_error))
-                if head.is_none()
-                    && matches!(operation, CoreOp::Map | CoreOp::ResMap)
-                    && equivalent_type(error, output_error) =>
-            {
-                (item, mapped)
-            }
-            (Type::Seq(item) | Type::Table(item), Type::Seq(mapped))
-                if head.is_none() && operation == CoreOp::Map =>
-            {
-                (item, mapped)
-            }
-            (Type::Dict(key, item), Type::Dict(mapped_key, mapped))
-                if head.is_none()
-                    && operation == CoreOp::Map
-                    && equivalent_type(key, mapped_key) =>
-            {
-                (item, mapped)
-            }
-            _ => return None,
-        };
-        (equivalent_type(input, item) && equivalent_type(output, mapped))
-            .then_some(Self { origin, head })
+        let callback = &source.node(*callback).ty;
+        let collection = &source.node(*collection).ty;
+        (map_types(operation, head, callback, collection, &node.ty)
+            || strict_action_claims
+                && head.is_none()
+                && dense_map_types(operation, callback, collection, &node.ty))
+        .then_some(Self {
+            origin,
+            head,
+            method: None,
+            nominal_witness: strict_action_claims
+                && head.is_some()
+                && source
+                    .contextual_methods
+                    .keys()
+                    .any(|(_, method)| *method == crate::core::operation::ContextMethod::Map),
+        })
     }
+}
+
+fn map_types(
+    operation: CoreOp,
+    head: Option<u32>,
+    callback: &Type,
+    collection: &Type,
+    result: &Type,
+) -> bool {
+    let Type::Fun(input, output) = callback else {
+        return false;
+    };
+    let (item, mapped) = match (collection, result) {
+        (Type::ApplyCtor(input_head, item), Type::ApplyCtor(output_head, mapped))
+            if head == Some(*input_head) && input_head == output_head =>
+        {
+            (item, mapped)
+        }
+        (Type::Optional(item), Type::Optional(mapped))
+            if head.is_none() && matches!(operation, CoreOp::Map | CoreOp::OptMap) =>
+        {
+            (item, mapped)
+        }
+        (Type::Result(item, error), Type::Result(mapped, output_error))
+            if head.is_none()
+                && matches!(operation, CoreOp::Map | CoreOp::ResMap)
+                && equivalent_type(error, output_error) =>
+        {
+            (item, mapped)
+        }
+        (Type::Result(ok, item), Type::Result(output_ok, mapped))
+            if head.is_none()
+                && operation == CoreOp::ResMapErr
+                && equivalent_type(ok, output_ok) =>
+        {
+            (item, mapped)
+        }
+        (Type::Seq(item) | Type::Table(item), Type::Seq(mapped))
+            if head.is_none() && operation == CoreOp::Map =>
+        {
+            (item, mapped)
+        }
+        (Type::Dict(key, item), Type::Dict(mapped_key, mapped))
+            if head.is_none() && operation == CoreOp::Map && equivalent_type(key, mapped_key) =>
+        {
+            (item, mapped)
+        }
+        _ => return false,
+    };
+    equivalent_type(input, item) && equivalent_type(output, mapped)
+}
+
+fn dense_map_types(operation: CoreOp, callback: &Type, input: &Type, output: &Type) -> bool {
+    matches!(operation, CoreOp::Map | CoreOp::ArrayMap)
+        && matches!((callback, input.array_element(), output.array_element()),
+            (Type::Fun(from, to), Some(item), Some(mapped))
+                if equivalent_type(from, item) && equivalent_type(to, mapped))
+}
+
+pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
+    if !matches!(
+        operation,
+        CoreOp::Map | CoreOp::ArrayMap | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr
+    ) {
+        return false;
+    }
+    let Type::Fun(callback, tail) = signature else {
+        return false;
+    };
+    let Type::Fun(input, output) = tail.as_ref() else {
+        return false;
+    };
+    map_types(operation, None, callback, input, output)
+        || dense_map_types(operation, callback, input, output)
+}
+
+pub(super) fn lexical_map_reference(node: &crate::hir::ExprNode, head: u32) -> bool {
+    let Type::Fun(callback, residual) = &node.ty else {
+        return false;
+    };
+    let Type::Fun(input, output) = residual.as_ref() else {
+        return false;
+    };
+    matches!(node.kind, ExprKind::Reference(Target::Contextual(CoreOp::Map, selected)) if selected == head)
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && map_types(CoreOp::Map, Some(head), callback, input, output)
+}
+
+pub(crate) fn action_map_reference(signature: &Type) -> bool {
+    matches!(signature, Type::Fun(callback, residual) if
+        matches!((callback.as_ref(), residual.as_ref()),
+            (Type::Fun(from, to), Type::Fun(input, output))
+                if matches!((input.as_ref(), output.as_ref()), (Type::Action(item), Type::Action(mapped))
+                    if equivalent_type(from, item) && equivalent_type(to, mapped))))
+}
+
+pub(super) fn nominal_map_reference(
+    source: &HirProgram,
+    origin: ExprId,
+    declaration: Origin,
+    method: SymbolId,
+) -> bool {
+    use crate::core::operation::ContextMethod;
+    let node = source.node(origin);
+    matches!(node.kind, ExprKind::Reference(Target::NominalContext(ContextMethod::Map, selected))
+        if selected == method)
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && nominal_map_arrow(source, method, &node.ty)
+        && matches!(declaration, Origin::Named { .. })
+        && declaration.definition(source).is_some_and(|definition| {
+            definition.symbol == method
+                && definition.formals.len() == 2
+                && signature_instance(&definition.scheme.ty, &node.ty)
+        })
+}
+
+pub(crate) fn nominal_map_arrow(source: &HirProgram, method: SymbolId, signature: &Type) -> bool {
+    let Type::Fun(callback, remaining) = signature else {
+        return false;
+    };
+    let Type::Fun(input, output) = remaining.as_ref() else {
+        return false;
+    };
+    nominal_map(source, method, callback, input, output)
+}
+
+fn map_evidence(evidence: &Option<Operation>, operation: CoreOp) -> bool {
+    matches!(evidence, Some(Operation::Builtin(name))
+        if crate::builtins::for_operation(operation).is_some_and(|spec| name == spec.canonical)
+            || crate::builtins::lookup(name).is_some_and(|spec| spec.op == Some(operation)))
+}
+
+pub(crate) fn map_signature(callback: &Type, input: &Type, output: &Type) -> Type {
+    Type::Fun(
+        Box::new(callback.clone()),
+        Box::new(Type::Fun(Box::new(input.clone()), Box::new(output.clone()))),
+    )
+}
+
+pub(crate) fn nominal_map(
+    source: &HirProgram,
+    method: crate::resolve::SymbolId,
+    callback: &Type,
+    input: &Type,
+    output: &Type,
+) -> bool {
+    use crate::core::operation::ContextMethod;
+    let (Some((owner, fixed)), Type::Fun(from, to)) = (input.nominal_parts(), callback) else {
+        return false;
+    };
+    let Some(&position) = source.nominal_payload_positions.get(owner) else {
+        return false;
+    };
+    source
+        .contextual_methods
+        .get(&(owner.clone(), ContextMethod::Map))
+        == Some(&method)
+        && fixed
+            .get(position)
+            .is_some_and(|item| equivalent_type(from, item))
+        && crate::types::checked_nominal_payload(output, owner, position, fixed, equivalent_type)
+            .is_some_and(|mapped| equivalent_type(to, mapped))
 }
 
 /// A native function value is constructed without running its kernel. Only
 /// an independently checked immediate-value contract may subsequently use
-/// synchronous application; a constructed action still needs an owned force.
-pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId) -> bool {
+/// synchronous saturated application. An effect or callback-bearing reference
+/// still needs its own verified demand continuation.
+pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId, open_rows: bool) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
         return matches!(&node.ty, Type::Fun(input, output)
-            if structural_projection(input, field, output).is_some())
+            if structural_projection(input, field, output, open_rows).is_some())
             && node.lift_mode.is_none()
             && node.callee_type.is_none();
     }
-    let ExprKind::Reference(Target::Builtin(op)) = node.kind else {
-        return false;
-    };
     if node.lift_mode.is_some() || node.callee_type.is_some() {
         return false;
     }
-    NativeCallableContract::admit(op, &node.ty, true).is_some()
+    match node.kind {
+        ExprKind::Reference(Target::Builtin(op)) => {
+            NativeCallableContract::admit(op, &node.ty, true).is_some()
+                || StreamSite::fold_reference(op, &node.ty).is_some()
+        }
+        ExprKind::Reference(Target::Constructor(ctor)) => {
+            constructor_reference_arity(source, ctor, &node.ty).is_some()
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -148,6 +353,220 @@ mod tests {
         assert!(verify::module(ir, &image).is_err());
         image.code[at].source = original;
         verify::module(ir, &image).unwrap();
+    }
+
+    #[test]
+    fn nominal_map_rejects_a_foreign_method_owner_and_changed_fixed_arguments() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let maps: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(at, call)| match call.callee {
+                Callee::Map(site) if site.method.is_some() => Some((at, site)),
+                _ => None,
+            })
+            .collect();
+        let [(index, boxed), _, (tagged_index, tagged)] = maps.as_slice() else {
+            panic!("expected two unary maps and one fixed-argument map");
+        };
+        image.sites[*index].callee = Callee::Map(MapSite {
+            method: tagged.method,
+            ..*boxed
+        });
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+        image.sites[*index].callee = Callee::Map(*boxed);
+        let (method, function) = tagged.method.unwrap();
+        let (_, foreign) = boxed.method.unwrap();
+        image.sites[*tagged_index].callee = Callee::Map(MapSite {
+            method: Some((method, foreign)),
+            ..*tagged
+        });
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+
+        let mut source = ir.program().clone();
+        let Type::Applied(_, arguments) = &mut source.arena[tagged.origin.0].ty else {
+            panic!("expected a fixed-argument nominal output");
+        };
+        arguments[0] = Type::Prim(Prim::B);
+        let declaration = image.functions[function.0 as usize].origin;
+        assert!(MapSite::admit_authored(&source, tagged.origin, declaration, function).is_none());
+    }
+
+    #[test]
+    fn nominal_map_reference_rejects_a_foreign_method_or_return_register() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let refs: Vec<_> = image
+            .code
+            .iter()
+            .enumerate()
+            .filter_map(|(index, loc)| match loc.op {
+                Instruction::Capture(Capture::NominalMap {
+                    dest,
+                    method,
+                    function,
+                }) => Some((index, dest, method, function)),
+                _ => None,
+            })
+            .collect();
+        let [(at, dest, method, function), (_, _, foreign, foreign_body)] = refs.as_slice() else {
+            panic!("expected references to both nominal methods");
+        };
+        for bad in [
+            Capture::NominalMap {
+                dest: *dest,
+                method: *foreign,
+                function: *foreign_body,
+            },
+            Capture::NominalMap {
+                dest: *dest,
+                method: *method,
+                function: *foreign_body,
+            },
+            Capture::NominalMap {
+                dest: Reg(u16::MAX),
+                method: *method,
+                function: *function,
+            },
+        ] {
+            image.code[*at].op = Instruction::Capture(bad);
+            assert!(verify::module_with_local_streams(ir, &image).is_err());
+        }
+    }
+
+    #[test]
+    fn lexical_nominal_map_checks_fixed_arguments_and_the_witness_return_edge() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let lift = source
+            .groups
+            .iter()
+            .flatten()
+            .find(|definition| {
+                matches!(
+                    source.node(definition.body).kind,
+                    ExprKind::Call(Target::Contextual(CoreOp::Map, _), _)
+                )
+            })
+            .unwrap();
+        let relay = source
+            .groups
+            .iter()
+            .flatten()
+            .find(|definition| {
+                matches!(source.node(definition.body).kind,
+                ExprKind::Call(Target::Symbol(symbol), _) if symbol == lift.symbol)
+            })
+            .unwrap();
+        let instance = source
+            .arena
+            .iter()
+            .find_map(|node| {
+                let (_, arguments) = node.ty.nominal_parts()?;
+                (arguments.len() > 1
+                    && matches!(node.kind,
+                ExprKind::Call(Target::Symbol(symbol), _) if symbol == relay.symbol))
+                .then_some(node.callee_type.as_ref())
+                .flatten()
+            })
+            .unwrap();
+        assert!(signature_instance_in(
+            Some(source),
+            &lift.scheme.ty,
+            instance
+        ));
+        assert!(!signature_instance(&lift.scheme.ty, instance));
+        let mut changed = instance.clone();
+        let Type::Fun(_, tail) = &mut changed else {
+            panic!("callback")
+        };
+        let Type::Fun(_, result) = tail.as_mut() else {
+            panic!("carrier argument")
+        };
+        let Type::Applied(owner, arguments) = result.as_mut() else {
+            panic!("nominal result")
+        };
+        let mut missing_slot = source.clone();
+        missing_slot.nominal_payload_positions.remove(owner);
+        assert!(!signature_instance_in(
+            Some(&missing_slot),
+            &lift.scheme.ty,
+            instance
+        ));
+        arguments[0] = Type::Prim(Prim::B);
+        assert!(!signature_instance_in(
+            Some(source),
+            &lift.scheme.ty,
+            &changed
+        ));
+
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let call = image
+            .sites
+            .iter_mut()
+            .find(|call| matches!(call.callee, Callee::Map(site) if site.nominal_witness))
+            .unwrap();
+        let Callee::Map(site) = &mut call.callee else {
+            unreachable!()
+        };
+        site.nominal_witness = false;
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+    }
+
+    #[test]
+    fn lexical_map_reference_rejects_a_forged_head() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let capture = image
+            .code
+            .iter_mut()
+            .find_map(|loc| match &mut loc.op {
+                Instruction::Capture(Capture::FunctorMap { head, .. }) => Some(head),
+                _ => None,
+            })
+            .unwrap();
+        *capture = u32::MAX;
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+    }
+
+    #[test]
+    fn dense_map_requires_strict_admission_and_the_checked_element_types() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/dense-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let mut checked = 0;
+        for (index, node) in source.arena.iter().enumerate() {
+            let ExprKind::Call(Target::Builtin(CoreOp::Map | CoreOp::ArrayMap), _) = node.kind
+            else {
+                continue;
+            };
+            let origin = ExprId(index);
+            assert!(MapSite::admit(source, origin).is_none());
+            assert!(MapSite::admit_with_witness(source, origin, true).is_some());
+            let mut forged = source.clone();
+            let Type::Applied(_, arguments) = &mut forged.arena[index].ty else {
+                panic!("dense map output must be an applied type");
+            };
+            arguments[0] = Type::Prim(Prim::B);
+            assert!(MapSite::admit_with_witness(&forged, origin, true).is_none());
+            checked += 1;
+        }
+        assert_eq!(checked, 3);
     }
 
     #[test]

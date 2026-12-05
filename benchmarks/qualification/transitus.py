@@ -26,9 +26,9 @@ CLOSED_ROOT = BENCH / "transitus" / "closed-root.flx"
 ORACLE = "a507ce80dda58cb3b24b459bd1ca180fdb25e5f6"
 PHASES = ("parse_ns", "resolve_ns", "infer_ns", "elaborate_ns", "eval_ns")
 PACKED = {
-    "packed-expression": ("packed_kernel",),
-    "fused-comparison": ("packed_kernel", "fused_kernel"),
-    "packed-contraction": ("packed_kernel", "packed_matrix_completed"),
+    "packed-expression": ("dense_vm_native_dispatch",),
+    "fused-comparison": ("dense_vm_native_dispatch",),
+    "packed-contraction": ("dense_vm_native_dispatch",),
 }
 MAX_RATIO = 1.10
 COUNTS = ("image_entries", "vm_instructions", "hir_eval_entries", "hir_fallback_entries",
@@ -54,6 +54,24 @@ class Witness:
     name: str
     positive: tuple[str, ...] = ()
     exact: tuple[tuple[str, int], ...] = ()
+    startup: tuple[tuple[str, int], ...] = ()
+
+
+def packed_startup_witness(case, policy):
+    if case not in ("packed-expression", "fused-comparison"):
+        return {}
+    comparison = policy if case == "fused-comparison" else 0
+    return {"initializers_entered": 2, "initializers_returned": 2,
+            "initializers_published": 2, "numeric_calls": 5,
+            "packed_range_forms": policy, "ready_compare_attempted": comparison,
+            "ready_compare_committed": comparison, "ready_compare_replayed": 0}
+
+
+def packed_witness(name, policy):
+    paths = PACKED[name]
+    if name == "packed-contraction" and policy == 1:
+        paths += ("packed_matrix_completed",)
+    return Witness(name, paths, startup=tuple(packed_startup_witness(name, policy).items()))
 
 
 @dataclass(frozen=True)
@@ -70,9 +88,9 @@ class Case:
     witnesses: tuple[Witness, ...] = ()
 
 
-def script(name, stdout, *, case=None, errors=(), stdin=b"", env=None, paths=("scalar",)):
+def script(name, stdout, *, case=None, errors=(), stdin=b"", env=None, paths=("scalar",), witnesses=()):
     return Case(case or name, (str(CORPUS / (name + ".flx")),), stdout, errors, stdin,
-                env or {}, paths, status=int(bool(errors)))
+                env or {}, paths, status=int(bool(errors)), witnesses=witnesses)
 
 
 def corpus_cases():
@@ -92,7 +110,12 @@ def corpus_cases():
                  paths=("scalar", "direct_call", "tail_transfer"))
     yield script("controller", b"", case="fuel", env={"FLUX_MAX_WORK": "24"},
                  errors=(b"controller.flx:3:9:", b"execution limit exhausted"),
-                 paths=("scalar", "tail_transfer"))
+                 paths=(), witnesses=(Witness("fuel before tail transfer", ("scalar", "direct_call"),
+                                              (("tail_transfer", 0),)),))
+    yield script("controller", b"", case="fuel-after-transfer", env={"FLUX_MAX_WORK": "25"},
+                 errors=(b"controller.flx:1:23:", b"execution limit exhausted"),
+                 paths=(), witnesses=(Witness("fuel after one tail transfer", ("scalar", "direct_call"),
+                                              (("tail_transfer", 1),)),))
     yield script("controller", b"", case="output-budget", env={"FLUX_MAX_OUTPUT_BYTES": "5"},
                  errors=(b"controller.flx:6:5:", b"output byte limit exceeded"),
                  paths=("scalar", "host_force"))
@@ -111,12 +134,19 @@ def corpus_cases():
     yield script("ordered", b"(alpha, ?1 beta)\n(empty, exact, false prefix, two true, other)\n",
                  stdin=b"alpha\nbeta\n", paths=("pattern_match", "host_force"))
     yield script("boundaries", b"(ok 20, ok 11)\n",
-                 paths=("suspend", "typed_propagation", "selected_recovery_arm_body", "pattern_match"))
+                 paths=(), witnesses=(Witness("direct typed raise and recovery",
+                                              ("root_action_constructed", "typed_raise", "selected_recovery_arm_body"),
+                                              (("suspend", 0), ("typed_propagation", 0))),))
+    yield script("boundaries-owned", b"20\nok 10\n",
+                 paths=("suspend", "nested_action_entered", "nested_action_returned", "typed_raise",
+                        "typed_propagation", "selected_recovery_arm_body", "pattern_match"))
     yield Case("match-scalar", (str(ROOT / "tests/fixtures/effects/continuatio/match_scalar.flx"),), b"(7, 10, 18)\n",
                paths=("pattern_match", "selected_match_arm_body"))
     yield Case("recover-fatal", (str(ROOT / "tests/fixtures/effects/continuatio/recover_fatal.flx"),), b"before\n",
                diagnostics=(b"recover_fatal.flx:5:5:", b"division by zero"),
-               paths=("typed_propagation",), status=1)
+               paths=(), status=1, witnesses=(Witness("fatal fault bypasses typed recovery",
+                   ("direct_call", "host_force"),
+                   (("typed_raise", 0), ("typed_propagation", 0), ("selected_recovery_arm_body", 0))),))
     yield script("provenance", b"before\n",
                  errors=(b"provenance.flx:5:5:", b"R0101:", b"provenance.flx:8:5:",
                          b"provenance.flx:13:9:"),
@@ -252,8 +282,11 @@ def read_audit(file, route, paths, *, strict=True, witnesses=(), include_records
         if include_records or strict:
             records.append(row)
         if strict:
-            contracts.append({"scenario": witness.name, "positive": witness.positive,
-                              "exact": dict(witness.exact)})
+            contract = {"scenario": witness.name, "positive": witness.positive,
+                        "exact": dict(witness.exact)}
+            if witness.startup:
+                contract["startup"] = dict(witness.startup)
+            contracts.append(contract)
     result = {"executions": len(lines), "paths": total, "counts": counts, "backends": backends}
     if include_records or strict:
         result["records"] = records
@@ -305,7 +338,18 @@ def validate_audit_row(row, route, witness, strict):
             # An absent zero is unmeasured, not proof that the operation did not run.
             if events.get(name) != count:
                 raise ValueError(f"expected exactly {count} {name} witnesses")
+        validate_startup_witness(row, witness.startup)
     return events, backend
+
+
+def validate_startup_witness(row, expected):
+    if expected:
+        observed = row.get("startup")
+        if not isinstance(observed, dict):
+            raise ValueError("missing strict startup witness")
+        for key, count in expected:
+            if type(observed.get(key)) is not int or observed[key] != count:
+                raise ValueError(f"expected exactly {count} startup.{key} witnesses")
 
 
 def unsupported_breakdown(row, *, required=False):
@@ -445,6 +489,10 @@ def compare(case, reference, candidate, optimize, *, baseline, switches, proof=N
     audited = process(candidate, case.args, audit_settings(cand_env, proof, strict=strict), case.stdin)
     if fingerprint(audited) != fingerprint(cand):
         raise ValueError(f"{case.name} audit changed the observation")
+    name = case.name.removesuffix("-checked")
+    if name in PACKED:
+        return read_audit(proof, case.route, (), strict=strict,
+                          witnesses=(packed_witness(name, optimize),))
     return read_audit(proof, case.route, case.paths, strict=strict, witnesses=case.witnesses)
 
 
@@ -485,7 +533,7 @@ def perf_report(reference, candidate, root, runs, switches, baseline, *, strict)
             if fingerprint(run) != (0, b"", b""):
                 raise ValueError(f"{name} failed its independent numeric assertion: {fingerprint(run)!r}")
         if strict:
-            expected = PACKED[name]
+            expected = (packed_witness(name, 1),)
             proof = root / f"{name}.jsonl"
             phase_proof = root / f"{name}-phases.jsonl"
             if any(file.exists() or file.is_symlink() for file in (proof, phase_proof)):
@@ -493,9 +541,9 @@ def perf_report(reference, candidate, root, runs, switches, baseline, *, strict)
             audited = process(candidate, (path,), audit_settings(envs[1], proof, strict=True))
             if fingerprint(audited) != (0, b"", b""):
                 raise ValueError(f"{name} audit affected its numerical assertion")
-            read_audit(proof, "cli", expected)
+            read_audit(proof, "cli", (), witnesses=expected)
             measure(candidate, path, audit_settings(envs[1], phase_proof, strict=True), vm=True)
-            read_audit(phase_proof, "phases", expected)
+            read_audit(phase_proof, "phases", (), witnesses=expected)
         a, b = paired_samples(
             [lambda: measure(reference, path, envs[0]),
              lambda: measure(candidate, path, envs[1], vm=strict)],
@@ -652,9 +700,7 @@ def main(argv=None):
     with TemporaryDirectory(prefix="transitus-") as directory:
         work = Path(directory)
         native_paths = {
-            "packed-expression": ("packed_kernel",),
-            "fused-comparison": ("fused_kernel",),
-            "packed-contraction": ("dense_vm_native_dispatch",),
+            **PACKED,
             "deferred-order": ("query_vm_native_dispatch",),
             "stream-demand": ("stream_vm_native_dispatch",),
         }

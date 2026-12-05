@@ -133,25 +133,149 @@ pub(crate) struct NativeKernelSite {
 }
 
 impl NativeKernelSite {
-    /// A checked named lens and replacement pass through the ordinary
-    /// record kernel after their operands have returned.
-    pub(crate) fn admit_record_replacement(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+    /// A checked merge uses one post-operand kernel for both layouts.
+    pub(crate) fn admit_record_merge(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        strict: bool,
+    ) -> Option<Self> {
+        Self::record_merge(ir, origin, strict, false)
+    }
+
+    /// The complete callable signature binds the same residual on input and
+    /// output. Its returned fixed fields witness the additional exclusions.
+    pub(crate) fn admit_record_prefix(
+        ir: ExecutionIr<'_>,
+        definition: &super::Definition,
+    ) -> Option<Self> {
+        let [formal] = definition.formals.as_slice() else {
+            return None;
+        };
+        let Type::Fun(input, output) = &definition.scheme.ty else {
+            return None;
+        };
+        let (Type::Record(input_row), Type::Record(output_row)) = (input.as_ref(), output.as_ref())
+        else {
+            return None;
+        };
+        let tail = input_row.tail?;
+        let excludes = definition.scheme.row_lacks.get(&tail)?;
+        let origin = definition.body;
+        let call = ir.kernel_call(origin)?;
+        let [left, right] = call.operands() else {
+            return None;
+        };
+        let source = ir.program();
+        let right = source.node(*right);
+        let Type::Record(prefix) = &source.node(*left).ty else {
+            return None;
+        };
+        use super::executable::equivalent_type;
+        if prefix.fields.is_empty()
+            || prefix.tail.is_some()
+            || !matches!(right.kind, ExprKind::Load(symbol) if symbol == *formal)
+            || !equivalent_type(input, &right.ty)
+            || !equivalent_type(output, call.result())
+            || output_row.tail != Some(tail)
+            || !definition.scheme.vars.contains(&tail)
+            || definition.scheme.row_lacks.len() != 1
+            || excludes.len() != output_row.fields.len()
+            || !output_row
+                .fields
+                .iter()
+                .all(|(label, _)| excludes.contains(label))
+        {
+            return None;
+        }
+        Self::record_merge(ir, origin, true, true)
+    }
+
+    fn record_merge(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        strict: bool,
+        witnessed_prefix: bool,
+    ) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [left, right] = call.operands() else {
+            return None;
+        };
+        let program = ir.program();
+        let inputs = [&program.node(*left).ty, &program.node(*right).ty];
+        let [Type::Record(left), Type::Record(right)] = inputs else {
+            return None;
+        };
+        // A nonempty left prefix needs independent evidence that the
+        // unknown right fields cannot contain any of its labels.
+        if call.operation() != CoreOp::RecMerge
+            || call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || call.result() != &call.source.ty
+            || !call.source_operation_matches(ir)
+            || !strict && (left.tail.is_some() || right.tail.is_some())
+            || right.tail.is_some() && !left.fields.is_empty() && !witnessed_prefix
+            || !left
+                .fields
+                .iter()
+                .chain(&right.fields)
+                .all(|(_, field)| Self::leaf_type_domain(field, strict))
+        {
+            return None;
+        }
+        super::validate::records::signature(
+            program,
+            CoreOp::RecMerge,
+            &inputs,
+            call.result(),
+            Some(call.operands()),
+            call.span(),
+        )
+        .ok()?;
+        Some(Self {
+            origin,
+            operation: CoreOp::RecMerge,
+            family: KernelFamily::Leaf,
+        })
+    }
+
+    /// Verified named lens operations and checked field removal.
+    pub(crate) fn admit_record_lens(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        strict: bool,
+    ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let program = ir.program();
         let operation = call.operation();
-        let lens = match (operation, call.operands()) {
-            (CoreOp::RecPath, [_]) => call.result(),
-            (CoreOp::RecSet, [lens, _, _]) => &program.node(*lens).ty,
+        let (root, focus) = match (operation, call.operands()) {
+            (CoreOp::RecPath, [_]) => call.result().lens_parts()?,
+            (CoreOp::RecThen, [_, _]) if strict => call.result().lens_parts()?,
+            (CoreOp::RecSet, [lens, _, _]) => program.node(*lens).ty.lens_parts()?,
+            (CoreOp::RecGet | CoreOp::RecPreview, [lens, _]) if strict => {
+                program.node(*lens).ty.lens_parts()?
+            }
+            (CoreOp::RecDrop, [selector, _]) if strict => {
+                let Type::Fun(root, focus) = &program.node(*selector).ty else {
+                    return None;
+                };
+                (root.as_ref(), focus.as_ref())
+            }
             _ => return None,
         };
-        let (root, focus) = lens.lens_parts()?;
+        let Type::Record(row) = root else {
+            return None;
+        };
+        let open = row.tail.is_some();
         if call.lift().is_some()
             || call.source.callee_type.is_some()
             || call.result() != &call.source.ty
             || !call.source_operation_matches(ir)
-            || !matches!(root, Type::Record(row) if row.tail.is_none())
-            || !Self::leaf_type_domain(root, false)
-            || !Self::leaf_type_domain(focus, false)
+            || open && !strict
+            || !row
+                .fields
+                .iter()
+                .all(|(_, field)| Self::leaf_type_domain(field, strict))
+            || !Self::leaf_type_domain(focus, strict)
         {
             return None;
         }
@@ -180,6 +304,18 @@ impl NativeKernelSite {
     /// particular, transporting a nominal/action/callable value does not
     /// authorize executing any operation belonging to that payload.
     pub(crate) fn admit_value_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        Self::value_transport(ir, origin, false)
+    }
+
+    pub(crate) fn admit_result_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        match call.operation() {
+            CoreOp::ResOptional | CoreOp::ResOk => Self::value_transport(ir, origin, true),
+            _ => None,
+        }
+    }
+
+    fn value_transport(ir: ExecutionIr<'_>, origin: ExprId, template: bool) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         if call.lift().is_some()
             || call.source.callee_type.is_some()
@@ -197,7 +333,7 @@ impl NativeKernelSite {
             call.operation(),
             &inputs,
             call.result(),
-            false,
+            template,
         )
         .then_some(Self {
             origin,
@@ -264,6 +400,18 @@ impl NativeKernelSite {
 
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
+        if operation == CoreOp::RecMerge {
+            return Self::admit_record_merge(ir, origin, false);
+        }
+        if matches!(
+            operation,
+            CoreOp::TableSchemaInfo
+                | CoreOp::TableDescribeInfo
+                | CoreOp::Fill
+                | CoreOp::PresentOnly
+        ) {
+            return Self::admit_relational_leaf(ir, origin, call);
+        }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.
         // Callback freedom alone does not establish that boundary.
@@ -283,9 +431,7 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        if !Self::leaf_type_domain(call.result(), false)
-            || inputs.iter().any(|ty| !Self::leaf_type_domain(ty, false))
-        {
+        if !Self::leaf_signature_domain(operation, &inputs, call.result(), false) {
             return None;
         }
         let contract = spec.execution_contract(&inputs, call.result(), call.lift());
@@ -295,6 +441,72 @@ impl NativeKernelSite {
                 operation,
                 family: KernelFamily::Leaf,
             })
+    }
+
+    fn admit_relational_leaf(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        call: KernelCallDescriptor<'_>,
+    ) -> Option<Self> {
+        use super::executable::equivalent_type;
+
+        if call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let ty = |id| &ir.program().node(id).ty;
+        let optional_items = |source, result| match ty(source) {
+            Type::Seq(item) => match item.as_ref() {
+                Type::Optional(payload) => equivalent_type(payload, result),
+                _ => false,
+            },
+            _ => false,
+        };
+        let operation = call.operation();
+        let valid = match (operation, call.operands(), call.result(), call.schema()) {
+            (CoreOp::TableSchemaInfo, [table], Type::Seq(result), None) => {
+                matches!(ty(*table), Type::Table(_))
+                    && matches!(result.as_ref(), Type::Tuple(fields)
+                        if fields == &[Type::Prim(Prim::S), Type::Prim(Prim::S)])
+            }
+            (CoreOp::TableDescribeInfo, [table], result, Some(layout)) => {
+                matches!(ty(*table), Type::Table(_))
+                    && equivalent_type(result, &Type::table_description())
+                    && ir.program().instance_schema(result).as_ref() == Some(layout)
+            }
+            (CoreOp::Fill, [replacement, source], Type::Seq(result), None) => {
+                equivalent_type(ty(*replacement), result) && optional_items(*source, result)
+            }
+            (CoreOp::PresentOnly, [source], Type::Seq(result), None) => {
+                optional_items(*source, result)
+            }
+            _ => false,
+        };
+        valid.then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::Leaf,
+        })
+    }
+
+    pub(crate) fn leaf_signature_domain(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        template: bool,
+    ) -> bool {
+        // Explain reads only the verified plan metadata. It never demands
+        // the row, even when the plan carries a nominal or generic row.
+        if operation == CoreOp::QueryExplain {
+            return matches!(inputs, [input] if input.query_row().is_some())
+                && *output == Type::Prim(Prim::S);
+        }
+        Self::leaf_type_domain(output, template)
+            && inputs
+                .iter()
+                .all(|input| Self::leaf_type_domain(input, template))
     }
 
     /// Shared representation boundary for a synchronous callback-free leaf.

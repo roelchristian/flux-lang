@@ -333,6 +333,10 @@ fn evaluate_observed(
         resources::enter(options)
     }
     .map_err(Control::Fatal)?;
+    #[cfg(feature = "backend-audit")]
+    let _logical_charges = _audit
+        .as_ref()
+        .and_then(|audit| audit.logical_scope(|| scope.work(), options.resources.max_work));
     cancellation::checkpoint(entry_span)?;
     let native_stack_anchor = 0u8;
     let mut eval = Eval {

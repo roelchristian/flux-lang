@@ -257,7 +257,8 @@ fn module_with_policy(
         return Err(diagnose(Span::default(), message));
     }
     image.verify_action_imports(ir, startup)?;
-    let mut verifier = Verify::new(ir.program(), image)?;
+    let strict_action_claims = stream_claims != StreamClaims::None && image.general_actions();
+    let mut verifier = Verify::new(ir.program(), image, strict_action_claims)?;
     verifier.local_stream_aliases = stream_claims == StreamClaims::Local && image.general_actions();
     if stream_claims == StreamClaims::ComposedLocalReturned {
         let proof = startup
@@ -361,6 +362,8 @@ fn module_with_policy(
                         | Callee::Join(_)
                         | Callee::Filter(_)
                         | Callee::InclusiveScan(_)
+                        | Callee::TableSelect(_)
+                        | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
                         | Callee::CapturedChoice(_)
@@ -419,6 +422,7 @@ struct Verify<'a> {
     captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     admit_seeded_choices: bool,
+    strict_action_claims: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -470,7 +474,11 @@ impl<'a> Verify<'a> {
         })
     }
 
-    fn new(source: &'a HirProgram, image: &'a ExecutableModule) -> Result<Self, Error> {
+    fn new(
+        source: &'a HirProgram,
+        image: &'a ExecutableModule,
+        strict_action_claims: bool,
+    ) -> Result<Self, Error> {
         let invalid = |message| diagnose(Span::default(), message);
         if source.arena.len() > MAX_NODES
             || source.groups.len() > MAX_NODES
@@ -515,7 +523,7 @@ impl<'a> Verify<'a> {
         let has_startup = image.islands && !image.general_actions();
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !(image.admits_whole_type(ty)
+            if !(image.admits_whole_type(ty, strict_action_claims)
                 || has_startup && image.startup_claim.register_type(ty))
                 || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
             {
@@ -534,9 +542,14 @@ impl<'a> Verify<'a> {
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             admit_seeded_choices: false,
+            strict_action_claims,
             call_evidence: if image.generic_calls() {
-                call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
-                    .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
+                call_evidence::CallEvidence::admit(
+                    source,
+                    !image.action_imports.is_empty(),
+                    strict_action_claims,
+                )
+                .ok_or_else(|| invalid("unproved lexical callable evidence"))?
             } else {
                 Default::default()
             },
@@ -567,6 +580,7 @@ impl<'a> Verify<'a> {
                         .as_ref()
                         .expect("complete scopes")
                         .parents,
+                    strict_action_claims,
                 )
                 .ok_or_else(|| invalid("unproved source constructor-evidence scopes"))?,
             );
@@ -830,7 +844,9 @@ impl<'a> Verify<'a> {
                         .any(|witness| witness.class != crate::types::Class::Applicative)
                         && !(self.image.generic_calls()
                             && constructor_evidence::definition(def).is_some())
-                        || !def.scheme.row_lacks.is_empty()
+                        && !(self.strict_action_claims && scalar_evidence::definition(def))
+                        || !(def.scheme.row_lacks.is_empty()
+                            || self.strict_action_claims && checked_row_contract(self.source, def))
                         || self.source.shape_contracts(def.symbol).is_some()
                             && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self
@@ -854,7 +870,7 @@ impl<'a> Verify<'a> {
             let (inputs, result, variables) =
                 island_signature(declared, formals.len(), self.image.generic_calls(), |ty| {
                     self.image
-                        .admits_whole_type(ty)
+                        .admits_whole_type(ty, self.strict_action_claims)
                         .then(|| self.whole_types.get(ty).copied())
                         .flatten()
                 })
@@ -910,7 +926,7 @@ impl<'a> Verify<'a> {
             return None;
         }
         if self.image.generic_calls()
-            && template_variables(ty).iter().any(|id| {
+            && signature_variables(ty).iter().any(|id| {
                 !frame.info.variables.contains(id)
                     && !frame
                         .info
@@ -934,7 +950,7 @@ impl<'a> Verify<'a> {
                 {
                     Some(Ty::Variable(*id))
                 }
-                _ if self.image.admits_whole_type(ty)
+                _ if self.image.admits_whole_type(ty, self.strict_action_claims)
                     || matches!(frame.owner.origin, Origin::Initializer { .. })
                         && self.image.startup_claim.register_type(ty) =>
                 {
@@ -1380,10 +1396,56 @@ impl<'a> Verify<'a> {
             {
                 self.expect(id, frame, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
-            ExprKind::Reference(Target::Builtin(_) | Target::Projection(_))
-                if self.image.generic_calls() && map_site::leaf_reference(self.source, id) =>
+            ExprKind::Reference(Target::Contextual(CoreOp::Map, head))
+                if self.strict_action_claims
+                    && frame.info.constructor(*head).is_some_and(|entry| {
+                        entry.capability.entails(crate::types::Class::Functor)
+                    })
+                    && map_site::lexical_map_reference(node, *head) =>
+            {
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Capture(Capture::FunctorMap { dest, head: *head }),
+                )?;
+            }
+            ExprKind::Reference(Target::Builtin(operation))
+                if self.strict_action_claims
+                    && node.lift_mode.is_none()
+                    && node.callee_type.is_none()
+                    && (eager_map_reference(*operation, &node.ty)
+                        || *operation == CoreOp::ActionMap && action_map_reference(&node.ty)) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
+            }
+            ExprKind::Reference(
+                Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
+            ) if self.image.generic_calls()
+                && map_site::leaf_reference(self.source, id, self.strict_action_claims) =>
+            {
+                self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
+            }
+            ExprKind::Reference(Target::NominalContext(
+                crate::core::operation::ContextMethod::Map,
+                method,
+            )) if self.strict_action_claims => {
+                let function = *self
+                    .callables
+                    .get(method)
+                    .ok_or_else(|| invalid("missing authored map reference owner"))?;
+                let declaration = self.owners[function.0 as usize].origin;
+                if !map_site::nominal_map_reference(self.source, id, declaration, *method) {
+                    return Err(invalid("invalid authored map reference signature"));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Capture(Capture::NominalMap {
+                        dest,
+                        method: *method,
+                        function,
+                    }),
+                )?;
             }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
                 if self.image.generic_calls() {
@@ -1393,7 +1455,11 @@ impl<'a> Verify<'a> {
                             .callable_descriptor(self.owners[function.0 as usize].body)
                             .ok_or_else(|| invalid("missing constructor callable descriptor"))?;
                         if !constructor_evidence::heads(&descriptor.declared).is_empty()
-                            && !signature_instance(&descriptor.declared, &node.ty)
+                            && !signature_instance_in(
+                                self.strict_action_claims.then_some(self.source),
+                                &descriptor.declared,
+                                &node.ty,
+                            )
                         {
                             return Err(invalid(
                                 "constructor callable reference changed its source instance",
@@ -1587,7 +1653,12 @@ impl<'a> Verify<'a> {
                 let Type::Tuple(types) = &node.ty else {
                     return Err(invalid("tuple result lacks a closed tuple type"));
                 };
-                if !structural_type(&node.ty) || items.len() != types.len() {
+                if !(structural_type(&node.ty)
+                    || self.strict_action_claims
+                        && (constructor_evidence::carrier_template(&node.ty)
+                            || structural_value_type_in(&node.ty, true, true)))
+                    || items.len() != types.len()
+                {
                     return Err(invalid(
                         "tuple operands do not match the closed result type",
                     ));
@@ -1613,9 +1684,13 @@ impl<'a> Verify<'a> {
                 let &[child] = args.as_slice() else {
                     return Err(invalid("invalid structural projection arity"));
                 };
-                let field_slot =
-                    structural_projection(&self.source.node(child).ty, field, &node.ty)
-                        .ok_or_else(|| invalid("invalid structural projection field or result"))?;
+                let field_slot = structural_projection(
+                    &self.source.node(child).ty,
+                    field,
+                    &node.ty,
+                    self.strict_action_claims,
+                )
+                .ok_or_else(|| invalid("invalid structural projection field or result"))?;
                 let operand = self.expression(child, frame, depth + 1, None)?;
                 self.expect(
                     id,
@@ -1780,10 +1855,16 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)
-                            && scalar(&node.ty).is_some()
-                            && args
-                                .iter()
-                                .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
+                            && (scalar(&node.ty).is_some()
+                                && args
+                                    .iter()
+                                    .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
+                                || self.strict_action_claims
+                                    && scalar_evidence::scalar_call(
+                                        self.source,
+                                        frame.owner.origin,
+                                        node,
+                                    ))
                             && crate::builtins::for_operation(*op)
                                 .is_some_and(|b| b.arity == args.len()) =>
                     {
@@ -1837,6 +1918,11 @@ impl<'a> Verify<'a> {
                                     && code.variables.is_empty()
                                     && self.image.capture_heads(function).next().is_none())
                                 .then_some(function)
+                            })
+                            .or_else(|| {
+                                self.strict_action_claims
+                                    .then(|| ContextSite::admit_dynamic(self.source, id))
+                                    .flatten()
                             }) == Some(actual) =>
                     {
                         false
@@ -1852,21 +1938,48 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
+                    (
+                        Target::NominalContext(crate::core::operation::ContextMethod::Map, method),
+                        Callee::Map(actual),
+                    ) if self.strict_action_claims => {
+                        let expected = self.callables.get(method).and_then(|&function| {
+                            let declaration = self.owners.get(function.0 as usize)?.origin;
+                            MapSite::admit_authored(self.source, id, declaration, function)
+                        });
+                        if expected != Some(actual) {
+                            return Err(invalid("invalid authored map method or signature"));
+                        }
+                        true
+                    }
                     (Target::Contextual(CoreOp::Map, head), Callee::Map(actual))
                         if self.image.generic_calls()
                             && actual.head == Some(*head)
                             && frame.info.constructor(*head).is_some_and(|entry| {
                                 entry.capability.entails(crate::types::Class::Functor)
                             })
-                            && MapSite::admit(self.source, id) == Some(actual) =>
+                            && MapSite::admit_with_witness(
+                                self.source,
+                                id,
+                                self.strict_action_claims,
+                            ) == Some(actual) =>
                     {
-                        false
+                        actual.nominal_witness
                     }
                     (
-                        Target::Builtin(CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap),
+                        Target::Builtin(
+                            CoreOp::Map
+                            | CoreOp::ArrayMap
+                            | CoreOp::OptMap
+                            | CoreOp::ResMap
+                            | CoreOp::ResMapErr,
+                        ),
                         Callee::Map(actual),
                     ) if self.image.generic_calls()
-                        && MapSite::admit(self.source, id) == Some(actual) =>
+                        && MapSite::admit_with_witness(
+                            self.source,
+                            id,
+                            self.strict_action_claims,
+                        ) == Some(actual) =>
                     {
                         false
                     }
@@ -1889,9 +2002,24 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (Target::Builtin(CoreOp::Filter), Callee::Filter(actual))
+                    (Target::Builtin(CoreOp::Filter | CoreOp::DropNa), Callee::Filter(actual))
                         if self.image.generic_calls()
-                            && FilterSite::admit(self.source, id) == Some(actual) =>
+                            && FilterSite::admit(self.source, id, self.strict_action_claims)
+                                == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(CoreOp::RecOver | CoreOp::RecOverSome),
+                        Callee::RecordUpdate(actual),
+                    ) if self.strict_action_claims
+                        && RecordUpdateSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(CoreOp::TableSelect), Callee::TableSelect(actual))
+                        if self.strict_action_claims
+                            && TableSelectSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }
@@ -1933,8 +2061,10 @@ impl<'a> Verify<'a> {
                         if self.image.islands
                             && (actual.operation != CoreOp::StreamCollect
                                 || self.checked_stream_site(frame.owner, id).is_none())
-                            && (actual.operation != CoreOp::QueryMaterialize
-                                || self.query_site(id).is_none())
+                            && (!matches!(
+                                actual.operation,
+                                CoreOp::QueryMaterialize | CoreOp::QueryProfile
+                            ) || self.query_site(id).is_none())
                             && (if initializer {
                                 let ir = ExecutionIr::from_prepared(self.source);
                                 startup::initializer_kernel(
@@ -1943,13 +2073,17 @@ impl<'a> Verify<'a> {
                                     id,
                                     &self.image.startup_claim,
                                 )
-                                .or_else(|| self.image.record_replacement_site(ir, id))
+                                .or_else(|| {
+                                    self.image
+                                        .record_lens_site(ir, id, self.strict_action_claims)
+                                })
                             } else {
                                 self.image
                                     .post_operand_site(
                                         ExecutionIr::from_prepared(self.source),
                                         frame.owner.origin,
                                         id,
+                                        self.strict_action_claims,
                                     )
                                     .or(native_lift)
                             }) == Some(actual) =>
@@ -2021,7 +2155,12 @@ impl<'a> Verify<'a> {
                         } else {
                             declared
                         };
-                        if generic && !signature_instance(declared, signature)
+                        if generic
+                            && !signature_instance_in(
+                                self.strict_action_claims.then_some(self.source),
+                                declared,
+                                signature,
+                            )
                             || !generic
                                 && node
                                     .callee_type
@@ -2088,7 +2227,7 @@ impl<'a> Verify<'a> {
                         {
                             return Err(invalid("staged tuple targets, prefixes or result differ"));
                         }
-                        actual.final_target().is_some()
+                        actual.transfers_call()
                     }
                     (
                         Target::Builtin(CoreOp::Apply),

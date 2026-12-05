@@ -26,7 +26,7 @@ use crate::{
         wide, Action, ExecutionBackend, Function, V,
     },
     resolve::SymbolId,
-    types::Type,
+    types::{Prim, Type},
 };
 use std::rc::Rc;
 
@@ -60,6 +60,7 @@ mod filter_demand;
 mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
+mod record_update_demand;
 mod seeded;
 mod seq_bind_demand;
 mod sort_demand;
@@ -68,6 +69,7 @@ mod staged_packed;
 mod staged_tuple;
 mod startup_range_form;
 mod stream_demand;
+mod table_select_demand;
 mod traversal_demand;
 
 #[cfg(test)]
@@ -252,11 +254,18 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Join(_)
                     | Callee::Filter(_)
                     | Callee::InclusiveScan(_)
-            ) || matches!(call.callee, Callee::Stream(site) if site.generic)
+                    | Callee::RecordUpdate(_)
+                    | Callee::TableSelect(_)
+            ) || matches!(call.callee, Callee::Context(site) if site.is_dynamic_action())
+                || matches!(call.callee, Callee::Stream(site) if site.generic)
                 || matches!(call.callee, Callee::Query(site) if site.generic)
                 || matches!(
                     call.callee,
-                    Callee::StagedTuple(crate::hir::executable::TuplePlan::Saturating { .. })
+                    Callee::StagedTuple(
+                        crate::hir::executable::TuplePlan::Saturating { .. }
+                            | crate::hir::executable::TuplePlan::StreamFold { .. }
+                            | crate::hir::executable::TuplePlan::Dynamic { .. }
+                    )
                 )
         })
     {
@@ -1575,13 +1584,31 @@ impl<'a> Machine<'a> {
                         );
                         let captured = eval.type_at(&template, index);
                         let prepared = eval.type_at(&template, env);
-                        found = crate::hir::executable::equivalent_type(&captured, &prepared)
-                            && matches!(
-                                eval.contextual_method(CoreOp::Map, capture.head, env),
-                                Some(ContextualMethod::Native(
-                                    CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap
-                                ))
-                            );
+                        let method = eval.contextual_method(CoreOp::Map, capture.head, env);
+                        let supported = match method {
+                            Some(ContextualMethod::Native(
+                                CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ActionMap,
+                            )) => true,
+                            Some(ContextualMethod::Source(method))
+                                if self.image.code.general_actions() =>
+                            {
+                                use crate::core::operation::ContextMethod;
+                                prepared.nominal_parts().is_some_and(|(owner, args)| {
+                                    eval.p
+                                        .nominal_payload_positions
+                                        .get(owner)
+                                        .is_some_and(|position| *position < args.len())
+                                        && eval
+                                            .p
+                                            .contextual_methods
+                                            .get(&(owner.clone(), ContextMethod::Map))
+                                            == Some(&method)
+                                })
+                            }
+                            _ => false,
+                        };
+                        found = supported
+                            && crate::hir::executable::equivalent_type(&captured, &prepared);
                     }
                     break;
                 }
@@ -1700,6 +1727,8 @@ impl<'a> Machine<'a> {
                             Callee::Join(_) => "join_keys",
                             Callee::Filter(_) => "filter_rows",
                             Callee::InclusiveScan(_) => "inclusive_scan",
+                            Callee::RecordUpdate(_) => "record_update",
+                            Callee::TableSelect(_) => "table_select",
                             Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
@@ -2039,7 +2068,23 @@ impl<'a> Machine<'a> {
                         Callee::Scalar(op) => {
                             scope.builtin = true;
                             let primitive;
+                            let specialized;
                             let result = match &call.evidence {
+                                Some(crate::core::operation::Operation::Numeric {
+                                    result, ..
+                                }) if matches!(result, Type::Var(_)) => {
+                                    specialized = eval.type_at(result, self.active.env);
+                                    if !matches!(
+                                        specialized,
+                                        Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
+                                    ) {
+                                        return Err(invariant(
+                                            span,
+                                            "verified numeric call has no scalar type evidence",
+                                        ));
+                                    }
+                                    &specialized
+                                }
                                 Some(crate::core::operation::Operation::Numeric {
                                     result, ..
                                 }) => result,
@@ -2077,8 +2122,7 @@ impl<'a> Machine<'a> {
                             self.query_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Map(site) => {
-                            scope.builtin = true;
-                            self.map_operation(eval, at, site, args, dest, span)?;
+                            self.map_operation(eval, (at, dest), site, args, mark, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;
@@ -2095,6 +2139,14 @@ impl<'a> Machine<'a> {
                         Callee::Filter(site) => {
                             scope.builtin = true;
                             self.filter_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::TableSelect(site) => {
+                            scope.builtin = true;
+                            self.table_select_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::RecordUpdate(site) => {
+                            scope.builtin = true;
+                            self.record_update_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::InclusiveScan(site) => {
                             scope.builtin = true;
@@ -2118,6 +2170,19 @@ impl<'a> Machine<'a> {
                                 .ok_or_else(|| {
                                     invariant(span, "invalid verified native call origin")
                                 })?;
+                            if native.operation == CoreOp::RecMerge
+                                && descriptor.operands().get(1).is_some_and(|right| {
+                                    matches!(&eval.p.node(*right).ty, Type::Record(row) if row.tail.is_some())
+                                })
+                            {
+                                let [left, right] = &*args else {
+                                    return Err(invariant(span, "verified merge requires two operands"));
+                                };
+                                let (left, right) = (crate::hir_eval::named(left, span)?, crate::hir_eval::named(right, span)?);
+                                if left.iter().any(|(label, _)| right.field(label).is_some()) {
+                                    return Err(invariant(span, "record merge operands overlap"));
+                                }
+                            }
                             eval.record(match native.family {
                                 KernelFamily::Dense | KernelFamily::OrdinaryDenseUnary => {
                                     Event::NucleusArrayCall
@@ -2568,6 +2633,15 @@ impl<'a> Machine<'a> {
                             self.regs.truncate(self.active.base);
                             self.active = resume.caller;
                             self.put(resume.dest, value, span)?;
+                            if eval.backend == ExecutionBackend::Vm
+                                && eval.execution_metrics.is_some()
+                                && crate::hir::executable::finalization_body(
+                                    eval.p,
+                                    resume.target.scope,
+                                )
+                            {
+                                eval.record(Event::VmFinalizationReturned);
+                            }
                         }
                         Return::Root => {
                             if let Some(handler) = &mut on_root_return {

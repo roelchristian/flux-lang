@@ -17,7 +17,7 @@ pub(in super::super) fn complete_startup(ir: ExecutionIr<'_>) -> Option<Executab
     }
     let mut lower = Lower::new(source, true);
     lower.image.complete_callables = true;
-    lower.call_evidence = call_evidence::CallEvidence::admit(source, false)?;
+    lower.call_evidence = call_evidence::CallEvidence::admit(source, false, false)?;
     for (group, definitions) in source.groups.iter().enumerate() {
         for (slot, definition) in definitions.iter().enumerate() {
             let (group, slot) = (group as u32, slot as u32);

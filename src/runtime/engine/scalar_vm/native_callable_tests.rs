@@ -12,6 +12,17 @@ const NATIVE: &str =
     include_str!("../../../../tests/fixtures/consummatio/native-callable-forms.flx");
 const COLLECTIONS: &str =
     include_str!("../../../../tests/fixtures/consummatio/map-collections.flx");
+const FOLD_PREFIX: &str = r#"<< stream
+add(acc:n,item:n):n := + acc item
+by_seed : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold
+by_reducer : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+seeded := @ by_seed 4n
+with_reducer := @ by_reducer &add
+!^ =>
+    first := @ seeded &add
+    second := @ with_reducer 4n
+    ! print "prepared"
+"#;
 const NATIVE_OUTPUT: &[u8] =
     b"begin\n-3\n9\n-4\n(6, 8)\nconstructed\n1\n1\n2\nprepared\ndynamic\nend\n";
 const COLLECTION_OUTPUT: &[u8] = b"[?1 2 ?1 1 ?1 2]\n#{b : ?1 3; a : ?1 2; c : ?1 4}\n[10 20 30]\n";
@@ -90,7 +101,11 @@ fn passive_result_reference_cannot_change_its_checked_error_instance() {
 
 #[test]
 fn native_values_and_collection_map_preserve_output_work_and_vm_ownership() {
-    for (source, expected) in [(NATIVE, NATIVE_OUTPUT), (COLLECTIONS, COLLECTION_OUTPUT)] {
+    for (source, expected) in [
+        (NATIVE, NATIVE_OUTPUT),
+        (COLLECTIONS, COLLECTION_OUTPUT),
+        (FOLD_PREFIX, b"prepared\n"),
+    ] {
         let syntax = parser::parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
         for optimize in [false, true] {
@@ -126,7 +141,12 @@ fn native_values_and_collection_map_preserve_output_work_and_vm_ownership() {
             assert_eq!(actual, expected);
             assert_eq!(logical.unwrap().work_units, work);
             assert!(metrics.scalar_vm_instructions > 0);
-            assert!(metrics.vm_map_owned > 0);
+            if source == FOLD_PREFIX {
+                assert_eq!(metrics.vm_partial_calls, 4);
+                assert_eq!(metrics.vm_owned_stream_folds, 0);
+            } else {
+                assert!(metrics.vm_map_owned > 0);
+            }
             assert_eq!(metrics.hir_dispatches, 0);
             assert_eq!(metrics.hir_fallback_dispatches, 0);
             assert_eq!(metrics.hir_root_action_entries, 0);
@@ -147,7 +167,7 @@ fn native_values_and_collection_map_preserve_output_work_and_vm_ownership() {
 
 #[test]
 fn native_values_and_collection_map_preserve_every_cancellation_poll() {
-    for source in [NATIVE, COLLECTIONS] {
+    for source in [NATIVE, COLLECTIONS, FOLD_PREFIX] {
         let syntax = parser::parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();
         for optimize in [false, true] {

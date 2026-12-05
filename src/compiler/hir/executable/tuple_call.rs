@@ -6,6 +6,15 @@ use super::*;
 /// one owner when all preceding operands only extend its bound prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TuplePlan {
+    Dynamic {
+        width: u16,
+    },
+
+    StreamFold {
+        operation: CoreOp,
+        prefix: u8,
+        width: u8,
+    },
     Staged {
         functions: [FunctionId; 3],
         prefixes: [u8; 3],
@@ -21,9 +30,14 @@ pub(crate) enum TuplePlan {
 impl TuplePlan {
     pub(crate) fn width(self) -> usize {
         match self {
-            Self::Staged { width, .. } => usize::from(width),
-            Self::Saturating { width, .. } => usize::from(width),
+            Self::Staged { width, .. } | Self::StreamFold { width, .. } => usize::from(width),
+            Self::Saturating { width, .. } | Self::Dynamic { width } => usize::from(width),
         }
+    }
+
+    pub(super) fn owns_native_demand(self) -> bool {
+        matches!(self, Self::Dynamic { .. })
+            || matches!(self, Self::StreamFold { prefix, width, .. } if prefix.checked_add(width) == Some(3))
     }
 
     pub(super) fn owners(self) -> [Option<FunctionId>; 3] {
@@ -32,6 +46,7 @@ impl TuplePlan {
                 std::array::from_fn(|i| self.stage(i).map(|(target, _)| target.function))
             }
             Self::Saturating { target, .. } => [Some(target.function), None, None],
+            Self::StreamFold { .. } | Self::Dynamic { .. } => [None; 3],
         }
     }
 
@@ -52,6 +67,7 @@ impl TuplePlan {
                 },
                 saturated & (1 << index) != 0,
             )),
+            Self::StreamFold { .. } | Self::Dynamic { .. } => None,
             Self::Saturating { target, width } => Some((
                 CapturedTarget {
                     bound: target.bound.checked_add(index as u16)?,
@@ -62,12 +78,58 @@ impl TuplePlan {
         }
     }
 
+    pub(super) fn transfers_call(self) -> bool {
+        matches!(self, Self::Dynamic { .. }) || self.final_target().is_some()
+    }
+
     pub(crate) fn final_target(self) -> Option<CapturedTarget> {
         let (target, saturated) = self.stage(self.width().checked_sub(1)?)?;
         saturated.then_some(target)
     }
 
     pub(super) fn admit(
+        source: &HirProgram,
+        origin: ExprId,
+        bindings: &captura::CapturaBindings,
+        complete: bool,
+        body: impl FnMut(captura::CallableFlow) -> Option<FunctionId>,
+    ) -> Option<Self> {
+        Self::admit_specialized(source, origin, bindings, complete, body).or_else(|| {
+            complete
+                .then(|| Self::admit_dynamic(source, origin))
+                .flatten()
+        })
+    }
+
+    fn admit_dynamic(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        let node = source.node(origin);
+        let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &node.kind else {
+            return None;
+        };
+        let [callee, bundle] = operands.as_slice() else {
+            return None;
+        };
+        let Type::Tuple(types) = &source.node(*bundle).ty else {
+            return None;
+        };
+        if node.lift_mode.is_some() || types.len() < 2 {
+            return None;
+        }
+        let width = u16::try_from(types.len()).ok()?;
+        let mut residual = &source.node(*callee).ty;
+        for item in types {
+            let Type::Fun(input, output) = residual else {
+                return None;
+            };
+            if !equivalent_type(input, item) {
+                return None;
+            }
+            residual = output;
+        }
+        equivalent_type(residual, &node.ty).then_some(Self::Dynamic { width })
+    }
+
+    fn admit_specialized(
         source: &HirProgram,
         origin: ExprId,
         bindings: &captura::CapturaBindings,
@@ -82,13 +144,42 @@ impl TuplePlan {
             return None;
         };
         let tuple = source.node(bundle);
-        let (ExprKind::Tuple(items), Type::Tuple(types)) = (&tuple.kind, &tuple.ty) else {
+        let Type::Tuple(types) = &tuple.ty else {
             return None;
         };
-        if node.lift_mode.is_some() || types.len() < 2 || items.len() != types.len() {
+        if node.lift_mode.is_some() || types.len() < 2 {
             return None;
         }
         let mut signature = &source.node(callee).ty;
+        if complete && types.len() <= 3 {
+            if let Some((operation, prefix)) = Self::fold_producer(source, bindings, callee) {
+                let width = types.len() as u8;
+                let mut residual = signature;
+                if prefix + width > 3 {
+                    return None;
+                }
+                for item in types {
+                    let Type::Fun(input, output) = residual else {
+                        return None;
+                    };
+                    if !equivalent_type(item, input) {
+                        return None;
+                    }
+                    residual = output;
+                }
+                return equivalent_type(residual, &node.ty).then_some(Self::StreamFold {
+                    operation,
+                    prefix,
+                    width,
+                });
+            }
+        }
+        let ExprKind::Tuple(items) = &tuple.kind else {
+            return None;
+        };
+        if items.len() != types.len() {
+            return None;
+        }
         if types.len() > 3 {
             if !complete {
                 return None;
@@ -167,6 +258,32 @@ impl TuplePlan {
             width: types.len() as u8,
         })
     }
+    fn fold_producer(
+        source: &HirProgram,
+        bindings: &captura::CapturaBindings,
+        mut callee: ExprId,
+    ) -> Option<(CoreOp, u8)> {
+        let mut prefix = 0;
+        for _ in 0..32 {
+            let node = source.node(callee);
+            match &node.kind {
+                ExprKind::Load(symbol) => callee = bindings.immutable_value(*symbol)?,
+                ExprKind::Call(Target::Builtin(CoreOp::Apply), operands) if prefix < 2 => {
+                    let [producer, _] = operands.as_slice() else {
+                        return None;
+                    };
+                    callee = *producer;
+                    prefix += 1;
+                }
+                ExprKind::Reference(Target::Builtin(operation)) => {
+                    StreamSite::fold_reference(*operation, &node.ty)?;
+                    return Some((*operation, prefix));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
 }
 
 fn residual_type(mut declared: &Type, bound: u16) -> Option<&Type> {
@@ -183,6 +300,90 @@ fn residual_type(mut declared: &Type, bound: u16) -> Option<&Type> {
 mod tests {
     use super::*;
     use crate::hir::NativeKernelSite;
+
+    #[test]
+    fn dynamic_tuple_verifies_bundle_width_and_result_type() {
+        let source = "pair(f:z -> z -> z, args:(z,z)):z := @@ f args\nadd(a:z,b:z):z := + a b\nresult := pair &add (1z, 2z)\n! =>\n    0n\n";
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        let index = image
+            .sites
+            .iter()
+            .position(|site| site.callee == Callee::StagedTuple(TuplePlan::Dynamic { width: 2 }))
+            .unwrap();
+        image.sites[index].callee = Callee::StagedTuple(TuplePlan::Dynamic { width: 3 });
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[index].callee = Callee::StagedTuple(TuplePlan::Dynamic { width: 2 });
+        let pc = image.code.iter().position(|instruction| {
+            matches!(instruction.op, Instruction::Call { site, .. } if site.0 as usize == index)
+        }).unwrap();
+        let origin = image.code[pc].source;
+        let mut forged = ir.program().clone();
+        forged.arena[origin.0].ty = Type::Prim(Prim::B);
+        let bindings = captura::CapturaBindings::new(&forged, true);
+        assert!(TuplePlan::admit(&forged, origin, &bindings, true, |_| None).is_none());
+        image.code[pc + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
+    fn stream_fold_tuple_verifies_the_producer_prefix_and_return() {
+        let source = "<< stream\nadd(acc:n,x:n):n := + acc x\nfold : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold\nfrom_zero := @ fold 0n\nplan := stream.range 1n 2n\nresult := @@ from_zero (&add, plan)\n! =>\n    0n\n";
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        let (index, plan) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::StagedTuple(plan @ TuplePlan::StreamFold { .. }) => Some((index, plan)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            plan,
+            TuplePlan::StreamFold {
+                operation: CoreOp::StreamFold,
+                prefix: 1,
+                width: 2
+            }
+        );
+        for forged in [
+            TuplePlan::StreamFold {
+                operation: CoreOp::StreamFoldWith,
+                prefix: 1,
+                width: 2,
+            },
+            TuplePlan::StreamFold {
+                operation: CoreOp::StreamFold,
+                prefix: 0,
+                width: 2,
+            },
+        ] {
+            image.sites[index].callee = Callee::StagedTuple(forged);
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[index].callee = Callee::StagedTuple(plan);
+        let (pc, caller) = image.functions.iter().enumerate().find_map(|(owner, function)| {
+            (function.start.0..function.end.0).find(|&pc| {
+                matches!(image.code[pc as usize].op, Instruction::Call { site, .. } if site.0 as usize == index)
+            }).map(|pc| (Pc(pc), FunctionId(owner as u32)))
+        }).unwrap();
+        assert!(image.tuple_stage_site(caller, pc, plan).is_some());
+        image.code[pc.0 as usize + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(image.tuple_stage_site(caller, pc, plan).is_none());
+        assert!(verify::module(ir, &image).is_err());
+    }
 
     #[test]
     fn wide_tuple_and_record_replacements_bind_exact_source_proofs() {
@@ -256,9 +457,10 @@ mod tests {
         let mut forged = ir.program().clone();
         forged.arena[operands[0].0].kind =
             ExprKind::Reference(Target::Projection("missing".into()));
-        assert!(NativeKernelSite::admit_record_replacement(
+        assert!(NativeKernelSite::admit_record_lens(
             ExecutionIr::from_prepared(&forged),
             path.origin,
+            false,
         )
         .is_none());
 
@@ -275,9 +477,10 @@ mod tests {
         };
         let mut forged = ir.program().clone();
         forged.arena[operands[1].0].ty = Type::Prim(Prim::B);
-        assert!(NativeKernelSite::admit_record_replacement(
+        assert!(NativeKernelSite::admit_record_lens(
             ExecutionIr::from_prepared(&forged),
             set,
+            false,
         )
         .is_none());
     }

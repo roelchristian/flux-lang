@@ -540,6 +540,26 @@ fn sequence_pattern_types(
     Ok(())
 }
 
+/// Strict executable images independently check numeric and ordering constraints on user
+/// references and calls before using the resulting types for inline dispatch.
+pub(super) fn scalar_callable_instances(p: &HirProgram) -> Result<(), Error> {
+    let capabilities = capabilities::CheckedCapabilities::new(p);
+    if capabilities.definitions().values().any(|def| {
+        def.scheme.constraints.iter().any(|constraint| {
+            matches!(
+                constraint.class,
+                crate::types::Class::Num | crate::types::Class::Ord
+            )
+        })
+    }) {
+        for (i, node) in p.arena.iter().enumerate() {
+            capabilities.visit(i, node, true)?;
+        }
+        validate_lexical_ownership(p, &capabilities)?;
+    }
+    Ok(())
+}
+
 /// Validate the arena and witnesses before executing external or newly lowered
 /// HIR. This checks structural integrity, not source typing or effect inference.
 pub fn validate(p: &HirProgram) -> Result<(), Error> {
@@ -601,7 +621,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                 }
             }
         }
-        capabilities.visit(i, node)?;
+        capabilities.visit(i, node, false)?;
         if !source_ids.insert(node.source_id) {
             return Err(invalid(at, "duplicate HIR source occurrence identity"));
         }

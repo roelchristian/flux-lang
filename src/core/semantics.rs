@@ -48,6 +48,13 @@ impl Builtin {
     ) -> ExecutionContract {
         let callbacks = match self.op {
             Some(op) if deferred_construction(op, output) => CallbackBehavior::DeferredConstruction,
+            Some(CoreOp::QueryExplain)
+                if matches!(operands, [input] if input.query_row().is_some())
+                    && *output == Type::Prim(Prim::S)
+                    && matches!(lift, None | Some(LiftMode::Scalar)) =>
+            {
+                CallbackBehavior::NoCallbacks
+            }
             Some(op) if callback_free(op) => CallbackBehavior::NoCallbacks,
             _ => CallbackBehavior::Opaque,
         };
@@ -418,6 +425,30 @@ mod tests {
                 "demand is not construction: {operation:?}"
             );
         }
+    }
+
+    #[test]
+    fn query_explain_is_callback_free_only_for_checked_metadata() {
+        let query = Type::query(Type::Tuple(vec![Type::Prim(Prim::Z)]));
+        let text = Type::Prim(Prim::S);
+        let explain = for_operation(CoreOp::QueryExplain).unwrap();
+        assert_eq!(
+            explain.execution_contract(&[&query], &text, None).callbacks,
+            CallbackBehavior::NoCallbacks,
+        );
+        for (inputs, output) in [([&text], &text), ([&query], &query)] {
+            assert_eq!(
+                explain.execution_contract(&inputs, output, None).callbacks,
+                CallbackBehavior::Opaque,
+            );
+        }
+        assert_eq!(
+            for_operation(CoreOp::QueryProfile)
+                .unwrap()
+                .execution_contract(&[&query], &text, None)
+                .callbacks,
+            CallbackBehavior::Opaque,
+        );
     }
 
     #[test]

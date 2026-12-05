@@ -336,41 +336,36 @@ fn verified_startup_stream_drains_through_its_sealed_collector() {
 }
 
 #[test]
-fn even_a_verified_startup_cannot_grant_an_opaque_terminal() {
-    const OPAQUE_AFTER_STARTUP: &str = r#"<< stream
+fn verified_startup_composes_with_owned_dependent_streams() {
+    const DEPENDENT_AFTER_STARTUP: &str = r#"<< stream
 seed := 4n
-advance(x:n):n := + x 1n
 twice(x:n):n := * x 2n
 !^ =>
     ! print "before"
-    initial := stream.iterate &advance 1n
+    initial := stream[x ; x: stream.from [1n 2n 3n 4n], y: stream.from [x]]
     plan := [: seed (stream.map &twice initial)
     ! print (stream.collect plan)
 "#;
     let dir = TempDir::with_script(
-        "compositio-opaque-after-startup",
+        "compositio-dependent-after-startup",
         "root.flx",
-        OPAQUE_AFTER_STARTUP,
+        DEPENDENT_AFTER_STARTUP,
     );
     for generic in [true, false] {
         let hir = cli(&dir, "hir", generic, &[]);
         assert!(hir.status.success(), "{hir:?}");
         assert_eq!(hir.stdout, b"before\n[2 4 6 8]\n");
         let vm = cli(&dir, "vm", generic, &[]);
-        assert!(!vm.status.success(), "{vm:?}");
-        assert_eq!(vm.stdout, b"before\n");
-        assert!(String::from_utf8(vm.stderr)
-            .unwrap()
-            .contains("stream source continuation is not VM-owned"));
+        same(&vm, &hir);
         #[cfg(feature = "backend-audit")]
         {
             let (_, row) = strict_row(&dir, generic, &[]);
-            no_reference(&row, 1);
+            no_reference(&row, 0);
             assert_eq!(row["startup"]["initializers_published"], 1);
             assert_eq!(row["static_unsupported_entries"], 0);
-            assert_eq!(row["runtime_unsupported_entries"], 1);
-            assert_eq!(row["paths"]["stream_owned"], 0);
-            assert_eq!(row["paths"]["stream_published"], 0);
+            assert_eq!(row["runtime_unsupported_entries"], 0);
+            assert_eq!(row["paths"]["stream_owned"], 1);
+            assert_eq!(row["paths"]["stream_published"], 1);
             assert!(row["vm_instructions"].as_u64().unwrap() > 0);
         }
     }

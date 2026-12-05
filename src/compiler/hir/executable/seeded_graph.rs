@@ -72,6 +72,9 @@ impl SeededGraph {
             Callee::Context(site) => {
                 // Context stages have the same fully-owned demand obligation.
                 self.seeded[owner] = true;
+                if site.is_dynamic_action() {
+                    self.dynamic.push(owner);
+                }
                 if let Some(target) = site.callback {
                     edge(target);
                 }
@@ -108,6 +111,9 @@ impl SeededGraph {
             }
             Callee::StagedTuple(plan) => {
                 self.seeded[owner] = true;
+                if plan.owns_native_demand() {
+                    self.dynamic.push(owner);
+                }
                 for target in plan.owners().into_iter().flatten() {
                     edge(target);
                 }
@@ -122,6 +128,13 @@ impl SeededGraph {
                     edge(target.function);
                 }
             }
+            Callee::Map(MapSite {
+                method: Some((_, target)),
+                ..
+            }) => {
+                self.seeded[owner] = true;
+                edge(target);
+            }
             // A complete action image independently owns every possible
             // authored callable body. Dynamic invocation must still forbid
             // combining any such body with a legacy native callback bridge.
@@ -131,7 +144,9 @@ impl SeededGraph {
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)
-            | Callee::InclusiveScan(_) => {
+            | Callee::InclusiveScan(_)
+            | Callee::TableSelect(_)
+            | Callee::RecordUpdate(_) => {
                 self.seeded[owner] = true;
                 self.dynamic.push(owner);
             }

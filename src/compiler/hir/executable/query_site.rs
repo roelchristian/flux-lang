@@ -111,24 +111,35 @@ impl QuerySite {
         let [input] = call.operands() else {
             return None;
         };
-        let Type::Table(row) = call.result() else {
-            return None;
+        let input_row = source.node(*input).ty.query_row()?;
+        let valid = match (call.operation(), call.result()) {
+            (CoreOp::QueryMaterialize, Type::Table(row)) => equivalent_type(input_row, row),
+            (CoreOp::QueryProfile, Type::Record(record)) => {
+                record.tail.is_none()
+                    && record.fields.len() == 4
+                    && record.fields.iter().all(|(name, ty)| match name.as_str() {
+                        "plan" => *ty == Type::Prim(Prim::S),
+                        "rows" | "work" => *ty == Type::Prim(Prim::N),
+                        "table" => {
+                            matches!(ty, Type::Table(row) if equivalent_type(row, input_row))
+                        }
+                        _ => false,
+                    })
+                    && ["plan", "rows", "work", "table"]
+                        .iter()
+                        .all(|name| record.fields.iter().any(|(field, _)| field == name))
+            }
+            _ => false,
         };
-        (call.operation() == CoreOp::QueryMaterialize
-            && call.lift().is_none()
-            && source.node(origin).callee_type.is_none()
-            && source
-                .node(*input)
-                .ty
-                .query_row()
-                .is_some_and(|input| equivalent_type(input, row)))
-        .then_some(Self {
-            origin,
-            operation: CoreOp::QueryMaterialize,
-            callback: None,
-            distinct_terminal: false,
-            generic: true,
-        })
+        (valid && call.lift().is_none() && source.node(origin).callee_type.is_none()).then_some(
+            Self {
+                origin,
+                operation: call.operation(),
+                callback: None,
+                distinct_terminal: false,
+                generic: true,
+            },
+        )
     }
 
     pub(super) fn can_stage(op: CoreOp, window_lane: bool) -> bool {
@@ -495,7 +506,7 @@ mod tests {
 
     #[test]
     fn generic_query_materialization_requires_complete_callables_and_exact_return_custody() {
-        let syntax = crate::parser::parse("<< query\nrows := #: .{key := [1z 0z], slot := [1z 2z]}\nplan := query.sort .key 0b (query.from rows)\nfirst := query.run plan\nsecond := query.run plan\n! =>\n    0n\n").unwrap();
+        let syntax = crate::parser::parse("<< query\nrows := #: .{key := [1z 0z], slot := [1z 2z]}\nplan := query.sort .key 0b (query.from rows)\nfirst := query.profile plan\nsecond := query.run plan\n! =>\n    0n\n").unwrap();
         let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = ready.execution_ir();
         let mut image = ExecutableModule::admit_complete_startup(ir)
@@ -514,6 +525,8 @@ mod tests {
         let &[(slot, original), (_, foreign)] = terminals.as_slice() else {
             panic!("two independent generic query terminals");
         };
+        assert_eq!(original.operation, CoreOp::QueryProfile);
+        assert_eq!(foreign.operation, CoreOp::QueryMaterialize);
         image.complete_callables = false;
         assert!(verify::module(ir, &image).is_err());
         image.complete_callables = true;

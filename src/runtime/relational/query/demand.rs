@@ -3,7 +3,7 @@
 //! packet on its own return stack instead. Neither path replays a stage.
 pub(in crate::hir_eval) use super::barriers::Demand;
 use super::*;
-use crate::hir::executable::equivalent_type;
+use crate::{hir::executable::equivalent_type, types::Prim};
 use std::num::NonZeroUsize;
 
 use crate::hir::executable::QUERY_DEMAND_PLAN_LIMIT as OWNED_BARRIERS;
@@ -16,14 +16,13 @@ enum Protocol {
     Barriers,
     Distinct,
     GenericUnary,
+    GenericGraph,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::hir_eval) enum UnsupportedQueryStage {
-    Project,
-    Filter,
-    Join,
-    Aggregate,
+impl Protocol {
+    fn generic(self) -> bool {
+        matches!(self, Self::GenericUnary | Self::GenericGraph)
+    }
 }
 
 /// Pure preflight and memory admission are distinct. A driver can reject the
@@ -32,25 +31,26 @@ pub(in crate::hir_eval) enum UnsupportedQueryStage {
 pub(in crate::hir_eval) struct Ticket {
     input: Child,
     owned_extent: Option<NonZeroUsize>,
+    owned_values: NonZeroUsize,
     protocol: Protocol,
 }
 
 impl Ticket {
-    /// A pure classification of missing protocols, independent from schema,
-    /// callable, resource and cancellation failures in actual admission.
-    pub(in crate::hir_eval) fn unsupported_stage(
-        input: &Rc<Query>,
-    ) -> Option<(UnsupportedQueryStage, Span)> {
+    /// Find the first stage that needs graph admission.
+    /// Schema and callable admission remain separate.
+    pub(in crate::hir_eval) fn requires_graph(input: &Rc<Query>) -> bool {
         let mut node = input;
         let mut remaining = usize::from(input.depth);
         for _ in 0..resources::DEPTH_CEILING {
             if remaining == 0 || usize::from(node.depth) != remaining {
-                return None;
+                return false;
             }
-            let protocol = match &node.kind {
-                Plan::Source(_) => return None,
+            match &node.kind {
+                Plan::Source(_) => return false,
                 Plan::Limit(_, child)
                 | Plan::Distinct(child)
+                | Plan::Project(_, child)
+                | Plan::Filter(_, child)
                 | Plan::Sort(_, _, child)
                 | Plan::Reshape(_, child)
                 | Plan::Window(_, child) => {
@@ -58,14 +58,10 @@ impl Ticket {
                     remaining -= 1;
                     continue;
                 }
-                Plan::Project(..) => UnsupportedQueryStage::Project,
-                Plan::Filter(..) => UnsupportedQueryStage::Filter,
-                Plan::Join { .. } => UnsupportedQueryStage::Join,
-                Plan::Aggregate(..) => UnsupportedQueryStage::Aggregate,
-            };
-            return Some((protocol, node.span));
+                Plan::Join { .. } | Plan::Aggregate(..) => return true,
+            }
         }
-        None
+        false
     }
 
     /// Supplying a checker requests the strict cohort: Source, Limit, and
@@ -82,6 +78,7 @@ impl Ticket {
         Some(Self {
             input: input.clone(),
             owned_extent,
+            owned_values: NonZeroUsize::MIN,
             protocol: Protocol::Barriers,
         })
     }
@@ -96,6 +93,7 @@ impl Ticket {
         Some(Self {
             input: input.clone(),
             owned_extent: Some(extent),
+            owned_values: NonZeroUsize::MIN,
             protocol: Protocol::Distinct,
         })
     }
@@ -116,6 +114,7 @@ impl Ticket {
         Some(Self {
             input: input.clone(),
             owned_extent: Some(extent),
+            owned_values: NonZeroUsize::MIN,
             protocol: Protocol::GenericUnary,
         })
     }
@@ -131,11 +130,9 @@ impl Ticket {
     pub(in crate::hir_eval) fn open_compact_owned(self, span: Span) -> R<Cursor> {
         let extent = self
             .owned_extent
-            .ok_or_else(|| invariant(span, "compact query cursor requires a proved unary plan"))?;
-        // Descent adds one Execute per ancestor and one current Enter.
-        // After the Source, each unary Execute consumes its sole input
-        // before returning one value or parking with an empty value stack.
-        self.open_with_capacity(span, extent.get(), 1)
+            .ok_or_else(|| invariant(span, "compact query cursor requires a proved plan"))?;
+        let values = self.owned_values.get();
+        self.open_with_capacity(span, extent.get(), values)
     }
 
     fn open_with_capacity(
@@ -189,60 +186,17 @@ fn admit_generic(
         {
             return None;
         }
-        let child = match &node.kind {
-            Plan::Source(table) => {
-                if remaining != 1 || !Rc::ptr_eq(table.schema(), node.schema()) {
-                    return None;
-                }
-                break;
+        let mapper = checked_unary(node)?;
+        let [Some(child), None] = node.kind.children() else {
+            if remaining != 1 {
+                return None;
             }
-            Plan::Limit(_, child) | Plan::Distinct(child) => {
-                if !equivalent_type(&node.row, &child.row)
-                    || !Rc::ptr_eq(node.schema(), child.schema())
-                {
-                    return None;
-                }
-                child
-            }
-            Plan::Sort(mapper, _, child)
-            | Plan::Reshape(mapper, child)
-            | Plan::Window(mapper, child) => {
-                let Type::Fun(input, output) = &mapper.ty else {
-                    return None;
-                };
-                if !matches!(mapper.callback, V::Fun(_))
-                    || mapper.ty.find_map(Type::variable_id).is_some()
-                {
-                    return None;
-                }
-                let valid = match &node.kind {
-                    Plan::Sort(..) => {
-                        equivalent_type(input, &child.row)
-                            && equivalent_type(&node.row, &child.row)
-                            && Rc::ptr_eq(node.schema(), child.schema())
-                    }
-                    Plan::Reshape(..) => {
-                        matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
-                            && matches!(output.as_ref(), Type::Table(after) if equivalent_type(after, &node.row))
-                    }
-                    Plan::Window(..) => {
-                        matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
-                            && matches!((output.as_ref(), &node.row), (Type::Seq(cell), Type::Tuple(fields))
-                            if matches!(fields.as_slice(), [before, after] if equivalent_type(before, &child.row) && equivalent_type(after, cell)))
-                    }
-                    _ => unreachable!("checked unary callback protocol"),
-                };
-                if !valid {
-                    return None;
-                }
-                *callbacks.get_mut(count)? = Some((mapper, node.span));
-                count += 1;
-                child
-            }
-            Plan::Project(..) | Plan::Filter(..) | Plan::Join { .. } | Plan::Aggregate(..) => {
-                return None
-            }
+            break;
         };
+        if let Some(mapper) = mapper {
+            *callbacks.get_mut(count)? = Some((mapper, node.span));
+            count += 1;
+        }
         node = child;
     }
     // Preserve upstream-to-terminal admission, without preparing applications.
@@ -254,6 +208,70 @@ fn admit_generic(
         .then(|| NonZeroUsize::new(extent))
         .flatten()
 }
+
+fn checked_unary(node: &Query) -> Option<Option<&Mapper>> {
+    let mapper = match &node.kind {
+        Plan::Source(table) => {
+            return Rc::ptr_eq(table.schema(), node.schema()).then_some(None);
+        }
+        Plan::Limit(_, child) | Plan::Distinct(child) => {
+            if !equivalent_type(&node.row, &child.row) || !Rc::ptr_eq(node.schema(), child.schema())
+            {
+                return None;
+            }
+            None
+        }
+        Plan::Sort(mapper, _, child)
+        | Plan::Project(mapper, child)
+        | Plan::Filter(mapper, child)
+        | Plan::Reshape(mapper, child)
+        | Plan::Window(mapper, child) => {
+            let Type::Fun(input, output) = &mapper.ty else {
+                return None;
+            };
+            if !matches!(mapper.callback, V::Fun(_))
+                || mapper.ty.find_map(Type::variable_id).is_some()
+            {
+                return None;
+            }
+            let valid = match &node.kind {
+                Plan::Sort(..) => {
+                    equivalent_type(input, &child.row)
+                        && equivalent_type(&node.row, &child.row)
+                        && Rc::ptr_eq(node.schema(), child.schema())
+                }
+                Plan::Project(..) => {
+                    equivalent_type(input, &child.row) && equivalent_type(output, &node.row)
+                }
+                Plan::Filter(..) => {
+                    equivalent_type(input, &child.row)
+                        && **output == Type::Prim(Prim::B)
+                        && equivalent_type(&node.row, &child.row)
+                        && Rc::ptr_eq(node.schema(), child.schema())
+                }
+                Plan::Reshape(..) => {
+                    matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
+                        && matches!(output.as_ref(), Type::Table(after) if equivalent_type(after, &node.row))
+                }
+                Plan::Window(..) => {
+                    matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
+                        && matches!((output.as_ref(), &node.row), (Type::Seq(cell), Type::Tuple(fields))
+                            if matches!(fields.as_slice(), [before, after] if equivalent_type(before, &child.row) && equivalent_type(after, cell)))
+                }
+                _ => unreachable!("checked unary callback protocol"),
+            };
+            if !valid {
+                return None;
+            }
+            Some(mapper)
+        }
+        Plan::Join { .. } | Plan::Aggregate(..) => return None,
+    };
+    Some(mapper)
+}
+
+mod graph;
+pub(in crate::hir_eval) use graph::GraphAdmission;
 
 /// A row's logical type relates fields by label; a table keeps its actual
 /// ordered layout. Validate that relation without reordering either value.
@@ -393,45 +411,78 @@ const _: () = assert!(std::mem::size_of::<Cursor>() == std::mem::size_of::<Origi
 pub(in crate::hir_eval) enum Step {
     Done(V),
     Call(Demand, Pending),
-    Ordering(OrderingStage),
+    Rows(RowStage),
+    Join(graph::JoinStage),
 }
 
-/// One sort stage and its only native result destination travel together.
-pub(in crate::hir_eval) struct OrderingStage {
+pub(in crate::hir_eval) enum RowOperation {
+    Sort {
+        descending: bool,
+    },
+    Filter,
+    Project(Rc<TableSchema>),
+    Aggregate {
+        summarize: V,
+        signature: Type,
+        target: Rc<TableSchema>,
+    },
+}
+
+/// A row callback stage and its native result destination travel together.
+pub(in crate::hir_eval) struct RowStage {
     owner: Child,
     input: V,
     cursor: Cursor,
 }
 
-pub(in crate::hir_eval) struct OrderingResume {
+pub(in crate::hir_eval) struct RowResume {
     owner: Child,
     cursor: Cursor,
     schema: Rc<TableSchema>,
+    parked_values: usize,
 }
 
-impl OrderingStage {
-    pub(in crate::hir_eval) fn into_parts(self) -> (V, Type, V, bool, Span, OrderingResume) {
-        let Plan::Sort(mapper, descending, _) = &self.owner.kind else {
-            unreachable!("ordering stage owner");
+impl RowStage {
+    pub(in crate::hir_eval) fn into_parts(self) -> (V, Type, V, RowOperation, Span, RowResume) {
+        let (mapper, operation) = match &self.owner.kind {
+            Plan::Sort(mapper, descending, _) => (
+                mapper,
+                RowOperation::Sort {
+                    descending: *descending,
+                },
+            ),
+            Plan::Filter(mapper, _) => (mapper, RowOperation::Filter),
+            Plan::Project(mapper, _) => (mapper, RowOperation::Project(self.owner.schema.clone())),
+            Plan::Aggregate(key, summarize, _) => (
+                key,
+                RowOperation::Aggregate {
+                    summarize: summarize.callback.clone(),
+                    signature: summarize.ty.clone(),
+                    target: self.owner.schema.clone(),
+                },
+            ),
+            _ => unreachable!("checked query row stage owner"),
         };
-        let (callback, signature, descending, span) = (
-            mapper.callback.clone(),
-            mapper.ty.clone(),
-            *descending,
-            self.owner.span,
-        );
+        let (callback, signature, span) =
+            (mapper.callback.clone(), mapper.ty.clone(), self.owner.span);
         let V::Table(table) = &self.input else {
-            unreachable!("ordering input table");
+            unreachable!("checked query row stage input table");
         };
-        let schema = table.schema().clone();
+        let schema = match &operation {
+            RowOperation::Project(target) | RowOperation::Aggregate { target, .. } => {
+                target.clone()
+            }
+            _ => table.schema().clone(),
+        };
         (
             callback,
             signature,
             self.input,
-            descending,
+            operation,
             span,
-            OrderingResume {
+            RowResume {
                 owner: self.owner,
+                parked_values: self.cursor.values.len(),
                 cursor: self.cursor,
                 schema,
             },
@@ -439,26 +490,41 @@ impl OrderingStage {
     }
 }
 
-impl OrderingResume {
+impl RowResume {
     fn validate_output(&self, output: &V) -> R<()> {
         let span = self.owner.span;
-        let matching_parent = match self.cursor.tasks.last() {
-            None => true,
-            Some(Visit::Execute(parent)) => {
-                parent.kind.children()[0].is_some_and(|child| Rc::ptr_eq(child, &self.owner))
+        let owns =
+            |child: Option<&Child>| child.is_some_and(|child| Rc::ptr_eq(child, &self.owner));
+        let matching_parent = match self.cursor.tasks.as_slice() {
+            [] => true,
+            [.., Visit::Execute(parent)] => {
+                let [left, right] = parent.kind.children();
+                owns(right.or(left))
             }
+            [.., Visit::Execute(parent), Visit::Enter(right)] => {
+                let [left, expected] = parent.kind.children();
+                owns(left) && expected.is_some_and(|child| Rc::ptr_eq(child, right))
+            }
+            [.., Visit::FilterProject { project, .. }] => owns(project.kind.children()[0]),
             _ => false,
         };
         if !self.cursor.owned
-            || self.cursor.protocol != Protocol::GenericUnary
-            || !matches!(self.owner.kind, Plan::Sort(..))
-            || !self.cursor.values.is_empty()
+            || !self.cursor.protocol.generic()
+            || !matches!(
+                self.owner.kind,
+                Plan::Sort(..)
+                    | Plan::Filter(..)
+                    | Plan::Project(..)
+                    | Plan::Aggregate(..)
+                    | Plan::Join { .. }
+            )
+            || self.cursor.values.len() != self.parked_values
             || !matching_parent
             || !matches!(output, V::Table(table) if table.schema().as_ref() == self.schema.as_ref())
         {
             return Err(invariant(
                 span,
-                "query ordering returns to a foreign cursor or schema",
+                "query row stage returns to a foreign cursor or schema",
             ));
         }
         Ok(())
@@ -499,7 +565,7 @@ impl Cursor {
         while let Some(visit) = self.tasks.pop() {
             match visit {
                 Visit::Enter(node) => {
-                    if !self.owned && resources::optimized() {
+                    if (!self.owned || self.protocol.generic()) && resources::optimized() {
                         if let Plan::Filter(_, project) = &node.kind {
                             if let Plan::Project(_, source) = &project.kind {
                                 self.tasks.push(Visit::FilterProject {
@@ -548,7 +614,13 @@ impl Cursor {
                             continue;
                         }
                     }
-                    // The leaf was already evaluated; no rollback/replay.
+                    // Resume ordinary stages without repeating the child.
+                    if self.owned {
+                        self.values.push(value);
+                        self.tasks.push(Visit::Execute(filter));
+                        self.tasks.push(Visit::Execute(project));
+                        continue;
+                    }
                     let projected = project.evaluate_stage(eval, value, None)?;
                     self.values
                         .push(filter.evaluate_stage(eval, projected, None)?);
@@ -557,19 +629,54 @@ impl Cursor {
                     let right = node.kind.children()[1].map(|_| self.pop());
                     let left = self.pop();
                     if self.owned
-                        && self.protocol == Protocol::GenericUnary
-                        && matches!(node.kind, Plan::Sort(..))
+                        && self.protocol == Protocol::GenericGraph
+                        && matches!(node.kind, Plan::Join { .. })
                     {
-                        let child = node.kind.children()[0].expect("sort input");
-                        if !matches!(&left, V::Table(table) if schema_matches_row(eval.p, &child.row, table.schema().as_ref()))
-                        {
+                        return graph::JoinStage::prepare(node, left, right, self, eval)
+                            .map(Step::Join);
+                    }
+                    if self.owned
+                        && self.protocol.generic()
+                        && matches!(
+                            node.kind,
+                            Plan::Sort(..)
+                                | Plan::Filter(..)
+                                | Plan::Project(..)
+                                | Plan::Aggregate(..)
+                        )
+                    {
+                        let child = node.kind.children()[0].expect("checked row stage input");
+                        let V::Table(table) = &left else {
+                            return Err(invariant(node.span, "query row stage lost its table"));
+                        };
+                        if !schema_matches_row(eval.p, &child.row, table.schema().as_ref()) {
                             return Err(invariant(
                                 node.span,
-                                "query ordering received a foreign input schema",
+                                "query row stage received a foreign input schema",
                             ));
                         }
+                        if let Plan::Filter(mapper, _) = &node.kind {
+                            if let Some(value) =
+                                column::filter(eval, &mapper.callback, table, node.span)
+                            {
+                                self.values.push(value?);
+                                continue;
+                            }
+                        }
                         eval.tick(node.span)?;
-                        return Ok(Step::Ordering(OrderingStage {
+                        if let Plan::Project(mapper, _) = &node.kind {
+                            if let Some(value) = super::super::project(
+                                eval,
+                                &mapper.callback,
+                                table,
+                                node.schema(),
+                                node.span,
+                            ) {
+                                self.values.push(value?);
+                                continue;
+                            }
+                        }
+                        return Ok(Step::Rows(RowStage {
                             owner: node,
                             input: left,
                             cursor: self,
@@ -587,7 +694,7 @@ impl Cursor {
                     }
                     if self.owned
                         && !(matches!(node.kind, Plan::Limit(..))
-                            || matches!(self.protocol, Protocol::Distinct | Protocol::GenericUnary)
+                            || (self.protocol == Protocol::Distinct || self.protocol.generic())
                                 && matches!(node.kind, Plan::Distinct(..)))
                     {
                         return Err(invariant(

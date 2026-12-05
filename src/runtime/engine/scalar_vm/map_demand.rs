@@ -11,10 +11,12 @@ use crate::{
         combinators::Partial,
         resources::{self, SharedValues, ValueBuilder},
         value::{collection, Collection},
+        Failure,
     },
 };
 
 enum MapSource {
+    Dense(Rc<crate::hir_eval::array::Dense>),
     Collection(Collection),
     Dictionary(SharedValues<(V, V)>),
 }
@@ -22,6 +24,7 @@ enum MapSource {
 impl MapSource {
     fn len(&self) -> usize {
         match self {
+            Self::Dense(source) => source.len(),
             Self::Collection(source) => source.len(),
             Self::Dictionary(source) => source.len(),
         }
@@ -29,6 +32,7 @@ impl MapSource {
 
     fn get_tracked(&self, index: usize, span: Span) -> R<Option<V>> {
         match self {
+            Self::Dense(source) => Ok(source.get(index)),
             Self::Collection(source) => source.get_tracked(index, span),
             Self::Dictionary(source) => Ok(source.get(index).map(|(_, value)| value.clone())),
         }
@@ -36,6 +40,7 @@ impl MapSource {
 }
 
 enum MapOutput {
+    Dense(Vec<V>, resources::MemoryReservation),
     Sequence(ValueBuilder<V>),
     Dictionary(ValueBuilder<(V, V)>),
 }
@@ -48,16 +53,23 @@ pub(super) struct CollectionMapPending {
     // The fixed return envelope covers the inline Type, not its owned tree.
     // Keep its backing charged until after the signature itself is dropped.
     signature_storage: Option<resources::MemoryReservation>,
+    _application: Option<resources::MemoryReservation>,
     next: usize,
     span: Span,
 }
 
 pub(super) enum MapPending {
     Collection(CollectionMapPending),
+    ResultError {
+        failure: Rc<Failure>,
+        callback: V,
+        _application: Option<resources::MemoryReservation>,
+    },
     Partial {
         context: Partial,
         source: V,
         callback: V,
+        _application: Option<resources::MemoryReservation>,
     },
 }
 
@@ -65,10 +77,21 @@ impl MapPending {
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match self {
             Self::Collection(pending) => pending.accept(eval, value),
+            Self::ResultError {
+                mut failure,
+                callback,
+                _application,
+            } => {
+                Rc::make_mut(&mut failure).payload = Rc::new(value);
+                drop(callback);
+                Ok(NativeStep::Done(V::Outcome(Err(failure))))
+            }
+
             Self::Partial {
                 context,
                 source,
                 callback,
+                _application,
             } => {
                 // Canonical partial mapping retains both original operands
                 // until callback cleanup and result wrapping have finished.
@@ -83,12 +106,21 @@ impl MapPending {
 impl CollectionMapPending {
     fn step(mut self, backend: ExecutionBackend) -> R<NativeStep> {
         if self.next == self.source.len() {
+            let finish = |why| error(self.span, why);
             return match self.output {
-                MapOutput::Sequence(output) => output.finish().map(V::Sequence),
-                MapOutput::Dictionary(output) => output.finish().map(V::Dict),
+                MapOutput::Sequence(output) => output.finish().map(V::Sequence).map_err(finish),
+                MapOutput::Dictionary(output) => output.finish().map(V::Dict).map_err(finish),
+                MapOutput::Dense(cells, reservation) => {
+                    let MapSource::Dense(source) = &self.source else {
+                        return Err(invariant(
+                            self.span,
+                            "dense map lost its checked source shape",
+                        ));
+                    };
+                    source.pack_mapped_values(cells, reservation, self.span)
+                }
             }
-            .map(NativeStep::Done)
-            .map_err(|why| error(self.span, why));
+            .map(NativeStep::Done);
         }
         let argument = self
             .source
@@ -119,6 +151,7 @@ impl CollectionMapPending {
 
     fn accept(mut self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match &mut self.output {
+            MapOutput::Dense(cells, _) => cells.push(value),
             MapOutput::Sequence(output) => output.push(Ok(value), |why| error(self.span, why))?,
             MapOutput::Dictionary(output) => {
                 let MapSource::Dictionary(source) = &self.source else {
@@ -134,23 +167,98 @@ impl CollectionMapPending {
 
 #[derive(Clone, Copy)]
 enum MapCarrier {
+    Dense,
     Sequence,
     Table,
     Dictionary,
     Partial(Partial),
+    ResultError,
 }
 
 impl Machine<'_> {
+    fn authored_map(
+        &mut self,
+        eval: &mut Eval<'_>,
+        (at, dest): (Pc, Reg),
+        (site, method): (MapSite, crate::resolve::SymbolId),
+        args: CallArgs<V>,
+        mut mark: usize,
+        span: Span,
+    ) -> R<()> {
+        use crate::hir::executable::{map_signature, nominal_map};
+        let invalid = || invariant(span, "invalid verified authored map method");
+        let node = eval.p.node(site.origin);
+        let ExprKind::Call(_, operands) = &node.kind else {
+            return Err(invalid());
+        };
+        let [callback, input] = operands.as_slice() else {
+            return Err(invalid());
+        };
+        let callback = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
+        let input = eval.type_at(&eval.p.node(*input).ty, self.active.env);
+        let output = eval.type_at(&node.ty, self.active.env);
+        if !nominal_map(eval.p, method, &callback, &input, &output) {
+            return Err(invalid());
+        }
+        let callable = eval.load(0, method, span)?;
+        let signature = map_signature(&callback, &input, &output);
+        let (function, bound) = captura::checked_user_callable(
+            self.image,
+            eval.p,
+            eval.callable_descriptors.as_deref(),
+            &callable,
+            &signature,
+            span,
+        )?;
+        if bound != 0
+            || site.method.is_some_and(|(_, target)| function != target)
+            || self.image.declaration(eval.p, function).map(|d| d.symbol) != Some(method)
+        {
+            return Err(invalid());
+        }
+        self.preflight_inherited_callable(eval, function, &callable, span)?;
+        let frame_free = self.call_result_frame_free(eval, dest);
+        self.prepare_return_instance(eval, at, function, span)?;
+        let pending = eval.prepare_apply(
+            callable,
+            args,
+            Some(CallArgs::Binary([callback, input])),
+            Some(output),
+            span,
+            Some(&mut mark),
+        )?;
+        let (body, env, guarded, shape) = match pending {
+            Evaluation::Next(body, env) => (body, env, false, None),
+            Evaluation::Guarded(body, env) => (body, env, true, None),
+            Evaluation::ShapeReturn(body, env, guard) => (body, env, false, Some(guard)),
+            _ => return Err(invalid()),
+        };
+        if self.image.body(body) != Some(function) {
+            return Err(invalid());
+        }
+        eval.record(Event::VmContextualMapSelection);
+        eval.record(Event::VmDirectCall);
+        self.enter_checked_call(
+            eval,
+            function,
+            env,
+            at,
+            (mark, guarded, frame_free, shape),
+            span,
+        )
+    }
+
     pub(super) fn map_operation(
         &mut self,
         eval: &mut Eval<'_>,
-        at: Pc,
+        (at, dest): (Pc, Reg),
         site: MapSite,
         args: CallArgs<V>,
-        dest: Reg,
+        mark: usize,
         span: Span,
     ) -> R<()> {
         use super::super::evidence::ContextualMethod;
+        use crate::core::operation::ContextMethod;
         use crate::hir::executable::equivalent_type;
         let invalid = || invariant(span, "invalid verified map source or constructor witness");
         let node = eval.p.node(site.origin);
@@ -160,24 +268,48 @@ impl Machine<'_> {
         let (operands, selected) = match (&node.kind, site.head) {
             (
                 ExprKind::Call(
-                    Target::Builtin(operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap)),
+                    Target::Builtin(
+                        operation @ (CoreOp::Map
+                        | CoreOp::ArrayMap
+                        | CoreOp::OptMap
+                        | CoreOp::ResMap
+                        | CoreOp::ResMapErr),
+                    ),
                     operands,
                 ),
                 None,
             ) => (operands, *operation),
+            (ExprKind::Call(Target::NominalContext(ContextMethod::Map, method), _), None)
+                if site.method.is_some_and(|(checked, _)| checked == *method) =>
+            {
+                return self.authored_map(eval, (at, dest), (site, *method), args, mark, span);
+            }
             (ExprKind::Call(Target::Contextual(CoreOp::Map, head), operands), Some(checked))
                 if *head == checked =>
             {
-                let Some(ContextualMethod::Native(
-                    operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap),
-                )) = eval.contextual_method(CoreOp::Map, checked, self.active.env)
-                else {
-                    return Err(invalid());
-                };
-                (operands, operation)
+                match eval.contextual_method(CoreOp::Map, checked, self.active.env) {
+                    Some(ContextualMethod::Native(
+                        operation @ (CoreOp::Map
+                        | CoreOp::OptMap
+                        | CoreOp::ResMap
+                        | CoreOp::ActionMap),
+                    )) => (operands, operation),
+                    Some(ContextualMethod::Source(method)) if site.nominal_witness => {
+                        return self.authored_map(
+                            eval,
+                            (at, dest),
+                            (site, method),
+                            args,
+                            mark,
+                            span,
+                        );
+                    }
+                    _ => return Err(invalid()),
+                }
             }
             _ => return Err(invalid()),
         };
+        self.scopes.last_mut().ok_or_else(invalid)?.builtin = true;
         let [callback, input] = operands.as_slice() else {
             return Err(invariant(span, "verified map has no callback operand"));
         };
@@ -196,13 +328,72 @@ impl Machine<'_> {
         let Type::Fun(from, to) = &signature else {
             return Err(invalid());
         };
+        if selected == CoreOp::ActionMap {
+            let (Type::Action(item), Type::Action(mapped)) = (&input_type, &output_type) else {
+                return Err(invalid());
+            };
+            if site.head.is_none() || !equivalent_type(from, item) || !equivalent_type(to, mapped) {
+                return Err(invalid());
+            }
+            eval.record(Event::VmContextualMapSelection);
+            let mut value = eval.suspend_context(
+                selected,
+                vec![callback_value, source],
+                &[signature, input_type],
+                &output_type,
+                span,
+            )?;
+            super::super::contexts::own_context(
+                &mut value,
+                crate::hir::executable::ContextSite::action_functor(site.origin),
+                span,
+            )?;
+            eval.record(Event::VmContextActionConstructed);
+            return self.put(destination.dest, value, span);
+        }
+        if site.head.is_some() {
+            eval.record(Event::VmContextualMapSelection);
+        }
+        let next = Self::prepare_eager_map(
+            eval,
+            selected,
+            (callback_value, source),
+            (signature, input_type, output_type),
+            None,
+            span,
+        )?;
+        self.advance_native(eval, destination, NativeFamily::Map, next, None, span)
+    }
+
+    pub(super) fn prepare_eager_map(
+        eval: &mut Eval<'_>,
+        selected: CoreOp,
+        (callback_value, source): (V, V),
+        (signature, input_type, output_type): (Type, Type, Type),
+        application: Option<resources::MemoryReservation>,
+        span: Span,
+    ) -> R<NativeStep> {
+        use crate::hir::executable::equivalent_type;
+        let invalid = || invariant(span, "invalid verified eager map signature");
+        let Type::Fun(from, to) = &signature else {
+            return Err(invalid());
+        };
         let operation = match (selected, &input_type) {
             (CoreOp::Map, Type::Optional(_)) => CoreOp::OptMap,
             (CoreOp::Map, Type::Result(..)) => CoreOp::ResMap,
             _ => selected,
         };
-        let (carrier, expected_input, expected_output) =
+        let (carrier, expected_input, expected_output): (MapCarrier, &Type, &Type) =
             match (operation, &input_type, &output_type) {
+                (CoreOp::Map | CoreOp::ArrayMap, input, output)
+                    if input.array_element().is_some() && output.array_element().is_some() =>
+                {
+                    (
+                        MapCarrier::Dense,
+                        input.array_element().unwrap(),
+                        output.array_element().unwrap(),
+                    )
+                }
                 (CoreOp::Map, Type::Seq(input), Type::Seq(output)) => {
                     (MapCarrier::Sequence, input, output)
                 }
@@ -224,18 +415,24 @@ impl Machine<'_> {
                 ) if equivalent_type(error, output_error) => {
                     (MapCarrier::Partial(Partial::Result), input, output)
                 }
+                (CoreOp::ResMapErr, Type::Result(ok, input), Type::Result(output_ok, output))
+                    if equivalent_type(ok, output_ok) =>
+                {
+                    (MapCarrier::ResultError, input, output)
+                }
                 _ => return Err(invalid()),
             };
         if !equivalent_type(from, expected_input) || !equivalent_type(to, expected_output) {
             return Err(invalid());
         }
-        if site.head.is_some() {
-            eval.record(Event::VmContextualMapSelection);
-        }
-        // Every native map form has one operation tick after its operands.
-        // Only collections reserve output slots. An empty partial context
+        // Enter the operation after its operands. The dense kernel also
+        // charges its own entry before allocation or the first callback.
+        // An empty partial context
         // preserves its exact original failure/absence without a callback.
         eval.tick(span)?;
+        if matches!(carrier, MapCarrier::Dense) {
+            eval.tick(span)?;
+        }
         eval.record(Event::VmOwnedMap);
         let (source, output) = match (carrier, source) {
             (MapCarrier::Partial(context), source) => {
@@ -253,10 +450,52 @@ impl Machine<'_> {
                             context,
                             source: source.clone(),
                             callback: callback_value,
+                            _application: application,
                         }),
                     ),
                 };
-                return self.advance_native(eval, destination, NativeFamily::Map, next, None, span);
+                return Ok(next);
+            }
+            (MapCarrier::ResultError, V::Outcome(result)) => {
+                let next = match result {
+                    Ok(value) => NativeStep::Done(V::Outcome(Ok(value))),
+                    Err(failure) => NativeStep::Call(
+                        NativeRequest::checked(
+                            &callback_value,
+                            &signature,
+                            failure.payload.as_ref().clone(),
+                            span,
+                            eval.backend,
+                        )?,
+                        NativePending::Map(MapPending::ResultError {
+                            failure,
+                            callback: callback_value,
+                            _application: application,
+                        }),
+                    ),
+                };
+                return Ok(next);
+            }
+            (MapCarrier::Dense, array @ V::Dense(_)) => {
+                if let Some(packed) = crate::hir_eval::array::packed::mapped(
+                    &array,
+                    &callback_value,
+                    (from, &output_type),
+                    eval,
+                    span,
+                ) {
+                    return packed.map(NativeStep::Done);
+                }
+                let V::Dense(source) = array else {
+                    unreachable!()
+                };
+                let width = source.len();
+                let reservation =
+                    resources::reserve_for::<V>(width).map_err(|why| error(span, why))?;
+                (
+                    MapSource::Dense(source),
+                    MapOutput::Dense(Vec::with_capacity(width), reservation),
+                )
             }
             (MapCarrier::Dictionary, V::Dict(source)) => {
                 let output =
@@ -272,17 +511,17 @@ impl Machine<'_> {
             }
             _ => return Err(invalid()),
         };
-        let next = CollectionMapPending {
+        CollectionMapPending {
             source,
             output,
             callback: callback_value,
             signature,
             signature_storage: None,
+            _application: application,
             next: 0,
             span,
         }
-        .step(eval.backend)?;
-        self.advance_native(eval, destination, NativeFamily::Map, next, None, span)
+        .step(eval.backend)
     }
 }
 
@@ -353,6 +592,7 @@ pub(super) mod signature_storage_tests {
             callback: function(Function::Identity),
             signature,
             signature_storage: None,
+            _application: None,
             next: 0,
             span: SPAN,
         })

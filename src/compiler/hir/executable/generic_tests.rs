@@ -57,6 +57,847 @@ made(x:~a):.{first:~a,second:~a} := .{second := x,first := x}
     );
 }
 
+#[test]
+fn open_record_instances_preserve_residual_rows_across_call_forms() {
+    compare_instances(
+        r#"
+get(row:.{x:z, | ~r}):z := .x row
+forward(row:.{x:z, | ~r}):z := get row
+keep(row:.{x:z, | ~r}):.{x:z, | ~r} := row
+prefixed(seed:z,row:.{x:z, | ~r}):z := + seed (.x row)
+!^ =>
+    ! print (get .{other := "left", x := 7z})
+    ! print (forward .{x := 9z, extra := 0z})
+    ! print (keep .{other := "preserved", x := 11z})
+    ! print (@ &get .{other := 1z, x := 13z})
+    part := @ &prefixed 2z
+    ! print (@ part .{extra := "right", x := 15z})
+"#,
+        b"7\n9\n{other := preserved; x := 11}\n13\n17\n",
+    );
+}
+
+#[test]
+fn open_record_fields_preserve_ordinary_and_residual_type_evidence() {
+    compare_instances(
+        r#"
+get(row:.{value:~a, | ~r}):~a := .value row
+forward(row:.{value:~a, flag:b, | ~r}):~a := get row
+keep(row:.{value:~a, | ~r}):.{value:~a, | ~r} := row
+!^ =>
+    ! print (get .{extra := "left", value := 7z})
+    ! print (forward .{value := "payload", flag := 1b, spare := 0z})
+    ! print (@ &get .{extra := 9z, value := ?1 11z})
+    ! print (keep .{extra := "retained", value := [2z 3z]})
+    ! print (@: &get [.{value := 4z, flag := 0b} .{value := 6z, flag := 1b}])
+"#,
+        b"7\npayload\n?1 11\n{extra := retained; value := [2 3]}\n[4 6]\n",
+    );
+}
+
+#[test]
+fn sequence_projection_preserves_authored_record_orders_and_quantified_fields() {
+    compare_instances(
+        r#"
+open(rows:[.{value:~a, | ~r}]):[~a] := .value rows
+closed(rows:[.{value:s,flag:b}]):[s] := .value rows
+keep(rows:[.{value:~a, | ~r}]):[.{value:~a, | ~r}] := rows
+!^ =>
+    ! print (open [.{flag := 0b, value := "a"} .{value := "b", flag := 1b}])
+    ! print (closed [.{flag := 0b, value := "c"} .{value := "d", flag := 1b}])
+    ! print (@ &open [.{flag := 0b, value := ?1 7z} .{value := ?0, flag := 1b}])
+    ! print (keep [.{flag := 0b, value := "left"} .{value := "right", flag := 1b}])
+"#,
+        b"[a b]\n[c d]\n[?1 7 ?0]\n[{flag := 0b; value := left} {value := right; flag := 1b}]\n",
+    );
+}
+
+#[test]
+fn open_record_projection_requires_its_fixed_field_and_type() {
+    let field_type = Type::Var(1);
+    let row = Type::Record(crate::types::Row {
+        fields: vec![("value".into(), field_type.clone())],
+        tail: Some(2),
+    });
+    assert_eq!(
+        structural_projection(&row, "value", &field_type, true),
+        Some(u8::MAX)
+    );
+    assert_eq!(
+        structural_projection(&row, "value", &field_type, false),
+        None
+    );
+    assert_eq!(
+        structural_projection(&row, "other", &field_type, true),
+        None
+    );
+    assert_eq!(
+        structural_projection(&row, "value", &Type::Var(3), true),
+        None
+    );
+}
+
+#[test]
+fn open_record_signature_requires_fixed_fields_and_consistent_residuals() {
+    let parsed = parser::parse("get(row:.{x:z, | ~r}):z := .x row").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let fixed = Type::Prim(Prim::Z);
+    let extra = Type::Prim(Prim::S);
+    let row = |fields, tail| Type::Record(crate::types::Row { fields, tail });
+    let open = row(vec![("x".into(), fixed.clone())], Some(1));
+    let pattern = Type::Tuple(vec![open.clone(), open]);
+    let first = row(
+        vec![("extra".into(), extra.clone()), ("x".into(), fixed.clone())],
+        None,
+    );
+    let reordered = row(
+        vec![("x".into(), fixed.clone()), ("extra".into(), extra.clone())],
+        None,
+    );
+    let accepts = |second: Type| {
+        signature_instance_in(
+            Some(source),
+            &pattern,
+            &Type::Tuple(vec![first.clone(), second]),
+        )
+    };
+    assert!(accepts(reordered));
+    assert!(!accepts(row(vec![("extra".into(), extra.clone())], None)));
+    assert!(!accepts(row(vec![("x".into(), extra)], None)));
+    assert!(!accepts(row(vec![("x".into(), fixed)], None)));
+}
+
+#[test]
+fn checked_numeric_instances_preserve_scalar_call_forms() {
+    compare_instances(
+        r#"
+twice(x:~a):~a | num ~a := + x x
+again(x:~a):~a | num ~a := twice x
+product(x:~a,y:~a):~a | exact ~a := * x y
+!^ =>
+    ! print (twice 7z)
+    ! print (again 3n)
+    ! print (@ &twice 1.5r)
+    multiply := @ &product 4z
+    ! print (@ multiply 3z)
+    ! print (product 2n 5n)
+    ! print (twice (/ 3q 4q))
+    ! print (product 1.5d 2.5d)
+"#,
+        b"14\n6\n3\n12\n10\n3/2\n3.75\n",
+    );
+}
+
+#[test]
+fn numeric_callable_instances_reject_forged_specializations() {
+    let parsed =
+        parser::parse("twice(x:~a):~a | num ~a := + x x\n!^ =>\n    ! print (twice 7z)\n").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let symbol = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| scalar_evidence::definition(def))
+        .unwrap()
+        .symbol;
+    let call = source
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Call(Target::Symbol(id), _) if id == symbol))
+        .unwrap();
+    let string = Type::Prim(Prim::S);
+    call.callee_type = Some(Type::Fun(Box::new(string.clone()), Box::new(string)));
+    assert!(super::super::validate::scalar_callable_instances(&source).is_err());
+}
+
+#[test]
+fn checked_numeric_operators_preserve_authored_domains() {
+    compare_instances(
+        r#"
+difference(x:~a,y:~a):~a | num ~a := - x y
+magnitude(x:~a):~a | num ~a := | x
+power(x:~a,y:n):~a | num ~a := ** x y
+ratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y
+!^ =>
+    ! print (difference 12n 5n)
+    ! print (@ &magnitude (-: 3z))
+    ! print (power 2r 3n)
+    ! print (ratio 3z 4n)
+    ! print (ratio 1.5d 2q)
+"#,
+        b"7\n3\n8\n3/4\n3/4\n",
+    );
+}
+
+#[test]
+fn checked_exact_division_preserves_the_first_fault_and_effect_prefix() {
+    let parsed = parser::parse(
+        "ratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y\n!^ =>\n    ! print \"before\"\n    ! print (ratio 1.5d 0n)\n    ! print \"after\"\n",
+    ).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let mut output = Vec::new();
+            let result = backend.during(|| {
+                prepared.run_with_host_options(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions {
+                        optimize,
+                        ..RuntimeOptions::default()
+                    },
+                )
+            });
+            let error = result.unwrap_err();
+            assert!(error.message.contains("division by zero"), "{error}");
+            assert_eq!(output, b"before\n");
+            (error, output)
+        };
+        assert_eq!(run(ExecutionBackend::Vm), run(ExecutionBackend::Hir));
+    }
+}
+
+#[test]
+fn constrained_operators_reject_forged_operand_and_class_evidence() {
+    let parsed = parser::parse(
+        "power(x:~a,y:n):~a | num ~a := ** x y\nratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y\n",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    for (group, defs) in source.groups.iter().enumerate() {
+        for (slot, def) in defs.iter().enumerate() {
+            let node = source.node(def.body);
+            let ExprKind::Call(Target::Builtin(op), operands) = &node.kind else {
+                continue;
+            };
+            let owner = Origin::Named {
+                group: group as u32,
+                slot: slot as u32,
+            };
+            assert!(scalar_evidence::scalar_call(source, owner, node));
+            let mut forged = source.clone();
+            match op {
+                CoreOp::Pow => forged.arena[operands[1].0].ty = Type::Prim(Prim::Z),
+                CoreOp::Div => {
+                    forged.groups[group][slot].scheme.constraints[0].class =
+                        crate::types::Class::Num;
+                }
+                _ => unreachable!(),
+            }
+            assert!(!scalar_evidence::scalar_call(
+                &forged,
+                owner,
+                forged.node(def.body)
+            ));
+        }
+    }
+}
+
+#[test]
+fn checked_comparison_instances_preserve_structural_equality_and_ordering() {
+    compare_instances(
+        r#"
+same(x:~a,y:~a):b | eq ~a := == x y
+earlier(x:~a,y:~a):b | ord ~a := < x y
+!^ =>
+    ! print (same 7z 7z)
+    ! print (same [1z 2z] [1z 3z])
+    ! print (@@ &same (.{a := 1z,b := "x"}, .{b := "x",a := 1z}))
+    ! print (earlier "left" "right")
+    ! print (earlier 1.5d 1.48d)
+    ! print (earlier 9223372036854775808z 9223372036854775809z)
+"#,
+        b"1b\n0b\n1b\n1b\n0b\n1b\n",
+    );
+}
+
+#[test]
+fn ordering_callable_instances_reject_forged_boolean_specialization() {
+    let parsed = parser::parse(
+        "earlier(x:~a,y:~a):b | ord ~a := < x y\n!^ =>\n    ! print (earlier 2z 3z)\n",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let symbol = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| scalar_evidence::definition(def))
+        .unwrap()
+        .symbol;
+    let call = source
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Call(Target::Symbol(id), _) if id == symbol))
+        .unwrap();
+    let boolean = Type::Prim(Prim::B);
+    call.callee_type = Some(Type::Fun(
+        Box::new(boolean.clone()),
+        Box::new(Type::Fun(Box::new(boolean.clone()), Box::new(boolean))),
+    ));
+    assert!(super::super::validate::scalar_callable_instances(&source).is_err());
+}
+
+#[test]
+fn open_row_replacement_preserves_generic_fields_and_residual_order() {
+    compare_instances(
+        r#"
+<< rec
+direct(row:.{value:z, | ~r}):.{value:z, | ~r} := rec.set (rec.path &.value) 5z row
+set(row:.{value:~a, | ~r},next:~a):.{value:~a, | ~r} := .={value := next} row
+!^ =>
+    ! print (direct .{flag := 0b, value := 2z})
+    ! print (set .{flag := 1b, value := 7z, note := "kept"} 19z)
+    ! print (@@ &set (.{value := ["old"], spare := ?1 6z}, ["new" "value"]))
+"#,
+        b"{flag := 0b; value := 5}\n{flag := 1b; value := 19; note := kept}\n{value := [new value]; spare := ?1 6}\n",
+    );
+}
+
+#[test]
+fn open_table_projection_uses_checked_fields_from_each_layout() {
+    compare_instances(
+        r#"
+values(rows:#.{value:~a, | ~r}):[~a] := .value rows
+first := #: .{flag := [0b 1b], value := ["a" "b"]}
+second := #: .{value := [7z 9z], extra := [0z 1z]}
+!^ =>
+    ! print (values first)
+    ! print (@ &values second)
+"#,
+        b"[a b]\n[7 9]\n",
+    );
+}
+
+#[test]
+fn open_row_replacement_requires_the_fixed_field_and_residual_type() {
+    let parsed =
+        parser::parse("set(row:.{value:z, | ~r}):.{value:z, | ~r} := .={value := 19z} row")
+            .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let site = |op| {
+        let index = source.arena.iter().position(|node| {
+            matches!(node.kind, ExprKind::Call(Target::Builtin(found), _) if found == op)
+        }).unwrap();
+        ExprId(index)
+    };
+    let path = site(CoreOp::RecPath);
+    let set = site(CoreOp::RecSet);
+    let admit = |source: &HirProgram, id, open_rows| {
+        super::super::NativeKernelSite::admit_record_lens(
+            ExecutionIr::from_prepared(source),
+            id,
+            open_rows,
+        )
+        .is_some()
+    };
+    assert!(admit(source, path, true));
+    assert!(admit(source, set, true));
+    assert!(!admit(source, path, false));
+    let mut forged = source.clone();
+    let ExprKind::Call(_, args) = &source.node(path).kind else {
+        unreachable!()
+    };
+    forged.arena[args[0].0].kind = ExprKind::Reference(Target::Projection("missing".into()));
+    assert!(!admit(&forged, path, true));
+    let Type::Record(row) = &mut forged.arena[set.0].ty else {
+        unreachable!()
+    };
+    row.tail = Some(u32::MAX);
+    assert!(!admit(&forged, set, true));
+}
+
+#[test]
+fn open_record_lens_reads_preserve_generic_fields_and_optional_absence() {
+    compare_instances(
+        r#"
+<< rec
+get(row:.{value:~a, | ~r}):~a := rec.get (rec.path &.value) row
+peek(row:?.{value:~a, | ~r}):?~a := rec.preview (rec.path &.value) row
+!^ =>
+    ! print (get .{flag := 1b, value := "kept"})
+    ! print (peek (?1 .{value := 7z, spare := 1b}))
+    missing:?.{value:z, flag:b} := ?0
+    ! print (@ &peek missing)
+"#,
+        b"kept\n?1 7\n?0\n",
+    );
+}
+
+#[test]
+fn checked_lens_preview_rejects_a_nonoptional_result() {
+    let parsed = parser::parse(
+        "<< rec\npeek(row:?.{value:z, | ~r}):?z := rec.preview (rec.path &.value) row",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let index = source
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::RecPreview), _)
+            )
+        })
+        .unwrap();
+    let site = ExprId(index);
+    let admit = |source: &HirProgram, strict| {
+        super::super::NativeKernelSite::admit_record_lens(
+            ExecutionIr::from_prepared(source),
+            site,
+            strict,
+        )
+        .is_some()
+    };
+    assert!(admit(&source, true));
+    assert!(!admit(&source, false));
+    source.arena[index].ty = Type::Prim(Prim::Z);
+    assert!(!admit(&source, true));
+}
+
+#[test]
+fn removing_open_record_fields_preserves_the_residual_row() {
+    compare_instances(
+        r#"
+<< rec
+drop_value(row:.{value:~a, keep:z, | ~r}):.{keep:z, | ~r} := rec.drop &.value row
+forward(row:.{keep:z, value:~a, | ~r}):.{keep:z, | ~r} := drop_value row
+!^ =>
+    ! print (drop_value .{note := "preserved", value := 7z, keep := 23z})
+    ! print (forward .{keep := 13z, value := [1z 2z], note := ?1 8z})
+    ! print (@ &drop_value .{keep := 5z, value := "gone"})
+"#,
+        b"{note := preserved; keep := 23}\n{keep := 13; note := ?1 8}\n{keep := 5}\n",
+    );
+}
+
+#[test]
+fn open_row_removal_rejects_unwitnessed_exclusions_and_changed_residuals() {
+    let parsed = parser::parse(
+        "<< rec\ndrop_value(row:.{value:z, keep:z, | ~r}):.{keep:z, | ~r} := rec.drop &.value row",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let def = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| !def.formals.is_empty())
+        .unwrap();
+    assert!(structural_row_contract(def));
+
+    let mut forged = def.clone();
+    forged
+        .scheme
+        .row_lacks
+        .values_mut()
+        .next()
+        .unwrap()
+        .insert("missing".into());
+    assert!(!structural_row_contract(&forged));
+    let mut forged = def.clone();
+    let Type::Fun(input, _) = &mut forged.scheme.ty else {
+        unreachable!()
+    };
+    **input = Type::Seq(input.clone());
+    assert!(!structural_row_contract(&forged));
+
+    let admit = |source: &HirProgram| {
+        super::super::NativeKernelSite::admit_record_lens(
+            ExecutionIr::from_prepared(source),
+            def.body,
+            true,
+        )
+        .is_some()
+    };
+    assert!(admit(source));
+    let mut forged = source.clone();
+    let Type::Record(row) = &mut forged.arena[def.body.0].ty else {
+        unreachable!()
+    };
+    row.tail = Some(u32::MAX);
+    assert!(!admit(&forged));
+}
+
+#[test]
+fn record_merge_preserves_order_and_work() {
+    compare_instances(
+        r#"
+<< rec
+merged := rec.merge .{ x := 1z } .{ z := 3z, y := 2z }
+keep(row) := rec.merge row .{}
+keep_right(row) := rec.merge .{} row
+!^ =>
+    ! print merged
+    ! print (keep .{ b := 2z, a := 1z })
+    ! print (keep_right .{ y := "text", x := 1b })
+"#,
+        b"{x := 1; z := 3; y := 2}\n{b := 2; a := 1}\n{y := text; x := 1b}\n",
+    );
+}
+
+#[test]
+fn record_merge_requires_disjoint_fields_and_a_checked_residual() {
+    let parsed = parser::parse(
+        "<< rec\nmerge(row) := rec.merge row .{}\nprefix(row) := rec.merge .{ x := 1z } row",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let mut calls = source
+        .arena
+        .iter()
+        .enumerate()
+        .filter_map(|(position, node)| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::RecMerge), _)
+            )
+            .then_some(ExprId(position))
+        });
+    let keep = calls.next().unwrap();
+    let prefix = calls.next().unwrap();
+    assert!(calls.next().is_none());
+    let admit = |source: &HirProgram, id, strict| {
+        super::super::NativeKernelSite::admit_record_merge(
+            ExecutionIr::from_prepared(source),
+            id,
+            strict,
+        )
+        .is_some()
+    };
+    assert!(admit(source, keep, true));
+    assert!(!admit(source, keep, false));
+    assert!(!admit(source, prefix, true));
+
+    let mut forged = source.clone();
+    let Type::Record(row) = &mut forged.arena[keep.0].ty else {
+        unreachable!()
+    };
+    row.tail = Some(u32::MAX);
+    assert!(!admit(&forged, keep, true));
+}
+
+#[test]
+fn record_merge_prefix_preserves_the_right_residual() {
+    compare_instances(
+        r#"
+<< rec
+prefix(row) := rec.merge .{ name := "site", code := 7z } row
+!^ =>
+    ! print (prefix .{ y := 2z, x := 1z })
+    ! print (@ &prefix .{ extra := ?1 "text" })
+    ! print (prefix .{})
+"#,
+        b"{name := site; code := 7; y := 2; x := 1}\n{name := site; code := 7; extra := ?1 text}\n{name := site; code := 7}\n",
+    );
+}
+
+#[test]
+fn record_merge_prefix_proof_rejects_forged_exclusions_or_formal() {
+    let parsed = parser::parse("<< rec\nprefix(row) := rec.merge .{ label := 1z } row").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let def = source.groups.iter().flatten().next().unwrap();
+    let admit = |def| {
+        super::super::NativeKernelSite::admit_record_prefix(ExecutionIr::from_prepared(source), def)
+            .is_some()
+    };
+    assert!(admit(def));
+    let mut forged = def.clone();
+    forged.scheme.row_lacks.clear();
+    assert!(!admit(&forged));
+    let mut forged = def.clone();
+    forged.formals[0] = def.symbol;
+    assert!(!admit(&forged));
+}
+
+#[test]
+fn table_select_preserves_prefix_schema_and_callback_work() {
+    compare_instances(
+        r#"
+<< rec
+<< df
+prefix(row) := rec.merge .{ label := "site" } row
+project(row:.{y:z,x:z}):.{copy:z} := .{ copy := .x row }
+empty:#.{y:z,x:z} := #[]
+rows:#.{y:z,x:z} := #[.{y := 2z, x := 1z} .{y := 4z, x := 3z}]
+!^ =>
+    ! print (df.schema (df.select &prefix empty))
+    ! print (df.select &prefix rows)
+    ! print (df.select &project rows)
+"#,
+        b"[(label, s) (y, z) (x, z)]\n#[{label := site; y := 2; x := 1} {label := site; y := 4; x := 3}]\n#[{copy := 1} {copy := 3}]\n",
+    );
+}
+
+#[test]
+fn table_dropna_keeps_original_rows_order_and_empty_schema() {
+    compare_instances(
+        r#"
+<< df
+pick(row:.{x:?z,id:z}):?z := .x row
+rows:#.{x:?z,id:z} := #[.{x := ?1 4z, id := 2z} .{x := ?0, id := 1z} .{x := ?1 2z, id := 3z}]
+missing:#.{x:?z,id:z} := #[.{x := ?0, id := 1z}]
+empty:#.{x:?z,id:z} := #[]
+!^ =>
+    ! print (df.dropna &pick rows)
+    ! print (df.dropna &.x missing)
+    ! print (df.schema (df.dropna &.x empty))
+"#,
+        b"#[{x := ?1 4; id := 2} {x := ?1 2; id := 3}]\n#[]\n[(x, ?z) (id, z)]\n",
+    );
+}
+
+#[test]
+fn optional_sequences_keep_order_payloads_and_work() {
+    compare_instances(
+        r#"
+<< df
+fill(default:~a,items:[?~a]):[~a] := df.fill default items
+present(items:[?~a]):[~a] := df.present items
+ready := df.fill 9z [?1 2z ?0 ?1 3z]
+empty:[?z] := []
+!^ =>
+    ! print ready
+    ! print (present [?0 ?1 "kept" ?0])
+    ! print (fill .{x := 9z, y := 8z} [?1 .{y := 2z, x := 1z} ?0])
+    ! print (df.fill 4z empty, df.present empty)
+"#,
+        b"[2 9 3]\n[kept]\n[{y := 2; x := 1} {x := 9; y := 8}]\n([], [])\n",
+    );
+}
+
+#[test]
+fn optional_sequence_leaf_rejects_mismatched_types_and_forged_operation() {
+    let syntax = parser::parse(
+        "<< df\n!^ =>\n    ! print (df.fill 9z [?1 2z ?0])\n    ! print (df.present [?1 2z ?0])",
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let admit = |source: &HirProgram, origin| {
+        super::super::NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), origin)
+    };
+    for operation in [CoreOp::Fill, CoreOp::PresentOnly] {
+        let (origin, args) = source
+            .arena
+            .iter()
+            .enumerate()
+            .find_map(|(index, node)| match &node.kind {
+                ExprKind::Call(Target::Builtin(op), args) if *op == operation => {
+                    Some((ExprId(index), args))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(admit(source, origin).is_some());
+
+        let mut forged = source.clone();
+        forged.arena[origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::S)));
+        assert!(admit(&forged, origin).is_none());
+
+        let mut forged = source.clone();
+        forged.arena[args.last().unwrap().0].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(admit(&forged, origin).is_none());
+
+        let mut forged = source.clone();
+        forged.arena[origin.0].evidence = None;
+        assert!(admit(&forged, origin).is_none());
+
+        if operation == CoreOp::Fill {
+            let mut forged = source.clone();
+            forged.arena[args[0].0].ty = Type::Prim(Prim::S);
+            assert!(admit(&forged, origin).is_none());
+        }
+    }
+}
+
+#[test]
+fn table_describe_preserves_empty_columns_means_and_work() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{amount:?z,label:s} := #[.{amount := ?1 2z, label := "left"} .{amount := ?0, label := "right"} .{amount := ?1 5z, label := "last"}]
+empty:#.{amount:?z,label:s} := #[]
+pos:#(r,?s) := #[(1.0r, ?1 "a") (5.0r, ?0)]
+summary := df.describe rows
+describe(table:#.{amount:?~a,label:s}) := df.describe table
+!^ =>
+    ! print summary
+    ! print (describe empty)
+    ! print (df.describe pos)
+"#,
+        b"#[{column := amount; type := ?z; rows := 3; missing := 1; mean := ?1 7/2} {column := label; type := s; rows := 3; missing := 0; mean := ?0}]\n\
+#[{column := amount; type := ?z; rows := 0; missing := 0; mean := ?0} {column := label; type := s; rows := 0; missing := 0; mean := ?0}]\n\
+#[{column := 1; type := r; rows := 2; missing := 0; mean := ?1 3} {column := 2; type := ?s; rows := 2; missing := 1; mean := ?0}]\n",
+    );
+}
+
+#[test]
+fn table_describe_rejects_a_forged_result_or_schema() {
+    let syntax =
+        parser::parse("<< df\n!^ =>\n    ! print (df.describe #[.{amount := ?1 2z}])").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let admit = |source: &HirProgram, origin| {
+        super::super::NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), origin)
+    };
+    let origin = source
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(index, node)| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::TableDescribeInfo), _)
+            )
+            .then_some(ExprId(index))
+        })
+        .unwrap();
+    assert!(admit(source, origin).is_some());
+
+    let mut forged = source.clone();
+    let Some(layout) = &mut forged.arena[origin.0].table_schema else {
+        unreachable!()
+    };
+    let crate::hir::TableSchema::Named(fields) = std::rc::Rc::make_mut(layout) else {
+        unreachable!()
+    };
+    fields.swap(0, 1);
+    assert!(admit(&forged, origin).is_none());
+
+    let mut forged = source.clone();
+    let node = &mut forged.arena[origin.0];
+    let Type::Table(row) = &mut node.ty else {
+        unreachable!()
+    };
+    let Type::Record(row) = row.as_mut() else {
+        unreachable!()
+    };
+    row.fields
+        .iter_mut()
+        .find(|(label, _)| label == "mean")
+        .unwrap()
+        .1 = Type::Prim(Prim::Z);
+    let layout = forged.instance_schema(&forged.node(origin).ty);
+    forged.arena[origin.0].table_schema = layout;
+    assert!(admit(&forged, origin).is_none());
+}
+
+#[test]
+fn reordered_startup_table_keeps_authored_rows_and_declared_schema() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{amount:?z,label:s} := #[.{label := "left", amount := ?1 2z} .{amount := ?0, label := "right"} .{label := "last", amount := ?1 5z}]
+summary := df.describe rows
+!^ =>
+    ! print rows
+    ! print (:# rows)
+    ! print (df.schema rows)
+    ! print summary
+"#,
+        b"#[{amount := ?1 2; label := left} {amount := ?0; label := right} {amount := ?1 5; label := last}]\n\
+[{label := left; amount := ?1 2} {amount := ?0; label := right} {label := last; amount := ?1 5}]\n\
+[(amount, ?z) (label, s)]\n\
+#[{column := amount; type := ?z; rows := 3; missing := 1; mean := ?1 7/2} {column := label; type := s; rows := 3; missing := 0; mean := ?0}]\n",
+    );
+}
+
+#[test]
+fn composed_record_lenses_preserve_generic_and_open_layouts() {
+    compare_instances(
+        r#"
+<< rec
+get(row:.{nested:.{value:~a, flag:b}, | ~r}):~a :=
+    rec.get (rec.then (rec.path &.nested) (rec.path &.value)) row
+change(row:.{nested:.{value:z, flag:b}, | ~r}):.{nested:.{value:z, flag:b}, | ~r} :=
+    rec.set (rec.then (rec.path &.nested) (rec.path &.value)) 23z row
+!^ =>
+    ! print (get .{extra := "side", nested := .{flag := 1b, value := 7z}})
+    ! print (get .{nested := .{value := "typed", flag := 1b}})
+    ! print (change .{extra := "side", nested := .{flag := 0b, value := 9z}})
+"#,
+        b"7\ntyped\n{extra := side; nested := {flag := 0b; value := 23}}\n",
+    );
+}
+
+#[test]
+fn composed_record_lenses_reject_a_mismatched_intermediate_type() {
+    let parsed = parser::parse(
+        "<< rec\nget(row:.{nested:.{value:z}, | ~r}):z := rec.get (rec.then (rec.path &.nested) (rec.path &.value)) row",
+    ).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let (index, inner) = source
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(index, node)| {
+            if let ExprKind::Call(Target::Builtin(CoreOp::RecThen), args) = &node.kind {
+                let [_, inner] = args.as_slice() else {
+                    return None;
+                };
+                Some((ExprId(index), *inner))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let admit = |source: &HirProgram, strict| {
+        super::super::NativeKernelSite::admit_record_lens(
+            ExecutionIr::from_prepared(source),
+            index,
+            strict,
+        )
+        .is_some()
+    };
+    assert!(admit(&source, true));
+    assert!(!admit(&source, false));
+    let Type::Applied(_, args) = &mut source.arena[inner.0].ty else {
+        unreachable!()
+    };
+    args[0] = Type::Prim(Prim::Z);
+    assert!(!admit(&source, true));
+}
+
+#[test]
+fn record_update_callbacks_preserve_nested_and_optional_rows() {
+    compare_instances(
+        r#"
+<< rec
+increment(x:z):z := + x 1z
+update(row:.{value:z, | ~r}):.{value:z, | ~r} :=
+    rec.over (rec.path &.value) &increment row
+maybe(row:?.{value:z, | ~r}):?.{value:z, | ~r} :=
+    rec.over_some (rec.path &.value) &increment row
+nested(row:.{inner:.{value:z, flag:b}, | ~r}):.{inner:.{value:z, flag:b}, | ~r} :=
+    rec.over (rec.then (rec.path &.inner) (rec.path &.value)) &increment row
+patch(row:.{value:z, flag:b}):.{value:z, flag:b} :=
+    rec.over (rec.path &.value) &increment row
+!^ =>
+    ! print (update .{note := "kept", value := 7z})
+    ! print (maybe (?1 .{value := 9z, spare := 1b}))
+    missing:?.{value:z, flag:b} := ?0
+    ! print (@ &maybe missing)
+    ! print (nested .{note := "kept", inner := .{flag := 1b, value := 5z}})
+    ! print (rec.over (rec.path &.inner) &patch .{inner := .{value := 11z, flag := 0b}})
+"#,
+        b"{note := kept; value := 8}\n?1 {value := 10; spare := 1b}\n?0\n{note := kept; inner := {flag := 1b; value := 6}}\n{inner := {value := 12; flag := 0b}}\n",
+    );
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

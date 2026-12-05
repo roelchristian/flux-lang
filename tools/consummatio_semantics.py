@@ -36,7 +36,7 @@ FAMILIES = ("value", "repeated-force", "division-failure", "exact-limit")
 UNQUALIFIED = (
     "Historical pinned HIR oracle: use the separate existing Transitus oracle gate.",
     "Embedding cancellation and host-grant changes: use the existing Rust host tests.",
-    "Logical charges after failure: CLI profile exposes counters only on success.",
+    "Historical failure charges: the pinned CLI exposes profile counters only on success.",
     "Physical resource limits and RSS: this compares logical work and I/O only.",
     "Full language coverage: this bounded typed grammar is not an exhaustive HIR proof.",
 )
@@ -401,6 +401,14 @@ def historical_comparison(observations):
     return issues
 
 
+def audited_charges(observation):
+    charges = observation.get("audit", {}).get("logical_charges")
+    if (type(charges) is dict and set(charges) == set(RESOURCE_KEYS)
+            and all(type(n) is int and n >= 0 for n in charges.values())):
+        return charges
+    return None
+
+
 def compare(observations):
     issues = []
     for route in ("cli", "profile"):
@@ -411,6 +419,13 @@ def compare(observations):
         # Identical refusals or missing audit data never constitute equivalence.
         if any("audit_error" in row for row in (hir, vm)):
             issues.append(f"{route}:ownership")
+        charges = [audited_charges(row) for row in (hir, vm)]
+        if any(charge is None for charge in charges):
+            issues.append(f"{route}:audit:missing-logical-counters")
+        else:
+            for key in RESOURCE_KEYS:
+                if charges[0][key] != charges[1][key]:
+                    issues.append(f"{route}:audit:{key}")
         for key in ("status", "stdout_base64"):
             if hir[key] != vm[key]:
                 issues.append(f"{route}:{key}")
@@ -425,13 +440,22 @@ def compare(observations):
                 for key in RESOURCE_KEYS:
                     if profiles[0][key] != profiles[1][key]:
                         issues.append(f"profile:{key}")
-        for backend in ("hir", "vm"):
-            cli, prof = (observations[backend][kind] for kind in ("cli", "profile"))
-            if not cli.get("timeout") and not prof.get("timeout") and (
-                    cli["status"], cli["stdout_base64"]) != (prof["status"], prof["stdout_base64"]):
-                issue = f"{backend}:profile-changed-execution"
-                if issue not in issues:
-                    issues.append(issue)
+            for backend, profile, charge in zip(("hir", "vm"), profiles, charges):
+                if profile is not None and charge is not None:
+                    for key in RESOURCE_KEYS:
+                        if profile[key] != charge[key]:
+                            issues.append(f"{backend}:profile:audit:{key}")
+    for backend in ("hir", "vm"):
+        cli, prof = (observations[backend][kind] for kind in ("cli", "profile"))
+        if cli.get("timeout") or prof.get("timeout"):
+            continue
+        if (cli["status"], cli["stdout_base64"]) != (prof["status"], prof["stdout_base64"]):
+            issues.append(f"{backend}:profile-changed-execution")
+        cli_charge, prof_charge = audited_charges(cli), audited_charges(prof)
+        if cli_charge is not None and prof_charge is not None:
+            for key in RESOURCE_KEYS:
+                if cli_charge[key] != prof_charge[key]:
+                    issues.append(f"{backend}:profile-changed-{key}")
     return issues
 
 
@@ -498,7 +522,9 @@ def evaluate(binary, program, policy, work, timeout, historical=None):
                     gaps.append(f"{backend}:{route}:audit")
                 if route == "profile" and row.get("status") == 0 and "profile" not in row:
                     gaps.append(f"{backend}:profile:logical-counters")
-        gaps.extend(issue for issue in issues if issue.endswith(("unexpected-result", "unsupported-input", "admission-timeout")))
+        gaps.extend(issue for issue in issues if issue.endswith((
+            "unexpected-result", "unsupported-input", "admission-timeout", "missing-logical-counters",
+        )))
         observed_difference = any(not issue.endswith(("ownership", "missing-logical-counters", "timeout",
                                                      "unexpected-result", "unsupported-input")) for issue in issues)
         status = ("fail" if known_ownership_failure or observed_difference else

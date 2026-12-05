@@ -206,11 +206,16 @@ fn closed_data_keeps_shared_complexity_and_evidence_restrictions() {
     });
     let lifted = |ty, depth| (0..depth).fold(ty, |item, _| Type::Seq(Box::new(item)));
     assert_eq!(
-        structural_projection(&lifted(row.clone(), 127), "x", &lifted(z.clone(), 127)),
+        structural_projection(
+            &lifted(row.clone(), 127),
+            "x",
+            &lifted(z.clone(), 127),
+            false
+        ),
         Some(0)
     );
     assert_eq!(
-        structural_projection(&lifted(row, 128), "x", &lifted(z.clone(), 128)),
+        structural_projection(&lifted(row, 128), "x", &lifted(z.clone(), 128), false),
         None
     );
     assert!(!structural_type(&Type::Record(Row {

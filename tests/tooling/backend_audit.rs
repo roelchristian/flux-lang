@@ -281,6 +281,87 @@ fn embedding_child() {
 
 #[cfg(feature = "backend-audit")]
 #[test]
+fn strict_audit_witnesses_completed_authored_finalizations() {
+    let dir = TempDir::new("strict-finalization-audit");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("benchmarks/qualification/transitus/finalization.flx");
+    for optimize in ["0", "1"] {
+        let proof = dir.join(format!("finalization-{optimize}.jsonl"));
+        let result = flux()
+            .args(["--backend", "vm"])
+            .arg(&source)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert_eq!(
+            result.stdout,
+            b"suspended\nwork\ncleanup\nok 19\nwork\ncleanup\nerr primary_failed primary\nwork\ncleanup\nerr cleanup_failed 11\nwork\ncleanup\nerr both_failed primary err 11\nwork\ncleanup\nerr both_failed primary err 11\n",
+        );
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(proof).unwrap()).unwrap();
+        assert_eq!(row["paths"]["finalize"], 5);
+        assert_eq!(row["hir_eval_entries"], 0);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn strict_audit_witnesses_a_vm_input_shape_guard_that_rejects() {
+    let dir = TempDir::new("strict-shape-fault-audit");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("benchmarks/qualification/transitus/shape-fault.flx");
+    for optimize in ["0", "1"] {
+        let proof = dir.join(format!("shape-{optimize}.jsonl"));
+        let result = flux()
+            .args(["--backend", "vm"])
+            .arg(&source)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(result.stdout, b"entered\n");
+        assert!(String::from_utf8_lossy(&result.stderr)
+            .contains("array argument 1 axis 1 dimension mismatch"));
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(proof).unwrap()).unwrap();
+        assert_eq!(row["paths"]["shape_guard"], 1);
+        assert_eq!(row["hir_eval_entries"], 0);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn strict_audit_counts_only_executed_fold_callback_bodies() {
+    let dir = TempDir::new("strict-seeded-fold-audit");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/qualification/transitus/fold.flx");
+    for optimize in ["0", "1"] {
+        let proof = dir.join(format!("fold-{optimize}.jsonl"));
+        let result = flux()
+            .args(["--backend", "vm"])
+            .arg(&source)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert_eq!(result.stdout, b"(123456, 77)\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(proof).unwrap()).unwrap();
+        assert_eq!(row["paths"]["indirect_call"], 12);
+        assert_eq!(row["paths"]["strict_fold_vm_returns"], 12);
+        assert_eq!(row["hir_eval_entries"], 0);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
 fn continuatio_witnesses_only_the_executed_scalar_fragments() {
     let dir = TempDir::new("backend-audit-continuatio");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/effects/continuatio");
@@ -1311,5 +1392,243 @@ fn reditus_witnesses_vm_calls_while_the_block_lease_is_pending() {
             assert_eq!(row["paths"]["direct_call"], calls);
             assert_eq!(row["paths"]["indirect_call"], calls);
         }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn audit_preserves_logical_charges_on_eager_and_root_faults() {
+    let dir = TempDir::new("fault-charge-audit");
+    dir.write("wire.txt", "abc");
+    dir.write("eager.flx", "broken := // 1z 0z\n! =>\n    ()\n");
+    dir.write(
+        "root.flx",
+        "<< io\n!^ =>\n    value := ^? ! io.read \"wire.txt\"\n    ! print value\n    ! print (// 1z 0z)\n",
+    );
+
+    for (source, expected_stdout, input_bytes) in [
+        ("eager.flx", b"".as_slice(), 0),
+        ("root.flx", b"abc\n".as_slice(), 3),
+    ] {
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{source}-{optimize}-{backend}.jsonl"));
+                let invoke = || {
+                    let mut cmd = flux();
+                    cmd.current_dir(dir.path())
+                        .args(["--backend", backend, "profile", source])
+                        .env("FLUX_OPTIMIZE", optimize);
+                    cmd
+                };
+                let ordinary = invoke().output().unwrap();
+                let audited = invoke()
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                assert_eq!(audited.status.code(), Some(1));
+                assert_eq!(audited.status, ordinary.status);
+                assert_eq!(audited.stdout, expected_stdout);
+                assert_eq!(audited.stdout, ordinary.stdout);
+                assert_eq!(audited.stderr, ordinary.stderr);
+                assert!(String::from_utf8_lossy(&audited.stderr).contains("division by zero"));
+                let rows = read(&proof);
+                let [row] = rows.as_slice() else {
+                    panic!("expected one audit observation: {rows:?}");
+                };
+                assert_eq!(row["backend"], backend);
+                let charges = &row["logical_charges"];
+                assert!(charges["work_units"].as_u64().unwrap() > 0);
+                assert_eq!(charges["input_bytes"], input_bytes);
+                assert_eq!(charges["output_bytes"], expected_stdout.len());
+                (audited.stderr, charges.clone())
+            };
+            assert_eq!(run("hir", "observe"), run("vm", "strict"));
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_record_update_does_not_publish_after_a_callback_fault_or_force_an_absent_row() {
+    for (source, status, stdout, owned, entered, published) in [
+        (
+            "<< rec\nfault(x:z):z := // x 0z\n!^ =>\n    ! print \"before\"\n    ! print (rec.over (rec.path &.value) &fault .{value := 7z})\n",
+            1,
+            b"before\n".as_slice(),
+            1,
+            1,
+            0,
+        ),
+        (
+            "<< rec\nfault(x:z):z := // x 0z\nmissing:?.{value:z} := ?0\n!^ =>\n    ! print (rec.over_some (rec.path &.value) &fault missing)\n",
+            0,
+            b"?0\n".as_slice(),
+            1,
+            0,
+            1,
+        ),
+        (
+            "<< rec\nmissing:?.{value:z} := ?0\nfactory(divisor:z):z -> z :=\n    checked := // 1z divisor\n    \\x -> + checked x\n!^ =>\n    ! print \"before\"\n    ! print (rec.over_some (rec.path &.value) (factory 0z) missing)\n",
+            1,
+            b"before\n".as_slice(),
+            0,
+            0,
+            0,
+        ),
+    ] {
+        let dir = TempDir::with_script("record-update-audit", "main.flx", source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(status));
+                assert_eq!(result.stdout, stdout);
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["backend"], "vm");
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"]["record_update_owned"], owned);
+            assert_eq!(v["paths"]["record_update_callback_entered"], entered);
+            assert_eq!(v["paths"]["record_update_callback_returned"], 0);
+            assert_eq!(v["paths"]["record_update_published"], published);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_table_select_publishes_the_empty_schema_and_suppresses_partial_output_on_fault() {
+    let source = r#"
+<< df
+divide(row:.{x:z}):.{result:z} := .{result := // 8z (.x row)}
+empty:#.{x:z} := #[]
+!^ =>
+    ! print (df.schema (df.select &divide empty))
+    ! print (df.select &divide #[.{x := 2z} .{x := 0z} .{x := 1z}])
+"#;
+    let dir = TempDir::with_script("table-select-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(result.stdout, b"[(result, z)]\n");
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["table_select_owned"], 2);
+        assert_eq!(v["paths"]["table_select_callback_entered"], 2);
+        assert_eq!(v["paths"]["table_select_callback_returned"], 1);
+        assert_eq!(v["paths"]["table_select_published"], 1);
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_table_dropna_keeps_empty_schema_and_never_publishes_after_callback_fault() {
+    let source = r#"
+<< df
+divide(row:.{x:z}):?z := ?1 (// 8z (.x row))
+empty:#.{x:z} := #[]
+!^ =>
+    ! print (df.schema (df.dropna &divide empty))
+    ! print (df.dropna &divide #[.{x := 2z} .{x := 0z} .{x := 1z}])
+"#;
+    let dir = TempDir::with_script("table-dropna-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(result.stdout, b"[(x, z)]\n");
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["dropna_owned"], 2);
+        assert_eq!(v["paths"]["dropna_callback_entered"], 2);
+        assert_eq!(v["paths"]["dropna_callback_returned"], 1);
+        assert_eq!(v["paths"]["dropna_published"], 1);
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_optional_sequence_leaves_preserve_authored_operand_fault_order() {
+    let source = r#"
+<< df
+replacement(d:z):z := // 8z d
+items(d:z):[?z] := [?1 (// 7z d)]
+!^ =>
+    ! print (df.fill (replacement 0z) (items 0z))
+"#;
+    let dir = TempDir::with_script("optional-sequence-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        let diagnostic = String::from_utf8_lossy(&vm.stderr);
+        assert!(diagnostic.contains("main.flx:3:"), "{diagnostic}");
+        assert!(diagnostic.contains("division by zero"), "{diagnostic}");
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
     }
 }

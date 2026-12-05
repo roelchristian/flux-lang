@@ -165,13 +165,36 @@ prepare or invoke its callback; a failing callback factory still fails
 before the consumer is entered. Immediate native results and partial
 applications use the same scheduler handoff.
 
-Linear stream demand supports sequence/range/repeat sources and composed
-Map, Filter, TakeWhile, Take, Drop, Batch, Window and Scan stages. Generic
-query demand supports Source, Limit, Distinct, Sort, Reshape and Window.
-Neither list establishes closure: stream generators, merge and flat-map,
-plus query Project, Filter, Join and Aggregate still lack generic owned
-demand. Typed preflight rejects these plans before cursor allocation or
-pull; it does not delegate them to HIR.
+Generic stream collection supports Sequence, Range, Repeat, Iterate,
+Unfold, Zip, Concat, Interleave, and dependent FlatMap sources with
+Map, Filter, TakeWhile, Take, Drop, Batch, Window, and Scan stages.
+The graph cursor verifies callbacks in a generated child against the
+active image before opening it. The dependent depth check remains ahead
+of child preflight. Direct stream fold and foldwith calls reuse that reader
+and the checked two-stage return, including when the prefix executes an
+authored body. First-class fold references can saturate through checked unary application.
+Tuple application of immutable fold references and their verified partials
+uses the same continuation after evaluating the operand tuple. The complete native scheduler also retains the outer demand and its result
+scope while a saturated fold reference executes as its callback. A complete image can also resolve callable parameters and retained values
+at each tuple application stage. The whole tuple is evaluated before its
+first application, and callback returns use the verified tuple destination.
+A terminal authored application transfers the current VM frame when the
+return proof permits it and retains ordinary guarded-return semantics.
+
+Lexically witnessed Action Functor mapping constructs an inert context
+plan with the verified map origin. Forcing it checks the retained callback
+against the active image, then uses the context cursor for the source
+action and the callback. The same suspension can be forced repeatedly. Ordinary act.map and
+act.bind also accept typed callable and Action parameters in complete
+images. The context cursor checks the Action returned by bind before
+forcing it. Other Action operations, authored nominal methods, and Action callbacks
+that start a nested native terminal still need separate coverage.
+
+Generic query materialization also covers Project, Filter, Join, and
+Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.
+The owned query path supports profiling, and verified plan descriptions
+can be returned without materialization. These changes leave the full
+language coverage and controlled resource gates open.
 
 Table row transport and structural projection preserve physical schema
 and render order while permitting closed tuples, records, nominal values
@@ -247,6 +270,115 @@ constrained function and eager dense-array Map refusals. Ordinary closed
 polymorphism does not qualify these row, class or traversal contracts.
 Sources and raw both-policy observations are retained in
 `/tmp/qualification-remaining-contract/summary.json`.
+
+## Open-row callable evidence — D-B02
+
+Strict composed actions can invoke checked functions with structural open
+rows. Call admission verifies every fixed field and the consistency of
+repeated residual rows. Definition admission permits quantified row
+exclusions supplied by the fixed fields of every occurrence. Open-row
+projection uses the checked label, and return specialization uses the
+existing invocation evidence. Fixed fields can carry quantified value
+types, including aggregate values. Differential tests cover reordered
+fields, forwarding with a larger fixed prefix, indirect calls, partial
+application, callback invocation, and returned rows. Additional row
+exclusions and other row operations still need qualification.
+Strict sequence construction compares element types by rigid structural
+equivalence. A call can supply the sequence's checked record layout while
+each element keeps its authored field order. Sequence projections through
+open and closed callables return the same values as HIR and preserve the
+order of retained records.
+
+
+Open record field replacement uses the independently checked named lens
+and the callback-free record kernel in strict images. The literal update
+syntax passes its checked open-record operands through tuple application.
+Tests cover explicit lenses, generic replacement values, retained fields
+and field order, and rejection of a forged selector or residual row.
+Open table projection is also exercised with distinct checked column
+layouts. Strict images support `rec.then` when both lens endpoints
+and their shared intermediate type agree. The composed lens can read
+or update a nested field. `rec.get` and `rec.preview` support open
+records. An absent optional returns immediately, and an occupied optional
+retains the checked field type. Field removal is admitted when a direct
+record formal establishes every row exclusion. The verifier checks the
+authored selector and requires the result to keep the same residual row.
+Contracts with exclusions absent from every direct record formal still
+need coverage when the fixed prefixes differ.
+
+Strict images also own `rec.over` and `rec.over_some` on structural
+records. The VM locates the checked focus before calling the updater,
+retains the path until the callback returns, and then reconstructs the
+record. Optional absence skips invocation after evaluating the authored
+operands. Tests cover nested callbacks, exact logical work, and publication
+only after success. The VM tracks owned parent headers while paused,
+where the synchronous HIR evaluator borrows those headers. Physical
+memory qualification remains open.
+
+Strict images own `rec.merge` for disjoint closed rows and for an open
+row combined with a closed empty row. The shared record kernel retains
+the actual left-then-right layout and charges work before publishing the
+new record. Checked eager initializers use the same admission proof as
+action bodies. A unary callable can also merge a nonempty closed prefix
+with its direct open-record formal. Admission checks that the input and
+return share the same residual, that the return's fixed labels establish
+the complete exclusion set, and that the merge uses that formal. Before
+the kernel publishes a value, the VM checks the two physical layouts for
+overlap. Other producers of open right operands still need an exclusion
+proof.
+
+Eager `df.select` reuses the deferred query projection cursor and the
+checked callback scheduler. The verifier checks the row signature against
+the input and output tables and ties the result to its checked layout.
+An empty table retains that layout without invoking the mapper. A mapper
+fault leaves the partially built output unpublished. The existing pure
+column projection is available under the same optimizer policy, and
+`df.schema` reads the native result schema without forcing a callback.
+
+Strict `df.dropna` uses the same callback scheduler as boolean table
+filtering. The verifier requires an optional-returning callback on the
+input row and an unchanged result table type. An occupied result keeps
+the original row, and an absent result skips it. Successful publication
+uses the live input layout, even after every row is removed. A callback
+fault leaves the result unpublished.
+
+Verified `df.fill` and `df.present` reuse the callback-free native
+sequence kernel. The verifier requires the optional input payload to
+match the result item type and, for `df.fill`, the replacement type.
+Both operations preserve authored operand evaluation, ordering, and
+payload representation in eager initializers and callable bodies.
+
+Verified `df.describe` uses the shared table inspection kernel. The
+verifier requires the checked five-column result type and its exact
+layout. The kernel reads the live input columns, preserving named and
+positional order and the existing row counts, missing counts, and means.
+An empty input still produces one description row per declared column.
+
+Ordinary VM startup accepts a sequence of closed named records whose
+field types agree by label. Lowering and verification check the same
+relation while retaining the authored record construction order. The
+existing table constructor reads the declared schema, and materialized
+row values keep their authored field order. This also covers reordered
+table literals consumed immediately by an eager description.
+
+## Constrained scalar arithmetic — D-B02
+
+Strict composed actions own same-type scalar addition, subtraction,
+multiplication, and absolute value under quantified Num and Exact
+constraints. Powers require a checked natural exponent. Exact division
+accepts independently constrained exact operands and returns a rational.
+Image admission checks class membership at user references and call
+sites. VM dispatch specializes symbolic results from the invocation's
+type evidence. Differential tests cover all five numeric domains,
+forwarding, references, partial application, work cutoffs, and forged
+operand and class evidence. Other constrained scalar kernels and
+combinations of capability constraints still need coverage.
+
+Strict images also admit whole-value equality under Eq constraints and
+scalar ordering under Ord constraints. Whole equality uses the existing
+metered structural kernel, including for sequences and reordered record
+fields. Ordering requires a checked specialization of the same operand
+type and uses the existing scalar ordering kernel.
 
 ## Rigid record-type equivalence — D-B12
 
@@ -361,8 +493,8 @@ the eligible startup owner rather than trusting physical initializer
 counts. Four focused tests pass exact output/errors, logical work, every
 work/poll cutoff in bounded cases, malformed-source metadata and unchanged
 strict refusal. A separate 48-observation replay matches clean baseline
-HIR/Preview results and logical/wire counters. The unsupported graph
-protocol remains unsupported; reference guards are unchanged.
+HIR/Preview results and logical/wire counters. At that checkpoint the graph protocol still lacked VM ownership. Later
+graph collection changes preserve the same reference guards.
 
 The D-B08 evidence fix records actual outer public ingress once for each
 evaluation, consumes provenance before delegated wrappers or host reentry

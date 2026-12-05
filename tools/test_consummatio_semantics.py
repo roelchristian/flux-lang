@@ -17,6 +17,7 @@ def observations():
     return {backend: {route: {
         "status": 0, "stdout_base64": semantics.encoded(b"begin\n0\nend\n"),
         "stderr_base64": "" if route == "cli" else semantics.encoded(b"Resource profile\n"),
+        "audit": {"logical_charges": {"work_units": 24, "input_bytes": 0, "output_bytes": 12}},
         **({"profile": {"work_units": 24, "input_bytes": 0, "output_bytes": 12}}
            if route == "profile" else {}),
     } for route in ("cli", "profile")} for backend in ("hir", "vm")}
@@ -121,6 +122,21 @@ class ComparisonTests(unittest.TestCase):
         rows["hir"]["profile"]["profile"]["tracked_peak_bytes"] = 1
         rows["vm"]["profile"]["profile"]["tracked_peak_bytes"] = 2
         self.assertEqual(semantics.compare(rows), [])
+
+    def test_fault_charges_must_match_and_be_complete(self):
+        rows = observations()
+        for routes in rows.values():
+            for row in routes.values():
+                row.update(status=1, stderr_base64=semantics.encoded(b"division by zero"))
+                row.pop("profile", None)
+        self.assertEqual(semantics.compare(rows), [])
+        for value, issue in ((25, "cli:audit:work_units"),
+                             (True, "cli:audit:missing-logical-counters"),
+                             (-1, "cli:audit:missing-logical-counters")):
+            rows["vm"]["cli"]["audit"]["logical_charges"]["work_units"] = value
+            self.assertIn(issue, semantics.compare(rows))
+        del rows["vm"]["cli"]["audit"]["logical_charges"]
+        self.assertIn("cli:audit:missing-logical-counters", semantics.compare(rows))
 
     def test_partial_timeout_never_passes(self):
         rows = observations()

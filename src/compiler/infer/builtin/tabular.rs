@@ -218,18 +218,6 @@ impl Engine<'_> {
         if op == "df.schema" {
             return Ok(s(Type::Tuple(vec![string.clone(), string])));
         }
-        Ok(Type::Table(b(Type::Record(Row {
-            fields: [
-                ("column", string.clone()),
-                ("type", string.clone()),
-                ("rows", p(Prim::N)),
-                ("missing", p(Prim::N)),
-                ("mean", o(string)),
-            ]
-            .into_iter()
-            .map(|(name, ty)| (name.into(), ty))
-            .collect(),
-            tail: None,
-        }))))
+        Ok(Type::table_description())
     }
 }
