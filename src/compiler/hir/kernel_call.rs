@@ -405,7 +405,10 @@ impl NativeKernelSite {
         }
         if matches!(
             operation,
-            CoreOp::TableSchemaInfo | CoreOp::Fill | CoreOp::PresentOnly
+            CoreOp::TableSchemaInfo
+                | CoreOp::TableDescribeInfo
+                | CoreOp::Fill
+                | CoreOp::PresentOnly
         ) {
             return Self::admit_relational_leaf(ir, origin, call);
         }
@@ -449,16 +452,12 @@ impl NativeKernelSite {
 
         if call.lift().is_some()
             || call.source.callee_type.is_some()
-            || call.schema().is_some()
             || !call.source_operation_matches(ir)
         {
             return None;
         }
-        let Type::Seq(result) = call.result() else {
-            return None;
-        };
         let ty = |id| &ir.program().node(id).ty;
-        let optional_items = |source| match ty(source) {
+        let optional_items = |source, result| match ty(source) {
             Type::Seq(item) => match item.as_ref() {
                 Type::Optional(payload) => equivalent_type(payload, result),
                 _ => false,
@@ -466,16 +465,23 @@ impl NativeKernelSite {
             _ => false,
         };
         let operation = call.operation();
-        let valid = match (operation, call.operands()) {
-            (CoreOp::TableSchemaInfo, [table]) => {
+        let valid = match (operation, call.operands(), call.result(), call.schema()) {
+            (CoreOp::TableSchemaInfo, [table], Type::Seq(result), None) => {
                 matches!(ty(*table), Type::Table(_))
                     && matches!(result.as_ref(), Type::Tuple(fields)
                         if fields == &[Type::Prim(Prim::S), Type::Prim(Prim::S)])
             }
-            (CoreOp::Fill, [replacement, source]) => {
-                equivalent_type(ty(*replacement), result) && optional_items(*source)
+            (CoreOp::TableDescribeInfo, [table], result, Some(layout)) => {
+                matches!(ty(*table), Type::Table(_))
+                    && equivalent_type(result, &Type::table_description())
+                    && ir.program().instance_schema(result).as_ref() == Some(layout)
             }
-            (CoreOp::PresentOnly, [source]) => optional_items(*source),
+            (CoreOp::Fill, [replacement, source], Type::Seq(result), None) => {
+                equivalent_type(ty(*replacement), result) && optional_items(*source, result)
+            }
+            (CoreOp::PresentOnly, [source], Type::Seq(result), None) => {
+                optional_items(*source, result)
+            }
             _ => false,
         };
         valid.then_some(Self {

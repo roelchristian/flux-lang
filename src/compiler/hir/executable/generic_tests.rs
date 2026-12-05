@@ -724,6 +724,78 @@ fn optional_sequence_leaf_rejects_mismatched_types_and_forged_operation() {
 }
 
 #[test]
+fn table_describe_preserves_empty_columns_means_and_work() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{amount:?z,label:s} := #[.{label := "left", amount := ?1 2z} .{label := "right", amount := ?0} .{label := "last", amount := ?1 5z}]
+empty:#.{amount:?z,label:s} := #[]
+pos:#(r,?s) := #[(1.0r, ?1 "a") (5.0r, ?0)]
+summary := df.describe rows
+describe(table) := df.describe table
+!^ =>
+    ! print summary
+    ! print (describe empty)
+    ! print (describe pos)
+"#,
+        b"#[{column := amount; type := ?z; rows := 3; missing := 1; mean := ?1 7/2} {column := label; type := s; rows := 3; missing := 0; mean := ?0}]\n\
+#[{column := amount; type := ?z; rows := 0; missing := 0; mean := ?0} {column := label; type := s; rows := 0; missing := 0; mean := ?0}]\n\
+#[{column := 1; type := r; rows := 2; missing := 0; mean := ?1 3} {column := 2; type := ?s; rows := 2; missing := 1; mean := ?0}]\n",
+    );
+}
+
+#[test]
+fn table_describe_rejects_a_forged_result_or_schema() {
+    let syntax =
+        parser::parse("<< df\n!^ =>\n    ! print (df.describe #[.{amount := ?1 2z}])").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let admit = |source: &HirProgram, origin| {
+        super::super::NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), origin)
+    };
+    let origin = source
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(index, node)| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::TableDescribeInfo), _)
+            )
+            .then_some(ExprId(index))
+        })
+        .unwrap();
+    assert!(admit(source, origin).is_some());
+
+    let mut forged = source.clone();
+    let Some(layout) = &mut forged.arena[origin.0].table_schema else {
+        unreachable!()
+    };
+    let crate::hir::TableSchema::Named(fields) = std::rc::Rc::make_mut(layout) else {
+        unreachable!()
+    };
+    fields.swap(0, 1);
+    assert!(admit(&forged, origin).is_none());
+
+    let mut forged = source.clone();
+    let node = &mut forged.arena[origin.0];
+    let Type::Table(row) = &mut node.ty else {
+        unreachable!()
+    };
+    let Type::Record(row) = row.as_mut() else {
+        unreachable!()
+    };
+    row.fields
+        .iter_mut()
+        .find(|(label, _)| label == "mean")
+        .unwrap()
+        .1 = Type::Prim(Prim::Z);
+    let layout = forged.instance_schema(&forged.node(origin).ty);
+    forged.arena[origin.0].table_schema = layout;
+    assert!(admit(&forged, origin).is_none());
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

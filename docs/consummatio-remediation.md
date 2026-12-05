@@ -348,6 +348,12 @@ match the result item type and, for `df.fill`, the replacement type.
 Both operations preserve authored operand evaluation, ordering, and
 payload representation in eager initializers and callable bodies.
 
+Verified `df.describe` uses the shared table inspection kernel. The
+verifier requires the checked five-column result type and its exact
+layout. The kernel reads the live input columns, preserving named and
+positional order and the existing row counts, missing counts, and means.
+An empty input still produces one description row per declared column.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

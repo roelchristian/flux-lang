@@ -30,7 +30,8 @@ policy	inclusive-scan-owned	mixed	Complete callable images verify a homogeneous 
 policy	table-dropna-owned	mixed	Strict images verify an optional-returning callback for the unchanged table type. The VM resumes the filter cursor with the original row and native table construction preserves the live input schema.	src/runtime/engine/scalar_vm/filter_demand.rs	FilterMode::DropNa
 policy	table-select-owned	mixed	Strict images verify eager table projection signatures and output layouts. The shared native row cursor drives callbacks through the VM and retains the schema for empty tables. The existing pure column projection remains available.	src/runtime/engine/scalar_vm/table_select_demand.rs	fn table_select_operation(
 policy	optional-sequence-owned	native-owned	Verified df.fill and df.present preserve the optional payload type and reuse the callback-free native sequence kernel in eager and callable execution.	src/compiler/hir/kernel_call.rs	fn admit_relational_leaf(
-policy	table-schema-owned	native-owned	A callback-free table inspection reads the existing native schema and returns ordered name and type pairs.	src/compiler/hir/kernel_call.rs	(CoreOp::TableSchemaInfo, [table]) => {
+policy	table-describe-owned	native-owned	Verified table descriptions use the existing callback-free inspection kernel, including its column ordering, missing counts, and numeric means. The result schema is independently checked.	src/compiler/hir/kernel_call.rs	(CoreOp::TableDescribeInfo, [table], result, Some(layout)) => {
+policy	table-schema-owned	native-owned	A callback-free table inspection reads the existing native schema and returns ordered name and type pairs.	src/compiler/hir/kernel_call.rs	(CoreOp::TableSchemaInfo, [table], Type::Seq(result), None) => {
 policy	record-update-owned	mixed	Strict images verify the record lens and callback signature. The VM retains the selected record path, executes the callback once, and publishes after reconstruction. Optional absence skips the callback.	src/runtime/engine/scalar_vm/record_update_demand.rs	fn record_update_operation(
 policy	record-replacement	native-owned	Complete callable images admit named field lenses and same-type replacement on closed structural records. Strict images also own replacement on open records and checked lens composition and reads including optional preview. Strict images also own checked field removal when a direct formal establishes the open row exclusions. Disjoint closed merges are ordinary native leaves. Strict images also merge an open row with a closed empty operand, or prefix a direct open-record formal when the complete return signature proves the exclusions. The record kernel owns path lookup, reading, removal, merging, and immutable replacement.	src/compiler/hir/kernel_call.rs	fn admit_record_lens(
 policy	join-owned	mixed	Complete callable images own the six equijoin key protocols through checked VM callbacks and the shared native index/pair cursor. RHS-first key evaluation, operation-specific per-left output admission, stable multiplicity, exact schemas and physical key budgets retain their canonical order. Cross and as-of joins are separate protocols; accepting table values never grants join callback authority.	src/runtime/engine/scalar_vm/join_demand.rs	fn join_operation(
@@ -171,9 +172,10 @@ operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
 operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
 operation.CoreOp	core-gap	StreamZip StructuralRows SuffixWindowMap
-operation.CoreOp	core-gap	TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot
+operation.CoreOp	core-gap	TableDistinct TableExplode TableFrom TablePivot
 operation.CoreOp	core-gap	TableUnion TableUnpivot
 operation.CoreOp	optional-sequence-owned	Fill PresentOnly
+operation.CoreOp	table-describe-owned	TableDescribeInfo
 operation.CoreOp	table-schema-owned	TableSchemaInfo
 operation.CoreOp	table-dropna-owned	DropNa
 operation.CoreOp	table-select-owned	TableSelect
