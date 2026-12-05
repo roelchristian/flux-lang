@@ -1311,11 +1311,8 @@ impl<'a> Lower<'a> {
                                 &self.image.startup_claim,
                             )
                             .or_else(|| {
-                                self.image.record_replacement_site(
-                                    ir,
-                                    id,
-                                    self.strict_action_claims,
-                                )
+                                self.image
+                                    .record_lens_site(ir, id, self.strict_action_claims)
                             })?,
                         )
                     }

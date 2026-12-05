@@ -457,7 +457,7 @@ mod tests {
         let mut forged = ir.program().clone();
         forged.arena[operands[0].0].kind =
             ExprKind::Reference(Target::Projection("missing".into()));
-        assert!(NativeKernelSite::admit_record_replacement(
+        assert!(NativeKernelSite::admit_record_lens(
             ExecutionIr::from_prepared(&forged),
             path.origin,
             false,
@@ -477,7 +477,7 @@ mod tests {
         };
         let mut forged = ir.program().clone();
         forged.arena[operands[1].0].ty = Type::Prim(Prim::B);
-        assert!(NativeKernelSite::admit_record_replacement(
+        assert!(NativeKernelSite::admit_record_lens(
             ExecutionIr::from_prepared(&forged),
             set,
             false,

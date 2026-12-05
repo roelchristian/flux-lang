@@ -133,12 +133,11 @@ pub(crate) struct NativeKernelSite {
 }
 
 impl NativeKernelSite {
-    /// A checked named lens and replacement pass through the ordinary
-    /// record kernel after their operands have returned.
-    pub(crate) fn admit_record_replacement(
+    /// Verified named lens construction and callback-free access or update.
+    pub(crate) fn admit_record_lens(
         ir: ExecutionIr<'_>,
         origin: ExprId,
-        open_rows: bool,
+        strict: bool,
     ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let program = ir.program();
@@ -146,6 +145,7 @@ impl NativeKernelSite {
         let lens = match (operation, call.operands()) {
             (CoreOp::RecPath, [_]) => call.result(),
             (CoreOp::RecSet, [lens, _, _]) => &program.node(*lens).ty,
+            (CoreOp::RecGet | CoreOp::RecPreview, [lens, _]) if strict => &program.node(*lens).ty,
             _ => return None,
         };
         let (root, focus) = lens.lens_parts()?;
@@ -157,7 +157,7 @@ impl NativeKernelSite {
             || call.source.callee_type.is_some()
             || call.result() != &call.source.ty
             || !call.source_operation_matches(ir)
-            || open && !open_rows
+            || open && !strict
             || !row
                 .fields
                 .iter()

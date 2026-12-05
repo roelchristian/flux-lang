@@ -296,7 +296,10 @@ syntax passes its checked open-record operands through tuple application.
 Tests cover explicit lenses, generic replacement values, retained fields
 and field order, and rejection of a forged selector or residual row.
 Open table projection is also exercised with distinct checked column
-layouts. Removing a field across an open row contract remains unsupported.
+layouts. Strict lens reads support `rec.get` and `rec.preview` for open
+records. An absent optional returns immediately, and an occupied optional
+retains the checked field type. Removing a field across an open row
+contract remains unsupported.
 
 ## Constrained scalar arithmetic — D-B02
 

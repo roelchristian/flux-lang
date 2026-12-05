@@ -391,7 +391,7 @@ fn open_row_replacement_requires_the_fixed_field_and_residual_type() {
     let path = site(CoreOp::RecPath);
     let set = site(CoreOp::RecSet);
     let admit = |source: &HirProgram, id, open_rows| {
-        super::super::NativeKernelSite::admit_record_replacement(
+        super::super::NativeKernelSite::admit_record_lens(
             ExecutionIr::from_prepared(source),
             id,
             open_rows,
@@ -412,6 +412,56 @@ fn open_row_replacement_requires_the_fixed_field_and_residual_type() {
     };
     row.tail = Some(u32::MAX);
     assert!(!admit(&forged, set, true));
+}
+
+#[test]
+fn open_record_lens_reads_preserve_generic_fields_and_optional_absence() {
+    compare_instances(
+        r#"
+<< rec
+get(row:.{value:~a, | ~r}):~a := rec.get (rec.path &.value) row
+peek(row:?.{value:~a, | ~r}):?~a := rec.preview (rec.path &.value) row
+!^ =>
+    ! print (get .{flag := 1b, value := "kept"})
+    ! print (peek (?1 .{value := 7z, spare := 1b}))
+    missing:?.{value:z, flag:b} := ?0
+    ! print (@ &peek missing)
+"#,
+        b"kept\n?1 7\n?0\n",
+    );
+}
+
+#[test]
+fn checked_lens_preview_rejects_a_nonoptional_result() {
+    let parsed = parser::parse(
+        "<< rec\npeek(row:?.{value:z, | ~r}):?z := rec.preview (rec.path &.value) row",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let index = source
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::RecPreview), _)
+            )
+        })
+        .unwrap();
+    let site = ExprId(index);
+    let admit = |source: &HirProgram, strict| {
+        super::super::NativeKernelSite::admit_record_lens(
+            ExecutionIr::from_prepared(source),
+            site,
+            strict,
+        )
+        .is_some()
+    };
+    assert!(admit(&source, true));
+    assert!(!admit(&source, false));
+    source.arena[index].ty = Type::Prim(Prim::Z);
+    assert!(!admit(&source, true));
 }
 
 fn compare_instances(source: &str, expected: &[u8]) {
