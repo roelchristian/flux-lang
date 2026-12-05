@@ -333,24 +333,65 @@ fn admit_height(n: usize, span: Span) -> R<()> {
     Ok(())
 }
 
+pub(in crate::hir_eval) struct DistinctRows {
+    source: Collection,
+    seen: Ordered<()>,
+    output: Tracked<V>,
+    next: usize,
+    span: Span,
+}
+
+impl DistinctRows {
+    pub(in crate::hir_eval) fn new(source: Collection, span: Span) -> R<Self> {
+        admit_height(source.len(), span)?;
+        Ok(Self {
+            source,
+            seen: Ordered::new(),
+            output: Tracked::new(),
+            next: 0,
+            span,
+        })
+    }
+
+    pub(in crate::hir_eval) fn next(&mut self) -> R<Option<V>> {
+        if self.next == self.source.len() {
+            return Ok(None);
+        }
+        let item = self
+            .source
+            .get_tracked(self.next, self.span)?
+            .ok_or_else(|| {
+                crate::hir_eval::invariant(self.span, "missing checked collection item")
+            })?;
+        self.next += 1;
+        Ok(Some(item))
+    }
+
+    pub(in crate::hir_eval) fn accept(&mut self, row: V, key: V) -> R<()> {
+        let count = self.seen.entries.items.len();
+        if self.seen.bucket(key, || (), self.span)? == count {
+            self.output.push(row, self.span)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn finish(self) -> V {
+        GroupRows::Values(self.output).wrap(self.source.schema().cloned())
+    }
+}
+
 pub(in crate::hir_eval) fn distinct_by(
     eval: &mut Eval<'_>,
     key: V,
     rows: Collection,
     span: Span,
 ) -> R<V> {
-    admit_height(rows.len(), span)?;
-    let mut seen = Ordered::new();
-    let mut output = Tracked::new();
-    for row in rows.iter_tracked(span) {
-        let row = row?;
+    let mut rows = DistinctRows::new(rows, span)?;
+    while let Some(row) = rows.next()? {
         let representative = eval.apply_one(key.clone(), row.clone(), span)?;
-        let count = seen.entries.items.len();
-        if seen.bucket(representative, || (), span)? == count {
-            output.push(row, span)?;
-        }
+        rows.accept(row, representative)?;
     }
-    Ok(GroupRows::Values(output).wrap(rows.schema().cloned()))
+    Ok(rows.finish())
 }
 
 pub(in crate::hir_eval) fn apply(

@@ -145,6 +145,7 @@ impl SeededGraph {
             | Callee::Join(_)
             | Callee::Filter(_)
             | Callee::InclusiveScan(_)
+            | Callee::DistinctBy(_)
             | Callee::TableSelect(_)
             | Callee::RecordUpdate(_) => {
                 self.seeded[owner] = true;

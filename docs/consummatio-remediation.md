@@ -368,6 +368,14 @@ record or tuple shape. Forwarded and indirect calls retain the caller's
 row evidence. This lets `df.schema` and `df.describe` inspect the live
 schema through a generic wrapper, including on empty tables.
 
+The VM owns stable whole-value sequence and table distinct, table
+union, and attached keyed distinct. Admission checks structural equality
+and the checked input/output relationship. Table union retains the live
+left schema and the existing first-occurrence order even when named
+fields were authored in different orders. Keyed distinct uses the same
+ordered grouping cursor as HIR, suspends while the VM evaluates each
+key, keeps the first original row, and publishes only after completion.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

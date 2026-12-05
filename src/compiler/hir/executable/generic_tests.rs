@@ -877,6 +877,91 @@ fn generic_table_row_instances_require_structural_and_consistent_rows() {
 }
 
 #[test]
+fn relational_sets_reject_forged_schema_and_non_eq_elements() {
+    let parsed = parser::parse(
+        "<< df\n!^ =>\n    ! print (df.union #[.{a := 1z}] #[.{a := 2z}])\n    ! print (=. [1z 2z])",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let admit = |source: &HirProgram, id| {
+        super::super::NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), id)
+    };
+    for (index, node) in source.arena.iter().enumerate() {
+        let ExprKind::Call(Target::Builtin(operation), operands) = &node.kind else {
+            continue;
+        };
+        let origin = ExprId(index);
+        match operation {
+            CoreOp::TableUnion => {
+                assert!(admit(source, origin).is_some());
+                let mut forged = source.clone();
+                forged.arena[origin.0].table_schema = None;
+                assert!(admit(&forged, origin).is_none());
+                let mut forged = source.clone();
+                forged.arena[operands[1].0].ty = Type::Table(Box::new(Type::Tuple(vec![])));
+                assert!(admit(&forged, origin).is_none());
+            }
+            CoreOp::Distinct => {
+                assert!(admit(source, origin).is_some());
+                let mut forged = source.clone();
+                let non_eq = Type::Seq(Box::new(Type::Action(Box::new(Type::Prim(Prim::Unit)))));
+                forged.arena[operands[0].0].ty = non_eq.clone();
+                forged.arena[origin.0].ty = non_eq;
+                assert!(admit(&forged, origin).is_none());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn distinct_by_preserves_stable_rows_and_callback_work() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{id:z,label:s} := #[.{id := 1z, label := "first"} .{label := "second", id := 1z} .{id := 2z, label := "third"} .{id := 1z, label := "first"}]
+empty:#.{id:z,label:s} := #[]
+unique : [.{id:z,label:s}] -> [.{id:z,label:s}] => =.[.id]
+!^ =>
+    ! print (=.[.id] rows)
+    ! print (=.[.id .label] (:# rows))
+    ! print (unique (:# rows))
+    ! print (df.schema (=.[.id] empty))
+"#,
+        b"#[{id := 1; label := first} {id := 2; label := third}]\n\
+[{id := 1; label := first} {label := second; id := 1} {id := 2; label := third}]\n\
+[{id := 1; label := first} {id := 2; label := third}]\n\
+[(id, z) (label, s)]\n",
+    );
+}
+
+#[test]
+fn relational_sets_preserve_first_occurrences_and_left_schema() {
+    compare_instances(
+        r#"
+<< df
+left:#.{id:z,label:s} := #[.{id := 1z, label := "a"} .{label := "a", id := 1z} .{id := 2z, label := "b"}]
+right:#.{label:s,id:z} := #[.{label := "b", id := 2z} .{label := "c", id := 3z}]
+empty:#.{label:s,id:z} := #[]
+unique := df.distinct left
+combine(a:#.{id:z,label:s},b:#.{label:s,id:z}) := df.union a b
+!^ =>
+    ! print unique
+    ! print (combine left right)
+    ! print (df.schema (df.union empty left))
+    ! print (=. [.{a := 1z, b := 2z} .{b := 2z, a := 1z} .{a := 3z, b := 4z}])
+    ! print (df.distinct #[(1z,?1 "a") (1z,?1 "a") (2z,?0)])
+"#,
+        b"#[{id := 1; label := a} {id := 2; label := b}]\n\
+#[{id := 1; label := a} {id := 2; label := b} {id := 3; label := c}]\n\
+[(label, s) (id, z)]\n\
+[{a := 1; b := 2} {a := 3; b := 4}]\n\
+#[(1, ?1 a) (2, ?0)]\n",
+    );
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

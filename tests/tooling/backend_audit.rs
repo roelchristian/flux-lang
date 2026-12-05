@@ -1632,3 +1632,44 @@ items(d:z):[?z] := [?1 (// 7z d)]
         assert_eq!(v["reference_eval_entries"], 0);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_distinct_by_audits_only_live_key_requests() {
+    let source = r#"
+<< df
+empty:#.{id:z,label:s} := #[]
+!^ =>
+    ! print (df.schema (=.[.id] empty))
+    ! print (=.[.id .label] [.{id := 1z, label := "a"} .{id := 1z, label := "a"} .{id := 2z, label := "b"}])
+"#;
+    let dir = TempDir::with_script("distinct-by-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(0), "{:?}", result);
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stdout, vm.stdout);
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["distinct_by_owned"], 2);
+        assert_eq!(v["paths"]["distinct_by_callback_entered"], 3);
+        assert_eq!(v["paths"]["distinct_by_callback_returned"], 3);
+        assert_eq!(v["paths"]["distinct_by_published"], 2);
+    }
+}

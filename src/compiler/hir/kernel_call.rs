@@ -412,6 +412,12 @@ impl NativeKernelSite {
         ) {
             return Self::admit_relational_leaf(ir, origin, call);
         }
+        if matches!(
+            operation,
+            CoreOp::TableUnion | CoreOp::TableDistinct | CoreOp::Distinct
+        ) {
+            return Self::admit_set_leaf(ir, origin, call);
+        }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.
         // Callback freedom alone does not establish that boundary.
@@ -485,6 +491,52 @@ impl NativeKernelSite {
             _ => false,
         };
         valid.then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::Leaf,
+        })
+    }
+
+    fn admit_set_leaf(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        call: KernelCallDescriptor<'_>,
+    ) -> Option<Self> {
+        use super::executable::equivalent_type;
+        let program = ir.program();
+        let operation = call.operation();
+        let result = call.result();
+        let ty = |id| &program.node(id).ty;
+        if call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let item = match (operation, call.operands(), result) {
+            (CoreOp::Distinct, [input], Type::Seq(item))
+                if call.schema().is_none() && equivalent_type(ty(*input), result) =>
+            {
+                item
+            }
+            (CoreOp::TableDistinct, [input], Type::Table(row))
+                if equivalent_type(ty(*input), result) =>
+            {
+                row
+            }
+            (CoreOp::TableUnion, [left, right], Type::Table(row))
+                if equivalent_type(ty(*left), result) && equivalent_type(ty(*right), result) =>
+            {
+                row
+            }
+            _ => return None,
+        };
+        if matches!(result, Type::Table(_))
+            && program.instance_schema(result).as_ref() != Some(call.schema()?)
+        {
+            return None;
+        }
+        closed_structural_equality(item).then_some(Self {
             origin,
             operation,
             family: KernelFamily::Leaf,
@@ -986,6 +1038,19 @@ pub(super) fn native_whole_type(ty: &Type) -> bool {
 
 fn native_register_type(ty: &Type) -> bool {
     !matches!(ty, Type::Optional(_)) && (matches!(ty, Type::Prim(_)) || native_whole_type(ty))
+}
+
+/// Native structural set operations have no generic or nominal equality
+/// dictionary. Their checked element/key type must discharge Eq directly.
+pub(super) fn closed_structural_equality(ty: &Type) -> bool {
+    if !crate::types::admissible_owned_type(ty) {
+        return false;
+    }
+    let mut requirements = Vec::new();
+    crate::types::Capabilities::default()
+        .obligations(crate::types::Class::Eq, ty, &mut requirements)
+        .is_ok()
+        && requirements.is_empty()
 }
 
 #[cfg(test)]
