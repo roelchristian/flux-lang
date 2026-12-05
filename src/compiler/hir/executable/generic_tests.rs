@@ -1343,6 +1343,45 @@ fn optional_defaults_and_counted_iteration_preserve_effect_order_and_work_cutoff
 }
 
 #[test]
+fn asof_checks_controls_and_right_key_order_before_requesting_any_left_key() {
+    for (controls, expected) in [
+        ("2z ?0", "as-of direction must be"),
+        ("0z (?1 -1z)", "as-of tolerance must be nonnegative"),
+        ("0z ?0", "as-of right keys must be sorted nondecreasing"),
+    ] {
+        let source = format!(
+            "<< df\nkey(row:.{{t:z}}):z := .t row\nleft_key(row:.{{t:z}}):z := :z (/ .t row 0z)\nleft := #: .{{t := [1z]}}\nright := #: .{{t := [2z 1z]}}\n!^ =>\n    ! print \"before\"\n    ! print (df.asof &left_key &key {controls} left right)\n"
+        );
+        let syntax = parser::parse(&source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let fault = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let error = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                        )
+                    })
+                    .unwrap_err();
+                (output, error.structured().unwrap().primary, error.message)
+            };
+            let hir = fault(ExecutionBackend::Hir);
+            assert_eq!(hir.0, b"before\n");
+            assert!(hir.2.contains(expected), "{hir:?}");
+            assert_eq!(fault(ExecutionBackend::Vm), hir);
+        }
+    }
+}
+
+#[test]
 fn eager_control_reports_the_first_authored_fault() {
     for source in [
         r#"

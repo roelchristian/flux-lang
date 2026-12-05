@@ -1,4 +1,4 @@
-//! Stable, bounded typed equijoins over checked row and key witnesses.
+//! Stable, bounded joins over checked row and key witnesses.
 use super::{
     error, invariant, resources, CoreOp, Eval, HashMap, Key, Rc, Span, Table, TableSchema, Type, R,
     V,
@@ -8,7 +8,8 @@ use super::{
 mod asof;
 #[path = "joins/pairs.rs"]
 mod pairs;
-pub(in crate::hir_eval) use pairs::cursor::{JoinCursor, JoinStep, KeyRequest};
+pub(in crate::hir_eval) use asof::AsofCursor;
+pub(in crate::hir_eval) use pairs::cursor::{JoinCursor, JoinStep};
 
 pub(super) fn handles(op: CoreOp) -> bool {
     use CoreOp::*;
@@ -18,68 +19,113 @@ pub(super) fn handles(op: CoreOp) -> bool {
     )
 }
 
-struct KeyPlan<'a> {
-    callback: &'a V,
-    table: &'a Table,
-    row_type: &'a Type,
-    key_type: &'a Type,
+struct KeySelector {
+    callback: V,
+    table: Rc<Table>,
+    input: Type,
+    output: Type,
     column: Option<usize>,
     projection_only: bool,
 }
 
-impl<'a> KeyPlan<'a> {
-    fn new(callback: &'a V, table: &'a Table, row_type: &'a Type, key_type: &'a Type) -> Self {
-        let column = (resources::optimized() && table.columnar())
-            .then(|| table.projection_slot(callback))
-            .flatten();
-        Self {
-            callback,
-            table,
-            row_type,
-            key_type,
-            column,
-            projection_only: false,
-        }
-    }
+enum KeyRead {
+    Value(V),
+    Call(KeyRequest),
+}
 
-    fn row(&self, index: usize, span: Span) -> R<V> {
-        self.table
-            .get_tracked(index, span)?
-            .ok_or_else(|| invariant(span, "checked join row index out of bounds"))
-    }
+pub(in crate::hir_eval) struct KeyRequest {
+    pub(in crate::hir_eval) callback: V,
+    pub(in crate::hir_eval) argument: V,
+    pub(in crate::hir_eval) input: Type,
+    pub(in crate::hir_eval) output: Type,
+    pub(in crate::hir_eval) span: Span,
+    pub(in crate::hir_eval) projection_only: bool,
+}
 
-    fn value(&self, eval: &mut Eval<'_>, index: usize, span: Span) -> R<V> {
-        if let Some(slot) = self.column {
-            // A checked bare selector is total on a valid typed table, and
-            // its ordinary application charges one tick at the call span.
-            eval.tick(span)?;
-            self.table
-                .cell(index, slot)
-                .ok_or_else(|| invariant(span, "checked join column index out of bounds"))
+impl KeyRequest {
+    fn evaluate(self, eval: &mut Eval<'_>) -> R<V> {
+        if self.projection_only {
+            eval.apply_join_projection(
+                self.callback,
+                self.argument,
+                self.input,
+                self.output,
+                self.span,
+            )
         } else {
-            let row = self.row(index, span)?;
-            if self.projection_only {
-                eval.apply_join_projection(
-                    self.callback.clone(),
-                    row,
-                    self.row_type.clone(),
-                    self.key_type.clone(),
-                    span,
-                )
-            } else {
-                eval.apply_unary(
-                    self.callback.clone(),
-                    row,
-                    self.row_type.clone(),
-                    self.key_type.clone(),
-                    span,
-                )
-            }
+            eval.apply_unary(
+                self.callback,
+                self.argument,
+                self.input,
+                self.output,
+                self.span,
+            )
         }
     }
 }
 
-fn output_schema(
+impl KeySelector {
+    fn new(
+        callback: V,
+        table: Rc<Table>,
+        input: Type,
+        output: Type,
+        projection_only: bool,
+    ) -> Self {
+        let column = (resources::optimized() && table.columnar())
+            .then(|| table.projection_slot(&callback))
+            .flatten();
+        Self {
+            callback,
+            table,
+            input,
+            output,
+            column,
+            projection_only,
+        }
+    }
+
+    fn read(&self, index: usize, eval: &mut Eval<'_>, span: Span) -> R<KeyRead> {
+        if let Some(slot) = self.column {
+            // A checked bare selector is total on a valid typed table, and
+            // its ordinary application charges one tick at the call span.
+            eval.tick(span)?;
+            let value = self
+                .table
+                .cell(index, slot)
+                .ok_or_else(|| invariant(span, "checked join column index out of bounds"))?;
+            return Ok(KeyRead::Value(value));
+        }
+        let argument = self
+            .table
+            .get_tracked(index, span)?
+            .ok_or_else(|| invariant(span, "checked join row index out of bounds"))?;
+        Ok(KeyRead::Call(KeyRequest {
+            callback: self.callback.clone(),
+            argument,
+            input: self.input.clone(),
+            output: self.output.clone(),
+            span,
+            projection_only: self.projection_only,
+        }))
+    }
+}
+
+fn retained_key_bytes(
+    header: usize,
+    left: &KeySelector,
+    right: &KeySelector,
+) -> super::NumericResult<usize> {
+    [&left.input, &left.output, &right.input, &right.output]
+        .into_iter()
+        .try_fold(header, |bytes, ty| {
+            bytes
+                .checked_add(super::engine::type_heap_bytes(ty)?)
+                .ok_or(resources::TRACKED_MEMORY_LIMIT)
+        })
+}
+
+pub(in crate::hir_eval) fn output_schema(
     eval: &Eval<'_>,
     output: &Type,
     schema: Option<&Rc<TableSchema>>,
@@ -140,7 +186,7 @@ pub(super) fn apply_with_key_policy(
     }
     if op == AsofJoin {
         return asof::apply(
-            &args,
+            args,
             types,
             output_schema(eval, output, schema, span)?,
             eval,
@@ -160,23 +206,7 @@ pub(super) fn apply_with_key_policy(
         match cursor.step(eval)? {
             JoinStep::Done(value) => return Ok(value),
             JoinStep::Call(request) => {
-                let value = if request.projection_only {
-                    eval.apply_join_projection(
-                        request.callback,
-                        request.argument,
-                        request.input,
-                        request.output,
-                        request.span,
-                    )?
-                } else {
-                    eval.apply_unary(
-                        request.callback,
-                        request.argument,
-                        request.input,
-                        request.output,
-                        request.span,
-                    )?
-                };
+                let value = request.evaluate(eval)?;
                 cursor.accept(eval, value)?;
             }
         }

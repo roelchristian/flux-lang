@@ -162,7 +162,7 @@ impl ExecutableModule {
             Callee::DerivedContraction(site) => (site.origin, 6),
             Callee::MultiInput(site) => (site.origin, site.arity()),
             Callee::SeqBind(site) => (site.origin, 2),
-            Callee::Join(site) => (site.origin, 4),
+            Callee::Join(site) => (site.origin, site.arity()),
             Callee::Filter(site) => (site.origin, 2),
             Callee::SequenceReduction(site) => (site.origin, 2),
             Callee::Iterate(site) => (site.origin, 3),

@@ -345,6 +345,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/join-callable-forms.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/asof-joins.flx"),
+                0,
+                include_str!("../fixtures/consummatio/asof-joins.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/filter-callable-forms.flx"),
                 0,
                 include_str!("../fixtures/consummatio/filter-callable-forms.stdout"),

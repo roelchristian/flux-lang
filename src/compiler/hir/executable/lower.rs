@@ -1431,7 +1431,11 @@ impl<'a> Lower<'a> {
                         Callee::SequenceReduction(SequenceReductionSite::admit(self.source, id)?)
                     }
                     Target::Builtin(op)
-                        if self.image.generic_calls() && JoinSite::supports(*op) =>
+                        if self.image.generic_calls()
+                            && JoinSite::supports(
+                                *op,
+                                self.strict_action_claims || self.image.complete_callables,
+                            ) =>
                     {
                         Callee::Join(JoinSite::admit(self.source, id)?)
                     }
@@ -2149,7 +2153,12 @@ impl<'a> Lower<'a> {
                         || DictionarySite::admit(self.source, body).is_some())
                 || self.strict_action_claims && WindowMapSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
-                || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()
+                || self.image.generic_calls()
+                    && JoinSite::supports(
+                        op,
+                        self.strict_action_claims || self.image.complete_callables,
+                    )
+                    && JoinSite::admit(self.source, body).is_some()
                 || self.image.generic_calls()
                     && FilterSite::admit(
                         self.source,

@@ -1,5 +1,5 @@
 //! Authored join keys enter the same VM callback frames as other native
-//! demands. The canonical join cursor owns all key/index/output semantics.
+//! demands. Each shared join cursor owns its key ordering and result assembly.
 use super::super::call_args::CallArgs;
 use super::{
     native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
@@ -8,7 +8,7 @@ use super::{
 use crate::{
     hir::executable::JoinSite,
     hir_eval::{
-        joins::{JoinCursor, JoinStep, KeyRequest},
+        joins::{output_schema, AsofCursor, JoinCursor, JoinStep, KeyRequest},
         resources,
     },
 };
@@ -31,25 +31,53 @@ pub(super) fn key_request(request: KeyRequest, backend: ExecutionBackend) -> R<N
 }
 
 pub(super) struct JoinPending {
-    cursor: Box<JoinCursor>,
+    cursor: PendingCursor,
     _storage: resources::MemoryReservation,
 }
 
-impl JoinPending {
-    fn step(mut self, eval: &mut Eval<'_>) -> R<NativeStep> {
-        match self.cursor.step(eval)? {
-            JoinStep::Done(value) => Ok(NativeStep::Done(value)),
-            JoinStep::Call(request) => {
-                let request = key_request(request, eval.backend)?;
-                Ok(NativeStep::Call(request, NativePending::Join(self)))
-            }
+enum PendingCursor {
+    Equality(Box<JoinCursor>),
+    Asof(Box<AsofCursor>),
+}
+
+fn join_step(
+    step: JoinStep,
+    backend: ExecutionBackend,
+    pending: impl FnOnce() -> R<JoinPending>,
+) -> R<NativeStep> {
+    match step {
+        JoinStep::Done(value) => Ok(NativeStep::Done(value)),
+        JoinStep::Call(request) => {
+            let pending = pending()?;
+            Ok(NativeStep::Call(
+                key_request(request, backend)?,
+                NativePending::Join(pending),
+            ))
         }
     }
+}
 
+impl JoinPending {
     pub(super) fn accept(mut self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
-        self.cursor.accept(eval, value)?;
-        self.step(eval)
+        let step = match &mut self.cursor {
+            PendingCursor::Equality(cursor) => {
+                cursor.accept(eval, value)?;
+                cursor.step(eval)?
+            }
+            PendingCursor::Asof(cursor) => {
+                cursor.accept(eval, value)?;
+                cursor.step(eval)?
+            }
+        };
+        join_step(step, eval.backend, || Ok(self))
     }
+}
+
+fn reserve_cursor(
+    bytes: crate::hir_eval::NumericResult<usize>,
+    span: Span,
+) -> R<resources::MemoryReservation> {
+    resources::reserve(bytes.map_err(|why| error(span, why))?).map_err(|why| error(span, why))
 }
 
 impl Machine<'_> {
@@ -80,36 +108,37 @@ impl Machine<'_> {
         let output = eval.type_at(call.result(), self.active.env);
         eval.tick(span)?;
         eval.record(Event::VmOwnedJoin);
-        let mut cursor = JoinCursor::open_after_tick(
-            site.operation,
-            args.into_vec(),
-            &inputs,
-            (&output, call.schema()),
-            eval,
-            span,
-            false,
-        )?;
-        let first = cursor.step(eval)?;
-        let JoinStep::Call(request) = first else {
-            let JoinStep::Done(value) = first else {
-                unreachable!()
-            };
-            self.put(dest, value, span)?;
-            eval.record(Event::VmJoinPublication);
-            return Ok(());
+        // Charge retained state only when a key callback suspends the cursor.
+        // Column selectors can complete an entire join inside this call.
+        let next = if site.operation == CoreOp::AsofJoin {
+            let schema = output_schema(eval, &output, call.schema(), span)?;
+            let mut cursor =
+                AsofCursor::open_after_tick(args.into_vec(), &inputs, schema, eval, span)?;
+            join_step(cursor.step(eval)?, eval.backend, || {
+                let storage = reserve_cursor(cursor.retained_bytes(), span)?;
+                Ok(JoinPending {
+                    cursor: PendingCursor::Asof(Box::new(cursor)),
+                    _storage: storage,
+                })
+            })?
+        } else {
+            let mut cursor = JoinCursor::open_after_tick(
+                site.operation,
+                args.into_vec(),
+                &inputs,
+                (&output, call.schema()),
+                eval,
+                span,
+                false,
+            )?;
+            join_step(cursor.step(eval)?, eval.backend, || {
+                let storage = reserve_cursor(cursor.retained_bytes(), span)?;
+                Ok(JoinPending {
+                    cursor: PendingCursor::Equality(Box::new(cursor)),
+                    _storage: storage,
+                })
+            })?
         };
-        // Account the retained move-only state independently. Adding a join
-        // must not increase the fixed envelope charge of older native calls.
-        let storage = resources::reserve(cursor.retained_bytes().map_err(|why| error(span, why))?)
-            .map_err(|why| error(span, why))?;
-        let request = key_request(request, eval.backend)?;
-        let next = NativeStep::Call(
-            request,
-            NativePending::Join(JoinPending {
-                cursor: Box::new(cursor),
-                _storage: storage,
-            }),
-        );
         self.advance_native(eval, destination, NativeFamily::Join, next, None, span)
     }
 }
