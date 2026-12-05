@@ -21,7 +21,11 @@ impl NativeCallableContract {
     /// invocation must supply a closed checked instance.
     pub(crate) fn admit(operation: CoreOp, signature: &Type, template: bool) -> Option<Self> {
         let spec = crate::builtins::for_operation(operation)?;
-        if spec.availability != Availability::Runtime || spec.arity == 0 {
+        // Format options require the source literal checked at a direct leaf.
+        if spec.availability != Availability::Runtime
+            || spec.arity == 0
+            || operation == CoreOp::RenderFormat
+        {
             return None;
         }
         let mut output = signature;
