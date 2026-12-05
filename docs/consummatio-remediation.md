@@ -381,7 +381,9 @@ optional or structural cells, disjoint named extension, and collection
 concatenation. The site verifies each column-to-field type and the
 declared result schema. The existing kernels retain live schema order
 and report extension-length or concatenation-schema failures in the
-original operation.
+original operation. Reversal of checked sequences, strings, and tables
+uses the same native kernel in both backends. Table reversal preserves
+the live schema, including for empty tables.
 
 ## Constrained scalar arithmetic — D-B02
 

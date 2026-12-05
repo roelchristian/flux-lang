@@ -58,7 +58,7 @@ impl NativeKernelSite {
             })
     }
 
-    pub(super) fn admit_table_assembly(
+    pub(super) fn admit_collection_transport(
         ir: ExecutionIr<'_>,
         origin: ExprId,
         call: KernelCallDescriptor<'_>,
@@ -76,6 +76,9 @@ impl NativeKernelSite {
             return None;
         }
         let valid = match (operation, call.operands(), result) {
+            (CoreOp::Reverse, [input], Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S)) => {
+                equivalent_type(ty(*input), result)
+            }
             (CoreOp::Concat, [left, right], Type::Seq(_) | Type::Table(_)) => {
                 // The kernel checks live table schemas before joining rows.
                 // Labels can agree by type while their live order differs.
@@ -160,12 +163,17 @@ mod tests {
     #[test]
     fn table_assembly_rejects_forged_column_types_and_result_layouts() {
         let syntax = crate::parser::parse(
-            "<< df\nrows := #: .{id := [?1 1z]}\nmore := df.extend .{flag := [1b]} rows\n!^ =>\n    ! print (df.concat more more)",
+            "<< df\nrows := #: .{id := [?1 1z]}\nmore := df.extend .{flag := [1b]} rows\n!^ =>\n    ! print (rev (df.concat more more))",
         )
         .unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
-        for operation in [CoreOp::TableFrom, CoreOp::Extend, CoreOp::Concat] {
+        for operation in [
+            CoreOp::TableFrom,
+            CoreOp::Extend,
+            CoreOp::Concat,
+            CoreOp::Reverse,
+        ] {
             let (origin, input) = source
                 .arena
                 .iter()

@@ -420,9 +420,9 @@ impl NativeKernelSite {
         }
         if matches!(
             operation,
-            CoreOp::Concat | CoreOp::TableFrom | CoreOp::Extend
+            CoreOp::Concat | CoreOp::TableFrom | CoreOp::Extend | CoreOp::Reverse
         ) {
-            return Self::admit_table_assembly(ir, origin, call);
+            return Self::admit_collection_transport(ir, origin, call);
         }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.

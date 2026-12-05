@@ -1049,6 +1049,23 @@ combine(a:#.{id:z,value:?s},b:#.{id:z,value:?s}) := df.concat a b
 }
 
 #[test]
+fn collection_windows_preserve_live_schemas_unicode_and_work() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{label:s,id:z} := #[.{label := "a", id := 1z} .{label := "b", id := 2z}]
+last := df.drop 1n (rev rows)
+!^ =>
+    ! print last
+    ! print (df.schema (df.take 0n last))
+    ! print (sect 2n 5n [1z 2z 3z])
+    ! print (rev ([: 2n "éλx"))
+"#,
+        "#[{label := a; id := 1}]\n[(label, s) (id, z)]\n[2 3]\nλé\n".as_bytes(),
+    );
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"
