@@ -1734,6 +1734,14 @@ fn strict_collection_transport_preserves_kernel_faults() {
             "!^ =>\n    ! print (|: [[1z 2z] [3z]])\n",
             "transpose requires a rectangular sequence",
         ),
+        (
+            "<< df\nkey(row:(z,s,z)):z := .1 row\nlabel(row:(z,s,z)):s := .2 row\nvalue(row:(z,s,z)):z := .3 row\n!^ =>\n    ! print (df.pivot &key &label &value #[(1z, \"a\", 2z) (1z, \"a\", 3z)])\n",
+            "df.pivot encountered a duplicate row/column key",
+        ),
+        (
+            "<< df\nkey(row:(z,s,z)):z := .1 row\nlabel(row:(z,s,z)):s := .2 row\nvalue(row:(z,s,z)):z := // 8z (.3 row)\n!^ =>\n    ! print (df.pivot &key &label &value #[(1z, \"a\", 2z) (1z, \"a\", 0z)])\n",
+            "division by zero",
+        ),
     ] {
         let dir = TempDir::with_script("collection-transport-audit", "main.flx", source);
         for optimize in ["0", "1"] {

@@ -2027,7 +2027,9 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (
-                        Target::Builtin(CoreOp::TableExplode | CoreOp::TableUnpivot),
+                        Target::Builtin(
+                            CoreOp::TableExplode | CoreOp::TableUnpivot | CoreOp::TablePivot,
+                        ),
                         Callee::TableReshape(actual),
                     ) if (self.strict_action_claims || self.image.complete_callables)
                         && TableReshapeSite::admit(self.source, id) == Some(actual) =>

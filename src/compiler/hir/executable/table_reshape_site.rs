@@ -1,4 +1,4 @@
-//! A verified callback that expands a table row into zero or more rows.
+//! Verified callbacks and result layouts for eager table reshaping.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -8,8 +8,19 @@ pub(crate) struct TableReshapeSite {
 }
 
 impl TableReshapeSite {
+    pub(super) fn arity(self) -> usize {
+        if self.operation == CoreOp::TablePivot {
+            4
+        } else {
+            2
+        }
+    }
+
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
+        if call.operation() == CoreOp::TablePivot {
+            return Self::admit_pivot(source, origin, call);
+        }
         let [callback, table] = call.operands() else {
             return None;
         };
@@ -51,5 +62,48 @@ impl TableReshapeSite {
                 if authored == name)
             && call.schema() == Some(&layout))
         .then_some(Self { origin, operation })
+    }
+
+    fn admit_pivot(
+        source: &HirProgram,
+        origin: ExprId,
+        call: super::super::KernelCallDescriptor<'_>,
+    ) -> Option<Self> {
+        let [key, label, cell, table] = call.operands() else {
+            return None;
+        };
+        let (Type::Table(row), Type::Table(result)) = (&source.node(*table).ty, call.result())
+        else {
+            return None;
+        };
+        let Type::Record(result) = result.as_ref() else {
+            return None;
+        };
+        let callback_result = |id| match &source.node(id).ty {
+            Type::Fun(input, output) if equivalent_type(input, row) => Some(output.as_ref()),
+            _ => None,
+        };
+        let key = callback_result(*key)?;
+        let cell = callback_result(*cell)?;
+        let output_key = result.fields.iter().find(|(name, _)| name == "key")?;
+        let output_cells = result.fields.iter().find(|(name, _)| name == "cells")?;
+        let Type::Dict(label_type, cell_type) = &output_cells.1 else {
+            return None;
+        };
+        let layout = source.instance_schema(call.result())?;
+        (result.tail.is_none()
+            && result.fields.len() == 2
+            && equivalent_type(key, &output_key.1)
+            && crate::types::admissible_owned_type(cell)
+            && super::distinct_by_site::checked_hash_key(key, None)
+            && equivalent_type(cell, cell_type)
+            && **label_type == Type::Prim(Prim::S)
+            && callback_result(*label)? == label_type.as_ref()
+            && call.lift().is_none()
+            && source.node(origin).callee_type.is_none()
+            && matches!(&source.node(origin).evidence, Some(crate::core::operation::Operation::Builtin(name))
+                if name == "df.pivot")
+            && call.schema() == Some(&layout))
+        .then_some(Self { origin, operation: CoreOp::TablePivot })
     }
 }

@@ -37,7 +37,7 @@ impl DistinctBySite {
     }
 }
 
-fn checked_hash_key(key: &Type, definition: Option<&Definition>) -> bool {
+pub(super) fn checked_hash_key(key: &Type, definition: Option<&Definition>) -> bool {
     if !crate::types::admissible_owned_type(key) {
         return false;
     }

@@ -1049,6 +1049,24 @@ combine(a:#.{id:z,value:?s},b:#.{id:z,value:?s}) := df.concat a b
 }
 
 #[test]
+fn table_pivot_preserves_first_keys_labels_and_work() {
+    compare_instances(
+        r#"
+<< df
+t := #[ (2.00d,"right",7z) (1.200d,"third",4z) (2.0d,"left",13z) (1.2d,"right",9z) ]
+key(row:(d,s,z)):d := .1 row
+label(row:(d,s,z)):s := .2 row
+value(row:(d,s,z)):z := .3 row
+p := df.pivot &key &label &value t
+!^ =>
+    ! print p
+    ! print (df.pivot &key &label &value ([: 0n t))
+"#,
+        b"#[{key := 2.00; cells := #{right : 7; left : 13}} {key := 1.200; cells := #{third : 4; right : 9}}]\n#[]\n",
+    );
+}
+
+#[test]
 fn table_reshape_preserves_row_order_empty_schemas_and_work() {
     compare_instances(
         r#"

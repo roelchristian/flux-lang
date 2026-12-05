@@ -112,6 +112,7 @@ pub(super) enum NativePending {
     InclusiveScan(super::inclusive_scan_demand::ScanPending),
     TableSelect(super::table_select_demand::ProjectPending),
     TableReshape(super::table_reshape_demand::ReshapePending),
+    Pivot(Box<super::table_reshape_demand::PivotPending>),
     DistinctBy(Box<super::distinct_by_demand::DistinctByPending>),
     RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
 }
@@ -140,6 +141,7 @@ impl NativePending {
             Self::InclusiveScan(pending) => pending.accept(eval, value),
             Self::TableSelect(pending) => Ok(pending.accept(eval, value)?.into()),
             Self::TableReshape(pending) => pending.accept(eval, value),
+            Self::Pivot(pending) => pending.accept(eval, value),
             Self::DistinctBy(pending) => pending.accept(eval, value),
             Self::RecordUpdate(update, span) => {
                 Ok(NativeStep::Done(update.finish(value, eval, span)?))

@@ -1263,9 +1263,9 @@ impl<'a> Lower<'a> {
                             self.active_owner.as_ref().map(|(origin, _, _)| *origin),
                         )?)
                     }
-                    Target::Builtin(CoreOp::TableExplode | CoreOp::TableUnpivot)
-                        if self.strict_action_claims || self.image.complete_callables =>
-                    {
+                    Target::Builtin(
+                        CoreOp::TableExplode | CoreOp::TableUnpivot | CoreOp::TablePivot,
+                    ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::TableReshape(TableReshapeSite::admit(self.source, id)?)
                     }
                     Target::Builtin(CoreOp::TableSelect) if self.strict_action_claims => {

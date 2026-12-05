@@ -28,7 +28,7 @@ policy	sequence-bind-owned	mixed	Complete callable images schedule each strict s
 policy	filter-owned	mixed	Complete callable images consume strict Seq/Table Filter predicates through checked VM callbacks, then admit each selected row in canonical order. Exact boolean masks retain their separate callback-free gather path. Source predicate or mask type, result carrier, schema, callback guards and cursor destination are verified; purity alone never admits a predicate callback.	src/runtime/engine/scalar_vm/filter_demand.rs	fn filter_operation(
 policy	inclusive-scan-owned	mixed	Complete callable images verify a homogeneous eager sequence reducer and its return destination. The VM schedules ordered reducer applications and publishes the tracked prefix only after success.	src/runtime/engine/scalar_vm/inclusive_scan_demand.rs	fn inclusive_scan_operation(
 policy	table-dropna-owned	mixed	Strict images verify an optional-returning callback for the unchanged table type. The VM resumes the filter cursor with the original row and native table construction preserves the live input schema.	src/runtime/engine/scalar_vm/filter_demand.rs	FilterMode::DropNa
-policy	table-reshape-owned	mixed	Strict action and complete startup images verify df.explode and df.unpivot callback results and positional schemas. The VM requests rows in order and reuses the shared expansion builder to enforce work and row limits after each callback return.	src/runtime/engine/scalar_vm/table_reshape_demand.rs	fn table_reshape_operation(
+policy	table-reshape-owned	mixed	Strict action and complete startup images verify df.explode, df.unpivot, and closed-key df.pivot callback results and output schemas. Pivot preserves key, label, and cell order using the shared grouping and publication code. The VM requests rows in order and reuses the shared expansion builder to enforce work and row limits after each callback return.	src/runtime/engine/scalar_vm/table_reshape_demand.rs	fn table_reshape_operation(
 policy	table-assembly-leaf	native-owned	Checked table construction, extension, collection concatenation, reversal, one-level sequence flattening, and nested-sequence transposition reuse native kernels after verifying column types, disjoint extension labels, and output schemas. Live schema, length, and rectangularity checks retain their authored fault order.	src/compiler/hir/kernel_call/tabular_transport.rs	fn admit_collection_transport(
 policy	relational-set-leaf	native-owned	Verified whole-value distinct and table union check structural Eq, compatible operand types, and exact output layout. The shared native kernels retain first occurrences.	src/compiler/hir/kernel_call.rs	fn admit_set_leaf(
 policy	distinct-by-owned	mixed	Strict keyed distinct verifies the callback and its Hash key, either closed or backed by a checked lexical constraint. The VM invokes the key through the shared native demand machinery and publishes first rows through the canonical grouping cursor.	src/runtime/engine/scalar_vm/distinct_by_demand.rs	fn distinct_by_operation(
@@ -176,8 +176,7 @@ operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
 operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
 operation.CoreOp	core-gap	StreamZip StructuralRows SuffixWindowMap
-operation.CoreOp	core-gap	TablePivot
-operation.CoreOp	table-reshape-owned	TableExplode TableUnpivot
+operation.CoreOp	table-reshape-owned	TableExplode TablePivot TableUnpivot
 operation.CoreOp	optional-sequence-owned	Fill PresentOnly
 operation.CoreOp	table-describe-owned	TableDescribeInfo
 operation.CoreOp	table-schema-owned	TableSchemaInfo
@@ -316,7 +315,7 @@ native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
 native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic
