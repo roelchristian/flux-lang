@@ -1071,7 +1071,7 @@ impl<'a> Lower<'a> {
                                 || self.strict_action_claims
                                     && self.active_owner.as_ref().is_some_and(
                                         |(owner, _, _)| {
-                                            numeric_evidence::scalar_call(self.source, *owner, node)
+                                            scalar_evidence::scalar_call(self.source, *owner, node)
                                         },
                                     )) =>
                     {
@@ -1867,7 +1867,7 @@ impl<'a> Lower<'a> {
             .iter()
             .all(|witness| witness.class == crate::types::Class::Applicative)
             || self.image.generic_calls() && constructor_evidence::definition(def).is_some()
-            || self.strict_action_claims && numeric_evidence::definition(def))
+            || self.strict_action_claims && scalar_evidence::definition(def))
             && (def.scheme.row_lacks.is_empty()
                 || self.strict_action_claims && structural_row_contract(def))
             && !self

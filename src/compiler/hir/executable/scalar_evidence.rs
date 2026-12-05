@@ -1,10 +1,10 @@
-//! Scalar arithmetic authorized by a checked callable's numeric constraints.
+//! Scalar operations authorized by a checked callable's value constraints.
 use super::*;
 use crate::{core::operation::Operation, types::Class};
 
-fn numeric_variable(class: Class, ty: &Type) -> Option<u32> {
+fn constrained_variable(class: Class, ty: &Type) -> Option<u32> {
     match (class, ty) {
-        (Class::Num | Class::Exact, Type::Var(id)) => Some(*id),
+        (Class::Num | Class::Exact | Class::Eq | Class::Ord, Type::Var(id)) => Some(*id),
         _ => None,
     }
 }
@@ -17,7 +17,7 @@ pub(super) fn definition(def: &Definition) -> bool {
         return false;
     }
     def.scheme.constraints.iter().all(|constraint| {
-        let Some(id) = numeric_variable(constraint.class, &constraint.ty) else {
+        let Some(id) = constrained_variable(constraint.class, &constraint.ty) else {
             return false;
         };
         if !def.scheme.vars.contains(&id) {
@@ -45,24 +45,44 @@ pub(super) fn scalar_call(
     let ExprKind::Call(Target::Builtin(op), operands) = &node.kind else {
         return false;
     };
-    let Some(Operation::Numeric { operator, result }) = &node.evidence else {
-        return false;
-    };
-    if !matches!(node.lift_mode, None | Some(LiftMode::Scalar))
-        || result != &node.ty
-        || crate::builtins::lookup(operator).and_then(|spec| spec.op) != Some(*op)
-    {
+    if !matches!(node.lift_mode, None | Some(LiftMode::Scalar)) {
         return false;
     }
     let Some(def) = owner.definition(source).filter(|def| definition(def)) else {
         return false;
     };
-    let admits = |ty: &Type, class| match ty {
-        Type::Var(_) => def
-            .scheme
+    let operation_matches =
+        |name: &str| crate::builtins::lookup(name).and_then(|spec| spec.op) == Some(*op);
+    let has_class = |ty: &Type, class| {
+        def.scheme
             .constraints
             .iter()
-            .any(|constraint| constraint.ty == *ty && constraint.class.entails(class)),
+            .any(|constraint| constraint.ty == *ty && constraint.class.entails(class))
+    };
+    let comparison_class = match op {
+        CoreOp::EqualWhole => Some(Class::Eq),
+        CoreOp::Lt | CoreOp::Le | CoreOp::Gt | CoreOp::Ge => Some(Class::Ord),
+        _ => None,
+    };
+    if let Some(class) = comparison_class {
+        let [left, right] = operands.as_slice() else {
+            return false;
+        };
+        let input = &source.node(*left).ty;
+        return node.ty == Type::Prim(Prim::B)
+            && matches!(input, Type::Var(_))
+            && &source.node(*right).ty == input
+            && has_class(input, class)
+            && matches!(&node.evidence, Some(Operation::Builtin(name)) if operation_matches(name));
+    }
+    let Some(Operation::Numeric { operator, result }) = &node.evidence else {
+        return false;
+    };
+    if result != &node.ty || !operation_matches(operator) {
+        return false;
+    }
+    let admits = |ty: &Type, class| match ty {
+        Type::Var(_) => has_class(ty, class),
         Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D) => true,
         Type::Prim(Prim::R) => class == Class::Num,
         _ => false,

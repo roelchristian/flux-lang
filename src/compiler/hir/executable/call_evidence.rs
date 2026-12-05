@@ -38,12 +38,12 @@ impl CallEvidence {
         def.scheme.constraints.is_empty()
             || self.has_named(def.symbol)
             || constructor_evidence::definition(def).is_some()
-            || strict && numeric_evidence::definition(def)
+            || strict && scalar_evidence::definition(def)
     }
 
     pub(super) fn admit(source: &HirProgram, imported_startup: bool, strict: bool) -> Option<Self> {
         if strict {
-            super::super::validate::numeric_callable_instances(source).ok()?;
+            super::super::validate::scalar_callable_instances(source).ok()?;
         }
         let mut lane = Self::default();
         for (group, defs) in source.groups.iter().enumerate() {
@@ -51,8 +51,7 @@ impl CallEvidence {
                 // Ordinary value polymorphism is fitted by the common user
                 // application protocol. Only actual constrained constructor
                 // witnesses belong to this separate guarded evidence lane.
-                if def.scheme.constraints.is_empty() || strict && numeric_evidence::definition(def)
-                {
+                if def.scheme.constraints.is_empty() || strict && scalar_evidence::definition(def) {
                     continue;
                 }
                 let origin = Origin::Named {

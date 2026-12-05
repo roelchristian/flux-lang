@@ -547,7 +547,7 @@ impl<'a> Verify<'a> {
                     !image.action_imports.is_empty(),
                     strict_action_claims,
                 )
-                .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
+                .ok_or_else(|| invalid("unproved lexical callable evidence"))?
             } else {
                 Default::default()
             },
@@ -842,7 +842,7 @@ impl<'a> Verify<'a> {
                         .any(|witness| witness.class != crate::types::Class::Applicative)
                         && !(self.image.generic_calls()
                             && constructor_evidence::definition(def).is_some())
-                        && !(self.strict_action_claims && numeric_evidence::definition(def))
+                        && !(self.strict_action_claims && scalar_evidence::definition(def))
                         || !(def.scheme.row_lacks.is_empty()
                             || self.strict_action_claims && structural_row_contract(def))
                         || self.source.shape_contracts(def.symbol).is_some()
@@ -1855,7 +1855,7 @@ impl<'a> Verify<'a> {
                                     .iter()
                                     .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
                                 || self.strict_action_claims
-                                    && numeric_evidence::scalar_call(
+                                    && scalar_evidence::scalar_call(
                                         self.source,
                                         frame.owner.origin,
                                         node,

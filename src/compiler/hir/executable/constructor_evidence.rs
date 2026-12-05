@@ -74,7 +74,7 @@ impl ConstructorScopes {
     ) -> Option<Self> {
         let mut binders = vec![None; source.arena.len()];
         let mut include = |def: &Definition| {
-            if def.formals.is_empty() || strict && numeric_evidence::definition(def) {
+            if def.formals.is_empty() || strict && scalar_evidence::definition(def) {
                 return Some(());
             }
             let own = definition(def)?;

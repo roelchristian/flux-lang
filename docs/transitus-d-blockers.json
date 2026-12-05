@@ -49,7 +49,7 @@
         },
         {
           "reproduction": "Run checked_numeric_operators_preserve_authored_domains and constrained_operators_reject_forged_operand_and_class_evidence.",
-          "reason": "Strict composed actions own checked addition, subtraction, multiplication, absolute value, natural-exponent powers and exact rational division. Other constrained scalar operations and combinations of capability constraints still require qualification."
+          "reason": "Strict composed actions own checked addition, subtraction, multiplication, absolute value, natural-exponent powers and exact rational division. Whole-value equality and scalar ordering use checked Eq and Ord constraints. Other constrained operations and combinations of capability constraints still require qualification."
         },
         {
           "reproduction": "Run tests/fixtures/consummatio/dense-map.flx with strict VM audit or the VM-only CLI qualification test.",

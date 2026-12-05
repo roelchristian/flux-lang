@@ -199,7 +199,7 @@ fn numeric_callable_instances_reject_forged_specializations() {
         .groups
         .iter()
         .flatten()
-        .find(|def| numeric_evidence::definition(def))
+        .find(|def| scalar_evidence::definition(def))
         .unwrap()
         .symbol;
     let call = source
@@ -209,7 +209,7 @@ fn numeric_callable_instances_reject_forged_specializations() {
         .unwrap();
     let string = Type::Prim(Prim::S);
     call.callee_type = Some(Type::Fun(Box::new(string.clone()), Box::new(string)));
-    assert!(super::super::validate::numeric_callable_instances(&source).is_err());
+    assert!(super::super::validate::scalar_callable_instances(&source).is_err());
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn constrained_operators_reject_forged_operand_and_class_evidence() {
                 group: group as u32,
                 slot: slot as u32,
             };
-            assert!(numeric_evidence::scalar_call(source, owner, node));
+            assert!(scalar_evidence::scalar_call(source, owner, node));
             let mut forged = source.clone();
             match op {
                 CoreOp::Pow => forged.arena[operands[1].0].ty = Type::Prim(Prim::Z),
@@ -289,13 +289,59 @@ fn constrained_operators_reject_forged_operand_and_class_evidence() {
                 }
                 _ => unreachable!(),
             }
-            assert!(!numeric_evidence::scalar_call(
+            assert!(!scalar_evidence::scalar_call(
                 &forged,
                 owner,
                 forged.node(def.body)
             ));
         }
     }
+}
+
+#[test]
+fn checked_comparison_instances_preserve_structural_equality_and_ordering() {
+    compare_instances(
+        r#"
+same(x:~a,y:~a):b | eq ~a := == x y
+earlier(x:~a,y:~a):b | ord ~a := < x y
+!^ =>
+    ! print (same 7z 7z)
+    ! print (same [1z 2z] [1z 3z])
+    ! print (@@ &same (.{a := 1z,b := "x"}, .{b := "x",a := 1z}))
+    ! print (earlier "left" "right")
+    ! print (earlier 1.5d 1.48d)
+    ! print (earlier 9223372036854775808z 9223372036854775809z)
+"#,
+        b"1b\n0b\n1b\n1b\n0b\n1b\n",
+    );
+}
+
+#[test]
+fn ordering_callable_instances_reject_forged_boolean_specialization() {
+    let parsed = parser::parse(
+        "earlier(x:~a,y:~a):b | ord ~a := < x y\n!^ =>\n    ! print (earlier 2z 3z)\n",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let symbol = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| scalar_evidence::definition(def))
+        .unwrap()
+        .symbol;
+    let call = source
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Call(Target::Symbol(id), _) if id == symbol))
+        .unwrap();
+    let boolean = Type::Prim(Prim::B);
+    call.callee_type = Some(Type::Fun(
+        Box::new(boolean.clone()),
+        Box::new(Type::Fun(Box::new(boolean.clone()), Box::new(boolean))),
+    ));
+    assert!(super::super::validate::scalar_callable_instances(&source).is_err());
 }
 
 fn compare_instances(source: &str, expected: &[u8]) {
