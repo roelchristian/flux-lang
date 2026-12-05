@@ -108,6 +108,50 @@ fn open_record_signature_requires_fixed_fields_and_consistent_residuals() {
     assert!(!accepts(row(vec![("x".into(), fixed)], None)));
 }
 
+#[test]
+fn checked_numeric_instances_preserve_scalar_call_forms() {
+    compare_instances(
+        r#"
+twice(x:~a):~a | num ~a := + x x
+again(x:~a):~a | num ~a := twice x
+product(x:~a,y:~a):~a | exact ~a := * x y
+!^ =>
+    ! print (twice 7z)
+    ! print (again 3n)
+    ! print (@ &twice 1.5r)
+    multiply := @ &product 4z
+    ! print (@ multiply 3z)
+    ! print (product 2n 5n)
+    ! print (twice (/ 3q 4q))
+    ! print (product 1.5d 2.5d)
+"#,
+        b"14\n6\n3\n12\n10\n3/2\n3.75\n",
+    );
+}
+
+#[test]
+fn numeric_callable_instances_reject_forged_specializations() {
+    let parsed =
+        parser::parse("twice(x:~a):~a | num ~a := + x x\n!^ =>\n    ! print (twice 7z)\n").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let symbol = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| numeric_evidence::definition(def))
+        .unwrap()
+        .symbol;
+    let call = source
+        .arena
+        .iter_mut()
+        .find(|node| matches!(node.kind, ExprKind::Call(Target::Symbol(id), _) if id == symbol))
+        .unwrap();
+    let string = Type::Prim(Prim::S);
+    call.callee_type = Some(Type::Fun(Box::new(string.clone()), Box::new(string)));
+    assert!(super::super::validate::numeric_callable_instances(&source).is_err());
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

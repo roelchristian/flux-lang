@@ -48,8 +48,8 @@
           "reason": "Strict composed actions now own the open-row projection example, including direct, forwarded, indirect and partial calls and returns. Callable contracts with additional row exclusions and other row operations still need qualification."
         },
         {
-          "program": "twice(x:~a):~a | num ~a := + x x\n!^ =>\n    ! print (twice 7z)\n",
-          "reason": "Numeric class evidence still lacks a generic VM route; unconstrained ordinary variables and supported constructor heads do not supply that authority."
+          "reproduction": "Run checked_numeric_instances_preserve_scalar_call_forms and numeric_callable_instances_reject_forged_specializations.",
+          "reason": "Strict composed actions own same-type scalar addition and multiplication under checked Num and Exact constraints. Other constrained scalar operations and combinations of capability constraints still require qualification."
         },
         {
           "program": "inc(x:z):z := + x 1z\n!^ =>\n    ! print (@: &inc [|1z 2z])\n",

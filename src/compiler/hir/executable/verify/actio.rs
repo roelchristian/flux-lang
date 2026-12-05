@@ -66,9 +66,9 @@ impl Verify<'_> {
                 // list to an independently admitted startup schedule.
                 continue;
             }
-            if !def.scheme.constraints.is_empty()
-                && !self.call_evidence.has_named(def.symbol)
-                && constructor_evidence::definition(def).is_none()
+            if !self
+                .call_evidence
+                .covers_contract(def, self.strict_action_claims)
                 || !self.callables.contains_key(&def.symbol)
             {
                 return Err(invalid(
@@ -88,8 +88,9 @@ impl Verify<'_> {
                 for item in steps {
                     if let Step::Define(def) = item {
                         if !def.formals.is_empty()
-                            && (!def.scheme.constraints.is_empty()
-                                && constructor_evidence::definition(def).is_none()
+                            && (!self
+                                .call_evidence
+                                .covers_contract(def, self.strict_action_claims)
                                 || !self.callables.contains_key(&def.symbol))
                         {
                             return Err(invalid(

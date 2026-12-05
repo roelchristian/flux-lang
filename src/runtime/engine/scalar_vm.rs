@@ -26,7 +26,7 @@ use crate::{
         wide, Action, ExecutionBackend, Function, V,
     },
     resolve::SymbolId,
-    types::Type,
+    types::{Prim, Type},
 };
 use std::rc::Rc;
 
@@ -2062,7 +2062,23 @@ impl<'a> Machine<'a> {
                         Callee::Scalar(op) => {
                             scope.builtin = true;
                             let primitive;
+                            let specialized;
                             let result = match &call.evidence {
+                                Some(crate::core::operation::Operation::Numeric {
+                                    result, ..
+                                }) if matches!(result, Type::Var(_)) => {
+                                    specialized = eval.type_at(result, self.active.env);
+                                    if !matches!(
+                                        specialized,
+                                        Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
+                                    ) {
+                                        return Err(invariant(
+                                            span,
+                                            "verified numeric call has no scalar type evidence",
+                                        ));
+                                    }
+                                    &specialized
+                                }
                                 Some(crate::core::operation::Operation::Numeric {
                                     result, ..
                                 }) => result,

@@ -282,6 +282,18 @@ existing invocation evidence. Differential tests cover reordered fields,
 forwarding, partial application and returned rows. Additional row
 exclusions and other row operations still need qualification.
 
+## Constrained scalar arithmetic — D-B02
+
+Strict composed actions own same-type scalar addition and multiplication
+under quantified Num and Exact constraints. The checked operand and
+result types must agree with the lexical declaration. Image admission
+checks class membership at user references and call sites, and VM
+dispatch specializes the result from the invocation's type evidence.
+Differential tests cover all five numeric domains, forwarding, references,
+partial application, work cutoffs, and rejection of forged instances.
+Other constrained scalar kernels and combinations of capability
+constraints still need coverage.
+
 ## Rigid record-type equivalence — D-B12
 
 Checked closed record types compare rigidly by label, without binding

@@ -227,6 +227,7 @@ impl<'a> Lower<'a> {
             self.constructor_scopes = Some(constructor_evidence::ConstructorScopes::derive(
                 self.source,
                 &self.evidence_scopes.as_ref()?.parents,
+                self.strict_action_claims,
             )?);
         }
         self.constructor_scopes.as_ref()?.authority(
@@ -1063,10 +1064,16 @@ impl<'a> Lower<'a> {
                 let callee = match target {
                     Target::Builtin(op)
                         if scalar_kernel(*op)
-                            && scalar(&node.ty).is_some()
-                            && args
-                                .iter()
-                                .all(|arg| scalar(&self.source.node(*arg).ty).is_some()) =>
+                            && (scalar(&node.ty).is_some()
+                                && args
+                                    .iter()
+                                    .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
+                                || self.strict_action_claims
+                                    && self.active_owner.as_ref().is_some_and(
+                                        |(owner, _, _)| {
+                                            numeric_evidence::scalar_call(self.source, *owner, node)
+                                        },
+                                    )) =>
                     {
                         Callee::Scalar(*op)
                     }
@@ -1859,7 +1866,8 @@ impl<'a> Lower<'a> {
             .constraints
             .iter()
             .all(|witness| witness.class == crate::types::Class::Applicative)
-            || self.image.generic_calls() && constructor_evidence::definition(def).is_some())
+            || self.image.generic_calls() && constructor_evidence::definition(def).is_some()
+            || self.strict_action_claims && numeric_evidence::definition(def))
             && (def.scheme.row_lacks.is_empty()
                 || self.strict_action_claims && structural_row_contract(def))
             && !self

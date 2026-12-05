@@ -542,8 +542,12 @@ impl<'a> Verify<'a> {
             admit_seeded_choices: false,
             strict_action_claims,
             call_evidence: if image.generic_calls() {
-                call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
-                    .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
+                call_evidence::CallEvidence::admit(
+                    source,
+                    !image.action_imports.is_empty(),
+                    strict_action_claims,
+                )
+                .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
             } else {
                 Default::default()
             },
@@ -574,6 +578,7 @@ impl<'a> Verify<'a> {
                         .as_ref()
                         .expect("complete scopes")
                         .parents,
+                    strict_action_claims,
                 )
                 .ok_or_else(|| invalid("unproved source constructor-evidence scopes"))?,
             );
@@ -837,6 +842,7 @@ impl<'a> Verify<'a> {
                         .any(|witness| witness.class != crate::types::Class::Applicative)
                         && !(self.image.generic_calls()
                             && constructor_evidence::definition(def).is_some())
+                        && !(self.strict_action_claims && numeric_evidence::definition(def))
                         || !(def.scheme.row_lacks.is_empty()
                             || self.strict_action_claims && structural_row_contract(def))
                         || self.source.shape_contracts(def.symbol).is_some()
@@ -1844,10 +1850,16 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)
-                            && scalar(&node.ty).is_some()
-                            && args
-                                .iter()
-                                .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
+                            && (scalar(&node.ty).is_some()
+                                && args
+                                    .iter()
+                                    .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
+                                || self.strict_action_claims
+                                    && numeric_evidence::scalar_call(
+                                        self.source,
+                                        frame.owner.origin,
+                                        node,
+                                    ))
                             && crate::builtins::for_operation(*op)
                                 .is_some_and(|b| b.arity == args.len()) =>
                     {

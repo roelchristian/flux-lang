@@ -128,7 +128,11 @@ fn actions_with_claims(
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
     }
-    lower.call_evidence = call_evidence::CallEvidence::admit(source, !imports.is_empty())?;
+    lower.call_evidence = call_evidence::CallEvidence::admit(
+        source,
+        !imports.is_empty(),
+        lower.strict_action_claims,
+    )?;
     lower.image.action_imports = imports;
     // Set the root mode before interning any action-bearing checked types.
     let root = FunctionId(0);
@@ -153,9 +157,9 @@ fn actions_with_claims(
                 def,
             );
             if lower.decls.len() != before + 1
-                || !def.scheme.constraints.is_empty()
-                    && !lower.call_evidence.has_named(def.symbol)
-                    && constructor_evidence::definition(def).is_none()
+                || !lower
+                    .call_evidence
+                    .covers_contract(def, lower.strict_action_claims)
             {
                 return None;
             }
@@ -196,8 +200,9 @@ fn actions_with_claims(
                             def,
                         );
                         if lower.decls.len() != before + 1
-                            || !def.scheme.constraints.is_empty()
-                                && constructor_evidence::definition(def).is_none()
+                            || !lower
+                                .call_evidence
+                                .covers_contract(def, lower.strict_action_claims)
                         {
                             return None;
                         }
