@@ -337,6 +337,8 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
             total(&[metrics.vm_shape_calls, metrics.vm_shape_returns]),
         ),
         ("pattern_match", metrics.vm_match_dispatched),
+        ("typed_propagation", metrics.vm_propagate),
+        ("stream_pull", metrics.vm_stream_pulls),
         (
             "native_callback",
             total(&[
@@ -508,6 +510,8 @@ mod tests {
             "suspend",
             "shape_guard",
             "pattern_match",
+            "typed_propagation",
+            "stream_pull",
             "native_callback",
             "native_kernel",
             "relational_kernel",
@@ -519,6 +523,8 @@ mod tests {
             (Event::VmNestedActionConstructed, "suspend"),
             (Event::VmShapeCall, "shape_guard"),
             (Event::VmMatchDispatched, "pattern_match"),
+            (Event::VmPropagate, "typed_propagation"),
+            (Event::VmStreamPull, "stream_pull"),
             (Event::VmMapCallbackEnter, "native_callback"),
             (Event::VmNativeLeafCall, "native_kernel"),
             (Event::NucleusRelationalCall, "relational_kernel"),
@@ -528,9 +534,7 @@ mod tests {
             assert!(row["paths"][name].as_u64().unwrap() > 0, "{name}: {row}");
         }
         // No invented proxies for proof obligations without an event ABI.
-        for name in ["typed_propagation", "finalize", "stream_pull"] {
-            assert!(row["paths"].get(name).is_none());
-        }
+        assert!(row["paths"].get("finalize").is_none());
         assert_eq!(row["paths"]["tail_transfer"], 0);
     }
 

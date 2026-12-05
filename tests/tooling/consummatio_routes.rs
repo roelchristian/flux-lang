@@ -137,7 +137,40 @@ plan := stream.iterate &next 1z
         assert_eq!(row["reference_trace"]["complete"], true);
         assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
         assert_eq!(row["paths"]["stream_published"], 2);
+        assert_eq!(row["paths"]["stream_pull"], 4);
         assert_eq!(row["paths"]["stream_callback_entered"], 3);
         assert_eq!(row["paths"]["stream_callback_returned"], 3);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn strict_audit_counts_only_executed_typed_propagations() {
+    let directory = TempDir::with_script("consummatio-propagation-witness", "marker", "");
+    for generic in [false, true] {
+        for (fixture, expected) in [
+            ("benchmarks/qualification/transitus/provenance.flx", 2),
+            ("tests/fixtures/effects/continuatio/recover_fatal.flx", 0),
+        ] {
+            let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+            let sidecar = directory.join(format!("propagate-{generic}-{expected}.jsonl"));
+            let mut command = flux();
+            configure_execution(&mut command, generic, &[]);
+            let output = command
+                .args(["--backend", "vm"])
+                .arg(script)
+                .env("FLUX_BACKEND_AUDIT", &sidecar)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+                .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert_eq!(output.stdout, b"before\n");
+            let row: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+            assert_eq!(row["paths"]["typed_propagation"], expected);
+            assert_eq!(row["reference_eval_entries"], 0);
+            assert_eq!(row["unsupported_entries"], 0);
+        }
     }
 }

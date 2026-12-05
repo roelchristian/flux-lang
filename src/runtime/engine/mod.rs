@@ -155,6 +155,10 @@ impl Eval<'_> {
         }
     }
 
+    pub(super) fn record_owned_stream_pull(&self) {
+        self.record(measure::Event::VmStreamPull);
+    }
+
     /// Opaque native calls are synchronous Rust bridges; they cannot be
     /// trampolined as if they were ordinary checked user tail transfers.
     /// Bound *additional* native stack use since host entry, leaving room

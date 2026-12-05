@@ -937,6 +937,7 @@ impl CollectCursor {
         loop {
             match self.reader.drive(eval, input)? {
                 PullStep::Ready(Pull::Item(item)) => {
+                    eval.record_owned_stream_pull();
                     push_collect(&mut self.values, item, self.span)?;
                     input = PullInput::default();
                 }
