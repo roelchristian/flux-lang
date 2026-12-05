@@ -153,6 +153,7 @@ impl ExecutableModule {
             Callee::Pairwise(site) => (site.origin, 3),
             Callee::CellMap(site) => (site.origin, site.arity()),
             Callee::AxisReduction(site) => (site.origin, site.arity()),
+            Callee::DerivedContraction(site) => (site.origin, 6),
             Callee::MultiInput(site) => (site.origin, site.arity()),
             Callee::SeqBind(site) => (site.origin, 2),
             Callee::Join(site) => (site.origin, 4),

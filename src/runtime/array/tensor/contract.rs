@@ -8,6 +8,7 @@ use super::{
     layout::{dims_at, Axes},
     ordered,
 };
+use std::collections::VecDeque;
 
 /// The common lexical axes, cell shape and ordered output frame. Work,
 /// typed callbacks and output allocation are admitted by the caller.
@@ -128,59 +129,190 @@ pub(super) fn derived(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let Geometry {
-        left_axes,
-        right_axes,
-        left_cell,
-        right_frame,
-        shape,
-        len,
-    } = Geometry::admit(
-        left_axes,
-        right_axes,
-        left,
-        right,
-        "paired contraction axes must have matching dimensions",
-        span,
-    )?;
-    if len == 0 {
-        return Dense::pack(shape, [].into(), span);
+    let mut work = DerivedContraction::new(left_axes, right_axes, left, right, eval, span)?;
+    let mut returned = None;
+    loop {
+        returned = Some(match work.advance(returned, span)? {
+            DerivedStep::Pair([a, b]) => {
+                eval.apply_dyadic(pair, (a, left_ty), (b, right_ty), item, span)?
+            }
+            DerivedStep::Fold([a, b]) => {
+                eval.apply_dyadic(reduce, (a, item), (b, item), item, span)?
+            }
+            DerivedStep::Done => return work.finish(span),
+        });
     }
-    let width = volume(&left_cell, span)?;
-    let work = width
-        .checked_mul(2)
-        .and_then(|w| len.checked_mul(w.max(1)))
-        .ok_or_else(|| error(span, "prototype execution limit exhausted"))?;
-    eval.charge_work(work, span)?;
-    let right_count = volume(&right_frame, span)?;
-    let left = ordered::view(left, &left_axes, span)?;
-    let left = dense(&left, span)?;
-    let right = ordered::view(right, &right_axes, span)?;
-    let right = dense(&right, span)?;
-    let lease = resources::reserve_for::<V>(len).map_err(|e| error(span, e))?;
-    let _scratch = resources::reserve_for::<V>(width).map_err(|e| error(span, e))?;
-    let mut output = Vec::with_capacity(len);
-    let mut mapped = Vec::with_capacity(width);
-    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
-    for index in 0..len {
-        checkpoint.step().map_err(|e| error(span, e))?;
-        let ls = ordered::lane(left, index / right_count, width);
-        let rs = ordered::lane(right, index % right_count, width);
-        for (a, b) in ls.zip(rs) {
-            checkpoint.step().map_err(|e| error(span, e))?;
-            mapped.push(eval.apply_dyadic(pair, (a, left_ty), (b, right_ty), item, span)?);
+}
+
+pub(in crate::hir_eval) enum DerivedStep {
+    Pair([V; 2]),
+    Fold([V; 2]),
+    Done,
+}
+
+pub(in crate::hir_eval) struct DerivedContraction {
+    shape: Rc<[usize]>,
+    cells: Option<DerivedCells>,
+}
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Start,
+    Map,
+    Reduce,
+}
+
+struct DerivedCells {
+    left: Rc<Dense>,
+    right: Rc<Dense>,
+    width: usize,
+    right_count: usize,
+    len: usize,
+    cell: usize,
+    pair: usize,
+    left_start: usize,
+    right_start: usize,
+    phase: Phase,
+    output: Vec<V>,
+    mapped: VecDeque<V>,
+    checkpoint: crate::hir_eval::cancellation::Periodic,
+    lease: resources::MemoryReservation,
+    _scratch: resources::MemoryReservation,
+}
+
+impl DerivedContraction {
+    pub(in crate::hir_eval) fn new(
+        left_axes: &V,
+        right_axes: &V,
+        left: &Dense,
+        right: &Dense,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<Self> {
+        let Geometry {
+            left_axes,
+            right_axes,
+            left_cell,
+            right_frame,
+            shape,
+            len,
+        } = Geometry::admit(
+            left_axes,
+            right_axes,
+            left,
+            right,
+            "paired contraction axes must have matching dimensions",
+            span,
+        )?;
+        if len == 0 {
+            return Ok(Self { shape, cells: None });
         }
-        let mut mapped = mapped.drain(..);
-        let result = mapped
-            .next()
-            .map(|first| {
-                mapped.try_fold(first, |acc, value| {
-                    checkpoint.step().map_err(|e| error(span, e))?;
-                    eval.apply_dyadic(reduce, (acc, item), (value, item), item, span)
-                })
-            })
-            .transpose()?;
-        output.push(V::Optional(result.map(Rc::new)));
+        let width = volume(&left_cell, span)?;
+        let work = width
+            .checked_mul(2)
+            .and_then(|w| len.checked_mul(w.max(1)))
+            .ok_or_else(|| error(span, "prototype execution limit exhausted"))?;
+        eval.charge_work(work, span)?;
+        let right_count = volume(&right_frame, span)?;
+        let V::Dense(left) = ordered::view(left, &left_axes, span)? else {
+            return Err(super::super::invariant(
+                span,
+                "contraction lost its left view",
+            ));
+        };
+        let V::Dense(right) = ordered::view(right, &right_axes, span)? else {
+            return Err(super::super::invariant(
+                span,
+                "contraction lost its right view",
+            ));
+        };
+        let lease = resources::reserve_for::<V>(len).map_err(|why| error(span, why))?;
+        let scratch = resources::reserve_for::<V>(width).map_err(|why| error(span, why))?;
+        Ok(Self {
+            shape,
+            cells: Some(DerivedCells {
+                left,
+                right,
+                width,
+                right_count,
+                len,
+                cell: 0,
+                pair: 0,
+                left_start: 0,
+                right_start: 0,
+                phase: Phase::Start,
+                output: Vec::with_capacity(len),
+                mapped: VecDeque::with_capacity(width),
+                checkpoint: crate::hir_eval::cancellation::Periodic::new(),
+                lease,
+                _scratch: scratch,
+            }),
+        })
     }
-    Dense::pack_values_reserved(shape, output, lease, span)
+
+    pub(in crate::hir_eval) fn advance(
+        &mut self,
+        returned: Option<V>,
+        span: Span,
+    ) -> R<DerivedStep> {
+        let Some(cells) = &mut self.cells else {
+            return Ok(DerivedStep::Done);
+        };
+        cells.advance(returned, span)
+    }
+
+    pub(in crate::hir_eval) fn finish(self, span: Span) -> R<V> {
+        if let Some(cells) = self.cells {
+            return Dense::pack_values_reserved(self.shape, cells.output, cells.lease, span);
+        }
+        Dense::pack(self.shape, [].into(), span)
+    }
+}
+
+impl DerivedCells {
+    fn advance(&mut self, mut returned: Option<V>, span: Span) -> R<DerivedStep> {
+        loop {
+            match self.phase {
+                Phase::Start if self.cell == self.len => return Ok(DerivedStep::Done),
+                Phase::Start => {
+                    self.checkpoint.step().map_err(|why| error(span, why))?;
+                    self.pair = 0;
+                    self.left_start = self.cell / self.right_count * self.width;
+                    self.right_start = self.cell % self.right_count * self.width;
+                    self.phase = Phase::Map;
+                }
+                Phase::Map => {
+                    if let Some(value) = returned.take() {
+                        self.mapped.push_back(value);
+                    }
+                    if self.pair < self.width {
+                        // As in the reference loop, read both mapped operands
+                        // before the periodic checkpoint, then start the callback.
+                        let left = self.left.value(self.left_start + self.pair);
+                        let right = self.right.value(self.right_start + self.pair);
+                        self.checkpoint.step().map_err(|why| error(span, why))?;
+                        self.pair += 1;
+                        return Ok(DerivedStep::Pair([left, right]));
+                    }
+                    returned = self.mapped.pop_front();
+                    self.phase = Phase::Reduce;
+                }
+                Phase::Reduce => {
+                    if let Some(value) = self.mapped.pop_front() {
+                        self.checkpoint.step().map_err(|why| error(span, why))?;
+                        let acc = returned.take().ok_or_else(|| {
+                            super::super::invariant(
+                                span,
+                                "contraction lost its checked accumulator",
+                            )
+                        })?;
+                        return Ok(DerivedStep::Fold([acc, value]));
+                    }
+                    self.output.push(V::Optional(returned.take().map(Rc::new)));
+                    self.cell += 1;
+                    self.phase = Phase::Start;
+                }
+            }
+        }
+    }
 }

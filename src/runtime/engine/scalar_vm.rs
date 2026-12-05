@@ -58,7 +58,9 @@ mod axis_reduction_demand;
 mod cell_map_demand;
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod consummatio_sort_tests;
+mod derived_contraction_demand;
 mod distinct_by_demand;
+mod dyadic_demand;
 mod filter_demand;
 mod inclusive_scan_demand;
 mod join_demand;
@@ -259,6 +261,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
                     | Callee::AxisReduction(_)
+                    | Callee::DerivedContraction(_)
                     | Callee::MultiInput(_)
                     | Callee::SeqBind(_)
                     | Callee::Join(_)
@@ -1738,6 +1741,7 @@ impl<'a> Machine<'a> {
                             Callee::Pairwise(_) => "array_pairwise",
                             Callee::CellMap(_) => "array_cell_map",
                             Callee::AxisReduction(_) => "array_axis_reduction",
+                            Callee::DerivedContraction(_) => "array_derived_contraction",
                             Callee::MultiInput(_) => "array_multi_input",
                             Callee::SeqBind(_) => "sequence_bind",
                             Callee::Join(_) => "join_keys",
@@ -2157,6 +2161,10 @@ impl<'a> Machine<'a> {
                         Callee::AxisReduction(site) => {
                             scope.builtin = true;
                             self.axis_reduction_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::DerivedContraction(site) => {
+                            scope.builtin = true;
+                            self.derived_contraction_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;

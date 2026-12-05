@@ -35,6 +35,8 @@ pub(crate) use map_site::{
     MapSite,
 };
 mod axis_reduction_site;
+mod derived_contraction_site;
+pub(crate) use derived_contraction_site::DerivedContractionSite;
 mod cell_map_site;
 pub(crate) use axis_reduction_site::AxisReductionSite;
 mod multi_input_site;
@@ -312,6 +314,7 @@ pub(crate) enum Callee {
     Pairwise(PairwiseSite),
     CellMap(CellMapSite),
     AxisReduction(AxisReductionSite),
+    DerivedContraction(DerivedContractionSite),
     MultiInput(MultiInputSite),
     SeqBind(SeqBindSite),
     Join(JoinSite),

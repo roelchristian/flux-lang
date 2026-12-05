@@ -1,7 +1,8 @@
 //! Advance dense accumulator callbacks in the kernel's checked lane order.
 use super::super::{call_args::CallArgs, type_heap_bytes};
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    dyadic_demand::{DyadicReturn, DyadicStage},
+    native_demand::{NativeFamily, NativePending, NativeStep},
     *,
 };
 use crate::{
@@ -154,45 +155,20 @@ impl AxisWork {
     }
 }
 
-enum Stage {
-    Prefix { item: V, mark: usize },
-    Item { mark: Option<usize> },
-}
-
 pub(super) struct AxisReductionPending {
     state: AxisWork,
     span: Span,
     callback: V,
     signature: Type,
-    stage: Stage,
+    stage: DyadicStage,
     _storage: resources::MemoryReservation,
 }
 
 impl AxisReductionPending {
-    fn request(mut self: Box<Self>, eval: &Eval<'_>, [accumulator, item]: [V; 2]) -> R<NativeStep> {
-        let span = self.span;
-        let request = if let Some(request) = NativeRequest::checked_scalar_dyadic(
-            &self.callback,
-            &self.signature,
-            || [accumulator.clone(), item.clone()],
-            span,
-            eval.backend,
-        )? {
-            self.stage = Stage::Item { mark: None };
-            request
-        } else {
-            self.stage = Stage::Prefix {
-                item,
-                mark: eval.frames.len(),
-            };
-            NativeRequest::checked(
-                &self.callback,
-                &self.signature,
-                accumulator,
-                span,
-                eval.backend,
-            )?
-        };
+    fn request(mut self: Box<Self>, eval: &Eval<'_>, pair: [V; 2]) -> R<NativeStep> {
+        let (request, stage) =
+            DyadicStage::request(eval, &self.callback, &self.signature, pair, self.span)?;
+        self.stage = stage;
         Ok(NativeStep::Call(
             request,
             NativePending::AxisReduction(self),
@@ -201,25 +177,12 @@ impl AxisReductionPending {
 
     pub(super) fn accept(mut self: Box<Self>, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         let span = self.span;
-        let Type::Fun(_, residual) = &self.signature else {
-            return Err(invariant(span, "axis reducer lost its checked signature"));
-        };
-        match std::mem::replace(&mut self.stage, Stage::Item { mark: None }) {
-            Stage::Prefix { item, mark } => {
-                let request = NativeRequest::checked(&value, residual, item, span, eval.backend)?;
-                self.stage = Stage::Item { mark: Some(mark) };
-                Ok(NativeStep::Call(
-                    request,
-                    NativePending::AxisReduction(self),
-                ))
-            }
-            Stage::Item { mark } => {
-                if let Some(mark) = mark {
-                    let Type::Fun(_, output) = residual.as_ref() else {
-                        return Err(invariant(span, "axis reducer lost its checked result type"));
-                    };
-                    eval.finish_checked_frame_scope(mark, &value, output);
-                }
+        match self.stage.accept(eval, &self.signature, value, span)? {
+            DyadicReturn::Request(request) => Ok(NativeStep::Call(
+                request,
+                NativePending::AxisReduction(self),
+            )),
+            DyadicReturn::Value(value) => {
                 if let Some(pair) = self.state.next(eval, Some(value), span)? {
                     self.request(eval, pair)
                 } else {
@@ -342,7 +305,7 @@ impl Machine<'_> {
                 span,
                 callback: callback.clone(),
                 signature,
-                stage: Stage::Item { mark: None },
+                stage: DyadicStage::Item { mark: None },
                 _storage: storage,
             })
             .request(eval, pair)?

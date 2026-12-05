@@ -447,6 +447,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_pairwise_callback_entries,
                 metrics.vm_cell_map_callback_entries,
                 metrics.vm_axis_reduction_callback_entries,
+                metrics.vm_derived_contraction_callback_entries,
                 metrics.vm_multi_input_callback_entries,
                 metrics.vm_distinct_by_callback_entries,
                 metrics.vm_seeded_prefix_entries,
@@ -514,6 +515,18 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         (
             "pairwise_callback_returned",
             metrics.vm_pairwise_callback_returns,
+        ),
+        (
+            "derived_contraction_callback_entered",
+            metrics.vm_derived_contraction_callback_entries,
+        ),
+        (
+            "derived_contraction_callback_returned",
+            metrics.vm_derived_contraction_callback_returns,
+        ),
+        (
+            "derived_contraction_published",
+            metrics.vm_derived_contraction_publications,
         ),
         ("pairwise_published", metrics.vm_pairwise_publications),
         (
