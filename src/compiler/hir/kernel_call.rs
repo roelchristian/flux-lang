@@ -144,6 +144,7 @@ impl NativeKernelSite {
         let operation = call.operation();
         let (root, focus) = match (operation, call.operands()) {
             (CoreOp::RecPath, [_]) => call.result().lens_parts()?,
+            (CoreOp::RecThen, [_, _]) if strict => call.result().lens_parts()?,
             (CoreOp::RecSet, [lens, _, _]) => program.node(*lens).ty.lens_parts()?,
             (CoreOp::RecGet | CoreOp::RecPreview, [lens, _]) if strict => {
                 program.node(*lens).ty.lens_parts()?
@@ -168,8 +169,8 @@ impl NativeKernelSite {
             || !row
                 .fields
                 .iter()
-                .all(|(_, field)| Self::leaf_type_domain(field, open))
-            || !Self::leaf_type_domain(focus, open)
+                .all(|(_, field)| Self::leaf_type_domain(field, strict))
+            || !Self::leaf_type_domain(focus, strict)
         {
             return None;
         }

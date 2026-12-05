@@ -296,7 +296,9 @@ syntax passes its checked open-record operands through tuple application.
 Tests cover explicit lenses, generic replacement values, retained fields
 and field order, and rejection of a forged selector or residual row.
 Open table projection is also exercised with distinct checked column
-layouts. Strict lens reads support `rec.get` and `rec.preview` for open
+layouts. Strict images support `rec.then` when both lens endpoints
+and their shared intermediate type agree. The composed lens can read
+or update a nested field. `rec.get` and `rec.preview` support open
 records. An absent optional returns immediately, and an occupied optional
 retains the checked field type. Field removal is admitted when a direct
 record formal establishes every row exclusion. The verifier checks the

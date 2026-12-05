@@ -529,6 +529,63 @@ fn open_row_removal_rejects_unwitnessed_exclusions_and_changed_residuals() {
     assert!(!admit(&forged));
 }
 
+#[test]
+fn composed_record_lenses_preserve_generic_and_open_layouts() {
+    compare_instances(
+        r#"
+<< rec
+get(row:.{nested:.{value:~a, flag:b}, | ~r}):~a :=
+    rec.get (rec.then (rec.path &.nested) (rec.path &.value)) row
+change(row:.{nested:.{value:z, flag:b}, | ~r}):.{nested:.{value:z, flag:b}, | ~r} :=
+    rec.set (rec.then (rec.path &.nested) (rec.path &.value)) 23z row
+!^ =>
+    ! print (get .{extra := "side", nested := .{flag := 1b, value := 7z}})
+    ! print (get .{nested := .{value := "typed", flag := 1b}})
+    ! print (change .{extra := "side", nested := .{flag := 0b, value := 9z}})
+"#,
+        b"7\ntyped\n{extra := side; nested := {flag := 0b; value := 23}}\n",
+    );
+}
+
+#[test]
+fn composed_record_lenses_reject_a_mismatched_intermediate_type() {
+    let parsed = parser::parse(
+        "<< rec\nget(row:.{nested:.{value:z}, | ~r}):z := rec.get (rec.then (rec.path &.nested) (rec.path &.value)) row",
+    ).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let (index, inner) = source
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(index, node)| {
+            if let ExprKind::Call(Target::Builtin(CoreOp::RecThen), args) = &node.kind {
+                let [_, inner] = args.as_slice() else {
+                    return None;
+                };
+                Some((ExprId(index), *inner))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let admit = |source: &HirProgram, strict| {
+        super::super::NativeKernelSite::admit_record_lens(
+            ExecutionIr::from_prepared(source),
+            index,
+            strict,
+        )
+        .is_some()
+    };
+    assert!(admit(&source, true));
+    assert!(!admit(&source, false));
+    let Type::Applied(_, args) = &mut source.arena[inner.0].ty else {
+        unreachable!()
+    };
+    args[0] = Type::Prim(Prim::Z);
+    assert!(!admit(&source, true));
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
