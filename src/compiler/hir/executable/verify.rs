@@ -1837,6 +1837,12 @@ impl<'a> Verify<'a> {
                                     && code.variables.is_empty()
                                     && self.image.capture_heads(function).next().is_none())
                                 .then_some(function)
+                            })
+                            .or_else(|| {
+                                self.image
+                                    .generic_calls()
+                                    .then(|| ContextSite::admit_dynamic(self.source, id))
+                                    .flatten()
                             }) == Some(actual) =>
                     {
                         false

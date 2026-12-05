@@ -1116,17 +1116,20 @@ impl<'a> Lower<'a> {
                     Target::Builtin(op)
                         if self.image.general_actions() && ContextSite::supports(*op) =>
                     {
-                        Callee::Context(ContextSite::admit(
-                            self.source,
-                            id,
-                            &self.captura,
-                            |body| {
+                        Callee::Context(
+                            ContextSite::admit(self.source, id, &self.captura, |body| {
                                 let function = *self.bodies.get(&body)?;
                                 let decl = self.decls.get(function.0 as usize)?;
                                 (decl.formals.len() == 1 && decl.variables.is_empty())
                                     .then_some(function)
-                            },
-                        )?)
+                            })
+                            .or_else(|| {
+                                self.image
+                                    .generic_calls()
+                                    .then(|| ContextSite::admit_dynamic(self.source, id))
+                                    .flatten()
+                            })?,
+                        )
                     }
                     Target::Contextual(CoreOp::Map, head)
                         if self.image.generic_calls()

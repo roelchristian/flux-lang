@@ -184,8 +184,10 @@ return proof permits it and retains ordinary guarded-return semantics.
 Lexically witnessed Action Functor mapping constructs an inert context
 plan with the verified map origin. Forcing it checks the retained callback
 against the active image, then uses the context cursor for the source
-action and the callback. The same suspension can be forced repeatedly.
-Other Action operations, authored nominal methods, and Action callbacks
+action and the callback. The same suspension can be forced repeatedly. Ordinary act.map and
+act.bind also accept typed callable and Action parameters in complete
+images. The context cursor checks the Action returned by bind before
+forcing it. Other Action operations, authored nominal methods, and Action callbacks
 that start a nested native terminal still need separate coverage.
 
 Generic query materialization also covers Project, Filter, Join, and

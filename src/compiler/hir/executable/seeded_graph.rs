@@ -72,6 +72,9 @@ impl SeededGraph {
             Callee::Context(site) => {
                 // Context stages have the same fully-owned demand obligation.
                 self.seeded[owner] = true;
+                if site.is_dynamic_action() {
+                    self.dynamic.push(owner);
+                }
                 if let Some(target) = site.callback {
                     edge(target);
                 }

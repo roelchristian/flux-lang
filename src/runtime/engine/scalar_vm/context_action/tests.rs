@@ -339,14 +339,23 @@ fail(x:z):z := // x 0z
     ! print "after"
 "#;
 
+const DYNAMIC_ACTIONS: &str =
+    include_str!("../../../../../tests/fixtures/consummatio/dynamic-action-map-bind.flx");
+
 #[test]
 fn action_functor_matches_reference_work_polls_and_effects() {
+    let bind_failure = DYNAMIC_ACTIONS.replace("+ x 10z", "// x 0z");
     for (source, expected) in [
         (
             ACTION_FUNCTOR,
             b"constructed\nsource\n7\nsource\n7\nsource\n10\n".as_slice(),
         ),
         (ACTION_FUNCTOR_FAILURE, b"constructed\nsource\n".as_slice()),
+        (
+            DYNAMIC_ACTIONS,
+            b"constructed\nsource\nnext\n14\nsource\nnext\n14\n".as_slice(),
+        ),
+        (&bind_failure, b"constructed\nsource\nnext\n".as_slice()),
     ] {
         let syntax = parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();

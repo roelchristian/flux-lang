@@ -250,6 +250,38 @@ second := #: .{ id := [3z 4z] }
         include_str!("../../../../../benchmarks/qualification/transitus/actio-ii/mixed.flx");
 
     #[test]
+    fn dynamic_action_sites_reject_foreign_operation_and_payload() {
+        let source =
+            include_str!("../../../../../tests/fixtures/consummatio/dynamic-action-map-bind.flx");
+        let parsed = crate::parser::parse(source).unwrap();
+        let checked = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+        let ir = checked.execution_ir();
+        let mut image = lower::actions_with_imports(ir, Vec::new()).unwrap();
+        super::super::module_with_local_streams(ir, &image).unwrap();
+        let (index, site) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::Context(site)
+                    if site.op == CoreOp::ActionMap && site.is_dynamic_action() =>
+                {
+                    Some((index, site))
+                }
+                _ => None,
+            })
+            .unwrap();
+        image.sites[index].callee = Callee::Context(ContextSite {
+            op: CoreOp::ActionBind,
+            ..site
+        });
+        assert!(super::super::module_with_local_streams(ir, &image).is_err());
+        let mut forged = ir.program().clone();
+        forged.arena[site.origin.0].ty = Type::Action(Box::new(Type::Prim(Prim::S)));
+        assert!(ContextSite::admit_dynamic(&forged, site.origin).is_none());
+    }
+
+    #[test]
     fn rejects_a_guarded_root_leaf_claimed_for_a_different_force() {
         let parsed =
             crate::parser::parse("!^ =>\n    ! print \"first\"\n    ! print \"second\"\n").unwrap();

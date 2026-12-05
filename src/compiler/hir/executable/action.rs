@@ -69,8 +69,46 @@ impl ContextSite {
         }
     }
 
-    pub(crate) fn is_action_functor(self) -> bool {
-        self.op == CoreOp::ActionMap && self.callback.is_none()
+    pub(crate) fn is_dynamic_action(self) -> bool {
+        matches!(self.op, CoreOp::ActionMap | CoreOp::ActionBind) && self.callback.is_none()
+    }
+
+    /// Complete callable images may resolve ordinary map/bind callbacks
+    /// at force time. Verify the constructor and its payload relation here.
+    pub(super) fn admit_dynamic(source: &HirProgram, id: ExprId) -> Option<Self> {
+        let node = source.arena.get(id.0)?;
+        let ExprKind::Call(Target::Builtin(op @ (CoreOp::ActionMap | CoreOp::ActionBind)), args) =
+            &node.kind
+        else {
+            return None;
+        };
+        let [callback, child] = args.as_slice() else {
+            return None;
+        };
+        if node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || !matches!(&node.evidence, Some(Operation::Builtin(name))
+                if crate::builtins::for_operation(*op).is_some_and(|entry| name == entry.canonical))
+        {
+            return None;
+        }
+        let (Type::Fun(from, to), Type::Action(input), Type::Action(output)) = (
+            &source.node(*callback).ty,
+            &source.node(*child).ty,
+            &node.ty,
+        ) else {
+            return None;
+        };
+        let expected = if *op == CoreOp::ActionMap {
+            output.as_ref()
+        } else {
+            &node.ty
+        };
+        (equivalent_type(from, input) && equivalent_type(to, expected)).then_some(Self {
+            origin: id,
+            op: *op,
+            callback: None,
+        })
     }
 
     pub(crate) fn leaf(op: CoreOp) -> bool {

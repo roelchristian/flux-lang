@@ -216,24 +216,31 @@ impl Machine<'_> {
                         "invalid checked context callback signature",
                     ));
                 };
-                let target = if site.is_action_functor() {
+                let target = if site.is_dynamic_action() {
                     if !self.image.code.generic_calls()
-                        || !eval.p.arena.get(site.origin.0).is_some_and(|node| {
-                            matches!(
-                                node.kind,
-                                ExprKind::Call(Target::Contextual(CoreOp::Map, _), _)
-                            )
-                        })
+                        || !eval
+                            .p
+                            .arena
+                            .get(site.origin.0)
+                            .is_some_and(|node| match node.kind {
+                                ExprKind::Call(Target::Builtin(operation), _) => {
+                                    operation == site.op
+                                }
+                                ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => {
+                                    site.op == CoreOp::ActionMap
+                                }
+                                _ => false,
+                            })
                     {
                         return Err(invariant(
                             child_span,
-                            "Action Functor has no verified map origin",
+                            "dynamic Action has no verified constructor origin",
                         ));
                     }
                     if super::captura::checked_fold_callback(&function, signature, child_span)? {
                         return Err(invariant(
                             child_span,
-                            "Action Functor callback needs a nested native force continuation",
+                            "dynamic Action callback needs a nested native force continuation",
                         ));
                     }
                     self.checked_native_callable(eval, &function, signature, child_span)?
@@ -265,7 +272,7 @@ impl Machine<'_> {
                     None,
                 )?;
                 let (body, env) = match pending {
-                    Evaluation::Value(value) if site.is_action_functor() => {
+                    Evaluation::Value(value) if site.is_dynamic_action() => {
                         eval.finish_frame_scope(mark, &value, |_| frame_free);
                         eval.finish_frame_scope(mark, &value, |_| frame_free);
                         eval.record(Event::VmContextCallbackEntered);
@@ -273,7 +280,7 @@ impl Machine<'_> {
                         return token.accept(Ok(value)).map(Some);
                     }
                     Evaluation::Next(body, env) | Evaluation::Guarded(body, env) => (body, env),
-                    Evaluation::ShapeReturn(body, env, shape) if site.is_action_functor() => {
+                    Evaluation::ShapeReturn(body, env, shape) if site.is_dynamic_action() => {
                         return_shape = Some(shape);
                         eval.record(Event::VmShapeCall);
                         (body, env)

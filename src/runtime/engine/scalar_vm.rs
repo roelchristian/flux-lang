@@ -252,7 +252,8 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Join(_)
                     | Callee::Filter(_)
                     | Callee::InclusiveScan(_)
-            ) || matches!(call.callee, Callee::Stream(site) if site.generic)
+            ) || matches!(call.callee, Callee::Context(site) if site.is_dynamic_action())
+                || matches!(call.callee, Callee::Stream(site) if site.generic)
                 || matches!(call.callee, Callee::Query(site) if site.generic)
                 || matches!(
                     call.callee,
