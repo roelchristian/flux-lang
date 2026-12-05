@@ -361,6 +361,13 @@ existing table constructor reads the declared schema, and materialized
 row values keep their authored field order. This also covers reordered
 table literals consumed immediately by an eager description.
 
+Verified generic callable images can carry a table whose row is a type
+variable. Template admission uses a structural row witness, and the
+signature matcher requires each concrete table-row substitution to have
+record or tuple shape. Forwarded and indirect calls retain the caller's
+row evidence. This lets `df.schema` and `df.describe` inspect the live
+schema through a generic wrapper, including on empty tables.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,
