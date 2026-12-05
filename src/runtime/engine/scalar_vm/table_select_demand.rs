@@ -129,11 +129,14 @@ impl Machine<'_> {
         let [callback, _] = call.operands() else {
             return Err(invariant(span, "invalid verified table projection arity"));
         };
-        let CallArgs::Binary([mapper, source @ V::Table(_)]) = args else {
+        let CallArgs::Binary([mapper, source]) = args else {
             return Err(invariant(
                 span,
                 "verified table projection lost its operands",
             ));
+        };
+        let V::Table(table) = &source else {
+            return Err(invariant(span, "verified table projection lost its table"));
         };
         let destination = self
             .image
@@ -150,9 +153,6 @@ impl Machine<'_> {
             .instance_schema(&output)
             .or_else(|| call.schema().cloned())
             .ok_or_else(|| invariant(span, "table projection lost its checked output layout"))?;
-        let V::Table(table) = &source else {
-            unreachable!("checked table operand")
-        };
         let next = if let Some(result) =
             crate::hir_eval::relational::project(eval, &mapper, table, &target, span)
         {

@@ -26,6 +26,7 @@ impl TableSelectSite {
             && node.callee_type.is_none()
             && matches!(&node.evidence, Some(crate::core::operation::Operation::Builtin(name))
                 if name == "df.select")
+            && matches!(mapped.as_ref(), Type::Record(_) | Type::Tuple(_))
             && equivalent_type(input, row)
             && equivalent_type(output, mapped)
             && call.schema() == Some(&layout))
