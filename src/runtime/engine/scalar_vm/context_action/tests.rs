@@ -346,6 +346,16 @@ const DYNAMIC_ACTIONS: &str =
 fn action_functor_matches_reference_work_polls_and_effects() {
     let map_reference =
         include_str!("../../../../../tests/fixtures/consummatio/lexical-action-map-reference.flx");
+    let map_reference_failure = map_reference.replace("+ x 1z", "// x 0z");
+    let pure_reference = r#"
+inc(x:n):n := + x 1n
+lift(f:~a -> ~b): ~m[~a] -> ~m[~b] | functor ~m := @ &@: f
+! =>
+    child := ! =>
+        6n
+    mapped := @ (lift &inc) child
+    ! mapped
+"#;
     let bind_failure = DYNAMIC_ACTIONS.replace("+ x 10z", "// x 0z");
     for (source, expected) in [
         (
@@ -356,6 +366,8 @@ fn action_functor_matches_reference_work_polls_and_effects() {
             map_reference,
             b"constructed\nsource\n7\nsource\n7\nsource\n8\n?1 4\n[5 7]\n".as_slice(),
         ),
+        (&map_reference_failure, b"constructed\nsource\n".as_slice()),
+        (pure_reference, b"".as_slice()),
         (ACTION_FUNCTOR_FAILURE, b"constructed\nsource\n".as_slice()),
         (
             DYNAMIC_ACTIONS,
