@@ -163,36 +163,23 @@ struct ReturnTo {
     side: usize,
 }
 
-/// One checked FlatMap demand. The immutable owner keeps both the callback
-/// and its admitted signature alive; the outer item is moved, not replayed.
-/// This packet carries no graph continuation or authority to resume a row.
+/// A yielded generator owns its exact immutable source and outer item.
 struct GeneratorDemand {
     owner: Rc<Plan>,
     argument: V,
 }
 
-impl GeneratorDemand {
-    // Keep the existing synchronous bridge. A later native-return driver
-    // will need a separate, independently checked graph resume destination.
-    #[inline(always)]
-    fn run(self, eval: &mut Eval<'_>) -> R<Rc<Plan>> {
-        let node = self.owner.node();
-        let Kind::FlatMap {
-            callback,
-            signature,
-            ..
-        } = &node.kind
-        else {
-            return Err(invariant(node.span, "invalid stream generator owner"));
-        };
-        match unary(eval, callback, signature, self.argument, node.span)? {
-            V::Stream(plan) => Ok(plan),
-            _ => Err(invariant(
-                node.span,
-                "stream generator returned a non-stream",
-            )),
-        }
-    }
+fn generator_callback(owner: &Plan) -> R<(&V, &Type, Span)> {
+    let node = owner.node();
+    let Kind::FlatMap {
+        callback,
+        signature,
+        ..
+    } = &node.kind
+    else {
+        return Err(invariant(node.span, "invalid stream generator owner"));
+    };
+    Ok((callback, signature, node.span))
 }
 
 enum Signal {
@@ -215,6 +202,7 @@ impl Signal {
 enum GraphStep {
     Done(Option<V>),
     Call { row: usize, demand: StageDemand },
+    Generate { row: usize, demand: GeneratorDemand },
 }
 
 pub(super) struct Graph {
@@ -336,18 +324,16 @@ impl Graph {
                     let (resume, value) = demand.run(eval)?;
                     step = self.accept(row, resume, eval, value)?;
                 }
+                GraphStep::Generate { row, demand } => {
+                    let (callback, signature, span) = generator_callback(&demand.owner)?;
+                    let value = unary(eval, callback, signature, demand.argument, span)?;
+                    step = self.accept_generator(row, demand.owner, eval, value)?;
+                }
             }
         }
     }
 
-    fn accept(
-        &mut self,
-        row: usize,
-        resume: StageReturn,
-        eval: &mut Eval<'_>,
-        value: V,
-    ) -> R<GraphStep> {
-        let span = resume.owner.node().span;
+    fn require_active(&self, row: usize, span: Span) -> R<()> {
         let active = self.route.last().map_or(0, |parent| {
             match self
                 .row(parent.row)
@@ -365,8 +351,47 @@ impl Graph {
                 "stream callback returns to a foreign graph route",
             ));
         }
+        Ok(())
+    }
+
+    fn accept(
+        &mut self,
+        row: usize,
+        resume: StageReturn,
+        eval: &mut Eval<'_>,
+        value: V,
+    ) -> R<GraphStep> {
+        self.require_active(row, resume.owner.node().span)?;
         let input = resume.accept(&mut self.row_mut(row).cursor, value)?;
         self.drive(row, Signal::Drive(input), eval)
+    }
+
+    fn accept_generator(
+        &mut self,
+        row: usize,
+        owner: Rc<Plan>,
+        eval: &mut Eval<'_>,
+        value: V,
+    ) -> R<GraphStep> {
+        let (_, _, span) = generator_callback(&owner)?;
+        self.require_active(row, span)?;
+        let active = self.row(row);
+        if !Rc::ptr_eq(&active.cursor.source, &owner)
+            || !matches!(
+                active.branch.as_ref().map(|branch| branch.children),
+                Some([Child::Open(_), Child::Unopened | Child::End])
+            )
+        {
+            return Err(invariant(
+                span,
+                "stream generator returns to a foreign source",
+            ));
+        }
+        let V::Stream(plan) = value else {
+            return Err(invariant(span, "stream generator returned a non-stream"));
+        };
+        self.open_generator(row, plan, eval, span)?;
+        self.drive(row, Signal::Source, eval)
     }
 
     fn drive(&mut self, mut id: usize, mut signal: Signal, eval: &mut Eval<'_>) -> R<GraphStep> {
@@ -455,10 +480,7 @@ impl Graph {
                                 owner: self.row(id).cursor.source.clone(),
                                 argument: value,
                             };
-                            let plan = demand.run(eval)?;
-                            self.open_generator(id, plan, eval, span)?;
-                            signal = Signal::Source;
-                            continue;
+                            return Ok(GraphStep::Generate { row: id, demand });
                         }
                         (Kind::FlatMap { .. }, _, value) => (None, value),
                         _ => unreachable!("checked branching source"),
@@ -633,6 +655,12 @@ impl GraphCollect {
                     return Ok(GraphCollectStep::Done(V::Sequence(
                         SharedValues::from_tracked(self.values),
                     )));
+                }
+                GraphStep::Generate { demand, .. } => {
+                    return Err(invariant(
+                        demand.owner.node().span,
+                        "stream source continuation is not VM-owned",
+                    ));
                 }
                 GraphStep::Call { row, demand } => {
                     return Ok(GraphCollectStep::Call {
