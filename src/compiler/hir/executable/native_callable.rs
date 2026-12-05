@@ -41,10 +41,9 @@ impl NativeCallableContract {
             return Some(Self::ValueTransport);
         }
         if contract.effect == Effect::Pure
-            && crate::hir::NativeKernelSite::leaf_type_domain(output, template)
-            && inputs
-                .iter()
-                .all(|input| crate::hir::NativeKernelSite::leaf_type_domain(input, template))
+            && crate::hir::NativeKernelSite::leaf_signature_domain(
+                operation, &inputs, output, template,
+            )
         {
             return Some(Self::Leaf);
         }

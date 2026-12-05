@@ -295,9 +295,7 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        if !Self::leaf_type_domain(call.result(), false)
-            || inputs.iter().any(|ty| !Self::leaf_type_domain(ty, false))
-        {
+        if !Self::leaf_signature_domain(operation, &inputs, call.result(), false) {
             return None;
         }
         let contract = spec.execution_contract(&inputs, call.result(), call.lift());
@@ -307,6 +305,24 @@ impl NativeKernelSite {
                 operation,
                 family: KernelFamily::Leaf,
             })
+    }
+
+    pub(crate) fn leaf_signature_domain(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        template: bool,
+    ) -> bool {
+        // Explain reads only the verified plan metadata. It never demands
+        // the row, even when the plan carries a nominal or generic row.
+        if operation == CoreOp::QueryExplain {
+            return matches!(inputs, [input] if input.query_row().is_some())
+                && *output == Type::Prim(Prim::S);
+        }
+        Self::leaf_type_domain(output, template)
+            && inputs
+                .iter()
+                .all(|input| Self::leaf_type_domain(input, template))
     }
 
     /// Shared representation boundary for a synchronous callback-free leaf.

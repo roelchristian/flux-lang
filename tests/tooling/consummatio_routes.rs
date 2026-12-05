@@ -370,3 +370,42 @@ plan := query.sort &key 0b (query.from rows)
         assert_eq!(row["paths"]["query_callback_returned"], 3);
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn query_explain_renders_deferred_plans_without_demand() {
+    let source = r#"<< query
+rows := #: .{key := [0z]}
+bad(row:.{key:z}):z := // 1z (.key row)
+plan := query.sort &bad 0b (query.from rows)
+describe(input:query[.{key:~a}]):s := query.explain input
+!^ =>
+    ! print (describe plan)
+    ! print (@ &query.explain plan)
+"#;
+    let directory = TempDir::with_script("consummatio-query-explain", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("query-explain-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let output = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"Sort asc <- Source\nSort asc <- Source\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["query_owned"], 0);
+        assert_eq!(row["paths"]["query_callback_entered"], 0);
+        assert_eq!(row["paths"]["query_published"], 0);
+    }
+}

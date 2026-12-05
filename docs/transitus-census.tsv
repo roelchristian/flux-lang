@@ -147,7 +147,7 @@ operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp Nu
 operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptOrElse OptResult OptZip
 operation.CoreOp	core-gap	Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
 operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Quantize QueryAggregate QueryAnti
-operation.CoreOp	core-gap	QueryExplain QueryJoin QueryLeft QuerySemi
+operation.CoreOp	core-gap	QueryJoin QueryLeft QuerySemi
 operation.CoreOp	core-gap	RecDrop RecGet RecMerge RecOver
 operation.CoreOp	core-gap	RecOverSome RecPreview RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	record-replacement	RecPath RecSet
@@ -172,6 +172,7 @@ operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum
 operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
 operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	startup-numeric-data	Range
+operation.CoreOp	native-leaf	QueryExplain
 operation.CoreOp	query-owned	QueryProfile
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
