@@ -172,6 +172,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(-3, 2, 1/2)\n(0, 3, 2)\n(720, 15, (8, 6), [2 2 3 5], 1b)\n(ok 2, err range, err range)\n(17, [2 6], [1 0 -1])\n[0]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/lifted-math.flx"),
+                0,
+                "([4 2], [4 2])\n([4 5], [0 0], [])\narray [2 2] [0 4 3 5]\n(array [2 1] [4 5], array [1 2] [3 5])\n[6 24 120]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

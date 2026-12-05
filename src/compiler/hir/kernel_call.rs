@@ -425,7 +425,53 @@ impl NativeKernelSite {
     /// construct. Purity alone does not authorize native execution: the
     /// operation must also prove it cannot invoke authored computations.
     pub(crate) fn admit_leaf(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        Self::admit_leaf_with_equality(ir, origin, closed_structural_equality)
+        Self::admit_lifted_math(ir, origin)
+            .or_else(|| Self::admit_leaf_with_equality(ir, origin, closed_structural_equality))
+    }
+
+    /// Admit only the exact sequence or dense lift selected from checked
+    /// operands. The shared kernel checks lengths, layout and arithmetic.
+    pub(super) fn admit_lifted_math(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::builtins::{Availability, Effect, Shape};
+
+        let call = ir.kernel_call(origin)?;
+        let mode = call.lift().filter(|mode| *mode != LiftMode::Scalar)?;
+        let operation = call.operation();
+        let spec = crate::builtins::for_operation(operation)?;
+        if !spec.callback_free_math()
+            || spec.shape != Shape::Elementwise
+            || spec.availability != Availability::Runtime
+            || spec.effect != Effect::Pure
+            || call.schema().is_some()
+            || call.source.callee_type.is_some()
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &ir.program().node(*id).ty)
+            .collect();
+        if spec.arity != inputs.len()
+            || super::lift_for_call(
+                operation,
+                call.operands(),
+                &ir.program().arena,
+                call.result(),
+            ) != Ok(Some(mode))
+            || !Self::leaf_type_domain(call.result(), false)
+            || !inputs.iter().all(|ty| Self::leaf_type_domain(ty, false))
+            || super::validate::mathesis_signature(spec, &inputs, call.result(), call.span())
+                .is_err()
+        {
+            return None;
+        }
+        Some(Self {
+            origin,
+            operation,
+            family: KernelFamily::Leaf,
+        })
     }
 
     pub(super) fn admit_leaf_with_equality(

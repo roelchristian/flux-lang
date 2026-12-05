@@ -2,7 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
-policy	mathesis-owned	mixed	Scalar elementary, transcendental and number-theory calls and polynomial kernels use checked catalog signatures, with the original checked outcomes, fatal diagnostics and resource accounting.	src/core/registry/math.rs	fn callback_free_math(
+policy	mathesis-owned	mixed	Scalar elementary, transcendental and number-theory calls and polynomial kernels use checked catalog signatures. Elementwise math also verifies the exact sequence or dense lift while retaining shared shape, fault and resource checks.	src/core/registry/math.rs	fn callback_free_math(
 policy	sequence-traversal-owned	mixed	Strict and complete images schedule live callbacks over ordinary sequences. Optional and Result stop on the first typed failure. Sequence traversal stops at an empty choice and admits the product after all preceding choices.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn sequence_traversal_operation(
 policy	sequence-applicative-owned	mixed	Verified sequence application preserves function-major order. Lift2 completes every first stage before the shared product reservation and right-stage callbacks.	src/runtime/engine/scalar_vm/sequence_applicative_demand.rs	fn sequence_applicative_operation(
 policy	partial-context-owned	mixed	Verified Optional and Result operations select checked callback stages and retain the original containers until return.	src/runtime/engine/scalar_vm/partial_context_demand.rs	fn partial_context_operation(

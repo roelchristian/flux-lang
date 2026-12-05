@@ -1,0 +1,14 @@
+<< math
+
+steps := math.gcd [-12z 18z] 8z
+sine(xs:[r]):[r] := math.sin xs
+empty : [r] := []
+left := form [2n 1n] [0r 3r]
+right := form [1n 2n] [0r 4r]
+
+!^ =>
+    ! print (steps, math.gcd 8z [-12z 18z])
+    ! print (math.hypot [0r 3r] [4r 4r], sine [0r 0r], sine empty)
+    ! print (math.hypot left right)
+    ! print (math.hypot left 4r, math.hypot 3r right)
+    ! print (math.fact [3n 4n 5n])
