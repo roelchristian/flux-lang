@@ -271,6 +271,14 @@ impl ExecutableModule {
                             && matches!(target.origin, Origin::Named { .. })
                             && resume.0 == at.0.checked_add(2)?
                     }
+                    Callee::Map(site) => {
+                        site.origin == instruction.source
+                            && site.method.is_some_and(|(_, function)| function == callee)
+                            && matches!(target.origin, Origin::Named { .. })
+                            && target.arity == 2
+                            && descriptor.operands.len() == 2
+                            && resume.0 == at.0.checked_add(2)?
+                    }
                     Callee::CapturedChoice(targets) => targets.iter().any(|t| {
                         t.function == callee && t.bound.checked_add(1) == Some(target.arity)
                     }),

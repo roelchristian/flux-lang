@@ -28,10 +28,11 @@ impl Verify<'_> {
         let (scope, root) = self.image.closed_root_action().expect("action mode");
         if self.source.entry != Some(scope)
             || self.actions.get(&scope) != Some(&root)
-            || self
-                .source
-                .early_callables()
-                .is_some_and(|plan| !plan.positions.is_empty())
+            || !self.strict_action_claims
+                && self
+                    .source
+                    .early_callables()
+                    .is_some_and(|plan| !plan.positions.is_empty())
         {
             return Err(invalid("invalid root action claim or evidence"));
         }

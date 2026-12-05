@@ -257,9 +257,9 @@ fn module_with_policy(
         return Err(diagnose(Span::default(), message));
     }
     image.verify_action_imports(ir, startup)?;
-    let mut verifier = Verify::new(ir.program(), image)?;
+    let strict_action_claims = stream_claims != StreamClaims::None && image.general_actions();
+    let mut verifier = Verify::new(ir.program(), image, strict_action_claims)?;
     verifier.local_stream_aliases = stream_claims == StreamClaims::Local && image.general_actions();
-    verifier.admit_dynamic_actions = stream_claims != StreamClaims::None && image.general_actions();
     if stream_claims == StreamClaims::ComposedLocalReturned {
         let proof = startup
             .map(|plan| plan.composed_local_return(ir, &image.action_imports))
@@ -420,7 +420,7 @@ struct Verify<'a> {
     captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     admit_seeded_choices: bool,
-    admit_dynamic_actions: bool,
+    strict_action_claims: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -472,7 +472,11 @@ impl<'a> Verify<'a> {
         })
     }
 
-    fn new(source: &'a HirProgram, image: &'a ExecutableModule) -> Result<Self, Error> {
+    fn new(
+        source: &'a HirProgram,
+        image: &'a ExecutableModule,
+        strict_action_claims: bool,
+    ) -> Result<Self, Error> {
         let invalid = |message| diagnose(Span::default(), message);
         if source.arena.len() > MAX_NODES
             || source.groups.len() > MAX_NODES
@@ -536,7 +540,7 @@ impl<'a> Verify<'a> {
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             admit_seeded_choices: false,
-            admit_dynamic_actions: false,
+            strict_action_claims,
             call_evidence: if image.generic_calls() {
                 call_evidence::CallEvidence::admit(source, !image.action_imports.is_empty())
                     .ok_or_else(|| invalid("unproved lexical constructor evidence"))?
@@ -1842,7 +1846,7 @@ impl<'a> Verify<'a> {
                                 .then_some(function)
                             })
                             .or_else(|| {
-                                self.admit_dynamic_actions
+                                self.strict_action_claims
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
                                     .flatten()
                             }) == Some(actual) =>
@@ -1859,6 +1863,19 @@ impl<'a> Verify<'a> {
                         if self.image.islands && self.query_site(id) == Some(actual) =>
                     {
                         false
+                    }
+                    (
+                        Target::NominalContext(crate::core::operation::ContextMethod::Map, method),
+                        Callee::Map(actual),
+                    ) if self.strict_action_claims => {
+                        let expected = self.callables.get(method).and_then(|&function| {
+                            let declaration = self.owners.get(function.0 as usize)?.origin;
+                            MapSite::admit_authored(self.source, id, declaration, function)
+                        });
+                        if expected != Some(actual) {
+                            return Err(invalid("invalid authored map method or signature"));
+                        }
+                        true
                     }
                     (Target::Contextual(CoreOp::Map, head), Callee::Map(actual))
                         if self.image.generic_calls()

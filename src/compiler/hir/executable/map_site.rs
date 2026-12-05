@@ -6,9 +6,51 @@ use super::*;
 pub(crate) struct MapSite {
     pub(crate) origin: ExprId,
     pub(crate) head: Option<u32>,
+    pub(crate) method: Option<(SymbolId, FunctionId)>,
 }
 
 impl MapSite {
+    pub(super) fn admit_authored(
+        source: &HirProgram,
+        origin: ExprId,
+        declaration: Origin,
+        function: FunctionId,
+    ) -> Option<Self> {
+        let node = source.arena.get(origin.0)?;
+        let ExprKind::Call(
+            Target::NominalContext(crate::core::operation::ContextMethod::Map, method),
+            operands,
+        ) = &node.kind
+        else {
+            return None;
+        };
+        let [callback, collection] = operands.as_slice() else {
+            return None;
+        };
+        let definition = declaration.definition(source)?;
+        let callback = &source.node(*callback).ty;
+        let collection = &source.node(*collection).ty;
+        if !matches!(declaration, Origin::Named { .. })
+            || definition.symbol != *method
+            || definition.formals.len() != 2
+            || node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || !map_evidence(&node.evidence, CoreOp::Map)
+            || !nominal_map(source, *method, callback, collection, &node.ty)
+        {
+            return None;
+        }
+        signature_instance(
+            &definition.scheme.ty,
+            &map_signature(callback, collection, &node.ty),
+        )
+        .then_some(Self {
+            origin,
+            head: None,
+            method: Some((*method, function)),
+        })
+    }
+
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
         let node = source.arena.get(origin.0)?;
         let ExprKind::Call(target, operands) = &node.kind else {
@@ -23,9 +65,7 @@ impl MapSite {
         };
         if node.lift_mode.is_some()
             || node.callee_type.is_some()
-            || !matches!(&node.evidence, Some(Operation::Builtin(name))
-                if crate::builtins::for_operation(operation).is_some_and(|spec| name == spec.canonical)
-                    || crate::builtins::lookup(name).is_some_and(|spec| spec.op == Some(operation)))
+            || !map_evidence(&node.evidence, operation)
         {
             return None;
         }
@@ -74,9 +114,50 @@ impl MapSite {
             }
             _ => return None,
         };
-        (equivalent_type(input, item) && equivalent_type(output, mapped))
-            .then_some(Self { origin, head })
+        (equivalent_type(input, item) && equivalent_type(output, mapped)).then_some(Self {
+            origin,
+            head,
+            method: None,
+        })
     }
+}
+
+fn map_evidence(evidence: &Option<Operation>, operation: CoreOp) -> bool {
+    matches!(evidence, Some(Operation::Builtin(name))
+        if crate::builtins::for_operation(operation).is_some_and(|spec| name == spec.canonical)
+            || crate::builtins::lookup(name).is_some_and(|spec| spec.op == Some(operation)))
+}
+
+pub(crate) fn map_signature(callback: &Type, input: &Type, output: &Type) -> Type {
+    Type::Fun(
+        Box::new(callback.clone()),
+        Box::new(Type::Fun(Box::new(input.clone()), Box::new(output.clone()))),
+    )
+}
+
+pub(crate) fn nominal_map(
+    source: &HirProgram,
+    method: crate::resolve::SymbolId,
+    callback: &Type,
+    input: &Type,
+    output: &Type,
+) -> bool {
+    use crate::core::operation::ContextMethod;
+    let (Some((owner, fixed)), Type::Fun(from, to)) = (input.nominal_parts(), callback) else {
+        return false;
+    };
+    let Some(&position) = source.nominal_payload_positions.get(owner) else {
+        return false;
+    };
+    source
+        .contextual_methods
+        .get(&(owner.clone(), ContextMethod::Map))
+        == Some(&method)
+        && fixed
+            .get(position)
+            .is_some_and(|item| equivalent_type(from, item))
+        && crate::types::checked_nominal_payload(output, owner, position, fixed, equivalent_type)
+            .is_some_and(|mapped| equivalent_type(to, mapped))
 }
 
 /// A native function value is constructed without running its kernel. Only
@@ -162,6 +243,48 @@ mod tests {
         assert!(verify::module(ir, &image).is_err());
         image.code[at].source = original;
         verify::module(ir, &image).unwrap();
+    }
+
+    #[test]
+    fn nominal_map_rejects_a_foreign_method_owner_and_changed_fixed_arguments() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let maps: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(at, call)| match call.callee {
+                Callee::Map(site) if site.method.is_some() => Some((at, site)),
+                _ => None,
+            })
+            .collect();
+        let [(index, boxed), _, (tagged_index, tagged)] = maps.as_slice() else {
+            panic!("expected two unary maps and one fixed-argument map");
+        };
+        image.sites[*index].callee = Callee::Map(MapSite {
+            method: tagged.method,
+            ..*boxed
+        });
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+        image.sites[*index].callee = Callee::Map(*boxed);
+        let (method, function) = tagged.method.unwrap();
+        let (_, foreign) = boxed.method.unwrap();
+        image.sites[*tagged_index].callee = Callee::Map(MapSite {
+            method: Some((method, foreign)),
+            ..*tagged
+        });
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+
+        let mut source = ir.program().clone();
+        let Type::Applied(_, arguments) = &mut source.arena[tagged.origin.0].ty else {
+            panic!("expected a fixed-argument nominal output");
+        };
+        arguments[0] = Type::Prim(Prim::B);
+        let declaration = image.functions[function.0 as usize].origin;
+        assert!(MapSite::admit_authored(&source, tagged.origin, declaration, function).is_none());
     }
 
     #[test]

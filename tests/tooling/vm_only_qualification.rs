@@ -27,6 +27,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "constructed\nsource\nnext\n14\nsource\nnext\n14\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/nominal-map.flx"),
+                0,
+                "5\n3\n(key, 4, 5)\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

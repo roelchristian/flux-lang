@@ -84,9 +84,10 @@ fn actions_with_claims(
     PlainAction::admit(source, scope)?;
     if source.arena.len() > MAX_NODES
         || source.groups.len() > MAX_NODES
-        || source
-            .early_callables()
-            .is_some_and(|plan| !plan.positions.is_empty())
+        || matches!(stream, StreamClaims::None)
+            && source
+                .early_callables()
+                .is_some_and(|plan| !plan.positions.is_empty())
     {
         return None;
     }
@@ -123,7 +124,7 @@ fn actions_with_claims(
     lower.admit_seeded_choices = admit_seeded_choices;
     // Only the explicit VM and composed lanes request additional action
     // ownership. The legacy preview entry uses StreamClaims::None.
-    lower.admit_dynamic_actions = !matches!(stream, StreamClaims::None);
+    lower.strict_action_claims = !matches!(stream, StreamClaims::None);
     if admit_formals {
         lower.formal_bindings = captura::FormalBindings::derive(source, &lower.captura, donors)?;
     }

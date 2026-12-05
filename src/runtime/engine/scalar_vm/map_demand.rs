@@ -156,6 +156,81 @@ enum MapCarrier {
 }
 
 impl Machine<'_> {
+    pub(super) fn authored_map(
+        &mut self,
+        eval: &mut Eval<'_>,
+        (at, dest): (Pc, Reg),
+        site: MapSite,
+        args: CallArgs<V>,
+        mut mark: usize,
+        span: Span,
+    ) -> R<()> {
+        use crate::core::operation::ContextMethod;
+        use crate::hir::executable::{map_signature, nominal_map};
+        let invalid = || invariant(span, "invalid verified authored map method");
+        let (method, target) = site.method.ok_or_else(invalid)?;
+        let node = eval.p.node(site.origin);
+        let ExprKind::Call(Target::NominalContext(ContextMethod::Map, checked), operands) =
+            &node.kind
+        else {
+            return Err(invalid());
+        };
+        let [callback, input] = operands.as_slice() else {
+            return Err(invalid());
+        };
+        let callback = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
+        let input = eval.type_at(&eval.p.node(*input).ty, self.active.env);
+        let output = eval.type_at(&node.ty, self.active.env);
+        if *checked != method || !nominal_map(eval.p, method, &callback, &input, &output) {
+            return Err(invalid());
+        }
+        let callable = eval.load(0, method, span)?;
+        let signature = map_signature(&callback, &input, &output);
+        let (function, bound) = captura::checked_user_callable(
+            self.image,
+            eval.callable_descriptors.as_deref(),
+            &callable,
+            &signature,
+            span,
+        )?;
+        if bound != 0
+            || function != target
+            || self.image.declaration(eval.p, function).map(|d| d.symbol) != Some(method)
+        {
+            return Err(invalid());
+        }
+        self.preflight_inherited_callable(eval, function, &callable, span)?;
+        let frame_free = self.call_result_frame_free(eval, dest);
+        self.prepare_return_instance(eval, at, function, span)?;
+        let pending = eval.prepare_apply(
+            callable,
+            args,
+            Some(CallArgs::Binary([callback, input])),
+            Some(output),
+            span,
+            Some(&mut mark),
+        )?;
+        let (body, env, guarded, shape) = match pending {
+            Evaluation::Next(body, env) => (body, env, false, None),
+            Evaluation::Guarded(body, env) => (body, env, true, None),
+            Evaluation::ShapeReturn(body, env, guard) => (body, env, false, Some(guard)),
+            _ => return Err(invalid()),
+        };
+        if self.image.body(body) != Some(function) {
+            return Err(invalid());
+        }
+        eval.record(Event::VmContextualMapSelection);
+        eval.record(Event::VmDirectCall);
+        self.enter_checked_call(
+            eval,
+            function,
+            env,
+            at,
+            (mark, guarded, frame_free, shape),
+            span,
+        )
+    }
+
     pub(super) fn map_operation(
         &mut self,
         eval: &mut Eval<'_>,

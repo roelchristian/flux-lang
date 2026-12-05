@@ -128,6 +128,13 @@ impl SeededGraph {
                     edge(target.function);
                 }
             }
+            Callee::Map(MapSite {
+                method: Some((_, target)),
+                ..
+            }) => {
+                self.seeded[owner] = true;
+                edge(target);
+            }
             // A complete action image independently owns every possible
             // authored callable body. Dynamic invocation must still forbid
             // combining any such body with a legacy native callback bridge.

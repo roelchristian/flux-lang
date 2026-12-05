@@ -328,7 +328,12 @@ impl VerifiedStartup {
         image: &ExecutableModule,
     ) -> Result<Option<Self>, Error> {
         let initializers = Self::image_initializers(image);
-        if initializers.is_empty() {
+        let early_shells = image.general_actions()
+            && ir
+                .program()
+                .early_callables()
+                .is_some_and(|plan| !plan.positions.is_empty());
+        if initializers.is_empty() && !early_shells {
             return Ok(None);
         }
         let Some(schedule) = Startup::lower(ir) else {
@@ -403,6 +408,24 @@ impl VerifiedStartup {
             return Ok(false);
         }
         let program = ir.program();
+        if image.general_actions() {
+            let callables: std::collections::HashSet<_> = image
+                .functions
+                .iter()
+                .filter_map(|function| match function.origin {
+                    Origin::Named { group, slot } => Some((group, slot)),
+                    _ => None,
+                })
+                .collect();
+            if schedule.bindings.len() != callables.len()
+                || schedule.bindings.iter().any(|binding| {
+                    binding.install == Install::Initializer
+                        || !callables.contains(&(binding.group, binding.position))
+                })
+            {
+                return Ok(false);
+            }
+        }
         let mut initializers = ids.iter();
         let mut supported = true;
         for binding in &schedule.bindings {

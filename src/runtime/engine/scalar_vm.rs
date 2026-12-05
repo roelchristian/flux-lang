@@ -2085,8 +2085,12 @@ impl<'a> Machine<'a> {
                             self.query_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Map(site) => {
-                            scope.builtin = true;
-                            self.map_operation(eval, at, site, args, dest, span)?;
+                            if site.method.is_some() {
+                                self.authored_map(eval, (at, dest), site, args, mark, span)?;
+                            } else {
+                                scope.builtin = true;
+                                self.map_operation(eval, at, site, args, dest, span)?;
+                            }
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;

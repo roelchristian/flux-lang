@@ -49,7 +49,7 @@ struct Lower<'a> {
     captured_streams: stream_site::captures::ScopedPlans,
     formal_bindings: captura::FormalBindings,
     admit_seeded_choices: bool,
-    admit_dynamic_actions: bool,
+    strict_action_claims: bool,
     call_evidence: call_evidence::CallEvidence,
     bodies: HashMap<ExprId, FunctionId>,
     actions: HashMap<ExprId, FunctionId>,
@@ -191,7 +191,7 @@ impl<'a> Lower<'a> {
             captured_streams: Default::default(),
             formal_bindings: captura::FormalBindings::default(),
             admit_seeded_choices: false,
-            admit_dynamic_actions: false,
+            strict_action_claims: false,
             call_evidence: Default::default(),
             bodies: HashMap::new(),
             actions: HashMap::new(),
@@ -1126,11 +1126,23 @@ impl<'a> Lower<'a> {
                                     .then_some(function)
                             })
                             .or_else(|| {
-                                self.admit_dynamic_actions
+                                self.strict_action_claims
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
                                     .flatten()
                             })?,
                         )
+                    }
+                    Target::NominalContext(crate::core::operation::ContextMethod::Map, method)
+                        if self.strict_action_claims =>
+                    {
+                        let function = *self.symbols.get(method)?;
+                        let declaration = self.decls.get(function.0 as usize)?.origin;
+                        Callee::Map(MapSite::admit_authored(
+                            self.source,
+                            id,
+                            declaration,
+                            function,
+                        )?)
                     }
                     Target::Contextual(CoreOp::Map, head)
                         if self.image.generic_calls()
@@ -1399,6 +1411,7 @@ impl<'a> Lower<'a> {
                                         .find_map(Type::variable_id)
                                         .is_some())
                     }
+                    Callee::Map(site) => site.method.is_some(),
                     Callee::StagedTuple(plan) => plan.transfers_call(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
                     Callee::Indirect => self.image.generic_calls() || matches!(ty, Ty::Scalar(_)),

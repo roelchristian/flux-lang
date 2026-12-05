@@ -661,9 +661,19 @@ pub(crate) fn assemble_with_startup(
     selection: StartupSelection,
 ) -> Result<Ownership, Error> {
     let StartupSelection {
-        owner: scheduled,
-        plan: startup,
+        owner: mut scheduled,
+        plan: mut startup,
     } = selection;
+    // A strict action region with early callable shells can own startup
+    // after composition has ruled out a separate initializer image.
+    if scheduled == StartupOwner::NoInitializers {
+        if let Some(image) = images[Region::Action.slot()] {
+            if let Some(plan) = VerifiedStartup::claim(ir, image)? {
+                scheduled = StartupOwner::Verified(Region::Action);
+                startup = Some(plan);
+            }
+        }
+    }
     let mut regions = [None, None, None];
     for region in Region::ORDER {
         let Some(image) = images[region.slot()] else {
@@ -791,7 +801,7 @@ fn verify_ingress(
     // requiring the corresponding owner. A genuinely qualified plan still
     // cannot be demoted or switched to overlapping sibling coordinates.
     let mut expected_startup = None;
-    for region in [Region::Full, Region::Island] {
+    for region in Region::ORDER {
         if let Some(image) = images[region.slot()] {
             if VerifiedStartup::claim(ir, image)?.is_some() {
                 expected_startup = Some(region);
@@ -814,7 +824,8 @@ fn verify_ingress(
             StartupOwner::Verified(region @ (Region::Full | Region::Island)),
             Some(schedule),
             Some(_),
-        ) => {
+        )
+        | (StartupOwner::Verified(region @ Region::Action), Some(schedule), None) => {
             schedule.verify_attachment(
                 ir,
                 images[region.slot()]

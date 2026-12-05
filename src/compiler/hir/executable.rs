@@ -29,7 +29,7 @@ mod transfer;
 mod tuple_call;
 pub(crate) use tuple_call::TuplePlan;
 mod map_site;
-pub(crate) use map_site::MapSite;
+pub(crate) use map_site::{map_signature, nominal_map, MapSite};
 mod sort_site;
 pub(crate) use sort_site::SortSite;
 mod seq_bind_site;
