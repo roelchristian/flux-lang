@@ -7,7 +7,10 @@ use super::{
 use crate::{
     hir::executable::AxisReductionSite,
     hir_eval::{
-        array::{AxisLane, ReductionLanes},
+        array::{
+            axis, prepare_single_axis, AxisLane, AxisPreparation, Dense, LaneOp, ReductionLanes,
+            SingleAxisLanes,
+        },
         resources,
     },
 };
@@ -54,13 +57,111 @@ impl AxisReduction {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AxisMode {
+    Reduce,
+    Fold,
+    SeededScan,
+    InclusiveScan,
+}
+
+struct ActiveLane {
+    index: usize,
+    consumed: usize,
+}
+
+struct SingleAxisReduction {
+    input: Rc<Dense>,
+    lanes: SingleAxisLanes,
+    current: Option<ActiveLane>,
+    seed: Option<V>,
+    mode: AxisMode,
+}
+
+impl SingleAxisReduction {
+    fn next(&mut self, eval: &mut Eval<'_>, returned: Option<V>, span: Span) -> R<Option<[V; 2]>> {
+        let mut accumulator = returned;
+        loop {
+            if let Some(lane) = &mut self.current {
+                let acc = accumulator
+                    .take()
+                    .ok_or_else(|| invariant(span, "dense lane lost its accumulator"))?;
+                match self.mode {
+                    AxisMode::SeededScan => self.lanes.emit(lane.index, lane.consumed, acc.clone()),
+                    AxisMode::InclusiveScan => {
+                        self.lanes.emit(lane.index, lane.consumed - 1, acc.clone())
+                    }
+                    _ => {}
+                }
+                if lane.consumed < self.lanes.width {
+                    let value = self.lanes.value(&self.input, lane.index, lane.consumed);
+                    lane.consumed += 1;
+                    if matches!(self.mode, AxisMode::InclusiveScan) {
+                        eval.charge_work(1, span)?;
+                    }
+                    return Ok(Some([acc, value]));
+                }
+                match self.mode {
+                    AxisMode::Reduce => {
+                        self.lanes
+                            .emit(lane.index, 0, V::Optional(Some(Rc::new(acc))))
+                    }
+                    AxisMode::Fold => self.lanes.emit(lane.index, 0, acc),
+                    _ => {}
+                }
+                self.current = None;
+            }
+
+            let Some(index) = self.lanes.begin(span)? else {
+                return Ok(None);
+            };
+            let (acc, consumed) = if let Some(seed) = &self.seed {
+                (seed.clone(), 0)
+            } else if self.lanes.width == 0 {
+                self.lanes.emit(index, 0, V::Optional(None));
+                continue;
+            } else {
+                let first = self.lanes.value(&self.input, index, 0);
+                if matches!(self.mode, AxisMode::InclusiveScan) {
+                    eval.charge_work(1, span)?;
+                }
+                (first, 1)
+            };
+            accumulator = Some(acc);
+            self.current = Some(ActiveLane { index, consumed });
+        }
+    }
+}
+
+enum AxisWork {
+    Ordered(AxisReduction),
+    Single(SingleAxisReduction),
+}
+
+impl AxisWork {
+    fn next(&mut self, eval: &mut Eval<'_>, returned: Option<V>, span: Span) -> R<Option<[V; 2]>> {
+        match self {
+            Self::Ordered(work) => work.next(returned),
+            Self::Single(work) => work.next(eval, returned, span),
+        }
+    }
+
+    fn finish(self, span: Span) -> R<V> {
+        match self {
+            Self::Ordered(work) => work.lanes.finish(span),
+            Self::Single(work) => work.lanes.finish(span),
+        }
+    }
+}
+
 enum Stage {
     Prefix { item: V, mark: usize },
     Item { mark: Option<usize> },
 }
 
 pub(super) struct AxisReductionPending {
-    state: AxisReduction,
+    state: AxisWork,
+    span: Span,
     callback: V,
     signature: Type,
     stage: Stage,
@@ -69,7 +170,7 @@ pub(super) struct AxisReductionPending {
 
 impl AxisReductionPending {
     fn request(mut self: Box<Self>, eval: &Eval<'_>, [accumulator, item]: [V; 2]) -> R<NativeStep> {
-        let span = self.state.span;
+        let span = self.span;
         let request = if let Some(request) = NativeRequest::checked_scalar_dyadic(
             &self.callback,
             &self.signature,
@@ -99,7 +200,7 @@ impl AxisReductionPending {
     }
 
     pub(super) fn accept(mut self: Box<Self>, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
-        let span = self.state.span;
+        let span = self.span;
         let Type::Fun(_, residual) = &self.signature else {
             return Err(invariant(span, "axis reducer lost its checked signature"));
         };
@@ -119,10 +220,10 @@ impl AxisReductionPending {
                     };
                     eval.finish_checked_frame_scope(mark, &value, output);
                 }
-                if let Some(pair) = self.state.next(Some(value))? {
+                if let Some(pair) = self.state.next(eval, Some(value), span)? {
                     self.request(eval, pair)
                 } else {
-                    self.state.lanes.finish(span).map(NativeStep::Done)
+                    self.state.finish(span).map(NativeStep::Done)
                 }
             }
         }
@@ -150,30 +251,87 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::AxisReduction(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
-        let (axes, callback, seed, input, function) =
+        let (axis_value, callback, seed, input, function, operand) =
             match (site.operation, &*args, call.operands()) {
-                (CoreOp::ArrayReduceAxes, [axes, callback, V::Dense(input)], [_, function, _]) => {
-                    (axes, callback, None, input, function)
-                }
                 (
-                    CoreOp::ArrayFoldAxes,
+                    CoreOp::ArrayReduceAxes | CoreOp::ArrayReduce | CoreOp::ArrayInclusiveScanAxis,
+                    [axes, callback, V::Dense(input)],
+                    [_, function, operand],
+                ) => (axes, callback, None, input, *function, *operand),
+                (
+                    CoreOp::ArrayFoldAxes | CoreOp::ArrayFold | CoreOp::ArrayScanAxis,
                     [axes, callback, seed, V::Dense(input)],
-                    [_, function, _, _],
-                ) => (axes, callback, Some(seed.clone()), input, function),
+                    [_, function, _, operand],
+                ) => (
+                    axes,
+                    callback,
+                    Some(seed.clone()),
+                    input,
+                    *function,
+                    *operand,
+                ),
                 _ => return Err(invalid()),
             };
         // Witnessed dispatch and dense kernel entry are separate charges.
         eval.tick(span)?;
         eval.tick(span)?;
-        let lanes = ReductionLanes::new(axes, input, false, eval, span)?;
-        let mut state = AxisReduction {
-            lanes,
-            current: None,
-            seed,
-            span,
+        let signature = eval.type_at(&eval.p.node(function).ty, self.active.env);
+        let mut state = if matches!(
+            site.operation,
+            CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes
+        ) {
+            let lanes = ReductionLanes::new(axis_value, input, false, eval, span)?;
+            AxisWork::Ordered(AxisReduction {
+                lanes,
+                current: None,
+                seed,
+                span,
+            })
+        } else {
+            let mode = match site.operation {
+                CoreOp::ArrayReduce => AxisMode::Reduce,
+                CoreOp::ArrayFold => AxisMode::Fold,
+                CoreOp::ArrayScanAxis => AxisMode::SeededScan,
+                CoreOp::ArrayInclusiveScanAxis => AxisMode::InclusiveScan,
+                _ => return Err(invalid()),
+            };
+            let input_ty = eval.type_at(&eval.p.node(operand).ty, self.active.env);
+            let item = input_ty.array_element().ok_or_else(invalid)?;
+            let Type::Fun(accumulator, _) = &signature else {
+                return Err(invalid());
+            };
+            let op = match mode {
+                AxisMode::Reduce => LaneOp::Reduce { callback, item },
+                AxisMode::InclusiveScan => LaneOp::Inclusive { callback, item },
+                AxisMode::Fold | AxisMode::SeededScan => LaneOp::Seeded {
+                    callback,
+                    seed: seed.as_ref().ok_or_else(invalid)?,
+                    item,
+                    accumulator,
+                    scan: matches!(mode, AxisMode::SeededScan),
+                },
+            };
+            match prepare_single_axis(input, axis(axis_value, input, span)?, op, eval, span)? {
+                AxisPreparation::Complete(value) => {
+                    return self.advance_native(
+                        eval,
+                        destination,
+                        NativeFamily::AxisReduction,
+                        NativeStep::Done(value),
+                        None,
+                        span,
+                    );
+                }
+                AxisPreparation::Lanes(lanes) => AxisWork::Single(SingleAxisReduction {
+                    input: input.clone(),
+                    lanes,
+                    current: None,
+                    seed,
+                    mode,
+                }),
+            }
         };
-        let step = if let Some(pair) = state.next(None)? {
-            let signature = eval.type_at(&eval.p.node(*function).ty, self.active.env);
+        let step = if let Some(pair) = state.next(eval, None, span)? {
             let bytes = type_heap_bytes(&signature)
                 .map_err(|why| error(span, why))?
                 .checked_add(size_of::<AxisReductionPending>())
@@ -181,6 +339,7 @@ impl Machine<'_> {
             let storage = resources::reserve(bytes).map_err(|why| error(span, why))?;
             Box::new(AxisReductionPending {
                 state,
+                span,
                 callback: callback.clone(),
                 signature,
                 stage: Stage::Item { mark: None },
@@ -188,7 +347,7 @@ impl Machine<'_> {
             })
             .request(eval, pair)?
         } else {
-            NativeStep::Done(state.lanes.finish(span)?)
+            NativeStep::Done(state.finish(span)?)
         };
         self.advance_native(
             eval,

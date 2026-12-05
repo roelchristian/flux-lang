@@ -21,8 +21,11 @@ mod storage;
 mod tensor;
 pub(in crate::hir_eval) use tensor::{window_cells, AxisLane, MultiInput, ReductionLanes};
 
+use algebra::last_axis;
 pub(in crate::hir_eval) use algebra::ordered_matrix_product;
-use algebra::{axis, last_axis, LaneOp};
+pub(in crate::hir_eval) use algebra::{
+    axis, prepare_single_axis, AxisPreparation, LaneOp, SingleAxisLanes,
+};
 pub(super) use storage::{checked_volume, Dense};
 use storage::{volume, Storage};
 
