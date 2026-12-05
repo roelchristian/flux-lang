@@ -91,10 +91,7 @@ impl MapSite {
         (map_types(operation, head, callback, collection, &node.ty)
             || strict_action_claims
                 && head.is_none()
-                && matches!(operation, CoreOp::Map | CoreOp::ArrayMap)
-                && matches!((callback, collection.array_element(), node.ty.array_element()),
-                    (Type::Fun(from, to), Some(item), Some(mapped))
-                        if equivalent_type(from, item) && equivalent_type(to, mapped)))
+                && dense_map_types(operation, callback, collection, &node.ty))
         .then_some(Self {
             origin,
             head,
@@ -159,10 +156,17 @@ fn map_types(
     equivalent_type(input, item) && equivalent_type(output, mapped)
 }
 
+fn dense_map_types(operation: CoreOp, callback: &Type, input: &Type, output: &Type) -> bool {
+    matches!(operation, CoreOp::Map | CoreOp::ArrayMap)
+        && matches!((callback, input.array_element(), output.array_element()),
+            (Type::Fun(from, to), Some(item), Some(mapped))
+                if equivalent_type(from, item) && equivalent_type(to, mapped))
+}
+
 pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
     if !matches!(
         operation,
-        CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr
+        CoreOp::Map | CoreOp::ArrayMap | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr
     ) {
         return false;
     }
@@ -173,6 +177,7 @@ pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
         return false;
     };
     map_types(operation, None, callback, input, output)
+        || dense_map_types(operation, callback, input, output)
 }
 
 pub(super) fn lexical_map_reference(node: &crate::hir::ExprNode, head: u32) -> bool {

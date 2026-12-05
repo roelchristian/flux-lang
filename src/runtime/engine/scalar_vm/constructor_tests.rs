@@ -18,7 +18,7 @@ const NOMINAL: &str = include_str!("../../../../tests/fixtures/consummatio/nomin
 fn constructor_map_owns_builtin_and_authored_methods() {
     for (source, expected) in [
         (MANDATORY, b"?1 42\n[2 3 4]\n".as_slice()),
-        (DENSE_MAP, b"array [0] []\narray [2] [2 10]\narray [3 2] [2 5 3 6 4 7]\n".as_slice()),
+        (DENSE_MAP, b"array [0] []\narray [2] [2 10]\narray [3 2] [2 5 3 6 4 7]\narray [2] [12 24]\narray [2] [14 18]\n".as_slice()),
         (EAGER_REFERENCE, b"[2 5]\n?1 4\n?0\nok 9\nerr err\n[[3] [5 7]]\n#{b : 3; a : 2}\n[2 1]\n".as_slice()),
         (NOMINAL, b"5\n3\n(key, 4, 5)\n10\n(value, 5, 6)\n5\n(key, 4, 5)\n?1 8\n20\n(ref, 5, 6)\n".as_slice()),
         (COMPOSED, b"?0\n?1 42\n[2 3]\n?1 9\nok 5\nerr original\n?1 7\nok 5\nerr original\n?1 11\n9\n9\n5\n[6 7]\n8\n[21 31]\n?1 11\n".as_slice()),
@@ -49,8 +49,8 @@ fn constructor_map_owns_builtin_and_authored_methods() {
                     assert_eq!(metrics.vm_partial_calls, 8);
                     assert_eq!(metrics.vm_map_owned, 10);
                 } else if source == DENSE_MAP {
-                    assert_eq!(metrics.vm_map_owned, 3);
-                    assert_eq!(metrics.vm_map_callback_entries, 8);
+                    assert_eq!(metrics.vm_map_owned, 5);
+                    assert_eq!(metrics.vm_map_callback_entries, 12);
                 } else {
                     assert!(metrics.vm_contextual_map_selections >= 2);
                 }

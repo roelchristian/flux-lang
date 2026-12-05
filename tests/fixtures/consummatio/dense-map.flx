@@ -1,8 +1,11 @@
 << arr
 inc(x:z):z := + x 1z
 map_array(f:z -> z, data:[|z]):[|z] := arr.map f data
+prepare_dense(f:z -> z): [|z] -> [|z] := @ &arr.map f
 !^ =>
     empty:[z] := []
     ! print (@: &inc (form [0n] empty))
     ! print (@: &inc [|1z 9z])
     ! print (map_array &inc (|: (form [2n 3n] [1z 2z 3z 4z 5z 6z])))
+    ! print (@ (prepare_dense &inc) [|11z 23z])
+    ! print (@@ &@: (&inc, [|13z 17z]))
