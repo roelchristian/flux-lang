@@ -25,7 +25,12 @@ fields(input: tag[~l, ~a, ~r]): (~l, ~a, ~r) := ?= input =>
 inc(x: z): z := + x 1z
 size(x: s): n := # x
 
+prepare_box(f: ~a -> ~b): box[~a] -> box[~b] := @ &@: f
+prepare_tag(f: s -> n): tag[s, s, n] -> tag[s, n, n] := @ &@: f
+
 !^ =>
     ! print (unbox (@: &inc (boxed 4z)))
     ! print (unbox (@: &size (boxed "abc")))
     ! print (fields (@: &size (packed "key" "four" 5n)))
+    ! print (unbox (@ (prepare_box &inc) (boxed 9z)))
+    ! print (fields (@ (prepare_tag &size) (packed "value" "three" 6n)))

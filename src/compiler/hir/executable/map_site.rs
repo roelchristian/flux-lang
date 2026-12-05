@@ -122,6 +122,37 @@ impl MapSite {
     }
 }
 
+pub(super) fn nominal_map_reference(
+    source: &HirProgram,
+    origin: ExprId,
+    declaration: Origin,
+    method: SymbolId,
+) -> bool {
+    use crate::core::operation::ContextMethod;
+    let node = source.node(origin);
+    matches!(node.kind, ExprKind::Reference(Target::NominalContext(ContextMethod::Map, selected))
+        if selected == method)
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && nominal_map_arrow(source, method, &node.ty)
+        && matches!(declaration, Origin::Named { .. })
+        && declaration.definition(source).is_some_and(|definition| {
+            definition.symbol == method
+                && definition.formals.len() == 2
+                && signature_instance(&definition.scheme.ty, &node.ty)
+        })
+}
+
+pub(crate) fn nominal_map_arrow(source: &HirProgram, method: SymbolId, signature: &Type) -> bool {
+    let Type::Fun(callback, remaining) = signature else {
+        return false;
+    };
+    let Type::Fun(input, output) = remaining.as_ref() else {
+        return false;
+    };
+    nominal_map(source, method, callback, input, output)
+}
+
 fn map_evidence(evidence: &Option<Operation>, operation: CoreOp) -> bool {
     matches!(evidence, Some(Operation::Builtin(name))
         if crate::builtins::for_operation(operation).is_some_and(|spec| name == spec.canonical)
@@ -285,6 +316,51 @@ mod tests {
         arguments[0] = Type::Prim(Prim::B);
         let declaration = image.functions[function.0 as usize].origin;
         assert!(MapSite::admit_authored(&source, tagged.origin, declaration, function).is_none());
+    }
+
+    #[test]
+    fn nominal_map_reference_rejects_a_foreign_method_or_return_register() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let refs: Vec<_> = image
+            .code
+            .iter()
+            .enumerate()
+            .filter_map(|(index, loc)| match loc.op {
+                Instruction::Capture(Capture::NominalMap {
+                    dest,
+                    method,
+                    function,
+                }) => Some((index, dest, method, function)),
+                _ => None,
+            })
+            .collect();
+        let [(at, dest, method, function), (_, _, foreign, foreign_body)] = refs.as_slice() else {
+            panic!("expected references to both nominal methods");
+        };
+        for bad in [
+            Capture::NominalMap {
+                dest: *dest,
+                method: *foreign,
+                function: *foreign_body,
+            },
+            Capture::NominalMap {
+                dest: *dest,
+                method: *method,
+                function: *foreign_body,
+            },
+            Capture::NominalMap {
+                dest: Reg(u16::MAX),
+                method: *method,
+                function: *function,
+            },
+        ] {
+            image.code[*at].op = Instruction::Capture(bad);
+            assert!(verify::module_with_local_streams(ir, &image).is_err());
+        }
     }
 
     #[test]

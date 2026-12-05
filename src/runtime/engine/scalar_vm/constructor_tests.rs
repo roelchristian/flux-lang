@@ -12,10 +12,10 @@ const COMPOSED: &str = include_str!("../../../../tests/fixtures/consummatio/cons
 const NOMINAL: &str = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
 
 #[test]
-fn constructor_map_owns_builtin_and_direct_authored_methods() {
+fn constructor_map_owns_builtin_and_authored_methods() {
     for (source, expected) in [
         (MANDATORY, b"?1 42\n[2 3 4]\n".as_slice()),
-        (NOMINAL, b"5\n3\n(key, 4, 5)\n".as_slice()),
+        (NOMINAL, b"5\n3\n(key, 4, 5)\n10\n(value, 5, 6)\n".as_slice()),
         (COMPOSED, b"?0\n?1 42\n[2 3]\n?1 9\nok 5\nerr original\n?1 7\nok 5\nerr original\n?1 11\n9\n9\n5\n[6 7]\n8\n[21 31]\n?1 11\n".as_slice()),
     ] {
         let syntax = parser::parse(source).unwrap();
@@ -42,7 +42,7 @@ fn constructor_map_owns_builtin_and_direct_authored_methods() {
                 assert_eq!(logical.unwrap().work_units, work);
                 assert!(metrics.vm_contextual_map_selections >= 2);
                 if source == NOMINAL {
-                    assert_eq!(metrics.vm_startup_callable_installs, 6);
+                    assert_eq!(metrics.vm_startup_callable_installs, 8);
                 }
                 assert_eq!(metrics.hir_dispatches + metrics.hir_fallback_dispatches + metrics.hir_root_action_entries, 0);
             }

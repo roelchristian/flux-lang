@@ -718,6 +718,24 @@ impl<'a> Lower<'a> {
             ) if self.image.generic_calls() && map_site::leaf_reference(self.source, id) => {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
+            ExprKind::Reference(Target::NominalContext(
+                crate::core::operation::ContextMethod::Map,
+                method,
+            )) if self.strict_action_claims => {
+                let function = *self.symbols.get(method)?;
+                let declaration = self.decls.get(function.0 as usize)?.origin;
+                if !map_site::nominal_map_reference(self.source, id, declaration, *method) {
+                    return None;
+                }
+                self.emit(
+                    id,
+                    Instruction::Capture(Capture::NominalMap {
+                        dest,
+                        method: *method,
+                        function,
+                    }),
+                )?;
+            }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
                 self.source.lexical_slots()?.binding(*symbol)?;
                 if self.image.generic_calls() {

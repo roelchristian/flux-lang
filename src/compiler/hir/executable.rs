@@ -29,7 +29,7 @@ mod transfer;
 mod tuple_call;
 pub(crate) use tuple_call::TuplePlan;
 mod map_site;
-pub(crate) use map_site::{map_signature, nominal_map, MapSite};
+pub(crate) use map_site::{map_signature, nominal_map, nominal_map_arrow, MapSite};
 mod sort_site;
 pub(crate) use sort_site::SortSite;
 mod seq_bind_site;
@@ -380,11 +380,30 @@ pub(crate) enum Construct {
 /// An authored closure creation or named reification, with no HIR execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Capture {
-    Make { dest: Reg, body: ExprId },
-    Reify { dest: Reg, symbol: SymbolId },
-    JoinKey { dest: Reg },
-    Native { dest: Reg },
-    Pure { dest: Reg, operand: Reg, head: u32 },
+    Make {
+        dest: Reg,
+        body: ExprId,
+    },
+    Reify {
+        dest: Reg,
+        symbol: SymbolId,
+    },
+    NominalMap {
+        dest: Reg,
+        method: SymbolId,
+        function: FunctionId,
+    },
+    JoinKey {
+        dest: Reg,
+    },
+    Native {
+        dest: Reg,
+    },
+    Pure {
+        dest: Reg,
+        operand: Reg,
+        head: u32,
+    },
 }
 
 /// Source-bound edges reconstructed independently from the admitted HIR.

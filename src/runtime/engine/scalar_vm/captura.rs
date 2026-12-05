@@ -408,6 +408,43 @@ impl Machine<'_> {
                 eval.snapshot_named_reference(eval.load_at(env, source, symbol, span)?),
                 Event::VmNamedReification,
             ),
+            Capture::NominalMap {
+                dest,
+                method,
+                function,
+            } => {
+                use crate::core::operation::ContextMethod;
+                use crate::hir::executable::nominal_map_arrow;
+                let invalid = || invariant(span, "invalid verified authored map reference");
+                let node = eval.p.node(source);
+                let signature = eval.type_at(&node.ty, env);
+                if !matches!(node.kind, ExprKind::Reference(Target::NominalContext(ContextMethod::Map, selected)) if selected == method)
+                    || !nominal_map_arrow(eval.p, method, &signature)
+                    || self
+                        .image
+                        .declaration(eval.p, function)
+                        .map(|def| def.symbol)
+                        != Some(method)
+                {
+                    return Err(invalid());
+                }
+                let callable = eval.load(0, method, span)?;
+                let target = checked_user_callable(
+                    self.image,
+                    eval.callable_descriptors.as_deref(),
+                    &callable,
+                    &signature,
+                    span,
+                )?;
+                if target != (function, 0) {
+                    return Err(invalid());
+                }
+                (
+                    dest,
+                    Eval::specialize_result(callable, signature),
+                    Event::VmNamedReification,
+                )
+            }
             Capture::Native { dest } => {
                 let node = eval.p.node(source);
                 let code = match &node.kind {

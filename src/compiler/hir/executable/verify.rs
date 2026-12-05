@@ -1392,6 +1392,28 @@ impl<'a> Verify<'a> {
             ) if self.image.generic_calls() && map_site::leaf_reference(self.source, id) => {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
+            ExprKind::Reference(Target::NominalContext(
+                crate::core::operation::ContextMethod::Map,
+                method,
+            )) if self.strict_action_claims => {
+                let function = *self
+                    .callables
+                    .get(method)
+                    .ok_or_else(|| invalid("missing authored map reference owner"))?;
+                let declaration = self.owners[function.0 as usize].origin;
+                if !map_site::nominal_map_reference(self.source, id, declaration, *method) {
+                    return Err(invalid("invalid authored map reference signature"));
+                }
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Capture(Capture::NominalMap {
+                        dest,
+                        method: *method,
+                        function,
+                    }),
+                )?;
+            }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {
                 if self.image.generic_calls() {
                     if let Some(function) = self.callables.get(symbol) {
