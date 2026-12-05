@@ -22,52 +22,73 @@ impl MultiInputSite {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
-        let ty = |id| &source.node(id).ty;
-        let naturals = |id| matches!(ty(id), Type::Seq(item) if **item == Type::Prim(Prim::N));
-        let pair;
-        let (mut signature, inputs) = match (operation, call.operands()) {
-            (CoreOp::ArrayRankPair, [ranks, callback, left, right]) if naturals(*ranks) => {
-                pair = [ty(*left).clone(), ty(*right).clone()];
-                (ty(*callback), pair.as_slice())
+        if call.lift().is_some()
+            || source.node(origin).callee_type.is_some()
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let operands: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        let width = Self::checked_signature(operation, &operands, call.result())?;
+        Some(Self {
+            origin,
+            operation,
+            width,
+        })
+    }
+
+    pub(super) fn checked_signature(
+        operation: CoreOp,
+        operands: &[&Type],
+        output: &Type,
+    ) -> Option<usize> {
+        let naturals = |ty: &Type| matches!(ty, Type::Seq(item) if **item == Type::Prim(Prim::N));
+        let mut inputs = [output; MAX_ALIGNED_WIDTH];
+        let (mut signature, width) = match (operation, operands) {
+            (CoreOp::ArrayRankPair, [ranks, callback, left, right]) if naturals(ranks) => {
+                inputs[..2].copy_from_slice(&[*left, *right]);
+                (*callback, 2)
             }
             (CoreOp::SequencePairMap, [callback, left, right]) => {
-                pair = [ty(*left).clone(), ty(*right).clone()];
-                (ty(*callback), pair.as_slice())
+                inputs[..2].copy_from_slice(&[*left, *right]);
+                (*callback, 2)
             }
-            (CoreOp::ArrayRankMany, [ranks, callback, tuple]) if naturals(*ranks) => {
-                let Type::Tuple(inputs) = ty(*tuple) else {
-                    return None;
-                };
-                if !(3..=MAX_ALIGNED_WIDTH).contains(&inputs.len()) {
-                    return None;
+            (CoreOp::ArrayRankMany, [ranks, callback, Type::Tuple(values)])
+                if naturals(ranks) && (3..=MAX_ALIGNED_WIDTH).contains(&values.len()) =>
+            {
+                for (slot, item) in inputs.iter_mut().zip(values) {
+                    *slot = item;
                 }
-                (ty(*callback), inputs.as_slice())
+                (*callback, values.len())
             }
-            (CoreOp::ArrayCartesianMany | CoreOp::AlignedMap, [callback, tuple]) => {
-                let Type::Tuple(inputs) = ty(*tuple) else {
-                    return None;
-                };
-                if !(2..=MAX_ALIGNED_WIDTH).contains(&inputs.len()) {
-                    return None;
+            (CoreOp::ArrayCartesianMany | CoreOp::AlignedMap, [callback, Type::Tuple(values)])
+                if (2..=MAX_ALIGNED_WIDTH).contains(&values.len()) =>
+            {
+                for (slot, item) in inputs.iter_mut().zip(values) {
+                    *slot = item;
                 }
-                (ty(*callback), inputs.as_slice())
+                (*callback, values.len())
             }
             _ => return None,
         };
-        let collection_item = if matches!(call.result(), Type::Seq(_)) {
+        let collection_item = if matches!(output, Type::Seq(_)) {
             sequence_item as fn(&Type) -> Option<&Type>
         } else {
             Type::array_element
         };
-        if operation == CoreOp::SequencePairMap && !matches!(call.result(), Type::Seq(_))
+        if operation == CoreOp::SequencePairMap && !matches!(output, Type::Seq(_))
             || matches!(
                 operation,
                 CoreOp::ArrayRankPair | CoreOp::ArrayRankMany | CoreOp::ArrayCartesianMany
-            ) && call.result().array_element().is_none()
+            ) && output.array_element().is_none()
         {
             return None;
         }
-        for input in inputs {
+        for input in &inputs[..width] {
             let Type::Fun(argument, rest) = signature else {
                 return None;
             };
@@ -81,15 +102,7 @@ impl MultiInputSite {
             }
             signature = rest;
         }
-        (call.lift().is_none()
-            && source.node(origin).callee_type.is_none()
-            && call.source_operation_matches(ir)
-            && equivalent_type(signature, collection_item(call.result())?))
-        .then_some(Self {
-            origin,
-            operation,
-            width: inputs.len(),
-        })
+        equivalent_type(signature, collection_item(output)?).then_some(width)
     }
 }
 

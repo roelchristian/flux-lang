@@ -1,0 +1,20 @@
+<< arr
+combine(x:z,y:z):z := + (* x 10z) y
+difference(x:z):z -> z := \ y -> - x y
+size(cell:array[z]):n := # cell
+cell_pair(a:array[z],b:array[z]):n := + (* (# a) 10n) (# b)
+left := #* [2n 1n] [1z 2z]
+right := #* [1n 3n] [3z 4z 5z]
+matrix := #* [2n 3n] [1z 2z 3z 4z 5z 6z]
+empty : array[z] := #* [0n] []
+zip : array[z] -> array[z] -> array[z] := @ &arr.zip &combine
+sizes : array[z] -> array[n] := @ (@ &arr.rankmap 1n) &size
+!^ =>
+    ! print (@@ zip (left, right))
+    ! print (@@ &arr.outer (&difference, #* [2n] [8z 9z], #* [2n] [2z 3z]))
+    ! print (@@ zip (empty, #* [1n] [9z]))
+    ! print (@ sizes matrix)
+    ! print (@: sizes [matrix (#* [2n 0n] [])])
+    ! print (@@ &arr.@[] ([2n], [2n], &size, matrix))
+    ! print (@@ &arr.rank2 ([1n 1n], &cell_pair, left, right))
+    ! print (@@ &arr.rank2 ([1n 1n], &cell_pair, #* [0n 1n] [], #* [1n] [9z]))

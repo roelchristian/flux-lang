@@ -23,6 +23,22 @@ pub(super) fn retain_native_storage(
     }
 }
 
+pub(super) fn retain_native_signature<T>(
+    signature: &Type,
+    storage: Option<resources::MemoryReservation>,
+    span: Span,
+) -> R<resources::MemoryReservation> {
+    let bytes = if storage.is_some() {
+        size_of::<T>()
+    } else {
+        super::super::type_heap_bytes(signature)
+            .map_err(|why| error(span, why))?
+            .checked_add(size_of::<T>())
+            .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?
+    };
+    retain_native_storage(bytes, storage, span)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum NativeFamily {
     Tuple,
@@ -813,6 +829,9 @@ impl Machine<'_> {
                                 | NativeFamily::Group
                                 | NativeFamily::GroupSummary
                                 | NativeFamily::TableReshape
+                                | NativeFamily::Pairwise
+                                | NativeFamily::CellMap
+                                | NativeFamily::MultiInput
                         ) {
                             wide::guard_embedded(value).map_err(|why| error(drive.span, why))?
                         } else {

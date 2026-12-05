@@ -1578,6 +1578,14 @@ fn dense_cell_maps_preserve_window_order_empty_frames_and_nested_cells() {
 }
 
 #[test]
+fn dense_references_preserve_shapes_and_work_across_application_stages() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/dense-references.stdout"),
+    );
+}
+
+#[test]
 fn dense_pairwise_owns_broadcast_outer_empty_and_scalar_shapes() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-pairwise.flx"),

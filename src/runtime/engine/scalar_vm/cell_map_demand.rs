@@ -1,7 +1,9 @@
 //! Verified unary callbacks over shared dense views.
 use super::super::call_args::CallArgs;
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{
+        retain_native_signature, NativeFamily, NativePending, NativeRequest, NativeStep,
+    },
     *,
 };
 use crate::{
@@ -63,52 +65,69 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::CellMap(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
-        // The checked native dispatch and the array kernel each charge entry.
-        eval.tick(span)?;
-        eval.tick(span)?;
-        let (input, rank, callback, function) = match (site.operation, call.operands()) {
-            (CoreOp::ArrayRankMap, [_, function, _]) => {
-                let [rank, callback, V::Dense(input)] =
-                    <[V; 3]>::try_from(args.into_vec()).map_err(|_| invalid())?
-                else {
-                    return Err(invalid());
-                };
-                let rank = exact_index(&rank).map_err(|why| error(span, why))?;
-                (input, rank, callback, *function)
-            }
-            (CoreOp::ArrayWindowMap, [_, _, function, _]) => {
-                let [axes, widths, callback, source] =
-                    <[V; 4]>::try_from(args.into_vec()).map_err(|_| invalid())?;
-                let (input, rank) = window_cells(&axes, &widths, &source, span)?;
-                drop((axes, widths, source));
-                // Fused windowing keeps both charges of its rank-map stage.
-                eval.tick(span)?;
-                eval.tick(span)?;
-                (input, rank, callback, *function)
-            }
-            _ => return Err(invalid()),
-        };
-        let mut cells = RankCells::new(rank, &input, span)?;
-        let step = match cells.next(&input, span)? {
-            Some(cell) => {
-                let signature = eval.type_at(&eval.p.node(function).ty, self.active.env);
-                let bytes = super::super::type_heap_bytes(&signature)
-                    .map_err(|why| error(span, why))?
-                    .checked_add(size_of::<CellMapPending>())
-                    .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?;
-                let storage = resources::reserve(bytes).map_err(|why| error(span, why))?;
-                Box::new(CellMapPending {
-                    input,
-                    cells,
-                    signature,
-                    callback,
-                    span,
-                    _storage: storage,
-                })
-                .request(eval, cell)?
-            }
-            None => NativeStep::Done(cells.finish(span)?),
-        };
+        let function = *call.operands().iter().rev().nth(1).ok_or_else(invalid)?;
+        let step = prepare_cell_map(
+            eval,
+            site.operation,
+            args.into_vec(),
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(function).ty, self.active.env),
+                    None,
+                )
+            },
+            span,
+        )?;
         self.advance_native(eval, destination, NativeFamily::CellMap, step, None, span)
     }
+}
+
+pub(super) fn prepare_cell_map(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    args: Vec<V>,
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<NativeStep> {
+    let invalid = || invariant(span, "invalid verified dense cell map");
+    // The checked native dispatch and the array kernel each charge entry.
+    eval.tick(span)?;
+    eval.tick(span)?;
+    let (input, rank, callback) = match operation {
+        CoreOp::ArrayRankMap => {
+            let [rank, callback, V::Dense(input)] =
+                <[V; 3]>::try_from(args).map_err(|_| invalid())?
+            else {
+                return Err(invalid());
+            };
+            let rank = exact_index(&rank).map_err(|why| error(span, why))?;
+            (input, rank, callback)
+        }
+        CoreOp::ArrayWindowMap => {
+            let [axes, widths, callback, source] =
+                <[V; 4]>::try_from(args).map_err(|_| invalid())?;
+            let (input, rank) = window_cells(&axes, &widths, &source, span)?;
+            drop((axes, widths, source));
+            // Fused windowing keeps both charges of its rank-map stage.
+            eval.tick(span)?;
+            eval.tick(span)?;
+            (input, rank, callback)
+        }
+        _ => return Err(invalid()),
+    };
+    let mut cells = RankCells::new(rank, &input, span)?;
+    let Some(cell) = cells.next(&input, span)? else {
+        return cells.finish(span).map(NativeStep::Done);
+    };
+    let (signature, storage) = signature(eval);
+    let storage = retain_native_signature::<CellMapPending>(&signature, storage, span)?;
+    Box::new(CellMapPending {
+        input,
+        cells,
+        signature,
+        callback,
+        span,
+        _storage: storage,
+    })
+    .request(eval, cell)
 }

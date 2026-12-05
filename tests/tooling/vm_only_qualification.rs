@@ -73,6 +73,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "array [2 3] [13 14 15 23 24 25]\narray [2 3] [13 14 15 23 24 25]\narray [0] []\narray [2] [71 72]\narray [2] [6 6]\n",
             ),
             (
+                include_str!("../fixtures/consummatio/dense-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/dense-references.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/dense-cell-map.flx"),
                 0,
                 "array [2] [3 3]\narray [2 2] [array [2] [1 2] array [2] [2 3] array [2] [4 5] array [2] [5 6]]\narray [2] [array [3] [1 2 3] array [3] [4 5 6]]\narray [2] [0 0]\narray [2 0] []\n",

@@ -6,6 +6,9 @@ use crate::hir::TableSchema;
 pub(crate) enum CollectionReference {
     SequenceReduction(CoreOp),
     AxisReduction(CoreOp),
+    Pairwise(CoreOp),
+    CellMap(CoreOp),
+    RankPair,
     Join(CoreOp),
     Filter(FilterMode),
     Sort(CoreOp),
@@ -32,6 +35,11 @@ impl CollectionReference {
                     | CoreOp::SortAsc
                     | CoreOp::SortDesc
                     | CoreOp::ArrayGrade
+                    | CoreOp::ArrayZip
+                    | CoreOp::ArrayOuter
+                    | CoreOp::ArrayRankMap
+                    | CoreOp::ArrayWindowMap
+                    | CoreOp::ArrayRankPair
                     | CoreOp::TableExplode
                     | CoreOp::TableUnpivot
                     | CoreOp::TablePivot
@@ -70,6 +78,18 @@ impl CollectionReference {
             output = residual;
         }
         match (operation, operands) {
+            (CoreOp::ArrayZip | CoreOp::ArrayOuter, [callback, left, right]) => {
+                PairwiseSite::checked_signature(callback, (left, right), output)?;
+                Some(Self::Pairwise(operation))
+            }
+            (CoreOp::ArrayRankMap | CoreOp::ArrayWindowMap, operands) => {
+                CellMapSite::checked_signature(operation, operands, output)?;
+                Some(Self::CellMap(operation))
+            }
+            (CoreOp::ArrayRankPair, operands) => {
+                (MultiInputSite::checked_signature(operation, operands, output)? == 2)
+                    .then_some(Self::RankPair)
+            }
             (CoreOp::Filter | CoreOp::DropNa, [predicate, source]) => {
                 FilterSite::checked_signature(operation, predicate, source, output)
                     .map(Self::Filter)

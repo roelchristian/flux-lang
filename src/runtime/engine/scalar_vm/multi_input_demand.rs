@@ -1,7 +1,9 @@
 //! Resume each curried stage before moving to the next collection row.
 use super::super::call_args::CallArgs;
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{
+        retain_native_signature, NativeFamily, NativePending, NativeRequest, NativeStep,
+    },
     *,
 };
 use crate::{
@@ -179,73 +181,33 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::MultiInput(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
-        eval.tick(span)?;
-        if !matches!(site.operation, CoreOp::AlignedMap | CoreOp::SequencePairMap) {
-            // The dense tensor path charges dispatch and kernel entry separately.
-            eval.tick(span)?;
-        }
-        let (mut inputs, callback, function) = match (site.operation, &*args, call.operands()) {
-            (CoreOp::ArrayRankPair, [ranks, callback, left, right], [_, function, _, _]) => (
-                MultiInputRows::Dense(MultiInput::rank_pair(ranks, left, right, eval, span)?),
-                callback,
-                function,
-            ),
-            (CoreOp::ArrayRankMany, [ranks, callback, V::Tuple(values)], [_, function, _]) => (
-                MultiInputRows::Dense(MultiInput::rank_many(
-                    ranks, values, site.width, eval, span,
-                )?),
-                callback,
-                function,
-            ),
-            (CoreOp::ArrayCartesianMany, [callback, V::Tuple(values)], [function, _]) => (
-                MultiInputRows::Dense(MultiInput::cartesian(values, site.width, eval, span)?),
-                callback,
-                function,
-            ),
-            (CoreOp::AlignedMap, [callback, V::Tuple(values)], [function, tuple]) => {
-                let Type::Tuple(types) = &eval.p.node(*tuple).ty else {
-                    return Err(invalid());
-                };
-                let sequence = matches!(call.result(), Type::Seq(_));
-                (
-                    MultiInputRows::Aligned(AlignedRows::aligned(
-                        values.clone(),
-                        types,
-                        sequence,
-                        span,
-                    )?),
-                    callback,
-                    function,
-                )
-            }
-            (CoreOp::SequencePairMap, [callback, left, right], [function, _, _]) => (
-                MultiInputRows::Aligned(AlignedRows::pair([left.clone(), right.clone()], span)?),
-                callback,
-                function,
-            ),
-            _ => return Err(invalid()),
-        };
-        let step = if inputs.next(eval, span)? {
-            let signature = eval.type_at(&eval.p.node(*function).ty, self.active.env);
-            let bytes = super::super::type_heap_bytes(&signature)
-                .map_err(|why| error(span, why))?
-                .checked_add(size_of::<MultiInputPending>())
-                .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?;
-            let storage = resources::reserve(bytes).map_err(|why| error(span, why))?;
-            Box::new(MultiInputPending {
-                inputs,
-                callback: callback.clone(),
-                signature,
-                stage: 0,
-                width: site.width,
-                mark: None,
-                span,
-                _storage: storage,
-            })
-            .first(eval)?
+        let callback_index = usize::from(matches!(
+            site.operation,
+            CoreOp::ArrayRankPair | CoreOp::ArrayRankMany
+        ));
+        let function = *call.operands().get(callback_index).ok_or_else(invalid)?;
+        let aligned = if site.operation == CoreOp::AlignedMap {
+            let tuple = *call.operands().last().ok_or_else(invalid)?;
+            let Type::Tuple(types) = &eval.p.node(tuple).ty else {
+                return Err(invalid());
+            };
+            Some((types.as_slice(), matches!(call.result(), Type::Seq(_))))
         } else {
-            NativeStep::Done(inputs.finish(span)?)
+            None
         };
+        let step = prepare_multi_input(
+            eval,
+            (site.operation, site.width),
+            &args,
+            aligned,
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(function).ty, self.active.env),
+                    None,
+                )
+            },
+            span,
+        )?;
         self.advance_native(
             eval,
             destination,
@@ -255,4 +217,59 @@ impl Machine<'_> {
             span,
         )
     }
+}
+
+pub(super) fn prepare_multi_input(
+    eval: &mut Eval<'_>,
+    (operation, width): (CoreOp, usize),
+    args: &[V],
+    aligned: Option<(&[Type], bool)>,
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<NativeStep> {
+    let invalid = || invariant(span, "invalid verified multi-input collection call");
+    eval.tick(span)?;
+    if !matches!(operation, CoreOp::AlignedMap | CoreOp::SequencePairMap) {
+        // The dense tensor path charges dispatch and kernel entry separately.
+        eval.tick(span)?;
+    }
+    let (mut inputs, callback) = match (operation, args, aligned) {
+        (CoreOp::ArrayRankPair, [ranks, callback, left, right], None) => (
+            MultiInputRows::Dense(MultiInput::rank_pair(ranks, left, right, eval, span)?),
+            callback,
+        ),
+        (CoreOp::ArrayRankMany, [ranks, callback, V::Tuple(values)], None) => (
+            MultiInputRows::Dense(MultiInput::rank_many(ranks, values, width, eval, span)?),
+            callback,
+        ),
+        (CoreOp::ArrayCartesianMany, [callback, V::Tuple(values)], None) => (
+            MultiInputRows::Dense(MultiInput::cartesian(values, width, eval, span)?),
+            callback,
+        ),
+        (CoreOp::AlignedMap, [callback, V::Tuple(values)], Some((types, sequence))) => (
+            MultiInputRows::Aligned(AlignedRows::aligned(values.clone(), types, sequence, span)?),
+            callback,
+        ),
+        (CoreOp::SequencePairMap, [callback, left, right], None) => (
+            MultiInputRows::Aligned(AlignedRows::pair([left.clone(), right.clone()], span)?),
+            callback,
+        ),
+        _ => return Err(invalid()),
+    };
+    if !inputs.next(eval, span)? {
+        return inputs.finish(span).map(NativeStep::Done);
+    }
+    let (signature, storage) = signature(eval);
+    let storage = retain_native_signature::<MultiInputPending>(&signature, storage, span)?;
+    Box::new(MultiInputPending {
+        inputs,
+        callback: callback.clone(),
+        signature,
+        stage: 0,
+        width,
+        mark: None,
+        span,
+        _storage: storage,
+    })
+    .first(eval)
 }

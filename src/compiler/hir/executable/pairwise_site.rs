@@ -14,21 +14,35 @@ impl PairwiseSite {
         let [callback, left, right] = call.operands() else {
             return None;
         };
-        let Type::Fun(first, residual) = &source.node(*callback).ty else {
-            return None;
-        };
-        let Type::Fun(second, output) = residual.as_ref() else {
-            return None;
-        };
         let operation = call.operation();
         (matches!(operation, CoreOp::ArrayZip | CoreOp::ArrayOuter)
             && call.lift().is_none()
             && source.node(origin).callee_type.is_none()
             && call.source_operation_matches(ir)
-            && equivalent_type(first, source.node(*left).ty.array_element()?)
-            && equivalent_type(second, source.node(*right).ty.array_element()?)
-            && equivalent_type(output, call.result().array_element()?))
+            && Self::checked_signature(
+                &source.node(*callback).ty,
+                (&source.node(*left).ty, &source.node(*right).ty),
+                call.result(),
+            )
+            .is_some())
         .then_some(Self { origin, operation })
+    }
+
+    pub(super) fn checked_signature(
+        callback: &Type,
+        (left, right): (&Type, &Type),
+        output: &Type,
+    ) -> Option<()> {
+        let Type::Fun(first, residual) = callback else {
+            return None;
+        };
+        let Type::Fun(second, result) = residual.as_ref() else {
+            return None;
+        };
+        (equivalent_type(first, left.array_element()?)
+            && equivalent_type(second, right.array_element()?)
+            && equivalent_type(result, output.array_element()?))
+        .then_some(())
     }
 }
 

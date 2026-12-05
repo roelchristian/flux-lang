@@ -20,32 +20,39 @@ impl CellMapSite {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
-        let naturals = Type::Seq(Box::new(Type::Prim(Prim::N)));
-        let (callback, input) = match (operation, call.operands()) {
-            (CoreOp::ArrayRankMap, [rank, callback, input])
-                if source.node(*rank).ty == Type::Prim(Prim::N) =>
-            {
-                (callback, input)
-            }
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        (call.lift().is_none()
+            && source.node(origin).callee_type.is_none()
+            && call.source_operation_matches(ir)
+            && Self::checked_signature(operation, &inputs, call.result()).is_some())
+        .then_some(Self { origin, operation })
+    }
+
+    pub(super) fn checked_signature(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+    ) -> Option<()> {
+        let naturals = |ty: &Type| matches!(ty, Type::Seq(item) if **item == Type::Prim(Prim::N));
+        let (callback, input) = match (operation, inputs) {
+            (CoreOp::ArrayRankMap, [Type::Prim(Prim::N), callback, input]) => (callback, input),
             (CoreOp::ArrayWindowMap, [axes, widths, callback, input])
-                if source.node(*axes).ty == naturals && source.node(*widths).ty == naturals =>
+                if naturals(axes) && naturals(widths) =>
             {
                 (callback, input)
             }
             _ => return None,
         };
-        let Type::Fun(cell, result) = &source.node(*callback).ty else {
+        let Type::Fun(cell, result) = callback else {
             return None;
         };
-        (call.lift().is_none()
-            && source.node(origin).callee_type.is_none()
-            && call.source_operation_matches(ir)
-            && equivalent_type(
-                cell.array_element()?,
-                source.node(*input).ty.array_element()?,
-            )
-            && equivalent_type(result, call.result().array_element()?))
-        .then_some(Self { origin, operation })
+        (equivalent_type(cell.array_element()?, input.array_element()?)
+            && equivalent_type(result, output.array_element()?))
+        .then_some(())
     }
 }
 

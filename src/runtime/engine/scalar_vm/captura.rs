@@ -402,6 +402,42 @@ impl Machine<'_> {
                         )?;
                         Ok((NativeFamily::AxisReduction, step))
                     }
+                    CollectionReference::Pairwise(operation) => {
+                        let [callback, left, right] =
+                            <[V; 3]>::try_from(values).map_err(|_| invalid())?;
+                        let signature = types.into_iter().next().ok_or_else(invalid)?;
+                        let step = super::pairwise_demand::prepare_pairwise(
+                            eval,
+                            operation,
+                            (callback, left, right),
+                            |_| (signature, Some(_memory)),
+                            span,
+                        )?;
+                        Ok((NativeFamily::Pairwise, step))
+                    }
+                    CollectionReference::CellMap(operation) => {
+                        let signature = types.into_iter().rev().nth(1).ok_or_else(invalid)?;
+                        let step = super::cell_map_demand::prepare_cell_map(
+                            eval,
+                            operation,
+                            values,
+                            |_| (signature, Some(_memory)),
+                            span,
+                        )?;
+                        Ok((NativeFamily::CellMap, step))
+                    }
+                    CollectionReference::RankPair => {
+                        let signature = types.into_iter().nth(1).ok_or_else(invalid)?;
+                        let step = super::multi_input_demand::prepare_multi_input(
+                            eval,
+                            (CoreOp::ArrayRankPair, 2),
+                            &values,
+                            None,
+                            |_| (signature, Some(_memory)),
+                            span,
+                        )?;
+                        Ok((NativeFamily::MultiInput, step))
+                    }
                     CollectionReference::Join(operation) => {
                         let step = super::join_demand::prepare_join(
                             eval,

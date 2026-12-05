@@ -1,7 +1,9 @@
 //! Schedule both curried applications using the checked native return stack.
 use super::super::call_args::CallArgs;
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{
+        retain_native_signature, NativeFamily, NativePending, NativeRequest, NativeStep,
+    },
     *,
 };
 use crate::{
@@ -109,35 +111,51 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
         let [callback, left, right] = <[V; 3]>::try_from(args.into_vec()).map_err(|_| invalid())?;
-        // Match the witnessed dense dispatch and the array kernel entry.
-        eval.tick(span)?;
-        eval.tick(span)?;
-        let (V::Dense(left), V::Dense(right)) = (left, right) else {
-            return Err(invalid());
-        };
-        let mut pairs = Pairwise::new(site.operation == CoreOp::ArrayOuter, &left, &right, span)?;
-        let step = if let Some(pair) = pairs.next(&left, &right) {
-            let signature = eval.type_at(&eval.p.node(*function).ty, self.active.env);
-            let bytes = super::super::type_heap_bytes(&signature)
-                .map_err(|why| error(span, why))?
-                .checked_add(size_of::<PairwisePending>())
-                .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?;
-            let storage = resources::reserve(bytes).map_err(|why| error(span, why))?;
-            Box::new(PairwisePending {
-                pairs,
-                left,
-                right,
-                callback,
-                signature,
-                second: None,
-                curried_mark: None,
-                span,
-                _storage: storage,
-            })
-            .request(eval, pair)?
-        } else {
-            NativeStep::Done(pairs.finish(span)?)
-        };
+        let step = prepare_pairwise(
+            eval,
+            site.operation,
+            (callback, left, right),
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(*function).ty, self.active.env),
+                    None,
+                )
+            },
+            span,
+        )?;
         self.advance_native(eval, destination, NativeFamily::Pairwise, step, None, span)
     }
+}
+
+pub(super) fn prepare_pairwise(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    (callback, left, right): (V, V, V),
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<NativeStep> {
+    // Match the witnessed dense dispatch and the array kernel entry.
+    eval.tick(span)?;
+    eval.tick(span)?;
+    let (V::Dense(left), V::Dense(right)) = (left, right) else {
+        return Err(invariant(span, "invalid verified dense pairwise call"));
+    };
+    let mut pairs = Pairwise::new(operation == CoreOp::ArrayOuter, &left, &right, span)?;
+    let Some(pair) = pairs.next(&left, &right) else {
+        return pairs.finish(span).map(NativeStep::Done);
+    };
+    let (signature, storage) = signature(eval);
+    let storage = retain_native_signature::<PairwisePending>(&signature, storage, span)?;
+    Box::new(PairwisePending {
+        pairs,
+        left,
+        right,
+        callback,
+        signature,
+        second: None,
+        curried_mark: None,
+        span,
+        _storage: storage,
+    })
+    .request(eval, pair)
 }
