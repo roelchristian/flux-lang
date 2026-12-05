@@ -1556,17 +1556,25 @@ nominal_transpose(input:array[stamp]):array[stamp] := |: input
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(native.len(), 2, "admit only the dense view: {native:?}");
+    assert_eq!(
+        native.len(),
+        3,
+        "admit dense and sequence views: {native:?}"
+    );
     let (section_index, section) = native
         .iter()
         .find(|(_, route)| route.operation == CoreOp::ArraySection)
         .unwrap();
     let (_, transpose) = native
         .iter()
-        .find(|(_, route)| route.operation == CoreOp::Transpose)
+        .find(|(_, route)| {
+            route.operation == CoreOp::Transpose && route.family == KernelFamily::Dense
+        })
         .unwrap();
     assert_eq!(section.family, KernelFamily::Dense);
-    assert_eq!(transpose.family, KernelFamily::Dense);
+    assert!(native.iter().any(|(_, route)| {
+        route.operation == CoreOp::Transpose && route.family == KernelFamily::Leaf
+    }));
 
     let original = image.sites[*section_index].callee;
     for forged in [
