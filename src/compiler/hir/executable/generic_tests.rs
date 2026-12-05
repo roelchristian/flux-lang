@@ -152,6 +152,92 @@ fn numeric_callable_instances_reject_forged_specializations() {
     assert!(super::super::validate::numeric_callable_instances(&source).is_err());
 }
 
+#[test]
+fn checked_numeric_operators_preserve_authored_domains() {
+    compare_instances(
+        r#"
+difference(x:~a,y:~a):~a | num ~a := - x y
+magnitude(x:~a):~a | num ~a := | x
+power(x:~a,y:n):~a | num ~a := ** x y
+ratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y
+!^ =>
+    ! print (difference 12n 5n)
+    ! print (@ &magnitude (-: 3z))
+    ! print (power 2r 3n)
+    ! print (ratio 3z 4n)
+    ! print (ratio 1.5d 2q)
+"#,
+        b"7\n3\n8\n3/4\n3/4\n",
+    );
+}
+
+#[test]
+fn checked_exact_division_preserves_the_first_fault_and_effect_prefix() {
+    let parsed = parser::parse(
+        "ratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y\n!^ =>\n    ! print \"before\"\n    ! print (ratio 1.5d 0n)\n    ! print \"after\"\n",
+    ).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let mut output = Vec::new();
+            let result = backend.during(|| {
+                prepared.run_with_host_options(
+                    &mut FsInput,
+                    &mut std::io::empty(),
+                    &[],
+                    &mut output,
+                    RuntimeOptions {
+                        optimize,
+                        ..RuntimeOptions::default()
+                    },
+                )
+            });
+            let error = result.unwrap_err();
+            assert!(error.message.contains("division by zero"), "{error}");
+            assert_eq!(output, b"before\n");
+            (error, output)
+        };
+        assert_eq!(run(ExecutionBackend::Vm), run(ExecutionBackend::Hir));
+    }
+}
+
+#[test]
+fn constrained_operators_reject_forged_operand_and_class_evidence() {
+    let parsed = parser::parse(
+        "power(x:~a,y:n):~a | num ~a := ** x y\nratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y\n",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    for (group, defs) in source.groups.iter().enumerate() {
+        for (slot, def) in defs.iter().enumerate() {
+            let node = source.node(def.body);
+            let ExprKind::Call(Target::Builtin(op), operands) = &node.kind else {
+                continue;
+            };
+            let owner = Origin::Named {
+                group: group as u32,
+                slot: slot as u32,
+            };
+            assert!(numeric_evidence::scalar_call(source, owner, node));
+            let mut forged = source.clone();
+            match op {
+                CoreOp::Pow => forged.arena[operands[1].0].ty = Type::Prim(Prim::Z),
+                CoreOp::Div => {
+                    forged.groups[group][slot].scheme.constraints[0].class =
+                        crate::types::Class::Num;
+                }
+                _ => unreachable!(),
+            }
+            assert!(!numeric_evidence::scalar_call(
+                &forged,
+                owner,
+                forged.node(def.body)
+            ));
+        }
+    }
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

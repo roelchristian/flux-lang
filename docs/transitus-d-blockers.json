@@ -48,12 +48,12 @@
           "reason": "Strict composed actions now own the open-row projection example, including direct, forwarded, indirect and partial calls and returns. Callable contracts with additional row exclusions and other row operations still need qualification."
         },
         {
-          "reproduction": "Run checked_numeric_instances_preserve_scalar_call_forms and numeric_callable_instances_reject_forged_specializations.",
-          "reason": "Strict composed actions own same-type scalar addition and multiplication under checked Num and Exact constraints. Other constrained scalar operations and combinations of capability constraints still require qualification."
+          "reproduction": "Run checked_numeric_operators_preserve_authored_domains and constrained_operators_reject_forged_operand_and_class_evidence.",
+          "reason": "Strict composed actions own checked addition, subtraction, multiplication, absolute value, natural-exponent powers and exact rational division. Other constrained scalar operations and combinations of capability constraints still require qualification."
         },
         {
-          "program": "inc(x:z):z := + x 1z\n!^ =>\n    ! print (@: &inc [|1z 2z])\n",
-          "reason": "Eager dense-array callbacks need an owned general traversal; Seq/Table/Dict Map does not qualify this representation."
+          "reproduction": "Run tests/fixtures/consummatio/dense-map.flx with strict VM audit or the VM-only CLI qualification test.",
+          "reason": "Strict images own direct and typed first-class dense-array Map and arr.map. Additional dense callback protocols still require qualification."
         }
       ]
     },
