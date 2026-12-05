@@ -370,7 +370,13 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_owned_spectral_calls,
             ]),
         ),
-        ("relational_kernel", metrics.nucleus_relational_calls),
+        (
+            "relational_kernel",
+            total(&[
+                metrics.nucleus_relational_calls,
+                metrics.vm_join_publications,
+            ]),
+        ),
         ("contextual_evidence", metrics.vm_contextual_map_selections),
         ("sequence_map_owned", metrics.vm_map_owned),
         ("sequence_map_published", metrics.vm_map_publications),
@@ -503,6 +509,7 @@ mod tests {
         // whole-match orchestration or a host action actually being forced.
         counters.record(Event::VmMatchSelected);
         counters.record(Event::PrepareCall);
+        counters.record(Event::VmOwnedJoin);
         let mut row = record("embedding", counters.snapshot(), false);
         extend_vm_feature_paths(&mut row, counters.snapshot());
         for name in [
@@ -533,6 +540,9 @@ mod tests {
             extend_vm_feature_paths(&mut row, counters.snapshot());
             assert!(row["paths"][name].as_u64().unwrap() > 0, "{name}: {row}");
         }
+        counters.record(Event::VmJoinPublication);
+        extend_vm_feature_paths(&mut row, counters.snapshot());
+        assert_eq!(row["paths"]["relational_kernel"], 2);
         // No invented proxies for proof obligations without an event ABI.
         assert!(row["paths"].get("finalize").is_none());
         assert_eq!(row["paths"]["tail_transfer"], 0);

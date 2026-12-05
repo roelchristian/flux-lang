@@ -71,6 +71,8 @@ fn reconciliation_has_strict_vm_ownership_through_cli_profile_and_phases() {
             assert_eq!(row["reference_trace"]["complete"], true);
             assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
             for (key, expected) in [
+                ("join_published", 1),
+                ("relational_kernel", 1),
                 ("inclusive_scan_owned", 1),
                 ("inclusive_scan_published", 1),
                 ("inclusive_scan_callback_entered", 6),
