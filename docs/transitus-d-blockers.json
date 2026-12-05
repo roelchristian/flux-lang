@@ -44,8 +44,8 @@
           "reason": "The reported 1,025-record program now fits the verified whole-type index range. Broader aggregate source, code and image limits still need qualification."
         },
         {
-          "reproduction": "Inspect QueryFrontier in src/runtime/relational/query/demand.rs and its Aggregate frontier regressions; run the supported generic Sort/Filter/Project/Limit/Distinct/Reshape/Window controls alongside them.",
-          "reason": "These callback-taking query stages still lack generic VM-owned native demand. Authored nominal higher-kinded methods and wider tuple applications that transfer through multiple callable bodies also need coverage review."
+          "reproduction": "Run the strict query differential regressions in src/runtime/engine/scalar_vm/query_demand/ordering_tests.rs.",
+          "reason": "All current query materialization stages own their keys and summaries. General aggregate image capacity and open callable and row evidence still require qualification."
         },
         {
           "program": "get(row:.{x:z, | ~r}):z := .x row\n!^ =>\n    ! print (get .{x := 7z, other := \"kept\"})\n",
@@ -88,8 +88,8 @@
           "reason": "A generic representation and captured head witness alone do not supply the Action or authored nominal method's continuation."
         },
         {
-          "reproduction": "Run query Aggregate frontier tests in src/runtime/relational/query/demand/tests.rs and strict native preflight.",
-          "reason": "Filter and Project now use verified VM row continuations. Deferred equijoins now own both branches and key callbacks. Aggregate still requires owned callback demand."
+          "reproduction": "Run the query graph and aggregate preflight tests in src/runtime/relational/query/demand/tests.rs.",
+          "reason": "Filter and Project now use verified VM row continuations. Deferred equijoins and aggregates now own keys and curried summaries. Controlled memory and complete callable qualification remain open."
         },
         {
           "reproduction": "Run the mandatory fixed finalization.flx corpus case with strict audit at both policies.",
@@ -247,7 +247,7 @@
       ],
       "status": "open",
       "problem": "Live stream/query native protocol refusals after an owned VM prefix were absent from unsupported_entries, which counted only static ingress declines. Zero of that field could not establish that no runtime route was refused.",
-      "reproduction": "The immutable phase-2 engineering binary dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04 prints before, then refuses collecting a bounded stream.iterate plan with unsupported_entries=0. Reproduce with tests/tooling/consummatio_routes.rs under strict backend audit; query Aggregate frontier tests cover the same boundary.",
+      "reproduction": "The immutable phase-2 engineering binary dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04 prints before, then refuses collecting a bounded stream.iterate plan with unsupported_entries=0. Reproduce with tests/tooling/consummatio_routes.rs under strict backend audit; the remaining stream graph negatives cover the same boundary.",
       "closure_criterion": "Typed live protocol preflight emits a per-evaluator runtime decline event before allocation/pull or owned/publication receipts. Static/runtime integer counters exactly reconcile to the total; static decline forbids image execution, observation mode retains reliable runtime failures after a prefix, and strict qualification rejects any decline or missing/inconsistent breakdown. Resource, cancellation, semantic and forged-proof failures do not manufacture unsupported events.",
       "remediation": {
         "state": "implemented-pending-integrated-review",

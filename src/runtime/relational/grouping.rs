@@ -7,6 +7,11 @@ use crate::hir_eval::{
 use resources::MemoryReservation;
 use std::collections::HashMap;
 
+mod aggregate_cursor;
+pub(in crate::hir_eval) use aggregate_cursor::{
+    AggregateGroup, AggregateKeys, AggregateStart, AggregateSummaries,
+};
+
 mod native;
 pub(in crate::hir_eval) use native::apply_native;
 

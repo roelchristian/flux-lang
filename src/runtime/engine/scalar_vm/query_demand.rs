@@ -14,7 +14,7 @@ use crate::{
     },
     hir_eval::{
         joins::{JoinCursor, JoinStep},
-        relational::query::demand::{GraphAdmission, QueryFrontier, RowOperation, Step, Ticket},
+        relational::query::demand::{GraphAdmission, RowOperation, Step, Ticket},
     },
 };
 
@@ -24,7 +24,9 @@ struct RowStorage {
     _memory: resources::MemoryReservation,
 }
 
+mod aggregate;
 mod projection;
+use aggregate::AggregatePending;
 use projection::ProjectPending;
 
 enum RowPending {
@@ -32,6 +34,7 @@ enum RowPending {
     Filter(FilterPending),
     Project(ProjectPending),
     Join(Box<JoinCursor>, resources::MemoryReservation),
+    Aggregate(AggregatePending),
 }
 
 enum RowStep {
@@ -68,6 +71,7 @@ impl QueryRowPending {
             RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
             RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
             RowPending::Project(project) => project.accept(eval, value)?,
+            RowPending::Aggregate(aggregate) => aggregate.accept(eval, value)?,
             RowPending::Join(mut join, memory) => {
                 join.accept(eval, value)?;
                 match join.step(eval)? {
@@ -172,22 +176,13 @@ impl Machine<'_> {
                 self.checked_native_callable(eval, callback, signature, at)
                     .is_ok()
             };
-            match Ticket::frontier(&plan) {
-                None => Ticket::prepare_generic(&plan, &row, eval.p, &mut check),
-                Some((QueryFrontier::Join, _)) => {
-                    match Ticket::prepare_graph(&plan, &row, eval.p, &mut check)? {
-                        GraphAdmission::Owned(ticket) => Some(ticket),
-                        GraphAdmission::Invalid => None,
-                        GraphAdmission::Unsupported(at) => {
-                            eval.record(Event::VmUnsupportedRoute);
-                            return Err(invariant(at, "query stage protocol is not VM-owned"));
-                        }
-                    }
+            if Ticket::requires_graph(&plan) {
+                match Ticket::prepare_graph(&plan, &row, eval.p, &mut check)? {
+                    GraphAdmission::Owned(ticket) => Some(ticket),
+                    GraphAdmission::Invalid => None,
                 }
-                Some((QueryFrontier::Aggregate, at)) => {
-                    eval.record(Event::VmUnsupportedRoute);
-                    return Err(invariant(at, "query stage protocol is not VM-owned"));
-                }
+            } else {
+                Ticket::prepare_generic(&plan, &row, eval.p, &mut check)
             }
         } else if site.distinct_terminal {
             let Type::Table(row) = call.result() else {
@@ -284,6 +279,18 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                     RowOperation::Project(target) => {
                         ProjectPending::start(eval, callback, signature, source, target, span)?
                     }
+                    RowOperation::Aggregate {
+                        summarize,
+                        signature: summary_signature,
+                        target,
+                    } => AggregatePending::start(
+                        eval,
+                        (callback, signature),
+                        (summarize, summary_signature),
+                        source,
+                        target,
+                        span,
+                    )?,
                 };
                 match row {
                     RowStep::Done(value) => step = resume.accept(eval, value)?,

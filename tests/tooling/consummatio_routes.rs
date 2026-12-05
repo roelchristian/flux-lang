@@ -289,3 +289,45 @@ plan := query.join &key &key lhs rhs
         assert_eq!(row["paths"]["query_callback_returned"], 4);
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn deferred_query_aggregate_owns_keys_and_both_summary_applications() {
+    let source = r#"<< query
+rows := #: .{key := [2z 1z 2z], slot := [3z 4z 5z]}
+key(row:.{key:z,slot:z}):z := + (.key row) 0z
+summary(k:z, group:#.{key:z,slot:z}):.{bucket:z,total:z} :=
+    .{bucket := k, total := +/ (.slot group)}
+plan := query.aggregate &key &summary (query.from rows)
+!^ =>
+    ! print (query.run plan)
+"#;
+    let directory = TempDir::with_script("consummatio-query-aggregate", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("query-aggregate-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let output = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"#[{bucket := 2; total := 8} {bucket := 1; total := 4}]\n"
+        );
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["query_published"], 1);
+        assert_eq!(row["paths"]["query_callback_entered"], 7);
+        assert_eq!(row["paths"]["query_callback_returned"], 7);
+    }
+}

@@ -31,7 +31,7 @@ ENUMS = {
     "inclusive_scan": ("src/runtime/engine/scalar_vm/inclusive_scan_demand.rs", "Stage"),
     "tuple_call": ("src/compiler/hir/executable/tuple_call.rs", "TuplePlan"),
     "sort_demand": ("src/runtime/engine/scalar_vm/sort_demand.rs", "SortStep"),
-    "query_demand": ("src/runtime/relational/query/demand.rs", "Protocol QueryFrontier Visit Step"),
+    "query_demand": ("src/runtime/relational/query/demand.rs", "Protocol Visit Step"),
     "join_demand": ("src/stdlib/joins/pairs/cursor.rs", "JoinStep Stage"),
     "seeded": ("src/compiler/hir/kernel_call/seeded.rs", "SeededMode"),
     "stream": ("src/stdlib/streams.rs", "Kind Step State Pull PullStep CollectStep CollectArguments UnsupportedStreamSource"),

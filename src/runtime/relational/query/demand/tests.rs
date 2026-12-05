@@ -308,7 +308,7 @@ fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work(
         Plan::Project(mapper(row(), Type::Prim(Prim::Z)), input.clone()),
         70,
     );
-    assert!(Ticket::frontier(&wrong_projection).is_none());
+    assert!(!Ticket::requires_graph(&wrong_projection));
     assert!(
         Ticket::prepare_generic(&wrong_projection, &row(), program, &mut |_, _, _| panic!(
             "projection output must match the checked row"
@@ -326,7 +326,7 @@ fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work(
             Plan::Filter(mapper(domain, result), input.clone()),
             90,
         );
-        assert!(Ticket::frontier(&forged).is_none());
+        assert!(!Ticket::requires_graph(&forged));
         assert!(
             Ticket::prepare_generic(&forged, &row(), program, &mut |_, _, _| panic!(
                 "no callback admission for a forged predicate signature"
@@ -516,4 +516,39 @@ fn shared_join_preflight_visits_each_identity_once_and_reserves_both_stacks() {
     assert_eq!(checks, 2 * joins);
     assert_eq!(ticket.owned_extent, NonZeroUsize::new(2 * joins + 1));
     assert_eq!(ticket.owned_values.get(), joins + 1);
+}
+
+#[test]
+fn aggregate_preflight_rejects_a_foreign_summary_table_before_any_callback() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let input = source();
+    let forged = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Aggregate(
+            mapper(row(), Type::Prim(Prim::Z)),
+            mapper(
+                Type::Prim(Prim::Z),
+                Type::Fun(
+                    Box::new(Type::Table(Box::new(Type::Prim(Prim::Z)))),
+                    Box::new(row()),
+                ),
+            ),
+            input,
+        ),
+        10,
+    );
+    assert!(matches!(
+        Ticket::prepare_graph(
+            &forged,
+            &row(),
+            ready.execution_ir().program(),
+            &mut |_, _, _| panic!("malformed aggregate reached callback proof"),
+        )
+        .ok()
+        .unwrap(),
+        GraphAdmission::Invalid
+    ));
 }

@@ -25,12 +25,6 @@ impl Protocol {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::hir_eval) enum QueryFrontier {
-    Join,
-    Aggregate,
-}
-
 /// Pure preflight and memory admission are distinct. A driver can reject the
 /// known plan before terminal work, then make the normal terminal charge
 /// before opening the same ticket. Preflight never enters user code.
@@ -42,17 +36,17 @@ pub(in crate::hir_eval) struct Ticket {
 }
 
 impl Ticket {
-    /// Find the first branch or unsupported stage in the unary prefix.
+    /// Find the first stage that needs graph admission.
     /// Schema and callable admission remain separate.
-    pub(in crate::hir_eval) fn frontier(input: &Rc<Query>) -> Option<(QueryFrontier, Span)> {
+    pub(in crate::hir_eval) fn requires_graph(input: &Rc<Query>) -> bool {
         let mut node = input;
         let mut remaining = usize::from(input.depth);
         for _ in 0..resources::DEPTH_CEILING {
             if remaining == 0 || usize::from(node.depth) != remaining {
-                return None;
+                return false;
             }
-            let protocol = match &node.kind {
-                Plan::Source(_) => return None,
+            match &node.kind {
+                Plan::Source(_) => return false,
                 Plan::Limit(_, child)
                 | Plan::Distinct(child)
                 | Plan::Project(_, child)
@@ -64,12 +58,10 @@ impl Ticket {
                     remaining -= 1;
                     continue;
                 }
-                Plan::Join { .. } => QueryFrontier::Join,
-                Plan::Aggregate(..) => QueryFrontier::Aggregate,
-            };
-            return Some((protocol, node.span));
+                Plan::Join { .. } | Plan::Aggregate(..) => return true,
+            }
         }
-        None
+        false
     }
 
     /// Supplying a checker requests the strict cohort: Source, Limit, and
@@ -424,9 +416,16 @@ pub(in crate::hir_eval) enum Step {
 }
 
 pub(in crate::hir_eval) enum RowOperation {
-    Sort { descending: bool },
+    Sort {
+        descending: bool,
+    },
     Filter,
     Project(Rc<TableSchema>),
+    Aggregate {
+        summarize: V,
+        signature: Type,
+        target: Rc<TableSchema>,
+    },
 }
 
 /// A row callback stage and its native result destination travel together.
@@ -454,6 +453,14 @@ impl RowStage {
             ),
             Plan::Filter(mapper, _) => (mapper, RowOperation::Filter),
             Plan::Project(mapper, _) => (mapper, RowOperation::Project(self.owner.schema.clone())),
+            Plan::Aggregate(key, summarize, _) => (
+                key,
+                RowOperation::Aggregate {
+                    summarize: summarize.callback.clone(),
+                    signature: summarize.ty.clone(),
+                    target: self.owner.schema.clone(),
+                },
+            ),
             _ => unreachable!("checked query row stage owner"),
         };
         let (callback, signature, span) =
@@ -462,7 +469,9 @@ impl RowStage {
             unreachable!("checked query row stage input table");
         };
         let schema = match &operation {
-            RowOperation::Project(target) => target.clone(),
+            RowOperation::Project(target) | RowOperation::Aggregate { target, .. } => {
+                target.clone()
+            }
             _ => table.schema().clone(),
         };
         (
@@ -503,7 +512,11 @@ impl RowResume {
             || !self.cursor.protocol.generic()
             || !matches!(
                 self.owner.kind,
-                Plan::Sort(..) | Plan::Filter(..) | Plan::Project(..) | Plan::Join { .. }
+                Plan::Sort(..)
+                    | Plan::Filter(..)
+                    | Plan::Project(..)
+                    | Plan::Aggregate(..)
+                    | Plan::Join { .. }
             )
             || self.cursor.values.len() != self.parked_values
             || !matching_parent
@@ -626,7 +639,10 @@ impl Cursor {
                         && self.protocol.generic()
                         && matches!(
                             node.kind,
-                            Plan::Sort(..) | Plan::Filter(..) | Plan::Project(..)
+                            Plan::Sort(..)
+                                | Plan::Filter(..)
+                                | Plan::Project(..)
+                                | Plan::Aggregate(..)
                         )
                     {
                         let child = node.kind.children()[0].expect("checked row stage input");

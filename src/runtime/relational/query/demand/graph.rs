@@ -8,7 +8,6 @@ use crate::hir_eval::{
 
 pub(in crate::hir_eval) enum GraphAdmission {
     Owned(Ticket),
-    Unsupported(Span),
     Invalid,
 }
 
@@ -70,6 +69,27 @@ fn checked_join(node: &Query) -> bool {
     }
 }
 
+fn checked_aggregate(node: &Query) -> bool {
+    let Plan::Aggregate(key, summarize, child) = &node.kind else {
+        return false;
+    };
+    let (Type::Fun(row, key_type), Type::Fun(summary_key, residual)) = (&key.ty, &summarize.ty)
+    else {
+        return false;
+    };
+    let Type::Fun(table, output) = residual.as_ref() else {
+        return false;
+    };
+    matches!(key.callback, V::Fun(_))
+        && matches!(summarize.callback, V::Fun(_))
+        && key.ty.find_map(Type::variable_id).is_none()
+        && summarize.ty.find_map(Type::variable_id).is_none()
+        && equivalent_type(row, &child.row)
+        && equivalent_type(key_type, summary_key)
+        && matches!(table.as_ref(), Type::Table(input) if equivalent_type(input, &child.row))
+        && equivalent_type(output, &node.row)
+}
+
 impl Ticket {
     pub(in crate::hir_eval) fn prepare_graph(
         input: &Rc<Query>,
@@ -77,7 +97,7 @@ impl Ticket {
         program: &crate::hir::HirProgram,
         check: &mut CallbackProof<'_>,
     ) -> R<GraphAdmission> {
-        use GraphAdmission::{Invalid, Owned, Unsupported};
+        use GraphAdmission::{Invalid, Owned};
         if !equivalent_type(&input.row, row) || input.depth > resources::limits().max_depth {
             return Ok(Invalid);
         }
@@ -106,7 +126,12 @@ impl Ticket {
                         return Ok(Invalid);
                     }
                     let mappers = match &node.kind {
-                        Plan::Aggregate(..) => return Ok(Unsupported(node.span)),
+                        Plan::Aggregate(key, summarize, _) => {
+                            if !checked_aggregate(node) {
+                                return Ok(Invalid);
+                            }
+                            [Some(key), Some(summarize)]
+                        }
                         Plan::Join {
                             left_key,
                             right_key,

@@ -156,6 +156,34 @@ plan := query.join &broken_key &broken_key l r
     ! print (query.run (query.limit 0n plan))
 "#;
 
+const AGGREGATE: &str = r#"<< query
+rows := #: .{key := [2z 1z 2z 0z], slot := [3z 4z 5z 6z]}
+key(row:.{slot:z,key:z}):z := + (.key row) 0z
+summary(k:z, group:#.{key:z,slot:z}):.{bucket:z,total:z} :=
+    .{bucket := k, total := +/ (.slot group)}
+summarize(k:z):(#.{key:z,slot:z} -> .{bucket:z,total:z}) :=
+    \group -> .{bucket := k, total := +/ (.slot group)}
+source := query.from rows
+plan := query.aggregate &key &summary source
+projected := query.aggregate &.key &summarize source
+!^ =>
+    ! print (.bucket (query.run plan))
+    ! print (.total (query.run projected))
+    ! print (.total (query.run (query.aggregate &key &summary (query.limit 0n source))))
+    ! print (.total (query.run plan))
+"#;
+
+const AGGREGATE_FAULT: &str = r#"<< query
+rows := #: .{key := [1z 0z], slot := [3z 4z]}
+key(row:.{key:z,slot:z}):z := // 1z (.key row)
+summary(k:z, group:#.{key:z,slot:z}):.{bucket:z} :=
+    .{bucket := // k 0z}
+plan := query.aggregate &key &summary (query.from rows)
+!^ =>
+    ! print "before"
+    ! print (query.run (query.limit 0n plan))
+"#;
+
 const SHAPE: &str = r#"<< arr
 << query
 erase(array:[|z]):[|z] := array
@@ -343,6 +371,10 @@ fn generic_query_ordering_preserves_every_work_and_cancellation_boundary() {
     compare(PROJECT_FAULT, true, Some(b"before\n"));
     compare(JOIN, true, Some(b"4\n5\n[1 3]\n[2]\n[1 3]\n4\n"));
     compare(JOIN_FAULT, true, Some(b"before\n"));
+    compare(AGGREGATE, true, Some(b"[2 1 0]\n[8 4 6]\n[]\n[8 4 6]\n"));
+    compare(AGGREGATE_FAULT, true, Some(b"before\n"));
+    let summary_fault = AGGREGATE_FAULT.replace("// 1z (.key row)", "+ (.key row) 0z");
+    compare(&summary_fault, true, Some(b"before\n"));
     compare(&mandatory(12), true, Some(b"[3 6 9]\n[3 6 9]\n"));
 }
 
@@ -363,6 +395,7 @@ fn vm_only_generic_query_ordering_runs_without_recursive_hir() {
         FILTER.to_owned(),
         PROJECT.to_owned(),
         JOIN.to_owned(),
+        AGGREGATE.to_owned(),
         mandatory(6000),
     ] {
         for optimize in [false, true] {
@@ -379,80 +412,6 @@ fn vm_only_generic_query_ordering_runs_without_recursive_hir() {
                 .unwrap();
             assert_eq!(output.status, 0);
             assert!(!output.stdout.is_empty());
-        }
-    }
-}
-
-#[cfg(feature = "backend-audit")]
-#[test]
-fn generic_query_ordering_reports_only_explicit_unsupported_live_protocols() {
-    use crate::hir_eval::engine::audit::Request;
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    for plan in [
-        "query.aggregate &key_of &summarize source",
-        "query.join &key_of &key_of source (query.aggregate &key_of &summarize source)",
-    ] {
-        let source = format!(
-            r#"<< query
-rows := #: .{{key := [1z], slot := [1z]}}
-key_of(row:.{{key:z,slot:z}}):z := .key row
-summarize(key:z,table:#.{{key:z,slot:z}}):.{{key:z,slot:z}} := .{{key := key, slot := 0z}}
-source := query.from rows
-plan := {plan}
-!^ =>
-    ! print "before"
-    ! print (query.run plan)
-"#
-        );
-        let syntax = parser::parse(&source).unwrap();
-        let prepared = prepare(&syntax, Mode::Script).unwrap();
-        for optimize in [false, true] {
-            let path = std::env::temp_dir().join(format!(
-                "flux-query-frontier-{}-{}.jsonl",
-                std::process::id(),
-                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            let mut output = Vec::new();
-            let result = Request::during_strict_test(path.clone(), || {
-                ExecutionBackend::Vm.during(|| {
-                    prepared.run_with_host_execution_metrics(
-                        &mut FsInput,
-                        &mut std::io::empty(),
-                        &[],
-                        &mut output,
-                        RuntimeOptions {
-                            optimize,
-                            ..RuntimeOptions::default()
-                        },
-                        true,
-                    )
-                })
-            });
-            let error = result.unwrap_err();
-            assert!(
-                error
-                    .message
-                    .contains("query stage protocol is not VM-owned"),
-                "{error}: {source}"
-            );
-            assert_eq!(output, b"before\n");
-            let contents = std::fs::read_to_string(&path).unwrap();
-            std::fs::remove_file(path).unwrap();
-            let row: serde_json::Value = serde_json::from_str(contents.trim()).unwrap();
-            for field in [
-                "hir_eval_entries",
-                "hir_fallback_entries",
-                "hir_root_action_entries",
-                "reference_eval_entries",
-                "reference_reentries_refused",
-            ] {
-                assert_eq!(row[field], 0, "{field}");
-            }
-            assert_eq!(row["unsupported_entries"], 1);
-            assert_eq!(row["runtime_unsupported_entries"], 1);
-            assert_eq!(row["static_unsupported_entries"], 0);
-            assert_eq!(row["paths"]["query_owned"], 0);
-            assert_eq!(row["paths"]["query_published"], 0);
         }
     }
 }
