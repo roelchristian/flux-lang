@@ -699,6 +699,21 @@ impl NativeKernelSite {
         if let Some(spec) =
             crate::builtins::for_operation(operation).filter(|spec| spec.callback_free_math())
         {
+            if matches!(
+                spec.statistica_family(),
+                Some(
+                    crate::builtins::MathFamily::Probability | crate::builtins::MathFamily::Random
+                )
+            ) {
+                // The registry fixes the nominal identities of distributions,
+                // RNG state and failure values. Validate those identities
+                // before any state is decoded or a sampling kernel runs.
+                return std::iter::once(output)
+                    .chain(inputs.iter().copied())
+                    .all(|ty| ty.find_map(Type::variable_id).is_none())
+                    && super::validate::mathesis_signature(spec, inputs, output, Span::default())
+                        .is_ok();
+            }
             // Scalar Mathesis has an exact catalogued signature, including the
             // nominal error of the checked variants. Polynomial and statistical
             // operations also verify their coefficient or series carriers.

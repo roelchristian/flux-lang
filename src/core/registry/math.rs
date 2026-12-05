@@ -496,6 +496,8 @@ impl Builtin {
                     | MathFamily::NumberTheory
                     | MathFamily::Polynomial
                     | MathFamily::Statistical
+                    | MathFamily::Probability
+                    | MathFamily::Random
             )
         })
     }
