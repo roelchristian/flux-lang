@@ -151,6 +151,7 @@ impl SeededGraph {
             | Callee::Pairwise(_)
             | Callee::CellMap(_)
             | Callee::AxisReduction(_)
+            | Callee::DerivedContraction(_)
             | Callee::MultiInput(_)
             | Callee::RecordUpdate(_) => {
                 self.seeded[owner] = true;

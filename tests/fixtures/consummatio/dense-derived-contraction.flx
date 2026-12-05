@@ -1,0 +1,13 @@
+minus(a:z,b:z):z := - a b
+times(a:z,b:z):z := * a b
+left := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+right := form [3n 2n] [1z 2z 3z 4z 5z 6z]
+matrix := form [2n 2n] [1z 2z 3z 4z]
+empty:[z] := []
+empty_left := form [2n 0n] empty
+empty_right := form [0n 2n] empty
+contracted := minus/times[2 1] left right
+!^ =>
+    ! print contracted
+    ! print (minus/times[[2 1] [2 1]] matrix matrix)
+    ! print (minus/times[2 1] empty_left empty_right)

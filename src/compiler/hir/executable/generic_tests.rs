@@ -1208,6 +1208,14 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_derived_contraction_preserves_order_empty_cells_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-derived-contraction.flx"),
+        b"array [2 2] [?1 -20 ?1 -24 ?1 -41 ?1 -48]\narray [] [?1 -28]\narray [2 2] [?0 ?0 ?0 ?0]\n",
+    );
+}
+
+#[test]
 fn dense_single_axis_preserves_packed_paths_strides_and_scan_seeds() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-single-axis.flx"),

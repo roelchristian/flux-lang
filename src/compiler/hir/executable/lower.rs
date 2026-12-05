@@ -1285,6 +1285,11 @@ impl<'a> Lower<'a> {
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::AxisReduction(AxisReductionSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(CoreOp::ArrayDerivedContract)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        Callee::DerivedContraction(DerivedContractionSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::DistinctBy)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -2036,7 +2041,8 @@ impl<'a> Lower<'a> {
                         || PairwiseSite::admit(self.source, body).is_some()
                         || CellMapSite::admit(self.source, body).is_some()
                         || MultiInputSite::admit(self.source, body).is_some()
-                        || AxisReductionSite::admit(self.source, body).is_some())
+                        || AxisReductionSite::admit(self.source, body).is_some()
+                        || DerivedContractionSite::admit(self.source, body).is_some())
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())

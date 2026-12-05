@@ -1553,6 +1553,50 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn dense_derived_contraction_maps_before_folding_and_stops_on_fault() {
+    for (right, entered, returned) in [
+        ("form [2n 1n] [2z 3z]", 0, 0),
+        ("form [3n 1n] [2z 3z 0z]", 3, 2),
+        ("form [3n 1n] [2z 3z 1z]", 4, 3),
+    ] {
+        let source = format!(
+            "bad_fold(a:z,b:z):z := // a 0z\npair(a:z,b:z):z := // a b\nleft := form [1n 3n] [8z 9z 8z]\nright := {right}\n!^ =>\n    ! print (bad_fold/pair[2 1] left right)\n"
+        );
+        let dir = TempDir::with_script("derived-contraction-audit", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert!(result.stdout.is_empty());
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"]["derived_contraction_callback_entered"], entered);
+            assert_eq!(
+                v["paths"]["derived_contraction_callback_returned"],
+                returned
+            );
+            assert_eq!(v["paths"]["derived_contraction_published"], 0);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn dense_single_axis_checks_axis_and_discards_failed_scan() {
     for (axis, entered, returned) in [("3n", 0, 0), ("1n", 3, 2)] {
         let source = format!(

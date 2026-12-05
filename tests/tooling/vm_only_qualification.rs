@@ -107,6 +107,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "array [2] [?1 13 ?1 24]\narray [2] [1b 1b]\narray [3 2] [7 7 71 72 713 724]\narray [2 2] [1 13 2 24]\narray [2 2] [1 2 4 6]\narray [2] [4 6]\narray [2] [?0 ?0]\narray [2 1] [7 7]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/dense-derived-contraction.flx"),
+                0,
+                "array [2 2] [?1 -20 ?1 -24 ?1 -41 ?1 -48]\narray [] [?1 -28]\narray [2 2] [?0 ?0 ?0 ?0]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
