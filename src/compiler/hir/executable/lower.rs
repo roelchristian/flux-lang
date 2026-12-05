@@ -1161,6 +1161,11 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Join(JoinSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(CoreOp::StreamFold | CoreOp::StreamFoldWith)
+                        if self.image.generic_calls() =>
+                    {
+                        Callee::Stream(StreamSite::admit_generic(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::StreamCollect) if self.image.generic_calls() => {
                         let owner = |body| {
                             let function = *self.bodies.get(&body)?;

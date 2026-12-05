@@ -83,6 +83,8 @@ counters! {
     vm_context_child_returned: VmContextChildReturned,
     vm_context_action_returned: VmContextActionReturned,
     vm_owned_stream_collects: VmOwnedStreamCollect,
+    vm_owned_stream_folds: VmOwnedStreamFold,
+    vm_stream_fold_publications: VmStreamFoldPublication,
     vm_stream_pulls: VmStreamPull,
     vm_stream_callback_entries: VmStreamCallbackEnter,
     vm_stream_callback_returns: VmStreamCallbackReturn,

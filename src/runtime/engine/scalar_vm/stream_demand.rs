@@ -9,7 +9,7 @@ use super::{
 use crate::{
     hir::{executable::StreamSite, CoreOp},
     hir_eval::streams::{
-        CollectArguments, CollectCursor, CollectStep, GraphCollect, PendingCollect,
+        CollectArguments, CollectCursor, CollectStep, GraphDemand, PendingCollect,
         UnsupportedStreamSource,
     },
 };
@@ -190,7 +190,8 @@ impl Machine<'_> {
             .ok_or_else(|| invariant(span, "invalid verified stream call origin"))?;
         eval.record(Event::DirectValueBuffer);
         eval.record(Event::NucleusStreamCall);
-        if site.operation != CoreOp::StreamCollect {
+        let fold_seed = site.operation.stream_fold_seed();
+        if site.operation != CoreOp::StreamCollect && fold_seed.is_none() {
             if let Some(owner) = site.callback {
                 let (Some(f), Some(&id)) = (args.iter().next(), call.operands().first()) else {
                     return Err(invariant(span, "missing verified stream callback operand"));
@@ -209,10 +210,7 @@ impl Machine<'_> {
             .code
             .stream_return_site(self.active.function, at, site)
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
-            .ok_or_else(|| invariant(span, "missing verified stream collect return owner"))?;
-        let CallArgs::Unary([V::Stream(plan)]) = args else {
-            return Err(invariant(span, "verified collect lost its stream operand"));
-        };
+            .ok_or_else(|| invariant(span, "missing verified stream terminal return owner"))?;
         // The ordinary native invocation charges the terminal before opening
         // a cursor. The whole immutable plan is checked before the first pull.
         eval.tick(span)?;
@@ -222,6 +220,48 @@ impl Machine<'_> {
                 "generic stream demand has no complete callable image",
             ));
         }
+        if let Some(seed_position) = fold_seed {
+            if !site.generic {
+                return Err(invariant(span, "stream fold has no generic demand owner"));
+            }
+            let mut values = args.into_iter();
+            let (Some(first), Some(second), Some(V::Stream(plan)), None) =
+                (values.next(), values.next(), values.next(), values.next())
+            else {
+                return Err(invariant(span, "verified fold lost its operands"));
+            };
+            let (seed, callback) = if seed_position == 0 {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            let signature = call.operands()[1 - seed_position];
+            let reader = GraphDemand::fold(
+                &plan,
+                callback,
+                signature,
+                seed,
+                eval,
+                span,
+                |callback, signature, at, eval| {
+                    self.checked_native_callable(eval, callback, signature, at)
+                        .map(|_| ())
+                },
+            )?;
+            eval.record(Event::VmOwnedStreamFold);
+            let step = graph::GraphStreamPending::start(reader.step(eval)?, eval, span)?;
+            return self.advance_native(
+                eval,
+                destination,
+                NativeFamily::StreamFold,
+                step,
+                None,
+                span,
+            );
+        }
+        let CallArgs::Unary([V::Stream(plan)]) = args else {
+            return Err(invariant(span, "verified collect lost its stream operand"));
+        };
         if let Some((source, at)) = CollectCursor::unsupported_source(&plan, site.generic) {
             if site.generic
                 && matches!(
@@ -230,7 +270,7 @@ impl Machine<'_> {
                 )
             {
                 let reader =
-                    GraphCollect::open(&plan, eval, span, |callback, signature, at, eval| {
+                    GraphDemand::open(&plan, eval, span, |callback, signature, at, eval| {
                         self.checked_native_callable(eval, callback, signature, at)
                             .map(|_| ())
                     })?;

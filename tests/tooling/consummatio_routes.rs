@@ -452,3 +452,56 @@ plan := [: 2n (stream.concat lhs rhs)
         assert_eq!(row["paths"]["stream_callback_returned"], 2);
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn stream_fold_publishes_only_completed_accumulators() {
+    let source = r#"<< stream
+add(acc:n, item:n):n := + acc item
+bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
+plan := stream.range 1n 2n
+!^ =>
+    ! print (stream.fold 0n &add plan)
+    ! print (stream.foldwith &bad 4n plan)
+    ! print "after"
+"#;
+    let directory = TempDir::with_script("consummatio-stream-fold", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("stream-fold-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let vm = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(!vm.status.success());
+        assert_eq!(vm.stdout, b"3\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["stream_owned"], 0);
+        assert_eq!(row["paths"]["stream_fold_owned"], 2);
+        assert_eq!(row["paths"]["stream_fold_published"], 1);
+        assert_eq!(row["paths"]["stream_pull"], 4);
+        // Strict reference auditing is intended for the VM. Use an ordinary
+        // HIR run as the diagnostic oracle.
+        let mut hir = flux();
+        configure_execution(&mut hir, generic, &[]);
+        let hir = hir
+            .current_dir(directory.path())
+            .args(["--backend", "hir", "main.flx"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            (vm.status, vm.stdout, vm.stderr),
+            (hir.status, hir.stdout, hir.stderr)
+        );
+    }
+}

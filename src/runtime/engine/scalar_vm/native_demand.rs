@@ -10,6 +10,7 @@ use crate::hir_eval::{
 #[derive(Clone, Copy)]
 pub(super) enum NativeFamily {
     Stream,
+    StreamFold,
     Query,
     Traversal,
     Spectral,
@@ -24,7 +25,7 @@ pub(super) enum NativeFamily {
 impl NativeFamily {
     fn entered(self) -> Event {
         match self {
-            Self::Stream => Event::VmStreamCallbackEnter,
+            Self::Stream | Self::StreamFold => Event::VmStreamCallbackEnter,
             Self::Query => Event::VmQueryCallbackEnter,
             Self::Traversal => Event::VmTraversalCallbackEnter,
             Self::Spectral => Event::VmSpectralCallbackEnter,
@@ -38,7 +39,7 @@ impl NativeFamily {
     }
     fn returned(self) -> Event {
         match self {
-            Self::Stream => Event::VmStreamCallbackReturn,
+            Self::Stream | Self::StreamFold => Event::VmStreamCallbackReturn,
             Self::Query => Event::VmQueryCallbackReturn,
             Self::Traversal => Event::VmTraversalCallbackReturn,
             Self::Spectral => Event::VmSpectralCallbackReturn,
@@ -53,6 +54,7 @@ impl NativeFamily {
     fn publication(self) -> Event {
         match self {
             Self::Stream => Event::VmStreamPublication,
+            Self::StreamFold => Event::VmStreamFoldPublication,
             Self::Query => Event::VmQueryPublication,
             Self::Traversal => Event::VmTraversalPublication,
             Self::Spectral => Event::VmSpectralPublication,
@@ -256,7 +258,7 @@ const _: () = assert!(std::mem::size_of::<NativeReturn>() <= NATIVE_RETURN_CHARG
 impl NativeReturn {
     pub(super) fn trace_family(&self) -> &'static str {
         match self.family {
-            NativeFamily::Stream => "stream_demand",
+            NativeFamily::Stream | NativeFamily::StreamFold => "stream_demand",
             NativeFamily::Query => "query_demand",
             NativeFamily::Traversal => "sequence_traversal",
             NativeFamily::Spectral => "spectral_operator",

@@ -169,7 +169,10 @@ impl CallClaim {
                 }),
             },
             Callee::Context(site) => DeferredConstruction(site.callback.map(qualify)),
-            Callee::Stream(site) if site.operation == CoreOp::StreamCollect => {
+            Callee::Stream(site)
+                if site.operation == CoreOp::StreamCollect
+                    || site.operation.stream_fold_seed().is_some() =>
+            {
                 VerifiedDemand(site.callback.map(qualify))
             }
             Callee::Stream(site) => DeferredConstruction(site.callback.map(qualify)),

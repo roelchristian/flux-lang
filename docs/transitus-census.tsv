@@ -35,7 +35,7 @@ policy	native-demand-edge	vm-owned	The VM owns checked scheduler transitions. Au
 policy	query-owned	mixed	Complete callable images can materialize the listed unary Source/Limit/Distinct/Sort/Filter/Project/Reshape/Window protocols after independently checking every immutable row/schema/depth edge and retained callback. Stable ordering shares the eager VM selector cursor and permutation, with separately tracked query-resume custody and exact actual input/output schema preservation; logical record relations remain rigid by label. Old source certificates remain optimizations. Filter preserves the checked column predicate optimization and shares the eager VM predicate continuation for other callbacks. Project shares checked column projection and pushdown and otherwise owns row callbacks and output schema. Join preflights both branches and uses owned equijoin callbacks and tracked cursor capacity. Aggregate uses shared stable grouping and owned key and curried summary callbacks. Profiling uses the same proved materialization cursor and emits the measured work only at completion.	src/runtime/engine/scalar_vm/query_demand.rs	fn query_operation(
 policy	traversal-owned	mixed	Closed Optional and Result traversal over strict primitive sequences owns its exact source-identified unary callback and publication; abstract, opaque, dense, nominal and action traversal retain reference ownership.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn traverse_operation(
 policy	spectral-demand	mixed	Only source-proved unbound, monomorphic real-vector callbacks with an executable body on the same VM are admitted. The shared checked spectral cursor requests each callback and owns numerical work; opaque or unsupported callbacks stay with the ordinary reference route. This is not a whole-program claim.	src/runtime/engine/scalar_vm/spectral_demand.rs	fn spectral_operation(
-policy	stream-owned	mixed	Complete callable images can collect general linear plans after independently preflighting every live native node and callback. Sequence/Range/Repeat/Iterate/Unfold sources and Map/Filter/TakeWhile/Take/Drop/Batch/Window/Scan stages use VM-owned return tokens, including both curried scan applications. Existing static source certificates and closed callback tickets remain optimizations. Generic Merge uses a verified graph cursor for Zip, Concat and Interleave. FlatMap owns generator call and return, preflights each returned child before opening it, and retains the original graph depth checks. Specialized linear collectors still require their statically proved plan protocols.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
+policy	stream-owned	mixed	Complete callable images can collect general linear plans after independently preflighting every live native node and callback. Sequence/Range/Repeat/Iterate/Unfold sources and Map/Filter/TakeWhile/Take/Drop/Batch/Window/Scan stages use VM-owned return tokens, including both curried scan applications. Existing static source certificates and closed callback tickets remain optimizations. Generic Merge uses a verified graph cursor for Zip, Concat and Interleave. FlatMap owns generator call and return, preflights each returned child before opening it, and retains the original graph depth checks. Specialized linear collectors still require their statically proved plan protocols. Statically identified Fold and FoldWith calls use the same verified reader and return each accumulator through both checked applications, preserving the distinct source operand orders.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
 policy	staged-tuple	mixed	A two- or three-member authored tuple uses a closed verified user-body chain. Complete callable images can also apply a wider bundle that fills one callable's remaining formals exactly. The full bundle is evaluated before the first application, and the shared VM machinery retains ordered work, guards and returns.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn start_tuple_application(
 policy	staged-tuple-edge	vm-owned	Only the ordered retained return edge for a checked intermediate tuple application before its next unary stage. Shared application semantics and all reachability limits still apply.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn return_tuple_application(
 policy	lexical-call-evidence	mixed	For a saturated checked named call with a closed result and one Applicative constructor slot, the action image independently proves Optional, Sequence or an exact inherited slot reaching those families. Shared lexical specialization and the frame leases remain authoritative. Other contexts and imported evidence are not established here.	src/runtime/engine/scalar_vm/captura.rs	fn evidence_call(
@@ -162,8 +162,7 @@ operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNorm
 operation.CoreOp	core-gap	StatRollcor StatRollmax StatRollmean StatRollmin StatRollsum StatRollvar StatScale StatSd StatSds
 operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars StatWmean StatWquantile StatWvar StdDev
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
-operation.CoreOp	core-gap	StrUpper StreamConcat StreamFold
-operation.CoreOp	core-gap	StreamFoldWith StreamInterleave
+operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
 operation.CoreOp	core-gap	StreamZip StructuralRows SuffixWindowMap
 operation.CoreOp	core-gap	TableDescribeInfo TableDistinct TableExplode TableFrom TablePivot
 operation.CoreOp	core-gap	TableSchemaInfo TableSelect TableUnion TableUnpivot
@@ -174,6 +173,7 @@ operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	startup-numeric-data	Range
 operation.CoreOp	native-leaf	QueryExplain
 operation.CoreOp	query-owned	QueryProfile
+operation.CoreOp	stream-owned	StreamFold StreamFoldWith
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
 operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake Transpose
@@ -291,7 +291,7 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Stream Query Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan
+native_demand.NativeFamily	native-demand-edge	Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan
 native_demand.NativePending	native-demand-edge	Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call

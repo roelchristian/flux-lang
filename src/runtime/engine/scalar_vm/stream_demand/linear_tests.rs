@@ -121,7 +121,11 @@ fn compare_every_boundary(source: &str, expected_output: Option<&[u8]>) {
         assert_eq!(output, expected);
         if let (Ok((_, _, logical)), Ok((_, metrics, actual))) = (&reference, &candidate) {
             assert_eq!(actual.unwrap().work_units, logical.unwrap().work_units);
-            assert!(metrics.vm_owned_stream_collects > 0);
+            assert!(metrics.vm_owned_stream_collects + metrics.vm_owned_stream_folds > 0);
+            assert_eq!(
+                metrics.vm_stream_fold_publications,
+                metrics.vm_owned_stream_folds
+            );
             assert_eq!(
                 metrics.vm_stream_publications,
                 metrics.vm_owned_stream_collects
@@ -253,6 +257,40 @@ bounded := stream[y ; x: outer, y: choose x]
     ! print (stream.collect plan)
 "#;
 
+const FOLD: &str = r#"<< stream
+append(acc:n, item:n):n := + (* 10n acc) item
+curried(acc:n):(n -> n) := \item -> append acc item
+plan := stream.range 1n 3n
+dependent := stream[y ; x: plan, y: stream.range x 2n]
+startup := stream.foldwith &append 4n (stream.take 1n plan)
+!^ =>
+    ! print startup
+    ! print (stream.fold 4n &append plan)
+    ! print (stream.foldwith &curried 4n dependent)
+    ! print (/: &curried 4n (stream.concat plan (stream.range 4n 1n)))
+    ! print (stream.foldwith &append 4n (stream.take 0n plan))
+    ! print (stream.fold 1n &+ plan)
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const FOLD_PREFIX_FAULT: &str = r#"<< stream
+bad(acc:n):(n -> n) :=
+    zero := - acc acc
+    failed := // acc zero
+    \item -> + failed item
+!^ =>
+    ! print "before"
+    ! print (stream.fold 1n &bad (stream.range 1n 2n))
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const FOLD_ITEM_FAULT: &str = r#"<< stream
+bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
+!^ =>
+    ! print "before"
+    ! print (stream.foldwith &bad 1n (stream.range 1n 2n))
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 const GENERATOR_FAULT: &str = r#"<< stream
 choose(x:n):stream[n] := ? (= x 1n) ([: 1n (stream.repeat 7n)) (stream.repeat (// x 0n))
@@ -280,6 +318,9 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
         Some(b"[2 3 1 3 4 2]\n[7 7 7 7]\n[]\n[2 3 1 3 4 2]\n"),
     );
     compare_every_boundary(GENERATOR_FAULT, Some(b"before\n"));
+    compare_every_boundary(FOLD, Some(b"41\n4123\n4122334\n41234\n4\n7\n"));
+    compare_every_boundary(FOLD_PREFIX_FAULT, Some(b"before\n"));
+    compare_every_boundary(FOLD_ITEM_FAULT, Some(b"before\n"));
     let iterate_fault = ITERATE.replace("+ x 1z", "// 1z (- 1z x)");
     compare_every_boundary(&iterate_fault, Some(b"[]\n"));
     for source in [CALLBACKS, SCANS, NESTED, SHAPE, SUSPENSIONS] {
@@ -311,6 +352,7 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
         UNFOLD,
         MERGE,
         FLATMAP,
+        FOLD,
     ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm

@@ -28,24 +28,47 @@ struct PlanProof<T> {
 }
 
 impl StreamSite {
-    /// Ordinary linear-stream collection. This source protocol establishes
-    /// the exact operand/result carrier, not callback execution authority;
-    /// the module verifier must separately require complete callable coverage.
+    /// Independently verify the terminal's operand and result types. Live
+    /// callbacks separately require a complete verified callable image.
     pub(super) fn admit_generic(source: &HirProgram, id: ExprId) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(id)?;
-        let [plan] = call.operands() else {
+        if call.lift().is_some() || source.node(id).callee_type.is_some() {
             return None;
-        };
-        let Type::Seq(result) = call.result() else {
-            return None;
-        };
-        (call.operation() == CoreOp::StreamCollect
-            && call.lift().is_none()
-            && source.node(id).callee_type.is_none()
-            && source.node(*plan).ty.stream_element() == Some(result.as_ref()))
-        .then_some(Self {
+        }
+        let operation = call.operation();
+        let ty = |id| &source.node(id).ty;
+        match (operation, call.operands()) {
+            (CoreOp::StreamCollect, [plan]) => {
+                let Type::Seq(item) = call.result() else {
+                    return None;
+                };
+                if ty(*plan).stream_element()? != item.as_ref() {
+                    return None;
+                }
+            }
+            (CoreOp::StreamFold | CoreOp::StreamFoldWith, [first, second, plan]) => {
+                let seed = operation.stream_fold_seed()?;
+                let operands = [*first, *second];
+                let accumulator = ty(operands[seed]);
+                let Type::Fun(input, residual) = ty(operands[1 - seed]) else {
+                    return None;
+                };
+                let Type::Fun(item, output) = residual.as_ref() else {
+                    return None;
+                };
+                if ![input.as_ref(), output.as_ref(), call.result()]
+                    .into_iter()
+                    .all(|part| equivalent_type(part, accumulator))
+                    || !equivalent_type(ty(*plan).stream_element()?, item)
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(Self {
             origin: id,
-            operation: CoreOp::StreamCollect,
+            operation,
             callback: None,
             stored: false,
             generic: true,
@@ -246,6 +269,58 @@ mod tests {
     use super::*;
 
     const LOCAL: &str = include_str!("../../../../benchmarks/fluxus_b08/local-alias.flx");
+
+    #[test]
+    fn stream_fold_verifies_its_spelling_operand_roles_and_finish() {
+        let source = "<< stream\nadd(a:n,b:n):n := + a b\nplan := stream.range 1n 2n\nfirst := stream.fold 0n &add plan\nsecond := stream.foldwith &add 0n plan\n! =>\n    0n\n";
+        let syntax = crate::parser::parse(source).unwrap();
+        let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = ready.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        let sites: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, site)| match site.callee {
+                Callee::Stream(proof) if proof.operation.stream_fold_seed().is_some() => {
+                    Some((index, proof))
+                }
+                _ => None,
+            })
+            .collect();
+        let &[(index, original), (_, other)] = sites.as_slice() else {
+            panic!("expected both stream fold spellings");
+        };
+        let mut forged = ir.program().clone();
+        let ExprKind::Call(_, operands) = &mut forged.arena[original.origin.0].kind else {
+            panic!("expected direct stream fold");
+        };
+        operands.swap(0, 1);
+        assert!(StreamSite::admit_generic(&forged, original.origin).is_none());
+
+        image.sites[index].callee = Callee::Stream(StreamSite {
+            operation: other.operation,
+            ..original
+        });
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[index].callee = Callee::Stream(original);
+        let window = image.sites[index].operands;
+        image.sites[index].operands.first.0 += 1;
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[index].operands = window;
+        let call = image
+            .code
+            .iter()
+            .position(
+                |loc| matches!(loc.op, Instruction::Call { site, .. } if site.0 as usize == index),
+            )
+            .unwrap();
+        image.code[call + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(verify::module(ir, &image).is_err());
+    }
 
     #[test]
     fn generic_stream_terminal_requires_complete_callables_and_exact_return_custody() {

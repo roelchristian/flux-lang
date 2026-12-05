@@ -5,7 +5,10 @@ use super::{
 };
 
 use super::{push_collect, CollectArguments, Step};
-use crate::types::Type;
+use crate::{
+    hir::{ExprId, HirProgram},
+    types::Type,
+};
 use std::ops::ControlFlow;
 
 #[derive(Clone, Copy)]
@@ -554,28 +557,37 @@ fn walk_plan<B>(
     ControlFlow::Continue(())
 }
 
-pub(in crate::hir_eval) struct GraphCollect {
-    graph: Graph,
-    values: TrackedVec<V>,
+pub(in crate::hir_eval) struct GraphDemand {
+    reader: Reader,
+    terminal: Terminal,
     span: Span,
 }
 
-pub(in crate::hir_eval) enum GraphCollectStep {
+pub(in crate::hir_eval) enum GraphDemandStep {
     Done(V),
     Call {
         arguments: CollectArguments,
-        pending: GraphCollectPending,
+        pending: GraphDemandPending,
+    },
+}
+
+enum Terminal {
+    Collect(TrackedVec<V>),
+    Fold {
+        callback: V,
+        signature: ExprId,
+        accumulator: Option<V>,
     },
 }
 
 enum GraphReturn {
-    Stage(StageReturn),
-    Generator(Rc<Plan>),
+    Stage { row: usize, resume: StageReturn },
+    Generator { row: usize, owner: Rc<Plan> },
+    Fold,
 }
 
-pub(in crate::hir_eval) struct GraphCollectPending {
-    collect: GraphCollect,
-    row: usize,
+pub(in crate::hir_eval) struct GraphDemandPending {
+    demand: GraphDemand,
     resume: GraphReturn,
 }
 
@@ -630,73 +642,164 @@ fn check_plan(
     Ok(())
 }
 
-impl GraphCollect {
+impl GraphDemand {
     pub(in crate::hir_eval) fn open(
         plan: &Rc<Plan>,
         eval: &mut Eval<'_>,
         span: Span,
         check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
     ) -> R<Self> {
+        Self::open_terminal(
+            plan,
+            Terminal::Collect(TrackedVec::new()),
+            eval,
+            span,
+            check,
+        )
+    }
+
+    pub(in crate::hir_eval) fn fold(
+        plan: &Rc<Plan>,
+        callback: V,
+        signature: ExprId,
+        seed: V,
+        eval: &mut Eval<'_>,
+        span: Span,
+        mut check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
+    ) -> R<Self> {
+        check(&callback, &eval.p.node(signature).ty, span, eval)?;
+        Self::open_terminal(
+            plan,
+            Terminal::Fold {
+                callback,
+                signature,
+                accumulator: Some(seed),
+            },
+            eval,
+            span,
+            check,
+        )
+    }
+
+    fn open_terminal(
+        plan: &Rc<Plan>,
+        terminal: Terminal,
+        eval: &mut Eval<'_>,
+        span: Span,
+        check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
+    ) -> R<Self> {
         check_plan(plan, eval, check)?;
-        let cursor = Cursor::open(plan, eval, span)?;
         Ok(Self {
-            graph: Graph::open(cursor, span)?,
-            values: TrackedVec::new(),
+            reader: Reader::open(plan, eval, span)?,
+            terminal,
             span,
         })
     }
 
-    pub(in crate::hir_eval) fn step(mut self, eval: &mut Eval<'_>) -> R<GraphCollectStep> {
-        let step = self.graph.drive(0, Signal::delivered(None), eval)?;
+    pub(in crate::hir_eval) fn step(mut self, eval: &mut Eval<'_>) -> R<GraphDemandStep> {
+        let step = self.next(eval)?;
         self.advance(step, eval)
     }
 
-    fn advance(mut self, mut step: GraphStep, eval: &mut Eval<'_>) -> R<GraphCollectStep> {
+    fn next(&mut self, eval: &mut Eval<'_>) -> R<GraphStep> {
+        match &mut self.reader {
+            Reader::Linear(cursor) => Self::linear(cursor, eval, PullInput::default(), self.span),
+            Reader::Graph(graph) => graph.drive(0, Signal::delivered(None), eval),
+        }
+    }
+
+    fn linear(
+        cursor: &mut Cursor,
+        eval: &mut Eval<'_>,
+        input: PullInput,
+        span: Span,
+    ) -> R<GraphStep> {
+        Ok(match cursor.drive(eval, input)? {
+            PullStep::Ready(Pull::Item(item)) => GraphStep::Done(Some(item)),
+            PullStep::Ready(Pull::End) => GraphStep::Done(None),
+            PullStep::Callback(demand) => GraphStep::Call { row: 0, demand },
+            PullStep::Ready(Pull::Source) => {
+                return Err(invariant(span, "linear stream requested a graph source"));
+            }
+        })
+    }
+
+    fn advance(mut self, mut step: GraphStep, eval: &mut Eval<'_>) -> R<GraphDemandStep> {
         loop {
-            match step {
+            let (arguments, resume) = match step {
                 GraphStep::Done(Some(item)) => {
                     eval.record_owned_stream_pull();
-                    push_collect(&mut self.values, item, self.span)?;
-                    step = self.graph.drive(0, Signal::delivered(None), eval)?;
+                    match &mut self.terminal {
+                        Terminal::Collect(values) => {
+                            push_collect(values, item, self.span)?;
+                            step = self.next(eval)?;
+                            continue;
+                        }
+                        Terminal::Fold { accumulator, .. } => {
+                            let seed = accumulator.take().ok_or_else(|| {
+                                invariant(self.span, "stream fold lost its accumulator")
+                            })?;
+                            (CollectArguments::Dyadic([seed, item]), GraphReturn::Fold)
+                        }
+                    }
                 }
                 GraphStep::Done(None) => {
-                    return Ok(GraphCollectStep::Done(V::Sequence(
-                        SharedValues::from_tracked(self.values),
-                    )));
+                    let value = match self.terminal {
+                        Terminal::Collect(values) => {
+                            V::Sequence(SharedValues::from_tracked(values))
+                        }
+                        Terminal::Fold { accumulator, .. } => accumulator
+                            .ok_or_else(|| invariant(self.span, "stream fold lost its result"))?,
+                    };
+                    return Ok(GraphDemandStep::Done(value));
                 }
-                GraphStep::Generate { row, demand } => {
-                    return Ok(GraphCollectStep::Call {
-                        arguments: CollectArguments::Unary(demand.argument),
-                        pending: GraphCollectPending {
-                            collect: self,
-                            row,
-                            resume: GraphReturn::Generator(demand.owner),
-                        },
-                    });
-                }
-                GraphStep::Call { row, demand } => {
-                    return Ok(GraphCollectStep::Call {
-                        arguments: demand.arguments,
-                        pending: GraphCollectPending {
-                            collect: self,
-                            row,
-                            resume: GraphReturn::Stage(demand.resume),
-                        },
-                    });
-                }
-            }
+                GraphStep::Generate { row, demand } => (
+                    CollectArguments::Unary(demand.argument),
+                    GraphReturn::Generator {
+                        row,
+                        owner: demand.owner,
+                    },
+                ),
+                GraphStep::Call { row, demand } => (
+                    demand.arguments,
+                    GraphReturn::Stage {
+                        row,
+                        resume: demand.resume,
+                    },
+                ),
+            };
+            return Ok(GraphDemandStep::Call {
+                arguments,
+                pending: GraphDemandPending {
+                    demand: self,
+                    resume,
+                },
+            });
         }
     }
 }
 
-impl GraphCollectPending {
-    pub(in crate::hir_eval) fn callback(&self) -> R<(&V, &Type, Span)> {
+impl GraphDemandPending {
+    pub(in crate::hir_eval) fn callback<'a>(
+        &'a self,
+        program: &'a HirProgram,
+    ) -> R<(&'a V, &'a Type, Span)> {
         match &self.resume {
-            GraphReturn::Stage(resume) => {
+            GraphReturn::Stage { resume, .. } => {
                 let (callback, signature) = resume.callback()?;
                 Ok((callback, signature, resume.owner.node().span))
             }
-            GraphReturn::Generator(owner) => generator_callback(owner),
+            GraphReturn::Generator { owner, .. } => generator_callback(owner),
+            GraphReturn::Fold => match &self.demand.terminal {
+                Terminal::Fold {
+                    callback,
+                    signature,
+                    ..
+                } => Ok((callback, &program.node(*signature).ty, self.demand.span)),
+                Terminal::Collect(_) => {
+                    Err(invariant(self.demand.span, "unexpected fold callback"))
+                }
+            },
         }
     }
 
@@ -705,19 +808,36 @@ impl GraphCollectPending {
         eval: &mut Eval<'_>,
         value: V,
         check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
-    ) -> R<GraphCollectStep> {
+    ) -> R<GraphDemandStep> {
+        let span = self.demand.span;
         let step = match self.resume {
-            GraphReturn::Stage(resume) => {
-                self.collect.graph.accept(self.row, resume, eval, value)?
+            GraphReturn::Stage { row, resume } => match &mut self.demand.reader {
+                Reader::Linear(cursor) => {
+                    let input = resume.accept(cursor, value)?;
+                    GraphDemand::linear(cursor, eval, input, span)?
+                }
+                Reader::Graph(graph) => graph.accept(row, resume, eval, value)?,
+            },
+            GraphReturn::Generator { row, owner } => {
+                let Reader::Graph(graph) = &mut self.demand.reader else {
+                    return Err(invariant(span, "linear stream returned a generator"));
+                };
+                graph.accept_generator(row, owner, eval, value, |plan, eval| {
+                    check_plan(plan, eval, check)
+                })?
             }
-            GraphReturn::Generator(owner) => self.collect.graph.accept_generator(
-                self.row,
-                owner,
-                eval,
-                value,
-                |plan, eval| check_plan(plan, eval, check),
-            )?,
+            GraphReturn::Fold => {
+                let Terminal::Fold {
+                    accumulator: slot @ None,
+                    ..
+                } = &mut self.demand.terminal
+                else {
+                    return Err(invariant(span, "stream fold has no pending accumulator"));
+                };
+                *slot = Some(value);
+                self.demand.next(eval)?
+            }
         };
-        self.collect.advance(step, eval)
+        self.demand.advance(step, eval)
     }
 }

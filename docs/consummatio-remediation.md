@@ -170,7 +170,9 @@ Unfold, Zip, Concat, Interleave, and dependent FlatMap sources with
 Map, Filter, TakeWhile, Take, Drop, Batch, Window, and Scan stages.
 The graph cursor verifies callbacks in a generated child against the
 active image before opening it. The dependent depth check remains ahead
-of child preflight. Stream fold and foldwith still need VM continuations.
+of child preflight. Direct stream fold and foldwith calls reuse that reader
+and the checked two-stage return, including when the prefix executes an
+authored body. First-class stream fold references still need qualification.
 
 Generic query materialization also covers Project, Filter, Join, and
 Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.

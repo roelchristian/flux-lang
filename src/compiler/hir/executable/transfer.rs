@@ -98,6 +98,11 @@ impl ExecutableModule {
                 origin,
                 ..
             }) => (origin, 1),
+            Callee::Stream(StreamSite {
+                operation: CoreOp::StreamFold | CoreOp::StreamFoldWith,
+                origin,
+                ..
+            }) => (origin, 3),
             Callee::Traversal(site) => (site.origin, 2),
             Callee::Map(site) => (site.origin, 2),
             Callee::Sort(site) => (site.origin, 2),
