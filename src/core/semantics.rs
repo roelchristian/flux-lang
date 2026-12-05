@@ -145,6 +145,23 @@ impl CoreOp {
         )
     }
 
+    pub(crate) fn callback_free_context_value(self) -> bool {
+        matches!(
+            self,
+            Self::OptCollect
+                | Self::OptGuard
+                | Self::OptJoin
+                | Self::OptResult
+                | Self::OptZip
+                | Self::ResCollect
+                | Self::ResJoin
+                | Self::ResPartition
+                | Self::SeqCollect
+                | Self::SeqJoin
+                | Self::SequencePure
+        )
+    }
+
     /// These tensor kernels validate their layouts and consume values directly.
     /// None can invoke an authored callable.
     pub(crate) fn callback_free_tensor(self) -> bool {
@@ -171,6 +188,7 @@ fn callback_free(op: CoreOp) -> bool {
     op.callback_free_tensor()
         || op.callback_free_indexed_sequence()
         || op.callback_free_sequence_product()
+        || op.callback_free_context_value()
         || matches!(
             op,
             Add | Sub

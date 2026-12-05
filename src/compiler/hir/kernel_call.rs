@@ -89,6 +89,9 @@ impl<'hir> KernelCallDescriptor<'hir> {
         let Some(surface) = crate::builtins::lookup(name).and_then(|spec| spec.op) else {
             return false;
         };
+        if surface == CoreOp::ContextPure && self.operation == CoreOp::SequencePure {
+            return matches!(self.result(), Type::Seq(_));
+        }
         let selected = surface
             .collection_operands()
             .iter()
@@ -115,8 +118,8 @@ pub(crate) enum KernelFamily {
     ClosedOptional,
     /// A source-bound pure operation which cannot invoke authored code.
     Leaf,
-    /// A passive sequence operation with payload types supplied by a callable.
-    SequenceTemplate,
+    /// A passive collection operation with payload types supplied by a callable.
+    CollectionTemplate,
     /// Retrieve an existing value with an exact checked payload relation.
     ValueTransport,
     /// Inert, source-checked construction; grants belong to a later force.
@@ -406,7 +409,7 @@ impl NativeKernelSite {
         Self::admit_leaf_in_domain(ir, origin, false, checked_equality)
     }
 
-    pub(super) fn admit_sequence_template(
+    pub(super) fn admit_collection_template(
         ir: ExecutionIr<'_>,
         origin: ExprId,
         variables: &[u32],
@@ -415,7 +418,8 @@ impl NativeKernelSite {
         let operation = call.operation();
         if variables.is_empty()
             || !(operation.callback_free_sequence_product()
-                || operation.callback_free_indexed_sequence())
+                || operation.callback_free_indexed_sequence()
+                || operation.callback_free_context_value())
             || std::iter::once(call.result())
                 .chain(call.operands().iter().map(|id| &ir.program().node(*id).ty))
                 .any(|ty| {
@@ -426,7 +430,7 @@ impl NativeKernelSite {
             return None;
         }
         let mut site = Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality)?;
-        site.family = KernelFamily::SequenceTemplate;
+        site.family = KernelFamily::CollectionTemplate;
         Some(site)
     }
 
@@ -488,7 +492,8 @@ impl NativeKernelSite {
         }
         if (operation.callback_free_tensor()
             || operation.callback_free_indexed_sequence()
-            || operation.callback_free_sequence_product())
+            || operation.callback_free_sequence_product()
+            || operation.callback_free_context_value())
             && (call.lift().is_some()
                 || call.schema().is_some()
                 || !call.source_operation_matches(ir))
@@ -625,8 +630,9 @@ impl NativeKernelSite {
             return false;
         }
         if (operation.callback_free_indexed_sequence()
-            || operation.callback_free_sequence_product())
-            && !Self::sequence_signature(operation, inputs, output)
+            || operation.callback_free_sequence_product()
+            || operation.callback_free_context_value())
+            && !Self::passive_collection_signature(operation, inputs, output)
         {
             return false;
         }
@@ -636,15 +642,19 @@ impl NativeKernelSite {
                 .all(|input| Self::leaf_type_domain(input, template))
     }
 
-    /// Passive sequence kernels only inspect the outer carriers and keep
+    /// Passive collection kernels only inspect the outer carriers and keep
     /// their payloads intact, including nominal values supplied by a caller.
-    pub(crate) fn sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    pub(crate) fn passive_collection_signature(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+    ) -> bool {
         if operation.callback_free_indexed_sequence() {
             indexed_sequence_signature(operation, inputs, output)
         } else if operation.callback_free_sequence_product() {
             super::validate::checked_sequence_product_signature(operation, inputs, output)
         } else {
-            false
+            context_value_signature(operation, inputs, output)
         }
     }
 
@@ -993,6 +1003,45 @@ fn indexed_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type
         }
         (CoreOp::ArrayPermute, [Type::Seq(indices), input @ Type::Seq(_)], Type::Seq(_)) => {
             **indices == Type::Prim(Prim::N) && equivalent_type(input, output)
+        }
+        _ => false,
+    }
+}
+
+fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    use super::executable::equivalent_type as same;
+    use CoreOp::*;
+
+    match (operation, inputs, output) {
+        (SequencePure, [item], Type::Seq(out)) => same(item, out),
+        (SeqJoin, [Type::Seq(inner)], Type::Seq(_)) => same(inner, output),
+        (SeqCollect, [Type::Seq(inner)], Type::Seq(result)) => {
+            matches!(inner.as_ref(), Type::Seq(_)) && same(inner, result)
+        }
+        (OptJoin, [Type::Optional(inner)], Type::Optional(_)) => same(inner, output),
+        (OptGuard, [Type::Prim(Prim::B)], Type::Optional(out)) => **out == Type::Prim(Prim::Unit),
+        (OptZip, [Type::Optional(left), Type::Optional(right)], Type::Optional(out)) => {
+            matches!(out.as_ref(), Type::Tuple(fields) if matches!(fields.as_slice(), [a,b]
+                if same(left, a) && same(right, b)))
+        }
+        (OptResult, [error, Type::Optional(item)], Type::Result(out, err)) => {
+            same(item, out) && same(error, err)
+        }
+        (OptCollect, [Type::Seq(items)], Type::Optional(out)) => {
+            matches!((items.as_ref(), out.as_ref()), (Type::Optional(item), Type::Seq(result))
+                if same(item, result))
+        }
+        (ResJoin, [Type::Result(inner, outer_error)], Type::Result(_, error)) => {
+            same(inner, output) && same(outer_error, error)
+        }
+        (ResCollect, [Type::Seq(items)], Type::Result(out, error)) => {
+            matches!((items.as_ref(), out.as_ref()), (Type::Result(item, err), Type::Seq(result))
+                if same(item, result) && same(err, error))
+        }
+        (ResPartition, [Type::Seq(items)], Type::Tuple(fields)) => {
+            matches!((items.as_ref(), fields.as_slice()),
+                (Type::Result(item, err), [Type::Seq(values), Type::Seq(errors)])
+                    if same(item, values) && same(err, errors))
         }
         _ => false,
     }

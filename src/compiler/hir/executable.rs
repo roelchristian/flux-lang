@@ -1844,7 +1844,7 @@ impl ExecutableModule {
                     }
                     _ => &owner.definition(ir.program())?.scheme.vars,
                 };
-                super::NativeKernelSite::admit_sequence_template(ir, source, variables)
+                super::NativeKernelSite::admit_collection_template(ir, source, variables)
             })
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {
