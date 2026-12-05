@@ -1,7 +1,7 @@
 //! One-machine checked callbacks for consuming native demand. The pending
 //! token owns its cursor; this envelope owns the ordinary callable lease and
 //! the exact authored terminal destination on the shared ordered return stack.
-use super::super::{application::ClosedNativeUnary, call_args::CallArgs};
+use super::super::{application::ClosedNativeUnary, call_args::CallArgs, contexts::ContextCursor};
 use super::{
     context_action::ContextNativeReturn, spectral_demand::SpectralPending,
     traversal_demand::TraversalPending, *,
@@ -620,17 +620,26 @@ impl Machine<'_> {
         reuse: Option<Box<NativeReturn>>,
         site_span: Span,
     ) -> R<()> {
-        self.drive_native(
-            eval,
-            DemandDrive {
-                destination,
-                family,
-                span: site_span,
-                parents: None,
-            },
-            step,
-            reuse,
-        )
+        if self
+            .drive_native(
+                eval,
+                DemandDrive {
+                    destination,
+                    family,
+                    span: site_span,
+                    parents: None,
+                },
+                step,
+                reuse,
+            )?
+            .is_some()
+        {
+            return Err(invariant(
+                site_span,
+                "native operation returned a foreign context",
+            ));
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -642,7 +651,7 @@ impl Machine<'_> {
         step: NativeStep,
         context: Box<ContextNativeReturn>,
         span: Span,
-    ) -> R<()> {
+    ) -> R<Option<ContextCursor>> {
         let mut drive = DemandDrive {
             destination,
             family,
@@ -651,6 +660,7 @@ impl Machine<'_> {
         };
         drive.push_parent(DemandParent::Context(context), span)?;
         self.drive_native(eval, drive, step, None)
+            .map(|result| result.map(|(cursor, _)| cursor))
     }
 
     fn drive_native(
@@ -659,7 +669,7 @@ impl Machine<'_> {
         mut drive: DemandDrive,
         mut step: NativeStep,
         mut reuse: Option<Box<NativeReturn>>,
-    ) -> R<()> {
+    ) -> R<Option<(ContextCursor, Span)>> {
         loop {
             match step {
                 NativeStep::Done(value) => {
@@ -675,12 +685,14 @@ impl Machine<'_> {
                             DemandParent::Context(context) => {
                                 drop(drive.parents.take());
                                 drop(reuse);
-                                return self.return_context_native(
-                                    eval,
-                                    drive.destination,
-                                    *context,
-                                    value,
-                                );
+                                return self
+                                    .complete_context_native(
+                                        eval,
+                                        drive.destination,
+                                        *context,
+                                        value,
+                                    )
+                                    .map(Some);
                             }
                         };
                         eval.finish_frame_scope(parent.mark, &value, |_| parent.frame_free);
@@ -692,7 +704,7 @@ impl Machine<'_> {
                     }
                     self.put(drive.destination.dest, value, drive.span)?;
                     eval.record(drive.family.publication());
-                    return Ok(());
+                    return Ok(None);
                 }
                 NativeStep::Call(request, token) => {
                     let NativeRequest {
@@ -866,14 +878,16 @@ impl Machine<'_> {
                                 drop(token);
                                 drop(reuse);
                                 drop(drive);
-                                return self.enter_dynamic_tuple_tail(
-                                    eval,
-                                    at,
-                                    target,
-                                    pending,
-                                    (mark, frame_free),
-                                    span,
-                                );
+                                return self
+                                    .enter_dynamic_tuple_tail(
+                                        eval,
+                                        at,
+                                        target,
+                                        pending,
+                                        (mark, frame_free),
+                                        span,
+                                    )
+                                    .map(|()| None);
                             }
                             let (body, env) = match pending {
                                 Evaluation::Value(value) => {
@@ -977,14 +991,16 @@ impl Machine<'_> {
                                 drop(token);
                                 drop(reuse);
                                 drop(drive);
-                                return self.enter_dynamic_tuple_tail(
-                                    eval,
-                                    at,
-                                    target,
-                                    pending,
-                                    (mark, true),
-                                    span,
-                                );
+                                return self
+                                    .enter_dynamic_tuple_tail(
+                                        eval,
+                                        at,
+                                        target,
+                                        pending,
+                                        (mark, true),
+                                        span,
+                                    )
+                                    .map(|()| None);
                             }
                             let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) =
                                 pending
@@ -1048,7 +1064,7 @@ impl Machine<'_> {
                         eval.record(Event::VmStreamCallbackTicketEnter);
                     }
                     eval.record(drive.family.entered());
-                    return Ok(());
+                    return Ok(None);
                 }
             }
         }
@@ -1150,7 +1166,7 @@ impl Machine<'_> {
         eval.record(family.returned());
         let step = token.accept(self, eval, value)?;
         let site_span = packet.site_span;
-        self.drive_native(
+        if let Some((cursor, at)) = self.drive_native(
             eval,
             DemandDrive {
                 destination,
@@ -1160,7 +1176,10 @@ impl Machine<'_> {
             },
             step,
             Some(packet),
-        )
+        )? {
+            self.advance_context(eval, destination, cursor, at)?;
+        }
+        Ok(())
     }
 }
 

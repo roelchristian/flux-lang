@@ -117,7 +117,7 @@ impl Machine<'_> {
         self.advance_context(eval, force, ContextCursor::new(action, span, true), span)
     }
 
-    fn advance_context(
+    pub(super) fn advance_context(
         &mut self,
         eval: &mut Eval<'_>,
         force: ReturnSite,
@@ -265,7 +265,7 @@ impl Machine<'_> {
                                 )?,
                             )
                         };
-                        self.advance_context_native(
+                        return self.advance_context_native(
                             eval,
                             force,
                             family,
@@ -277,8 +277,7 @@ impl Machine<'_> {
                                 _storage: storage,
                             }),
                             child_span,
-                        )?;
-                        return Ok(None);
+                        );
                     }
                     if action_map {
                         None
@@ -460,13 +459,13 @@ impl Machine<'_> {
         self.advance_context(eval, force, cursor, at)
     }
 
-    pub(super) fn return_context_native(
+    pub(super) fn complete_context_native(
         &mut self,
         eval: &mut Eval<'_>,
         force: ReturnSite,
         packet: ContextNativeReturn,
         value: V,
-    ) -> R<()> {
+    ) -> R<(ContextCursor, Span)> {
         let ContextNativeReturn {
             token,
             mark,
@@ -485,7 +484,7 @@ impl Machine<'_> {
         eval.record(Event::VmContextCallbackReturned);
         let cursor = token.accept(Ok(value))?;
         drop(storage);
-        self.advance_context(eval, force, cursor, at)
+        Ok((cursor, at))
     }
 
     fn at_context_force(&self, caller: &Activation, force: ReturnSite, span: Span) -> bool {

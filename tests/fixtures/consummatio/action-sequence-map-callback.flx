@@ -6,6 +6,6 @@ make_action(f:[z] -> [z]): ![z] -> ![z] := @ &@: f
 !^ =>
     map : (z -> z) -> [z] -> [z] := &@:
     plan := @ (make_action (@ map &inc)) (source [1z 4z])
-    empty := @ (make_action (@ map &inc)) (source [])
+    empty := @ (make_action (@ map &inc)) (@ (make_action (@ map &inc)) (source []))
     ! print (! plan)
     ! print (! empty)
