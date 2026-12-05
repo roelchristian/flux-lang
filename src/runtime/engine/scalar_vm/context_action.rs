@@ -84,15 +84,8 @@ impl Machine<'_> {
                     "guarded contextual constructor lost its leaf",
                 ));
             }
-        } else if !site.op.context_signature().is_some_and(|context| {
-            matches!(
-                context.form,
-                crate::core::operation::ContextForm::Wrap
-                    | crate::core::operation::ContextForm::Unwrap
-            )
-        }) {
-            contexts::own_context(&mut value, site, span)?;
-            eval.record(Event::VmContextActionConstructed);
+        } else {
+            eval.install_context_owner(&mut value, site, span)?;
         }
         self.put(dest, value, span)?;
         Ok(())

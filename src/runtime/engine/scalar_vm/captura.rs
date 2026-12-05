@@ -98,9 +98,10 @@ pub(super) fn instantiate_native_reference(
             "invalid instance of a native callable template",
         ));
     }
-    Ok(crate::hir_eval::function(Function::Core(
-        *operation, instance, None,
-    )))
+    Ok(crate::hir_eval::value::function_with_context(
+        Function::Core(*operation, instance, None),
+        fun.context_origin,
+    ))
 }
 
 /// A native value call uses the same complete contract for a direct dynamic
@@ -142,7 +143,8 @@ pub(super) fn is_saturated_eager_map(callable: &V) -> bool {
 
 pub(super) fn is_saturated_action_map(callable: &V) -> bool {
     matches!(callable, V::Fun(fun)
-        if fun.bound.is_some()
+        if fun.context_origin.is_none()
+            && fun.bound.is_some()
             && matches!(&fun.code, Function::Core(CoreOp::ActionMap, declared, None)
                 if crate::hir::executable::action_map_reference(declared)))
 }
@@ -155,6 +157,7 @@ fn checked_core_callable(
     span: Span,
 ) -> R<bool> {
     use super::super::evidence::{fun_arg, result_type};
+    use crate::hir::executable::{ContextSite, NativeCallableContract};
     let invalid = || {
         invariant(
             span,
@@ -179,6 +182,7 @@ fn checked_core_callable(
         && schema.is_none()
         && (crate::hir::executable::eager_map_reference(*operation, declared)
             || *operation == CoreOp::ActionMap
+                && fun.context_origin.is_none()
                 && crate::hir::executable::action_map_reference(declared));
     if count >= spec.arity
         || *operation == CoreOp::CsvDecode
@@ -189,10 +193,19 @@ fn checked_core_callable(
                     != schema.as_ref())
         || !verified_fold
             && !verified_map
-            && crate::hir::executable::NativeCallableContract::admit_in(
-                program, *operation, declared, false,
+            && !NativeCallableContract::admit_in(program, *operation, declared, false).is_some_and(
+                |contract| {
+                    contract != NativeCallableContract::InertContext
+                        || program
+                            .zip(fun.context_origin)
+                            .is_some_and(|(source, origin)| {
+                                ContextSite::admit_reference_instance(
+                                    source, origin, *operation, declared,
+                                )
+                                .is_some()
+                            })
+                },
             )
-            .is_none()
         || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
         || fun
             .instance
@@ -221,10 +234,11 @@ pub(super) fn saturated_host_constructor(callable: &V) -> bool {
     let Function::Core(operation, ..) = fun.code else {
         return false;
     };
-    crate::builtins::for_operation(operation).is_some_and(|spec| {
-        spec.effect == crate::builtins::Effect::ConstructAction
-            && fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 == spec.arity
-    })
+    !operation.action_combinator()
+        && crate::builtins::for_operation(operation).is_some_and(|spec| {
+            spec.effect == crate::builtins::Effect::ConstructAction
+                && fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 == spec.arity
+        })
 }
 
 /// Restrict initial dynamic ownership to callback-free, pure kernels. Other
@@ -714,7 +728,14 @@ impl Machine<'_> {
                         ))
                     }
                 };
-                return self.put(dest, crate::hir_eval::function(code), span);
+                let context_origin =
+                    crate::hir::executable::ContextSite::admit_reference(eval.p, source)
+                        .map(|site| site.origin);
+                return self.put(
+                    dest,
+                    crate::hir_eval::value::function_with_context(code, context_origin),
+                    span,
+                );
             }
             Capture::JoinKey { dest } => {
                 let node = eval.p.node(source);

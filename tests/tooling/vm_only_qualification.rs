@@ -237,6 +237,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "ready\nfunction\n4\n5\n8\n8\n9\n2\n7\n9\n2\n7\n3\n1\n[3 1]\n7\n?1 7\nabsent\n?0\n6\nerr stop\n?1 [11 12]\n4\nok 5\n5\n6\nok [5 6]\narray [2] [5 6]\n11\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/action-references.flx"),
+                0,
+                "ready\n4\n5\n9\n2\n7\n9\n2\n7\n[3 1]\ntyped\nok 8\n?1 7\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

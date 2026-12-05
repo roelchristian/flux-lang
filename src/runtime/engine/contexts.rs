@@ -1,9 +1,12 @@
 //! Construction and iterative forcing of checked, immutable action plans.
 //! Only explicit forcing executes a plan. Only the fallible combinators unwrap outcomes.
-use super::{application::may_carry_recursive_value, succeeded, Eval};
+use super::{application::may_carry_recursive_value, measure::Event, succeeded, Eval};
 use crate::{
     core::operation::{ContextForm, ContextKind, TraversalShape},
-    hir::{executable::ContextSite, CoreOp, Span},
+    hir::{
+        executable::{equivalent_type, ContextSite},
+        CoreOp, ExprId, Span,
+    },
     hir_eval::{error, invariant, resources, traversal, value::ActionFlavor, Action, R, V},
     types::Type,
 };
@@ -198,6 +201,50 @@ fn storage_bytes(callback: Option<&Type>) -> usize {
 }
 
 impl Eval<'_> {
+    pub(super) fn construct_referenced_context(
+        &mut self,
+        (op, declared, origin): (CoreOp, &Type, ExprId),
+        args: Vec<V>,
+        inputs: &[Type],
+        output: &Type,
+        span: Span,
+    ) -> R<V> {
+        let invalid = || invariant(span, "invalid verified action reference application");
+        let owner = ContextSite::admit_reference_instance(self.p, origin, op, declared)
+            .ok_or_else(invalid)?;
+        let result = inputs.iter().try_fold(declared, |rest, actual| {
+            let Type::Fun(input, next) = rest else {
+                return None;
+            };
+            equivalent_type(input, actual).then_some(next.as_ref())
+        });
+        if result.is_none_or(|result| !equivalent_type(result, output)) {
+            return Err(invalid());
+        }
+        let mut value = self.suspend_context(op, args, inputs, output, span)?;
+        self.install_context_owner(&mut value, owner, span)?;
+        Ok(value)
+    }
+
+    pub(super) fn install_context_owner(
+        &self,
+        value: &mut V,
+        owner: ContextSite,
+        span: Span,
+    ) -> R<()> {
+        // A conversion retains the same action and its existing owner.
+        if owner
+            .op
+            .context_signature()
+            .is_some_and(|context| matches!(context.form, ContextForm::Wrap | ContextForm::Unwrap))
+        {
+            return Ok(());
+        }
+        own_context(value, owner, span)?;
+        self.record(Event::VmContextActionConstructed);
+        Ok(())
+    }
+
     pub(super) fn suspend_context(
         &mut self,
         op: CoreOp,

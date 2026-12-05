@@ -46,6 +46,7 @@ fn native_callable_rejects_forged_retained_prefix_and_residual_instances() {
     let callable = |types, count, instance| {
         V::Fun(Rc::new(Fun {
             code: Function::Core(CoreOp::Add, declared.clone(), None),
+            context_origin: None,
             bound: Some(Rc::new(BoundArgs {
                 values: (0..count)
                     .map(|_| V::Exact(Exact::integer(7, Domain::Integer)))
@@ -388,5 +389,39 @@ fn transported_native_actions_recheck_current_grants_at_each_force() {
             }
             assert_eq!(run(ExecutionBackend::Vm), reference);
         }
+    }
+}
+
+#[test]
+fn action_references_require_the_checked_source_origin() {
+    use super::{captura::checked_native_core_callable, *};
+    use crate::hir_eval::value::function_with_context;
+
+    let syntax = parser::parse(
+        "<< act\n<< actopt\nplain:z->!z := &act.pure\noptional:z->actopt[z] := &actopt.pure\n",
+    )
+    .unwrap();
+    let checked = prepare(&syntax, Mode::Script).unwrap();
+    let source = checked.hir();
+    let origin = |operation| {
+        source.arena.iter().position(|node| {
+            matches!(node.kind, ExprKind::Reference(Target::Builtin(op)) if op == operation)
+        }).map(ExprId).unwrap()
+    };
+    let plain = origin(CoreOp::ActionPure);
+    let foreign = origin(CoreOp::ActOptPure);
+    let signature = &source.node(plain).ty;
+    let native = |origin| {
+        function_with_context(
+            Function::Core(CoreOp::ActionPure, signature.clone(), None),
+            origin,
+        )
+    };
+    for (origin, admitted) in [(Some(plain), true), (None, false), (Some(foreign), false)] {
+        assert_eq!(
+            checked_native_core_callable(Some(source), &native(origin), signature, Span::default())
+                .is_ok(),
+            admitted,
+        );
     }
 }

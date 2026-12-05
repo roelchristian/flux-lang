@@ -286,6 +286,9 @@ pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId, open_rows: boo
         return false;
     }
     match node.kind {
+        ExprKind::Reference(Target::Builtin(op)) if op.action_combinator() => {
+            ContextSite::admit_reference(source, origin).is_some()
+        }
         ExprKind::Reference(Target::Builtin(op)) => {
             let schema_verified = op != CoreOp::CsvDecode
                 || node.table_schema.is_some()

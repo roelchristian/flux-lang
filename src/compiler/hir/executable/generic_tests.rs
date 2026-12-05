@@ -2080,3 +2080,11 @@ fn composed_action_applicatives_preserve_force_order_and_work() {
         b"ok 5\nok 7\nok [11 12]\nerr stop\nok 5\nok 14\n?1 6\n?1 8\n?1 ?1 23\n?0\n?1 6\n?1 25\n",
     );
 }
+
+#[test]
+fn action_references_preserve_partial_application_and_force_order() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/action-references.flx"),
+        b"ready\n4\n5\n9\n2\n7\n9\n2\n7\n[3 1]\ntyped\nok 8\n?1 7\n",
+    );
+}

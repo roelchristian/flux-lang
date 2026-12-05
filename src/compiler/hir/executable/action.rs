@@ -159,6 +159,11 @@ impl ContextSite {
                         && (Self::admit_dynamic(source, self.origin).is_some()
                             || MapSite::admit(source, self.origin).is_some())
             }
+            ExprKind::Reference(Target::Builtin(operation)) => {
+                *operation == self.op && self.op.action_combinator()
+                    || self.op == CoreOp::ActionMap
+                        && Self::admit_reference(source, self.origin).is_some()
+            }
             ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
             _ => false,
         }
@@ -169,9 +174,9 @@ impl ContextSite {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(id)?;
         let op = call.operation();
-        let context = op
-            .context_signature()
-            .filter(|_| Self::supports_dynamic(op))?;
+        if !Self::supports_dynamic(op) {
+            return None;
+        }
         let builtin = crate::builtins::for_operation(op)?;
         if builtin.arity != call.operands().len()
             || call.lift().is_some()
@@ -186,6 +191,20 @@ impl ContextSite {
             .iter()
             .map(|id| &source.node(*id).ty)
             .collect();
+        if !Self::checked_signature(op, &inputs, call.result()) {
+            return None;
+        }
+        Some(Self {
+            origin: id,
+            op,
+            callback: None,
+        })
+    }
+
+    pub(crate) fn checked_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+        let Some(context) = op.context_signature().filter(|context| context.action()) else {
+            return false;
+        };
         if context.form.collects()
             && inputs.last().is_some_and(|source| {
                 matches!(
@@ -194,15 +213,44 @@ impl ContextSite {
                 )
             })
         {
+            return false;
+        }
+        super::super::validate::contextual_signature(op, inputs, output, Span::default()).is_ok()
+    }
+
+    pub(crate) fn admit_reference(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        let node = source.arena.get(origin.0)?;
+        let ExprKind::Reference(Target::Builtin(op)) = node.kind else {
+            return None;
+        };
+        if !op.action_combinator()
+            || node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || node.table_schema != source.instance_schema(&node.ty)
+            || NativeCallableContract::admit(op, &node.ty, true)
+                != Some(NativeCallableContract::InertContext)
+        {
             return None;
         }
-        super::super::validate::contextual_signature(op, &inputs, call.result(), call.span())
-            .ok()?;
         Some(Self {
-            origin: id,
+            origin,
             op,
             callback: None,
         })
+    }
+
+    pub(crate) fn admit_reference_instance(
+        source: &HirProgram,
+        origin: ExprId,
+        operation: CoreOp,
+        signature: &Type,
+    ) -> Option<Self> {
+        let site = Self::admit_reference(source, origin)?;
+        (site.op == operation
+            && NativeCallableContract::admit(operation, signature, false)
+                == Some(NativeCallableContract::InertContext)
+            && signature_instance_in(Some(source), &source.node(origin).ty, signature))
+        .then_some(site)
     }
 
     fn supports_dynamic(op: CoreOp) -> bool {

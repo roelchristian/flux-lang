@@ -118,6 +118,8 @@ pub(in crate::hir_eval) struct OrderedCarrier {
 pub(in crate::hir_eval) struct Fun {
     pub(in crate::hir_eval) code: Function,
     pub(in crate::hir_eval) bound: Option<Rc<BoundArgs>>,
+    // Only VM capture of a verified action reference supplies this origin.
+    pub(in crate::hir_eval) context_origin: Option<ExprId>,
     pub(in crate::hir_eval) instance: Option<Type>,
 }
 /// Immutable argument prefix of a partial application. Retyping a function
@@ -130,9 +132,17 @@ pub(in crate::hir_eval) struct BoundArgs {
 }
 
 pub(in crate::hir_eval) fn function(code: Function) -> V {
+    function_with_context(code, None)
+}
+
+pub(in crate::hir_eval) fn function_with_context(
+    code: Function,
+    context_origin: Option<ExprId>,
+) -> V {
     V::Fun(Rc::new(Fun {
         code,
         bound: None,
+        context_origin,
         instance: None,
     }))
 }

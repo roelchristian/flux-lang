@@ -1,0 +1,41 @@
+<< act
+<< actres
+<< actopt
+
+inc(x:z):z := + x 1z
+emit(x:z):!z := ! =>
+    noticed := ! print x
+    x
+
+pure := &act.pure
+apply:!(z->z) -> !z -> !z := &act.ap
+lift:(z->z->z) -> !z -> !z -> !z := &act.lift2
+collect:[!z] -> ![z] := &act.collect
+functions := @ apply (@ pure &inc)
+applied := @ functions (emit 4z)
+lifted := @@ lift (&-, emit 9z, emit 2z)
+collected := @ collect (@: pure [3z 1z])
+word := @ pure "typed"
+
+failed:z^s := ^0 "stop"
+from_result:(z^s) -> actres[s,z] := &actres.from_result
+recover:(s -> actres[s,z]) -> actres[s,z] -> actres[s,z] := &actres.recover
+unwrap_result:actres[s,z] -> !(z^s) := &actres.unwrap
+recover_value(x:s):actres[s,z] := actres.pure 8z
+recovered := @@ recover (&recover_value, @ from_result failed)
+
+opt_fn:actopt[z->z] := actopt.pure &inc
+opt_arg:actopt[z] := actopt.pure 6z
+opt_apply:actopt[z->z] -> actopt[z] -> actopt[z] := &actopt.ap
+unwrap_opt:actopt[z] -> !?z := &actopt.unwrap
+opt_value := @@ opt_apply (opt_fn, opt_arg)
+
+!^ =>
+    ! print "ready"
+    ! print (! applied)
+    ! print (! lifted)
+    ! print (! lifted)
+    ! print (! collected)
+    ! print (! word)
+    ! print (! (@ unwrap_result recovered))
+    ! print (! (@ unwrap_opt opt_value))
