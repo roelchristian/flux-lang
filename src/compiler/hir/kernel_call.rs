@@ -92,10 +92,15 @@ impl<'hir> KernelCallDescriptor<'hir> {
         if surface == CoreOp::ContextPure && self.operation == CoreOp::SequencePure {
             return matches!(self.result(), Type::Seq(_));
         }
-        if surface == CoreOp::ContextBind {
-            let selected = match self.operands.last().map(|id| &ir.program().node(*id).ty) {
-                Some(Type::Optional(_)) => CoreOp::OptBind,
-                Some(Type::Result(..)) => CoreOp::ResBind,
+        if matches!(surface, CoreOp::ContextBind | CoreOp::ContextApply) {
+            let selected = match (
+                surface,
+                self.operands.last().map(|id| &ir.program().node(*id).ty),
+            ) {
+                (CoreOp::ContextBind, Some(Type::Optional(_))) => CoreOp::OptBind,
+                (CoreOp::ContextBind, Some(Type::Result(..))) => CoreOp::ResBind,
+                (CoreOp::ContextApply, Some(Type::Optional(_))) => CoreOp::OptAp,
+                (CoreOp::ContextApply, Some(Type::Result(..))) => CoreOp::ResAp,
                 _ => surface,
             };
             return self.operation == selected;

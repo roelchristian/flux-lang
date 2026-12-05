@@ -152,6 +152,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(?1 9, ?1 2)\n(?1 3, ?0, ?0)\n(0, 5)\n(?1 2, ?0)\n(ok 5, err failure)\n(ok 5, err marked failure)\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/partial-applicative.flx"),
+                0,
+                "(?1 5, ?0, ?0)\n(ok 9, err function, err right)\n(?1 7, ?1 7)\n(?0, ?0)\n(ok 0, err left, err right)\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

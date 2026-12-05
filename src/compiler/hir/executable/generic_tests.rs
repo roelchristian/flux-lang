@@ -1761,3 +1761,11 @@ fn partial_contexts_select_one_callback_and_preserve_work() {
         b"(?1 9, ?1 2)\n(?1 3, ?0, ?0)\n(0, 5)\n(?1 2, ?0)\n(ok 5, err failure)\n(ok 5, err marked failure)\n",
     );
 }
+
+#[test]
+fn partial_applicative_preserves_failure_precedence_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/partial-applicative.flx"),
+        b"(?1 5, ?0, ?0)\n(ok 9, err function, err right)\n(?1 7, ?1 7)\n(?0, ?0)\n(ok 0, err left, err right)\n",
+    );
+}
