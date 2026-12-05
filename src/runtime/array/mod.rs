@@ -19,7 +19,7 @@ pub(super) mod sequence;
 pub(in crate::hir_eval) use rank_cells::RankCells;
 mod storage;
 mod tensor;
-pub(in crate::hir_eval) use tensor::{window_cells, MultiInput};
+pub(in crate::hir_eval) use tensor::{window_cells, AxisLane, MultiInput, ReductionLanes};
 
 pub(in crate::hir_eval) use algebra::ordered_matrix_product;
 use algebra::{axis, last_axis, LaneOp};

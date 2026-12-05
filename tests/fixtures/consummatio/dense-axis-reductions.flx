@@ -1,0 +1,17 @@
+<< arr
+digits(a:z,x:z):z := + (* a 10z) x
+even_flip(flag:b,x:z):b := /= flag (= (% x 2z) 0z)
+a := form [2n 2n] [1z 2z 3z 4z]
+empty:[z] := []
+no_cols := form [2n 0n] empty
+no_rows := form [0n 2n] empty
+reversed := arr.reds [2n 1n] &digits a
+!^ =>
+    ! print reversed
+    ! print (arr.folds [1n 2n] &digits 0z a)
+    ! print (arr.folds [2n] &even_flip 0b a)
+    ! print (arr.reds [2n] &digits no_cols)
+    ! print (arr.folds [2n] &digits 7z no_cols)
+    ! print (arr.reds [2n] &digits no_rows)
+    ! print (+/[*] a)
+    ! print (+/[1] a)

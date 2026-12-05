@@ -199,6 +199,7 @@ impl CallClaim {
             | Callee::TableReshape(_)
             | Callee::Pairwise(_)
             | Callee::CellMap(_)
+            | Callee::AxisReduction(_)
             | Callee::MultiInput(_)
             | Callee::RecordUpdate(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),

@@ -141,6 +141,8 @@ impl CoreOp {
                 | Self::ArrayGather
                 | Self::ArrayScatter
                 | Self::ArrayWindow
+                | Self::ArraySumAxes
+                | Self::ArraySumAxis
         )
     }
 }
