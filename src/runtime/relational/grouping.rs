@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 mod aggregate_cursor;
 pub(in crate::hir_eval) use aggregate_cursor::{
-    AggregateGroup, AggregateKeys, AggregateStart, AggregateSummaries,
+    AggregateGroup, AggregateSummaries, PartitionKeys, PartitionStart, PartitionedRows,
 };
 
 mod native;
@@ -186,20 +186,6 @@ impl GroupRows {
             (Self::View(view), _) => view,
         }
     }
-}
-
-fn row_groups(eval: &mut Eval<'_>, f: V, rows: &Collection, span: Span) -> R<Groups> {
-    let mut groups = Ordered::new();
-    for row in rows.iter_tracked(span) {
-        let row = row?;
-        let key = eval.apply_one(f.clone(), row.clone(), span)?;
-        let index = groups.bucket(key, || GroupRows::Values(Tracked::new()), span)?;
-        let GroupRows::Values(items) = &mut groups.entries.items[index].1 else {
-            unreachable!("ordinary groups retain row values");
-        };
-        items.push(row, span)?;
-    }
-    Ok(groups.into_entries())
 }
 
 struct Bounds {
@@ -403,62 +389,30 @@ pub(in crate::hir_eval) fn apply(
     span: Span,
     keyed: bool,
 ) -> R<V> {
-    admit_height(rows.len(), span)?;
-    let source_layout = rows.schema().cloned();
-    let planned = match &rows {
-        Collection::Table(table) => planned_table_groups(eval, &key, table, span)?,
-        Collection::Sequence(_) => {
-            cancellation::checkpoint(span)?;
-            None
+    let grouped = match PartitionKeys::start(eval, &key, &rows, span)? {
+        PartitionStart::Ready(grouped) => grouped,
+        PartitionStart::Keys(mut keys) => {
+            while let Some(row) = keys.next()? {
+                keys.accept(eval.apply_one(key.clone(), row, span)?)?;
+            }
+            keys.finish()?
         }
     };
-    let groups = if let Some(groups) = planned {
-        eval.charge_work(rows.len(), span)?;
-        groups
-    } else if let Collection::Table(table) = &rows {
-        // Generic evaluation still invokes every callback. Keeping logical
-        // indices rather than retaining its materialized records preserves
-        // checked rows, layout and order without duplicating table payloads.
-        table_groups(table, span, false, |row| {
-            let value = table.get_tracked(row, span)?.ok_or_else(|| {
-                crate::hir_eval::invariant(span, "checked group table row is absent")
-            })?;
-            eval.apply_one(key.clone(), value, span)
-        })?
-    } else {
-        row_groups(eval, key, &rows, span)?
+    let Some(f) = summarize else {
+        return grouped.dictionary(span);
     };
-    if let Some(f) = summarize {
-        // Arbitrary summaries are two strict applications after all
-        // keys, in first-group order. Do not infer a summary schema
-        // from data, even if this input has no groups.
-        let schema = layout(schema, span)?;
-        let mut out = Tracked::exact(groups.items.len(), span)?;
-        for (key, items) in groups.items {
-            let row = if keyed {
-                let summary = eval.apply_one(f.clone(), items.wrap(source_layout.clone()), span)?;
-                V::named_record(SharedValues::try_collect(
-                    2,
-                    span,
-                    [Ok(("key".into(), key)), Ok(("summary".into(), summary))],
-                )?)
-            } else {
-                let partial = eval.apply_one(f.clone(), key, span)?;
-                eval.apply_one(partial, items.wrap(source_layout.clone()), span)?
-            };
-            out.items.push(row);
+    let mut summaries = grouped.summaries(layout(schema, span)?, span)?;
+    while let Some((key, group)) = summaries.next() {
+        if keyed {
+            let value = eval.apply_one(f.clone(), summaries.table(group), span)?;
+            summaries.accept_keyed(key, value, span)?;
+        } else {
+            let partial = eval.apply_one(f.clone(), key, span)?;
+            let row = eval.apply_one(partial, summaries.table(group), span)?;
+            summaries.accept(row);
         }
-        Ok(Table::from_rows_tracked(out.items, schema, out.memory))
-    } else {
-        Ok(V::Dict(SharedValues::try_collect(
-            groups.items.len(),
-            span,
-            groups
-                .items
-                .into_iter()
-                .map(|(key, items)| Ok((key, items.wrap(source_layout.clone())))),
-        )?))
     }
+    Ok(summaries.finish())
 }
 #[cfg(test)]
 mod tests {
@@ -622,6 +576,46 @@ summ(k:d,rs:#.{key:d, id:z}) :=
         )
         .map(|out| out.stdout)
         .map_err(|e| e.message)
+    }
+
+    #[test]
+    fn eager_aggregate_finishes_keys_before_the_summary_prefix() {
+        let source = r#"
+<< df
+<< math
+t := #: .{id:=[1z 2z]}
+key(r:.{id:z}):z := KEY_EXPRESSION
+summ(k:z):(#.{id:z}->.{value:r}) := =>
+    bad := math.sqrt -1r
+    \ rows -> .{value := bad}
+!^ =>
+    ! print (df.agg &key &summ t)
+"#;
+        for (key, diagnostic) in [
+            ("// 1z (- 2z (.id r))", "division by zero"),
+            (".id r", "square root of a negative number"),
+        ] {
+            let p = checked(&source.replace("KEY_EXPRESSION", key));
+            for optimize in [false, true] {
+                let fault = |backend: crate::ExecutionBackend| {
+                    let err = backend
+                        .during(|| {
+                            run_with_options(
+                                &p,
+                                RuntimeOptions {
+                                    optimize,
+                                    ..RuntimeOptions::default()
+                                },
+                            )
+                        })
+                        .unwrap_err();
+                    (err.structured().unwrap().primary, err.message)
+                };
+                let hir = fault(crate::ExecutionBackend::Hir);
+                assert!(hir.1.contains(diagnostic), "{hir:?}");
+                assert_eq!(fault(crate::ExecutionBackend::Vm), hir);
+            }
+        }
     }
 
     #[test]

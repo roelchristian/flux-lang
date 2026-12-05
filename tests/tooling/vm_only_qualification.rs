@@ -9,7 +9,7 @@ const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNOWNED: &str = r#"!^ =>
     ! print "before"
-    ! print (# (=: &| [1z -2z]))
+    ! print (# [(@/ &+ [1z]) (@/ &+ [-2z])])
 "#;
 
 #[test]
@@ -247,6 +247,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/grouped-summaries.flx"),
                 0,
                 include_str!("../fixtures/consummatio/grouped-summaries.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/eager-grouping.flx"),
+                0,
+                include_str!("../fixtures/consummatio/eager-grouping.stdout"),
             ),
             (SUSPENSION, 42, ""),
             (
