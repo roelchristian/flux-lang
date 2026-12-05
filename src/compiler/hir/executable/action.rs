@@ -131,9 +131,9 @@ impl ContextSite {
             return None;
         }
         let callback = match (*op, args.as_slice()) {
-            // Closed Optional absence belongs to this cohort solely so
-            // Optional action phases can test an authored short circuit.
-            (CoreOp::Absent, []) if matches!(&node.ty, Type::Optional(item) if scalar(item).is_some()) => {
+            // Absence does not execute or store a payload. The image still
+            // verifies the exact Optional type, including generator tuples.
+            (CoreOp::Absent, []) if matches!(&node.ty, Type::Optional(item) if vm_whole_type(item, true)) => {
                 None
             }
             (CoreOp::ActionPure, [value]) if matches!(&node.ty, Type::Action(output) if source.node(*value).ty == **output) => {

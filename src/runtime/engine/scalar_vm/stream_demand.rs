@@ -198,7 +198,7 @@ impl Machine<'_> {
         // The ordinary native invocation charges the terminal before opening
         // a cursor. The whole immutable plan is checked before the first pull.
         eval.tick(span)?;
-        if let Some((_, at)) = CollectCursor::unsupported_source(&plan) {
+        if let Some((_, at)) = CollectCursor::unsupported_source(&plan, site.generic) {
             eval.record(Event::VmUnsupportedRoute);
             return Err(invariant(at, "stream source continuation is not VM-owned"));
         }

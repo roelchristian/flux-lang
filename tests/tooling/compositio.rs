@@ -339,11 +339,10 @@ fn verified_startup_stream_drains_through_its_sealed_collector() {
 fn even_a_verified_startup_cannot_grant_an_opaque_terminal() {
     const OPAQUE_AFTER_STARTUP: &str = r#"<< stream
 seed := 4n
-advance(x:n):n := + x 1n
 twice(x:n):n := * x 2n
 !^ =>
     ! print "before"
-    initial := stream.iterate &advance 1n
+    initial := stream.concat (stream.from [1n 2n]) (stream.from [3n 4n])
     plan := [: seed (stream.map &twice initial)
     ! print (stream.collect plan)
 "#;

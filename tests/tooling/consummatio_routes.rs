@@ -7,8 +7,7 @@ use crate::support::{configure_execution, flux, TempDir};
 #[test]
 fn runtime_route_decline_records_its_typed_native_preflight_boundary() {
     let source = r#"<< stream
-inc(x:z):z := + x 1z
-plan := [: 3n (stream.iterate &inc 1z)
+plan := stream.concat (stream.from [1z]) (stream.from [2z 3z])
 !^ =>
     ! print "before"
     ! print (stream.collect plan)
@@ -103,5 +102,42 @@ fn ordinary_semantic_and_resource_faults_do_not_report_unsupported_routes() {
             assert_eq!(row["reference_eval_entries"], 0);
             assert_eq!(row["reference_reentries_refused"], 0);
         }
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn bounded_iterate_owns_only_the_demanded_generator_callbacks() {
+    let source = r#"<< stream
+next(x:z):z := + x 1z
+plan := stream.iterate &next 1z
+!^ =>
+    ! print (stream.collect ([: 0n plan))
+    ! print (stream.collect ([: 4n plan))
+"#;
+    let directory = TempDir::with_script("consummatio-stream-iterate", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("iterate-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let vm = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(vm.status.success(), "{vm:?}");
+        assert_eq!(vm.stdout, b"[]\n[1 2 3 4]\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["stream_published"], 2);
+        assert_eq!(row["paths"]["stream_callback_entered"], 3);
+        assert_eq!(row["paths"]["stream_callback_returned"], 3);
     }
 }

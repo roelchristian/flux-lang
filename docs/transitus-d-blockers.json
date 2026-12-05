@@ -36,8 +36,8 @@
           "reason": "Action Functor method lacks the generic VM-owned contextual method route; HIR prints before then 2, while the reviewed VM artifact refuses entry admission."
         },
         {
-          "program": "<< stream\ninc(x:z):z := + x 1z\nplan := [: 3n (stream.iterate &inc 1z)\n!^ =>\n    ! print \"before\"\n    ! print (stream.collect plan)\n",
-          "reason": "Stream generator continuations remain unsupported at live native preflight; merge, unfold and flat-map also remain obligations."
+          "reproduction": "Run the bounded graph source case in tests/tooling/consummatio_routes.rs.",
+          "reason": "Bounded Iterate and Unfold now use owned generator callbacks. Merge and flat-map remain obligations."
         },
         {
           "reproduction": "Generate vN := .{fN := Nz} for N=0..1024 as distinct global initializers, then !^ => ! print (.f1024 v1024). Exact source and both-policy observations: /tmp/qualification-type-pool/summary.json.",
@@ -80,8 +80,8 @@
       },
       "remaining_examples": [
         {
-          "reproduction": "Run the bounded stream.iterate source in D-B02 and the stream Unfold/Merge/FlatMap native frontier regressions.",
-          "reason": "These deferred source/graph callbacks need VM-owned generator and composition continuations."
+          "reproduction": "Run the bounded graph source in D-B02 and the Merge/FlatMap native frontier regressions.",
+          "reason": "Iterate and Unfold have owned generator continuations. Graph composition callbacks still need owned continuations."
         },
         {
           "reproduction": "Run the Action Functor source in D-B02 and inspect constructor_evidence.rs supported contextual method classification.",

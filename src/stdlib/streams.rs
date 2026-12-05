@@ -318,6 +318,16 @@ impl<Delivered> StageReturn<Delivered> {
                     },
                 ..
             } => Ok((callback, signature)),
+            Kind::Iterate {
+                callback,
+                signature,
+                ..
+            }
+            | Kind::Unfold {
+                callback,
+                signature,
+                ..
+            } => Ok((callback, signature)),
             Kind::Then {
                 step: Step::Scan(scan),
                 ..
@@ -339,6 +349,54 @@ impl<Delivered> StageReturn<Delivered> {
 impl StageReturn {
     fn accept(self, cursor: &mut Cursor, result: V) -> R<PullInput> {
         let span = self.owner.node().span;
+        if matches!(
+            self.owner.node().kind,
+            Kind::Iterate { .. } | Kind::Unfold { .. }
+        ) {
+            if !Rc::ptr_eq(&cursor.source, &self.owner)
+                || self.index != cursor.stages.len()
+                || self.kept.is_some()
+                || self.delivered.is_some()
+                || cursor.source_state.is_some()
+                || cursor.closed_before.is_some()
+            {
+                return Err(invariant(
+                    span,
+                    "stream generator returns to a foreign source",
+                ));
+            }
+            let item = if matches!(self.owner.node().kind, Kind::Iterate { .. }) {
+                cursor.source_state = Some(result.clone());
+                Some((result, 0))
+            } else {
+                match result {
+                    V::Optional(None) => {
+                        cursor.closed_before = Some(0);
+                        None
+                    }
+                    V::Optional(Some(next)) => {
+                        let V::Tuple(items) = next.as_ref() else {
+                            return Err(invariant(span, "stream unfold returned an invalid step"));
+                        };
+                        let [item, state] = &items[..] else {
+                            return Err(invariant(span, "stream unfold returned an invalid step"));
+                        };
+                        cursor.source_state = Some(state.clone());
+                        Some((item.clone(), 0))
+                    }
+                    _ => {
+                        return Err(invariant(
+                            span,
+                            "stream unfold returned a non-optional value",
+                        ))
+                    }
+                }
+            };
+            return Ok(PullInput {
+                delivered: None,
+                item,
+            });
+        }
         if cursor
             .stages
             .get(self.index)
@@ -500,47 +558,12 @@ impl Cursor {
                         .map_err(|why| error(span, why))?
                 }
             }
-            Kind::Unfold {
-                callback,
-                signature,
-                ..
-            } => {
-                let Some(state) = self.source_state.take() else {
-                    return Ok(None);
-                };
+            Kind::Unfold { .. } => return Ok(None),
+            Kind::Iterate { seed, .. } => {
                 eval.tick(span)?;
-                match unary(eval, callback, signature, state, span)? {
-                    V::Optional(None) => return Ok(None),
-                    V::Optional(Some(next)) => {
-                        if let V::Tuple(items) = next.as_ref() {
-                            if let [item, state] = &items[..] {
-                                self.source_state = Some(state.clone());
-                                return Ok(Some(item.clone()));
-                            }
-                        }
-                        return Err(invariant(span, "stream unfold returned an invalid step"));
-                    }
-                    _ => {
-                        return Err(invariant(
-                            span,
-                            "stream unfold returned a non-optional value",
-                        ))
-                    }
-                }
-            }
-            Kind::Iterate {
-                seed,
-                callback,
-                signature,
-            } => {
-                eval.tick(span)?;
-                let value = if let Some(previous) = self.source_state.take() {
-                    unary(eval, callback, signature, previous, span)?
-                } else {
-                    seed.clone()
-                };
-                self.source_state = Some(value.clone());
-                return Ok(Some(value));
+                debug_assert!(self.source_state.is_none());
+                self.source_state = Some(seed.clone());
+                return Ok(Some(seed.clone()));
             }
             Kind::Repeat(item) => {
                 eval.tick(span)?;
@@ -630,6 +653,22 @@ impl Cursor {
                         return Ok(PullStep::Ready(Pull::Source));
                     };
                     next
+                } else if matches!(
+                    self.source.node().kind,
+                    Kind::Iterate { .. } | Kind::Unfold { .. }
+                ) && self.source_state.is_some()
+                {
+                    eval.tick(self.source.node().span)?;
+                    let previous = self.source_state.take().expect("checked generator state");
+                    return Ok(PullStep::Callback(StageDemand {
+                        arguments: CollectArguments::Unary(previous),
+                        resume: StageReturn {
+                            owner: self.source.clone(),
+                            index: self.stages.len(),
+                            kept: None,
+                            delivered: input.delivered,
+                        },
+                    }));
                 } else {
                     self.source_value(eval)?
                 };
@@ -781,6 +820,7 @@ impl CollectCursor {
     /// callback evidence, cancellation and resource failures are not routes.
     pub(in crate::hir_eval) fn unsupported_source(
         plan: &Rc<Plan>,
+        generic: bool,
     ) -> Option<(UnsupportedStreamSource, Span)> {
         let mut node = plan;
         for _ in 0..=STAGES {
@@ -791,6 +831,7 @@ impl CollectCursor {
                     node = from;
                     continue;
                 }
+                Kind::Unfold { .. } | Kind::Iterate { .. } if generic => return None,
                 Kind::Unfold { .. } => UnsupportedStreamSource::Unfold,
                 Kind::Iterate { .. } => UnsupportedStreamSource::Iterate,
                 Kind::Merge(_) => UnsupportedStreamSource::Merge,
@@ -815,7 +856,27 @@ impl CollectCursor {
         for ordinal in 0..=STAGES {
             let node = current.node();
             match &node.kind {
-                Kind::Sequence(_) | Kind::Range { .. } | Kind::Repeat(_) => {
+                Kind::Sequence(_)
+                | Kind::Range { .. }
+                | Kind::Repeat(_)
+                | Kind::Iterate { .. }
+                | Kind::Unfold { .. }
+                    if generic
+                        || !matches!(node.kind, Kind::Iterate { .. } | Kind::Unfold { .. }) =>
+                {
+                    match &node.kind {
+                        Kind::Iterate {
+                            callback,
+                            signature,
+                            ..
+                        }
+                        | Kind::Unfold {
+                            callback,
+                            signature,
+                            ..
+                        } => admit(Some((ordinal, callback, signature, node.span)), eval)?,
+                        _ => {}
+                    }
                     // The terminal knows it saw the complete live extent
                     // before the cursor allocates or pulls its first item.
                     admit(None, eval)?;
@@ -854,10 +915,7 @@ impl CollectCursor {
                 // These source protocols still contain synchronous authored
                 // calls or require graph-return custody. Refuse explicitly
                 // before cursor allocation/pulls; earlier effects may exist.
-                Kind::Unfold { .. }
-                | Kind::Iterate { .. }
-                | Kind::Merge(_)
-                | Kind::FlatMap { .. } => {
+                _ => {
                     return Err(invariant(
                         node.span,
                         "stream source continuation is not VM-owned",

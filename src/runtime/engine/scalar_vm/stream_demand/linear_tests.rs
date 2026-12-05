@@ -199,6 +199,24 @@ fn compare_every_boundary(source: &str, expected_output: Option<&[u8]>) {
     }
 }
 
+const ITERATE: &str = r#"<< stream
+next(x:z):z := + x 1z
+plan := stream.iterate &next 1z
+!^ =>
+    ! print (stream.collect ([: 0n plan))
+    ! print (stream.collect ([: 4n plan))
+    ! print (stream.collect ([: 2n plan))
+"#;
+
+const UNFOLD: &str = r#"<< stream
+next(x:z):?(z,z) := ? (< x 3z) (?1 (x, + x 1z)) ?0
+plan := stream.unfold 1z &next
+!^ =>
+    ! print (stream.collect ([: 0n plan))
+    ! print (stream.collect ([: 4n plan))
+    ! print (stream.collect ([: 1n plan))
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 #[test]
 fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
@@ -206,6 +224,10 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
         COMPOSED,
         Some(b"[29 50 77]\n[29 79 156]\n[29 50 77]\n[]\n[]\n"),
     );
+    compare_every_boundary(ITERATE, Some(b"[]\n[1 2 3 4]\n[1 2]\n"));
+    compare_every_boundary(UNFOLD, Some(b"[]\n[1 2]\n[1]\n"));
+    let iterate_fault = ITERATE.replace("+ x 1z", "// 1z (- 1z x)");
+    compare_every_boundary(&iterate_fault, Some(b"[]\n"));
     for source in [CALLBACKS, SCANS, NESTED, SHAPE, SUSPENSIONS] {
         compare_every_boundary(source, None);
     }
@@ -225,7 +247,15 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
 #[cfg(feature = "vm-only-qualification")]
 #[test]
 fn vm_only_generic_linear_streams_run_without_recursive_hir() {
-    for source in [COMPOSED, CALLBACKS, SCANS, NESTED, SUSPENSIONS] {
+    for source in [
+        COMPOSED,
+        CALLBACKS,
+        SCANS,
+        NESTED,
+        SUSPENSIONS,
+        ITERATE,
+        UNFOLD,
+    ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm
                 .during(|| {
@@ -250,21 +280,11 @@ fn generic_linear_collect_refuses_unowned_source_protocols_after_prior_effects()
     use crate::hir_eval::engine::audit::Request;
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let sources = [
-        (
-            "plan := stream.concat (stream.range 1n 2n) (stream.range 3n 2n)",
-            "",
-        ),
-        (
-            "plan := stream.iterate &next 1n",
-            "next(value:n):n := + value 1n\n",
-        ),
-        (
-            "plan := stream.unfold 1n &next",
-            "next(value:n):?(n,n) := ?1 (value, + value 1n)\n",
-        ),
+        "plan := stream.concat (stream.range 1n 2n) (stream.range 3n 2n)",
+        "plan := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]",
     ];
-    for (plan, definition) in sources {
-        let source = format!("<< stream\n{definition}{plan}\n!^ =>\n    ! print \"before\"\n    ! print (stream.collect ([: 2n plan))\n");
+    for plan in sources {
+        let source = format!("<< stream\n{plan}\n!^ =>\n    ! print \"before\"\n    ! print (stream.collect ([: 2n plan))\n");
         let syntax = parser::parse(&source).unwrap();
         let ready = prepare(&syntax, Mode::Script).unwrap();
         for optimize in [false, true] {
