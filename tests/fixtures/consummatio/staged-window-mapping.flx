@@ -1,0 +1,9 @@
+score(xs:[z]):z := +/ xs
+
+!^ =>
+    ! print (@[] 2n &score [1z 2z 3z 4z 5z])
+    ! print (@][ 2n &score [1z 2z 3z 4z 5z])
+    ! print (@[ &score [1z 2z 3z])
+    ! print (@] &score [1z 2z 3z])
+    ! print (@[] 9n &score [1z 2z])
+    ! print (@][ 2n +/ [1z 2z 3z])

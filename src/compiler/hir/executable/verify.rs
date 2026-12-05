@@ -358,6 +358,7 @@ fn module_with_policy(
                         | Callee::Traversal(_)
                         | Callee::Map(_)
                         | Callee::Sort(_)
+                        | Callee::WindowMap(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
                         | Callee::Filter(_)
@@ -1987,6 +1988,19 @@ impl<'a> Verify<'a> {
                             id,
                             self.strict_action_claims,
                         ) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(
+                            CoreOp::SequenceWindowMap
+                            | CoreOp::SequenceBlockMap
+                            | CoreOp::PrefixWindowMap
+                            | CoreOp::SuffixWindowMap,
+                        ),
+                        Callee::WindowMap(actual),
+                    ) if self.strict_action_claims
+                        && WindowMapSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

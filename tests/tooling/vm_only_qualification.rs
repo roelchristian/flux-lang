@@ -117,6 +117,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[2 3 1 4]\n[2 4 3 1]\n[[3 2] [2 4] [4 1]]\n[]\n?1 [1 2 2]\n?0\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/staged-window-mapping.flx"),
+                0,
+                "[3 5 7 9]\n[3 7 5]\n[1 3 6]\n[6 5 3]\n[]\n[3 3]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
