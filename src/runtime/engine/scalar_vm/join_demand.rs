@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::{
-    hir::executable::JoinSite,
+    hir::{executable::JoinSite, TableSchema},
     hir_eval::{
         joins::{output_schema, AsofCursor, JoinCursor, JoinStep, KeyRequest},
         resources,
@@ -106,40 +106,57 @@ impl Machine<'_> {
             .map(|operand| eval.type_at(&eval.p.node(*operand).ty, self.active.env))
             .collect();
         let output = eval.type_at(call.result(), self.active.env);
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedJoin);
-        // Charge retained state only when a key callback suspends the cursor.
-        // Column selectors can complete an entire join inside this call.
-        let next = if site.operation == CoreOp::AsofJoin {
-            let schema = output_schema(eval, &output, call.schema(), span)?;
-            let mut cursor =
-                AsofCursor::open_after_tick(args.into_vec(), &inputs, schema, eval, span)?;
-            join_step(cursor.step(eval)?, eval.backend, || {
-                let storage = reserve_cursor(cursor.retained_bytes(), span)?;
-                Ok(JoinPending {
-                    cursor: PendingCursor::Asof(Box::new(cursor)),
-                    _storage: storage,
-                })
-            })?
-        } else {
-            let mut cursor = JoinCursor::open_after_tick(
-                site.operation,
-                args.into_vec(),
-                &inputs,
-                (&output, call.schema()),
-                eval,
-                span,
-                false,
-            )?;
-            join_step(cursor.step(eval)?, eval.backend, || {
-                let storage = reserve_cursor(cursor.retained_bytes(), span)?;
-                Ok(JoinPending {
-                    cursor: PendingCursor::Equality(Box::new(cursor)),
-                    _storage: storage,
-                })
-            })?
-        };
+        let next = prepare_join(
+            eval,
+            site.operation,
+            args.into_vec(),
+            &inputs,
+            (&output, call.schema()),
+            span,
+        )?;
         self.advance_native(eval, destination, NativeFamily::Join, next, None, span)
+    }
+}
+
+pub(super) fn prepare_join(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    args: Vec<V>,
+    inputs: &[Type],
+    (output, schema): (&Type, Option<&Rc<TableSchema>>),
+    span: Span,
+) -> R<NativeStep> {
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedJoin);
+    // Column selectors can complete a join inside this call. Charge retained
+    // cursor state only when a key callback suspends it.
+    if operation == CoreOp::AsofJoin {
+        let schema = output_schema(eval, output, schema, span)?;
+        let mut cursor = AsofCursor::open_after_tick(args, inputs, schema, eval, span)?;
+        join_step(cursor.step(eval)?, eval.backend, || {
+            let storage = reserve_cursor(cursor.retained_bytes(), span)?;
+            Ok(JoinPending {
+                cursor: PendingCursor::Asof(Box::new(cursor)),
+                _storage: storage,
+            })
+        })
+    } else {
+        let mut cursor = JoinCursor::open_after_tick(
+            operation,
+            args,
+            inputs,
+            (output, schema),
+            eval,
+            span,
+            false,
+        )?;
+        join_step(cursor.step(eval)?, eval.backend, || {
+            let storage = reserve_cursor(cursor.retained_bytes(), span)?;
+            Ok(JoinPending {
+                cursor: PendingCursor::Equality(Box::new(cursor)),
+                _storage: storage,
+            })
+        })
     }
 }
 

@@ -16,30 +16,45 @@ impl SortSite {
         let [selector, collection] = call.operands() else {
             return None;
         };
-        let (Type::Fun(input, key), collection) =
-            (&source.node(*selector).ty, &source.node(*collection).ty)
-        else {
+        let operation = call.operation();
+        if call.lift().is_some()
+            || operation == CoreOp::ArrayGrade
+                && (source.node(origin).callee_type.is_some() || !call.source_operation_matches(ir))
+        {
             return None;
+        }
+        Self::checked_signature(
+            operation,
+            &source.node(*selector).ty,
+            &source.node(*collection).ty,
+            call.result(),
+        )
+        .then_some(Self { origin, operation })
+    }
+
+    pub(crate) fn checked_signature(
+        operation: CoreOp,
+        selector: &Type,
+        collection: &Type,
+        result: &Type,
+    ) -> bool {
+        let Type::Fun(input, key) = selector else {
+            return false;
         };
         let item = match collection {
             Type::Seq(item) | Type::Table(item) => item.as_ref(),
-            _ => return None,
+            _ => return false,
         };
-        let output_matches = match call.operation() {
-            CoreOp::SortAsc | CoreOp::SortDesc => equivalent_type(collection, call.result()),
-            CoreOp::ArrayGrade => {
-                matches!(collection, Type::Seq(_))
-                    && matches!(call.result(), Type::Seq(index) if **index == Type::Prim(Prim::N))
-                    && source.node(origin).callee_type.is_none()
-                    && call.source_operation_matches(ir)
-                    && scalar_evidence::structural_class(crate::types::Class::Ord, key, None)
+        equivalent_type(input, item)
+            && match operation {
+                CoreOp::SortAsc | CoreOp::SortDesc => equivalent_type(collection, result),
+                CoreOp::ArrayGrade => {
+                    matches!(collection, Type::Seq(_))
+                        && matches!(result, Type::Seq(index) if **index == Type::Prim(Prim::N))
+                        && scalar_evidence::structural_class(crate::types::Class::Ord, key, None)
+                }
+                _ => false,
             }
-            _ => false,
-        };
-        (call.lift().is_none() && equivalent_type(input, item) && output_matches).then_some(Self {
-            origin,
-            operation: call.operation(),
-        })
     }
 }
 
