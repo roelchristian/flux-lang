@@ -101,7 +101,9 @@ const MAX_DEPTH: usize = 96;
 const MAX_ACTION_IMAGE_DEPTH: usize = 48;
 const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CALLABLE_TYPES: usize = 4_096;
-const MAX_WHOLE_TYPES: usize = 1_024;
+// Each whole type has a u16 index. Source, code and individual type
+// complexity retain their independent admission bounds.
+const MAX_WHOLE_TYPES: usize = u16::MAX as usize + 1;
 const MAX_ROOT_LOCALS: usize = 16;
 pub(crate) const MAX_ROOT_LOCAL_REGISTERS: usize = 64;
 pub(crate) const MAX_ROOT_LOCAL_DEPTH: usize = 16;

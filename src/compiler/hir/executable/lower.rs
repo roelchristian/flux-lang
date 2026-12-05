@@ -422,10 +422,7 @@ impl<'a> Lower<'a> {
         if let Some(id) = self.whole_types.get(ty) {
             return Some(*id);
         }
-        if self.image.whole_types.len() == MAX_WHOLE_TYPES {
-            return None;
-        }
-        let id = Ty::Whole(self.image.whole_types.len() as u16);
+        let id = Ty::Whole(u16::try_from(self.image.whole_types.len()).ok()?);
         self.image.whole_types.push(ty.clone());
         self.whole_types.insert(ty, id);
         Some(id)
