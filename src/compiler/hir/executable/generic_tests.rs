@@ -1923,3 +1923,11 @@ fn probability_rejects_forged_opaque_carriers() {
         false,
     ));
 }
+
+#[test]
+fn regression_preserves_records_and_typed_failures() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/regression.flx"),
+        b"ok (2, [2])\nerr badparams\nok (2, 2)\nok {stat := 0; p := 1; df := 2}\nerr badshape\n",
+    );
+}

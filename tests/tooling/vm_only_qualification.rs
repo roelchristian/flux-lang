@@ -192,6 +192,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "err badparams\nok (ok 0.5, ok [0.5 0.5], err range, [2], 1b, 1b, [b a])\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/regression.flx"),
+                0,
+                "ok (2, [2])\nerr badparams\nok (2, 2)\nok {stat := 0; p := 1; df := 2}\nerr badshape\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
