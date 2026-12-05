@@ -21,6 +21,8 @@ policy	vm-calls	mixed	A verified ordinary call can resume above a live block ret
 policy	shape-return	mixed	Verified direct and finite source-proved indirect shaped calls use the shared shape guards and pending result return within the VM. Unsupported targets and reference-driven outer entry are not enrolled.	src/runtime/engine/scalar_vm.rs	eval.check_shape_return(&mut pending.guard, &value)?
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
+policy	multi-input-continuation	mixed	The same verified continuation handles dense rank, Cartesian, aligned, and paired collection callbacks. It retains intermediate callable scope until each result completes.	src/runtime/engine/scalar_vm/multi_input_demand.rs	struct MultiInputPending
+policy	aligned-multi-input-owned	mixed	Strict action and complete startup images verify counted aligned and derived paired-map signatures. The VM checks sequence lengths or dense broadcast geometry before any callback and visits elements lazily in curried argument order.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-multi-input-owned	mixed	Strict action and complete startup images check curried arguments for binary rank mapping, wider rank mapping, and counted Cartesian mapping. The VM shares frame and cell validation with HIR and schedules each callback stage through its native continuations.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-cell-map-owned	mixed	Strict action and complete startup images verify rank-map and window-map cell and result element types. The VM schedules callbacks over checked shared-storage views and publishes the original frame shape after all cells complete.	src/runtime/engine/scalar_vm/cell_map_demand.rs	fn cell_map_operation(
 policy	dense-pairwise-owned	mixed	Strict action and complete startup images verify dense argument and result cells for zip and outer application. The VM schedules curried applications in row-major order and shares shape checks and output packing with the HIR kernel.	src/runtime/engine/scalar_vm/pairwise_demand.rs	fn pairwise_operation(
@@ -129,7 +131,7 @@ operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActRes
 operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult
 operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
-operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap ArrayAt
+operation.CoreOp	core-gap	ActionTraverseResult Aggregate ArrayAt
 operation.CoreOp	staged-tuple	ApplyTuple
 operation.CoreOp	core-gap	ArrayBindVector ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
 operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis
@@ -137,6 +139,7 @@ operation.CoreOp	core-gap	ArrayPermute ArrayReduce
 operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
 operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindows
 operation.CoreOp	dense-cell-map-owned	ArrayRankMap ArrayWindowMap
+operation.CoreOp	aligned-multi-input-owned	AlignedMap SequencePairMap
 operation.CoreOp	dense-multi-input-owned	ArrayRankPair ArrayRankMany ArrayCartesianMany
 operation.CoreOp	dense-pairwise-owned	ArrayZip ArrayOuter
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil AsofJoin CheckedDiv CheckedExp CheckedLn
@@ -173,7 +176,7 @@ operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCo
 operation.CoreOp	core-gap	ResPartition ResultFailure RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
 operation.CoreOp	core-gap	SeqAp SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
-operation.CoreOp	core-gap	SequenceCartesianProduct SequencePairMap SequencePure SequenceWindowMap SequenceZipProduct
+operation.CoreOp	core-gap	SequenceCartesianProduct SequencePure SequenceWindowMap SequenceZipProduct
 operation.CoreOp	core-gap	StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
 operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
 operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
@@ -276,7 +279,7 @@ image.Callee	query-owned	Query
 image.Callee	traversal-owned	Traversal
 image.Callee	map-owned	Map
 image.Callee	dense-cell-map-owned	CellMap
-image.Callee	dense-multi-input-owned	MultiInput
+image.Callee	multi-input-continuation	MultiInput
 image.Callee	dense-pairwise-owned	Pairwise
 image.Callee	sort-owned	Sort
 image.Callee	sequence-bind-owned	SeqBind

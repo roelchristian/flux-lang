@@ -1,0 +1,12 @@
+digits(a:z,b:z,c:z):z := + (+ (* a 100z) (* b 10z)) c
+pair(a:z,b:z):z := + (* a 10z) b
+sequence := @:3 digits [1z 2z] [3z 4z] [5z 6z]
+left := #* [2n 1n] [1z 2z]
+right := #* [1n 2n] [3z 4z]
+one := #* [1n] [5z]
+empty:[z] := []
+!^ =>
+    ! print sequence
+    ! print (@:3 digits left right one)
+    ! print (+/pair [1z 2z] [3z 4z])
+    ! print (@:2 pair empty empty)

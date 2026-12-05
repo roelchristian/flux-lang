@@ -1,4 +1,4 @@
-//! Verify the complete curried signature of a dense multi-input callback.
+//! Verify the complete curried signature of a multi-input collection callback.
 use super::*;
 use crate::core::applicatio::MAX_ALIGNED_WIDTH;
 
@@ -13,7 +13,7 @@ impl MultiInputSite {
     pub(super) fn arity(self) -> usize {
         match self.operation {
             CoreOp::ArrayRankPair => 4,
-            CoreOp::ArrayRankMany => 3,
+            CoreOp::ArrayRankMany | CoreOp::SequencePairMap => 3,
             _ => 2,
         }
     }
@@ -30,6 +30,10 @@ impl MultiInputSite {
                 pair = [ty(*left).clone(), ty(*right).clone()];
                 (ty(*callback), pair.as_slice())
             }
+            (CoreOp::SequencePairMap, [callback, left, right]) => {
+                pair = [ty(*left).clone(), ty(*right).clone()];
+                (ty(*callback), pair.as_slice())
+            }
             (CoreOp::ArrayRankMany, [ranks, callback, tuple]) if naturals(*ranks) => {
                 let Type::Tuple(inputs) = ty(*tuple) else {
                     return None;
@@ -39,7 +43,7 @@ impl MultiInputSite {
                 }
                 (ty(*callback), inputs.as_slice())
             }
-            (CoreOp::ArrayCartesianMany, [callback, tuple]) => {
+            (CoreOp::ArrayCartesianMany | CoreOp::AlignedMap, [callback, tuple]) => {
                 let Type::Tuple(inputs) = ty(*tuple) else {
                     return None;
                 };
@@ -50,16 +54,29 @@ impl MultiInputSite {
             }
             _ => return None,
         };
+        let collection_item = if matches!(call.result(), Type::Seq(_)) {
+            sequence_item as fn(&Type) -> Option<&Type>
+        } else {
+            Type::array_element
+        };
+        if operation == CoreOp::SequencePairMap && !matches!(call.result(), Type::Seq(_))
+            || matches!(
+                operation,
+                CoreOp::ArrayRankPair | CoreOp::ArrayRankMany | CoreOp::ArrayCartesianMany
+            ) && call.result().array_element().is_none()
+        {
+            return None;
+        }
         for input in inputs {
             let Type::Fun(argument, rest) = signature else {
                 return None;
             };
-            let argument = if operation == CoreOp::ArrayCartesianMany {
-                argument.as_ref()
-            } else {
+            let argument = if matches!(operation, CoreOp::ArrayRankPair | CoreOp::ArrayRankMany) {
                 argument.array_element()?
+            } else {
+                argument.as_ref()
             };
-            if !equivalent_type(argument, input.array_element()?) {
+            if !equivalent_type(argument, collection_item(input)?) {
                 return None;
             }
             signature = rest;
@@ -67,12 +84,19 @@ impl MultiInputSite {
         (call.lift().is_none()
             && source.node(origin).callee_type.is_none()
             && call.source_operation_matches(ir)
-            && equivalent_type(signature, call.result().array_element()?))
+            && equivalent_type(signature, collection_item(call.result())?))
         .then_some(Self {
             origin,
             operation,
             width: inputs.len(),
         })
+    }
+}
+
+fn sequence_item(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Seq(item) => Some(item),
+        _ => None,
     }
 }
 

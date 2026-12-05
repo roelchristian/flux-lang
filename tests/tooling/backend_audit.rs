@@ -1553,6 +1553,46 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn aligned_multi_input_validates_carriers_and_drops_failed_rows() {
+    for (expression, entered, returned) in [
+        ("@:2 divide [1z 2z] [0z]", 0, 0),
+        ("+/divide [1z 2z] [0z]", 0, 0),
+        ("@:2 divide (#* [2n] [1z 2z]) (#* [3n] [0z 1z 2z])", 0, 0),
+        ("@:2 divide [8z 9z 10z] [2z 0z 1z]", 2, 1),
+    ] {
+        let source = format!("divide(x:z,y:z):z := // x y\n!^ =>\n    ! print ({expression})\n");
+        let dir = TempDir::with_script("aligned-input-audit", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert!(result.stdout.is_empty());
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"]["multi_input_callback_entered"], entered);
+            assert_eq!(v["paths"]["multi_input_callback_returned"], returned);
+            assert_eq!(v["paths"]["multi_input_published"], 0);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn dense_multi_input_checks_frames_before_callbacks_and_discards_incomplete_output() {
     for (expression, entered, returned) in [
         (
