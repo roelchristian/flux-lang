@@ -1,0 +1,13 @@
+<< num
+
+line(x:r):r := - x 1r
+one(x:r):r := 1r
+zero(x:r):r := 0r
+opts := .{ tol:=1e-10r, max:=8n }
+start := num.bisect &line 0r 2r opts
+
+!^ =>
+    ! print (start, num.newton &line &one 0r opts)
+    ! print (num.diff &line 3r 0.125r, num.interp [0r 1r] [0r 2r] 0.5r)
+    ! print (num.bisect &line 2r 3r opts, num.newton &line &zero 0r opts)
+    ! print (num.diff &line 3r 0r, num.interp [1r 0r] [0r 2r] 0.5r)

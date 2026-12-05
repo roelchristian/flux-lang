@@ -194,6 +194,7 @@ impl CallClaim {
             | Callee::PartialContext(_)
             | Callee::SequenceApplicative(_)
             | Callee::SequenceTraversal(_)
+            | Callee::Numerical(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)

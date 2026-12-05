@@ -197,6 +197,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "ok (2, [2])\nerr badparams\nok (2, 2)\nok {stat := 0; p := 1; df := 2}\nerr badshape\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/numerical-solvers.flx"),
+                0,
+                "(ok 1, ok 1)\n(ok 1, ok 1)\n(err badbracket, err singular)\n(err badparams, err badparams)\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

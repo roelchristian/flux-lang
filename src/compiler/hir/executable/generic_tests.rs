@@ -1931,3 +1931,11 @@ fn regression_preserves_records_and_typed_failures() {
         b"ok (2, [2])\nerr badparams\nok (2, 2)\nok {stat := 0; p := 1; df := 2}\nerr badshape\n",
     );
 }
+
+#[test]
+fn numerical_solvers_preserve_callback_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/numerical-solvers.flx"),
+        b"(ok 1, ok 1)\n(ok 1, ok 1)\n(err badbracket, err singular)\n(err badparams, err badparams)\n",
+    );
+}

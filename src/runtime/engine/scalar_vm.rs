@@ -66,6 +66,7 @@ mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
 mod multi_input_demand;
+mod numerical_demand;
 mod pairwise_demand;
 mod partial_context_demand;
 mod record_update_demand;
@@ -264,6 +265,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::PartialContext(_)
                     | Callee::SequenceApplicative(_)
                     | Callee::SequenceTraversal(_)
+                    | Callee::Numerical(_)
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
                     | Callee::AxisReduction(_)
@@ -1749,6 +1751,7 @@ impl<'a> Machine<'a> {
                             }
                             Callee::Stream(_) => "stream_demand",
                             Callee::Query(_) => "query_demand",
+                            Callee::Numerical(_) => "numerical_demand",
                             Callee::Traversal(_) | Callee::SequenceTraversal(_) => {
                                 "traversal_demand"
                             }
@@ -2232,6 +2235,10 @@ impl<'a> Machine<'a> {
                         Callee::InclusiveScan(site) => {
                             scope.builtin = true;
                             self.inclusive_scan_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::Numerical(site) => {
+                            scope.builtin = true;
+                            self.numerical_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::SequenceTraversal(site) => {
                             scope.builtin = true;

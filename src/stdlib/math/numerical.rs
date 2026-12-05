@@ -46,7 +46,7 @@ fn real(value: &V, span: Span) -> Solve<f64> {
     bounded(*number, "numerical method received a nonfinite value")
 }
 
-struct Options {
+pub(in crate::hir_eval) struct Options {
     tol: f64,
     max: usize,
 }
@@ -93,83 +93,226 @@ impl Sampler<'_, '_> {
     }
 }
 
-fn bisect(
-    samples: &mut Sampler<'_, '_>,
-    f: &V,
-    mut lo: f64,
-    mut hi: f64,
-    opts: Options,
-) -> Solve<f64> {
-    if lo > hi {
-        return Err(failure("badbracket", "bisection bounds are reversed"));
+// A probe owns all solver state needed after its callback returns. Both
+// evaluators use these transitions so limits and failures occur in the same order.
+pub(in crate::hir_eval) enum RootProbe {
+    DifferenceLeft {
+        lo: f64,
+        hi: f64,
+    },
+    DifferenceRight {
+        lo: f64,
+        hi: f64,
+        left: f64,
+    },
+    BisectLow {
+        lo: f64,
+        hi: f64,
+        opts: Options,
+    },
+    BisectHigh {
+        lo: f64,
+        hi: f64,
+        low: f64,
+        opts: Options,
+    },
+    BisectMid {
+        lo: f64,
+        hi: f64,
+        low: f64,
+        mid: f64,
+        step: usize,
+        opts: Options,
+    },
+    NewtonValue {
+        x: f64,
+        step: usize,
+        opts: Options,
+    },
+    NewtonSlope {
+        x: f64,
+        value: f64,
+        step: usize,
+        opts: Options,
+    },
+}
+
+enum RootStep {
+    Done(f64),
+    Probe {
+        derivative: bool,
+        x: f64,
+        next: RootProbe,
+    },
+}
+
+impl RootStep {
+    fn value(x: f64, next: RootProbe) -> Solve<Self> {
+        Ok(Self::Probe {
+            derivative: false,
+            x,
+            next,
+        })
     }
-    let mut low = samples.at(f, lo)?;
-    if low == 0.0 {
-        return Ok(lo);
+
+    fn bisect(lo: f64, hi: f64, opts: Options) -> Solve<Self> {
+        if lo > hi {
+            return Err(failure("badbracket", "bisection bounds are reversed"));
+        }
+        Self::value(lo, RootProbe::BisectLow { lo, hi, opts })
     }
-    if lo == hi {
-        return Err(failure("badbracket", "singleton bracket is not a root"));
-    }
-    let high = samples.at(f, hi)?;
-    if high == 0.0 {
-        return Ok(hi);
-    }
-    if low.is_sign_negative() == high.is_sign_negative() {
-        return Err(failure("badbracket", "bisection requires a sign change"));
-    }
-    for step in 0..=opts.max {
+
+    fn bisect_mid(
+        lo: f64,
+        hi: f64,
+        low: f64,
+        step: usize,
+        opts: Options,
+        span: Span,
+    ) -> Solve<Self> {
         let mid = lo.midpoint(hi);
         if (mid - lo).max(hi - mid) <= opts.tol {
-            return Ok(mid);
+            return Ok(Self::Done(mid));
         }
         if mid == lo || mid == hi {
             return Err(failure("noconverge", "bisection cannot refine its bracket"));
         }
         if step == opts.max {
-            break;
+            return Err(failure("noconverge", "bisection exhausted its iterations"));
         }
-        resources::check_iterations(step + 1).map_err(|e| error(samples.span, e))?;
-        let value = samples.at(f, mid)?;
-        if value == 0.0 {
-            return Ok(mid);
-        }
-        if value.is_sign_negative() == low.is_sign_negative() {
-            lo = mid;
-            low = value;
-        } else {
-            hi = mid;
+        resources::check_iterations(step + 1).map_err(|e| error(span, e))?;
+        Self::value(
+            mid,
+            RootProbe::BisectMid {
+                lo,
+                hi,
+                low,
+                mid,
+                step,
+                opts,
+            },
+        )
+    }
+
+    fn run(mut self, samples: &mut Sampler<'_, '_>, f: &V, df: &V) -> Solve<f64> {
+        loop {
+            match self {
+                Self::Done(value) => return Ok(value),
+                Self::Probe {
+                    derivative,
+                    x,
+                    next,
+                } => {
+                    self = next.accept(
+                        samples.at(if derivative { df } else { f }, x)?,
+                        samples.span,
+                    )?;
+                }
+            }
         }
     }
-    Err(failure("noconverge", "bisection exhausted its iterations"))
 }
 
-fn newton(
-    samples: &mut Sampler<'_, '_>,
-    f: &V,
-    derivative: &V,
-    mut x: f64,
-    opts: Options,
-) -> Solve<f64> {
-    for step in 0..=opts.max {
-        let value = samples.at(f, x)?;
-        if value.abs() <= opts.tol {
-            return Ok(x);
+impl RootProbe {
+    fn accept(self, sample: f64, span: Span) -> Solve<RootStep> {
+        match self {
+            Self::DifferenceLeft { lo, hi } => RootStep::value(
+                hi,
+                Self::DifferenceRight {
+                    lo,
+                    hi,
+                    left: sample,
+                },
+            ),
+            Self::DifferenceRight { lo, hi, left } => {
+                difference_result(lo, hi, left, sample).map(RootStep::Done)
+            }
+            Self::BisectLow { lo, hi, opts } => {
+                if sample == 0.0 {
+                    return Ok(RootStep::Done(lo));
+                }
+                if lo == hi {
+                    return Err(failure("badbracket", "singleton bracket is not a root"));
+                }
+                RootStep::value(
+                    hi,
+                    Self::BisectHigh {
+                        lo,
+                        hi,
+                        low: sample,
+                        opts,
+                    },
+                )
+            }
+            Self::BisectHigh { lo, hi, low, opts } => {
+                if sample == 0.0 {
+                    return Ok(RootStep::Done(hi));
+                }
+                if low.is_sign_negative() == sample.is_sign_negative() {
+                    return Err(failure("badbracket", "bisection requires a sign change"));
+                }
+                RootStep::bisect_mid(lo, hi, low, 0, opts, span)
+            }
+            Self::BisectMid {
+                lo,
+                hi,
+                low,
+                mid,
+                step,
+                opts,
+            } => {
+                if sample == 0.0 {
+                    return Ok(RootStep::Done(mid));
+                }
+                if sample.is_sign_negative() == low.is_sign_negative() {
+                    RootStep::bisect_mid(mid, hi, sample, step + 1, opts, span)
+                } else {
+                    RootStep::bisect_mid(lo, mid, low, step + 1, opts, span)
+                }
+            }
+            Self::NewtonValue { x, step, opts } => {
+                if sample.abs() <= opts.tol {
+                    return Ok(RootStep::Done(x));
+                }
+                if step == opts.max {
+                    return Err(failure("noconverge", "Newton exhausted its iterations"));
+                }
+                resources::check_iterations(step + 1).map_err(|e| error(span, e))?;
+                Ok(RootStep::Probe {
+                    derivative: true,
+                    x,
+                    next: Self::NewtonSlope {
+                        x,
+                        value: sample,
+                        step,
+                        opts,
+                    },
+                })
+            }
+            Self::NewtonSlope {
+                x,
+                value,
+                step,
+                opts,
+            } => {
+                if sample == 0.0 {
+                    return Err(failure("singular", "Newton derivative is zero"));
+                }
+                let next = newton_update(x, value, sample)?;
+                if next == x {
+                    return Err(failure("noconverge", "Newton iterate stopped changing"));
+                }
+                RootStep::value(
+                    next,
+                    Self::NewtonValue {
+                        x: next,
+                        step: step + 1,
+                        opts,
+                    },
+                )
+            }
         }
-        if step == opts.max {
-            break;
-        }
-        resources::check_iterations(step + 1).map_err(|e| error(samples.span, e))?;
-        let slope = samples.at(derivative, x)?;
-        if slope == 0.0 {
-            return Err(failure("singular", "Newton derivative is zero"));
-        }
-        let next = newton_update(x, value, slope)?;
-        if next == x {
-            return Err(failure("noconverge", "Newton iterate stopped changing"));
-        }
-        x = next;
     }
-    Err(failure("noconverge", "Newton exhausted its iterations"))
 }
 
 fn newton_update(x: f64, value: f64, slope: f64) -> Solve<f64> {
@@ -361,7 +504,7 @@ fn interpolate(xs: &[V], ys: &[V], x: f64, span: Span) -> Solve<f64> {
     bounded(interpolated, "interpolation result is nonfinite")
 }
 
-fn difference(samples: &mut Sampler<'_, '_>, f: &V, x: f64, step: f64) -> Solve<f64> {
+fn difference(x: f64, step: f64, span: Span) -> Solve<RootStep> {
     if step <= 0.0 {
         return Err(badparams("finite-difference step must be positive"));
     }
@@ -372,9 +515,11 @@ fn difference(samples: &mut Sampler<'_, '_>, f: &V, x: f64, step: f64) -> Solve<
             "finite-difference step is too small at this point",
         ));
     }
-    resources::check_iterations(2).map_err(|e| error(samples.span, e))?;
-    let left = samples.at(f, lo)?;
-    let right = samples.at(f, hi)?;
+    resources::check_iterations(2).map_err(|e| error(span, e))?;
+    RootStep::value(lo, RootProbe::DifferenceLeft { lo, hi })
+}
+
+fn difference_result(lo: f64, hi: f64, left: f64, right: f64) -> Solve<f64> {
     let dx = hi - lo;
     let dy = right - left;
     let estimate = if dx.is_finite() && dy.is_finite() {
@@ -385,37 +530,27 @@ fn difference(samples: &mut Sampler<'_, '_>, f: &V, x: f64, step: f64) -> Solve<
     bounded(estimate, "finite-difference result is nonfinite")
 }
 
-fn solve(op: CoreOp, args: &[V], samples: &mut Sampler<'_, '_>) -> Solve<f64> {
-    let span = samples.span;
+fn open(op: CoreOp, args: &[V], span: Span) -> Solve<RootStep> {
     match (op, args) {
-        (CoreOp::NumBisect | CoreOp::NumIntegrate, [f, lo, hi, opts]) => {
-            let (lo, hi, opts) = (real(lo, span)?, real(hi, span)?, Options::read(opts, span)?);
-            if op == CoreOp::NumBisect {
-                bisect(samples, f, lo, hi, opts)
-            } else {
-                integrate(samples, f, lo, hi, opts)
-            }
+        (CoreOp::NumBisect, [_, lo, hi, opts]) => {
+            RootStep::bisect(real(lo, span)?, real(hi, span)?, Options::read(opts, span)?)
         }
-        (CoreOp::NumNewton, [f, derivative, x, opts]) => newton(
-            samples,
-            f,
-            derivative,
-            real(x, span)?,
-            Options::read(opts, span)?,
-        ),
+        (CoreOp::NumNewton, [_, _, x, opts]) => {
+            let x = real(x, span)?;
+            let opts = Options::read(opts, span)?;
+            RootStep::value(x, RootProbe::NewtonValue { x, step: 0, opts })
+        }
         (CoreOp::NumInterp, [xs, ys, x]) => {
             let seq = |v| as_seq(v).map_err(|detail| invariant(span, detail));
-            interpolate(seq(xs)?, seq(ys)?, real(x, span)?, span)
+            interpolate(seq(xs)?, seq(ys)?, real(x, span)?, span).map(RootStep::Done)
         }
-        (CoreOp::NumDiff, [f, x, step]) => {
-            difference(samples, f, real(x, span)?, real(step, span)?)
-        }
+        (CoreOp::NumDiff, [_, x, step]) => difference(real(x, span)?, real(step, span)?, span),
         _ => Err(invariant(span, "invalid checked numerical method operands").into()),
     }
 }
 
-pub(super) fn apply(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> {
-    match solve(op, args, &mut Sampler { eval, span }) {
+fn finish(result: Solve<f64>, eval: &Eval<'_>, span: Span) -> R<V> {
+    match result {
         Ok(value) => Ok(succeeded(V::Real(value))),
         Err(SolverError::Callback(control)) => Err(control),
         Err(SolverError::Failure { tag, detail }) => {
@@ -423,6 +558,75 @@ pub(super) fn apply(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> 
             Ok(effects::failure(payload, span, Some(detail.to_owned())))
         }
     }
+}
+
+pub(in crate::hir_eval) enum SolverStep {
+    Done(V),
+    Probe {
+        derivative: bool,
+        x: f64,
+        next: RootProbe,
+    },
+}
+
+impl SolverStep {
+    fn checked(result: Solve<RootStep>, eval: &Eval<'_>, span: Span) -> R<Self> {
+        match result {
+            Ok(RootStep::Probe {
+                derivative,
+                x,
+                next,
+            }) => Ok(Self::Probe {
+                derivative,
+                x,
+                next,
+            }),
+            Ok(RootStep::Done(value)) => finish(Ok(value), eval, span).map(Self::Done),
+            Err(error) => finish(Err(error), eval, span).map(Self::Done),
+        }
+    }
+
+    pub(in crate::hir_eval) fn open(
+        op: CoreOp,
+        args: &[V],
+        eval: &Eval<'_>,
+        span: Span,
+    ) -> R<Self> {
+        Self::checked(open(op, args, span), eval, span)
+    }
+
+    pub(in crate::hir_eval) fn resume(
+        next: RootProbe,
+        value: V,
+        eval: &Eval<'_>,
+        span: Span,
+    ) -> R<Self> {
+        Self::checked(
+            real(&value, span).and_then(|sample| next.accept(sample, span)),
+            eval,
+            span,
+        )
+    }
+}
+
+pub(super) fn apply(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> {
+    let result = (|| {
+        let mut samples = Sampler { eval, span };
+        match (op, args) {
+            (CoreOp::NumIntegrate, [f, lo, hi, opts]) => integrate(
+                &mut samples,
+                f,
+                real(lo, span)?,
+                real(hi, span)?,
+                Options::read(opts, span)?,
+            ),
+            _ => match open(op, args, span)? {
+                RootStep::Done(value) => Ok(value),
+                step => step.run(&mut samples, &args[0], &args[1]),
+            },
+        }
+    })();
+    finish(result, eval, span)
 }
 
 #[cfg(test)]
