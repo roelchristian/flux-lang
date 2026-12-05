@@ -845,7 +845,7 @@ impl<'a> Verify<'a> {
                             && constructor_evidence::definition(def).is_some())
                         && !(self.strict_action_claims && scalar_evidence::definition(def))
                         || !(def.scheme.row_lacks.is_empty()
-                            || self.strict_action_claims && structural_row_contract(def))
+                            || self.strict_action_claims && checked_row_contract(self.source, def))
                         || self.source.shape_contracts(def.symbol).is_some()
                             && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self

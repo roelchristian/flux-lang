@@ -139,6 +139,63 @@ impl NativeKernelSite {
         origin: ExprId,
         strict: bool,
     ) -> Option<Self> {
+        Self::record_merge(ir, origin, strict, false)
+    }
+
+    /// The complete callable signature binds the same residual on input and
+    /// output. Its returned fixed fields witness the additional exclusions.
+    pub(crate) fn admit_record_prefix(
+        ir: ExecutionIr<'_>,
+        definition: &super::Definition,
+    ) -> Option<Self> {
+        let [formal] = definition.formals.as_slice() else {
+            return None;
+        };
+        let Type::Fun(input, output) = &definition.scheme.ty else {
+            return None;
+        };
+        let (Type::Record(input_row), Type::Record(output_row)) = (input.as_ref(), output.as_ref())
+        else {
+            return None;
+        };
+        let tail = input_row.tail?;
+        let excludes = definition.scheme.row_lacks.get(&tail)?;
+        let origin = definition.body;
+        let call = ir.kernel_call(origin)?;
+        let [left, right] = call.operands() else {
+            return None;
+        };
+        let source = ir.program();
+        let right = source.node(*right);
+        let Type::Record(prefix) = &source.node(*left).ty else {
+            return None;
+        };
+        use super::executable::equivalent_type;
+        if prefix.fields.is_empty()
+            || prefix.tail.is_some()
+            || !matches!(right.kind, ExprKind::Load(symbol) if symbol == *formal)
+            || !equivalent_type(input, &right.ty)
+            || !equivalent_type(output, call.result())
+            || output_row.tail != Some(tail)
+            || !definition.scheme.vars.contains(&tail)
+            || definition.scheme.row_lacks.len() != 1
+            || excludes.len() != output_row.fields.len()
+            || !output_row
+                .fields
+                .iter()
+                .all(|(label, _)| excludes.contains(label))
+        {
+            return None;
+        }
+        Self::record_merge(ir, origin, true, true)
+    }
+
+    fn record_merge(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        strict: bool,
+        witnessed_prefix: bool,
+    ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let [left, right] = call.operands() else {
             return None;
@@ -156,7 +213,7 @@ impl NativeKernelSite {
             || call.result() != &call.source.ty
             || !call.source_operation_matches(ir)
             || !strict && (left.tail.is_some() || right.tail.is_some())
-            || right.tail.is_some() && !left.fields.is_empty()
+            || right.tail.is_some() && !left.fields.is_empty() && !witnessed_prefix
             || !left
                 .fields
                 .iter()

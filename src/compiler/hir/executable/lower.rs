@@ -1881,7 +1881,7 @@ impl<'a> Lower<'a> {
             || self.image.generic_calls() && constructor_evidence::definition(def).is_some()
             || self.strict_action_claims && scalar_evidence::definition(def))
             && (def.scheme.row_lacks.is_empty()
-                || self.strict_action_claims && structural_row_contract(def))
+                || self.strict_action_claims && checked_row_contract(self.source, def))
             && !self
                 .source
                 .action_effect_contracts()

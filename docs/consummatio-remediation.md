@@ -319,8 +319,13 @@ Strict images own `rec.merge` for disjoint closed rows and for an open
 row combined with a closed empty row. The shared record kernel retains
 the actual left-then-right layout and charges work before publishing the
 new record. Checked eager initializers use the same admission proof as
-action bodies. Adding a nonempty prefix to an open right row still needs
-proof that its residual fields exclude the prefix labels.
+action bodies. A unary callable can also merge a nonempty closed prefix
+with its direct open-record formal. Admission checks that the input and
+return share the same residual, that the return's fixed labels establish
+the complete exclusion set, and that the merge uses that formal. Before
+the kernel publishes a value, the VM checks the two physical layouts for
+overlap. Other producers of open right operands still need an exclusion
+proof.
 
 ## Constrained scalar arithmetic — D-B02
 

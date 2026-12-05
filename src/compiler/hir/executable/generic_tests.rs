@@ -589,6 +589,40 @@ fn record_merge_requires_disjoint_fields_and_a_checked_residual() {
 }
 
 #[test]
+fn record_merge_prefix_preserves_the_right_residual() {
+    compare_instances(
+        r#"
+<< rec
+prefix(row) := rec.merge .{ name := "site", code := 7z } row
+!^ =>
+    ! print (prefix .{ y := 2z, x := 1z })
+    ! print (@ &prefix .{ extra := ?1 "text" })
+    ! print (prefix .{})
+"#,
+        b"{name := site; code := 7; y := 2; x := 1}\n{name := site; code := 7; extra := ?1 text}\n{name := site; code := 7}\n",
+    );
+}
+
+#[test]
+fn record_merge_prefix_proof_rejects_forged_exclusions_or_formal() {
+    let parsed = parser::parse("<< rec\nprefix(row) := rec.merge .{ label := 1z } row").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let def = source.groups.iter().flatten().next().unwrap();
+    let admit = |def| {
+        super::super::NativeKernelSite::admit_record_prefix(ExecutionIr::from_prepared(source), def)
+            .is_some()
+    };
+    assert!(admit(def));
+    let mut forged = def.clone();
+    forged.scheme.row_lacks.clear();
+    assert!(!admit(&forged));
+    let mut forged = def.clone();
+    forged.formals[0] = def.symbol;
+    assert!(!admit(&forged));
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

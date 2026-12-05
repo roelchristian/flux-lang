@@ -2163,6 +2163,19 @@ impl<'a> Machine<'a> {
                                 .ok_or_else(|| {
                                     invariant(span, "invalid verified native call origin")
                                 })?;
+                            if native.operation == CoreOp::RecMerge
+                                && descriptor.operands().get(1).is_some_and(|right| {
+                                    matches!(&eval.p.node(*right).ty, Type::Record(row) if row.tail.is_some())
+                                })
+                            {
+                                let [left, right] = &*args else {
+                                    return Err(invariant(span, "verified merge requires two operands"));
+                                };
+                                let (left, right) = (crate::hir_eval::named(left, span)?, crate::hir_eval::named(right, span)?);
+                                if left.iter().any(|(label, _)| right.field(label).is_some()) {
+                                    return Err(invariant(span, "record merge operands overlap"));
+                                }
+                            }
                             eval.record(match native.family {
                                 KernelFamily::Dense | KernelFamily::OrdinaryDenseUnary => {
                                     Event::NucleusArrayCall

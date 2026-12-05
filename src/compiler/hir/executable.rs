@@ -1036,6 +1036,12 @@ fn structural_row_contract(def: &Definition) -> bool {
         })
 }
 
+fn checked_row_contract(source: &HirProgram, def: &Definition) -> bool {
+    structural_row_contract(def)
+        || super::NativeKernelSite::admit_record_prefix(ExecutionIr::from_prepared(source), def)
+            .is_some()
+}
+
 fn structural_value_type(ty: &Type, actions: bool) -> bool {
     structural_value_type_in(ty, actions, false)
 }
@@ -1730,6 +1736,14 @@ impl ExecutableModule {
                 strict_lenses
                     .then(|| super::NativeKernelSite::admit_record_merge(ir, source, true))
                     .flatten()
+            })
+            .or_else(|| {
+                let def = owner.definition(ir.program())?;
+                if strict_lenses && def.body == source {
+                    super::NativeKernelSite::admit_record_prefix(ir, def)
+                } else {
+                    None
+                }
             })
             .or_else(|| self.record_lens_site(ir, source, strict_lenses))
             .or_else(|| super::NativeKernelSite::admit_leaf(ir, source))
