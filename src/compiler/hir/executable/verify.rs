@@ -1387,11 +1387,25 @@ impl<'a> Verify<'a> {
             {
                 self.expect(id, frame, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
+            ExprKind::Reference(Target::Contextual(CoreOp::Map, head))
+                if self.strict_action_claims
+                    && frame.info.constructor(*head).is_some_and(|entry| {
+                        entry.capability.entails(crate::types::Class::Functor)
+                    })
+                    && map_site::lexical_map_reference(node, *head) =>
+            {
+                self.expect(
+                    id,
+                    frame,
+                    Instruction::Capture(Capture::FunctorMap { dest, head: *head }),
+                )?;
+            }
             ExprKind::Reference(Target::Builtin(operation))
                 if self.strict_action_claims
                     && node.lift_mode.is_none()
                     && node.callee_type.is_none()
-                    && eager_map_reference(*operation, &node.ty) =>
+                    && (eager_map_reference(*operation, &node.ty)
+                        || *operation == CoreOp::ActionMap && action_map_reference(&node.ty)) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }

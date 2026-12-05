@@ -217,21 +217,7 @@ impl Machine<'_> {
                     ));
                 };
                 let target = if site.is_dynamic_action() {
-                    if !self.image.code.generic_calls()
-                        || !eval
-                            .p
-                            .arena
-                            .get(site.origin.0)
-                            .is_some_and(|node| match node.kind {
-                                ExprKind::Call(Target::Builtin(operation), _) => {
-                                    operation == site.op
-                                }
-                                ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => {
-                                    site.op == CoreOp::ActionMap
-                                }
-                                _ => false,
-                            })
-                    {
+                    if !self.image.code.generic_calls() || !site.owns_dynamic_origin(eval.p) {
                         return Err(invariant(
                             child_span,
                             "dynamic Action has no verified constructor origin",

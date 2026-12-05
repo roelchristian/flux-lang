@@ -169,6 +169,27 @@ pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
     map_types(operation, None, callback, input, output)
 }
 
+pub(super) fn lexical_map_reference(node: &crate::hir::ExprNode, head: u32) -> bool {
+    let Type::Fun(callback, residual) = &node.ty else {
+        return false;
+    };
+    let Type::Fun(input, output) = residual.as_ref() else {
+        return false;
+    };
+    matches!(node.kind, ExprKind::Reference(Target::Contextual(CoreOp::Map, selected)) if selected == head)
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && map_types(CoreOp::Map, Some(head), callback, input, output)
+}
+
+pub(crate) fn action_map_reference(signature: &Type) -> bool {
+    matches!(signature, Type::Fun(callback, residual) if
+        matches!((callback.as_ref(), residual.as_ref()),
+            (Type::Fun(from, to), Type::Fun(input, output))
+                if matches!((input.as_ref(), output.as_ref()), (Type::Action(item), Type::Action(mapped))
+                    if equivalent_type(from, item) && equivalent_type(to, mapped))))
+}
+
 pub(super) fn nominal_map_reference(
     source: &HirProgram,
     origin: ExprId,
@@ -489,6 +510,25 @@ mod tests {
             unreachable!()
         };
         site.nominal_witness = false;
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+    }
+
+    #[test]
+    fn lexical_map_reference_rejects_a_forged_head() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let capture = image
+            .code
+            .iter_mut()
+            .find_map(|loc| match &mut loc.op {
+                Instruction::Capture(Capture::FunctorMap { head, .. }) => Some(head),
+                _ => None,
+            })
+            .unwrap();
+        *capture = u32::MAX;
         assert!(verify::module_with_local_streams(ir, &image).is_err());
     }
 

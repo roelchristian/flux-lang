@@ -73,6 +73,27 @@ impl ContextSite {
         matches!(self.op, CoreOp::ActionMap | CoreOp::ActionBind) && self.callback.is_none()
     }
 
+    pub(crate) fn owns_dynamic_origin(self, source: &HirProgram) -> bool {
+        let Some(node) = source.arena.get(self.origin.0) else {
+            return false;
+        };
+        match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::Apply), operands)
+                if self.op == CoreOp::ActionMap =>
+            {
+                let [callable, argument] = operands.as_slice() else {
+                    return false;
+                };
+                matches!(&source.node(*callable).ty, Type::Fun(input, output)
+                    if equivalent_type(input, &source.node(*argument).ty)
+                        && equivalent_type(output, &node.ty))
+            }
+            ExprKind::Call(Target::Builtin(operation), _) => self.op == *operation,
+            ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
+            _ => false,
+        }
+    }
+
     /// Complete callable images may resolve ordinary map/bind callbacks
     /// at force time. Verify the constructor and its payload relation here.
     pub(super) fn admit_dynamic(source: &HirProgram, id: ExprId) -> Option<Self> {
@@ -395,7 +416,17 @@ pub(super) fn action_force_ownership(
     let guarded = image
         .sites
         .iter()
-        .any(|call| matches!(call.callee, Callee::Context(_)));
+        .any(|call| matches!(call.callee, Callee::Context(_)))
+        || image.code.iter().any(|instruction| {
+            matches!(
+                instruction.op,
+                Instruction::Capture(Capture::FunctorMap { .. })
+            ) || matches!(instruction.op, Instruction::Capture(Capture::Native { .. }))
+                && matches!(
+                    source.node(instruction.source).kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::ActionMap))
+                )
+        });
     if !guarded {
         return Ok((Vec::new(), false));
     }

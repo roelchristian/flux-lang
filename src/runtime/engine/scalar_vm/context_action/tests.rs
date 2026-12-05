@@ -344,11 +344,17 @@ const DYNAMIC_ACTIONS: &str =
 
 #[test]
 fn action_functor_matches_reference_work_polls_and_effects() {
+    let map_reference =
+        include_str!("../../../../../tests/fixtures/consummatio/lexical-action-map-reference.flx");
     let bind_failure = DYNAMIC_ACTIONS.replace("+ x 10z", "// x 0z");
     for (source, expected) in [
         (
             ACTION_FUNCTOR,
             b"constructed\nsource\n7\nsource\n7\nsource\n10\n".as_slice(),
+        ),
+        (
+            map_reference,
+            b"constructed\nsource\n7\nsource\n7\nsource\n8\n?1 4\n[5 7]\n".as_slice(),
         ),
         (ACTION_FUNCTOR_FAILURE, b"constructed\nsource\n".as_slice()),
         (

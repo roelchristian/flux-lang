@@ -31,6 +31,8 @@ prepare_tag(f: s -> n): tag[s, s, n] -> tag[s, n, n] := @ &@: f
 lift_map(f: ~a -> ~b, input: ~m[~a]): ~m[~b] | functor ~m := @: f input
 relay_map(f: ~a -> ~b, input: ~m[~a]): ~m[~b] | functor ~m := lift_map f input
 
+lift_reference(f: ~a -> ~b): ~m[~a] -> ~m[~b] | functor ~m := @ &@: f
+
 !^ =>
     ! print (unbox (@: &inc (boxed 4z)))
     ! print (unbox (@: &size (boxed "abc")))
@@ -40,3 +42,5 @@ relay_map(f: ~a -> ~b, input: ~m[~a]): ~m[~b] | functor ~m := lift_map f input
     ! print (unbox (lift_map &inc (boxed 4z)))
     ! print (fields (relay_map &size (packed "key" "four" 5n)))
     ! print (relay_map &inc (?1 7z))
+    ! print (unbox (@ (lift_reference &inc) (boxed 19z)))
+    ! print (fields (@ (lift_reference &size) (packed "ref" "three" 6n)))

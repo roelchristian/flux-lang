@@ -117,7 +117,9 @@ fn checked_core_callable(
         && crate::hir::executable::StreamSite::fold_reference(*operation, declared).is_some();
     let verified_map = (partial || demand_continuation)
         && schema.is_none()
-        && crate::hir::executable::eager_map_reference(*operation, declared);
+        && (crate::hir::executable::eager_map_reference(*operation, declared)
+            || *operation == CoreOp::ActionMap
+                && crate::hir::executable::action_map_reference(declared));
     if count >= spec.arity
         || !verified_fold
             && !verified_map
@@ -259,6 +261,34 @@ impl Machine<'_> {
                     None,
                     span,
                 )
+            }
+            Function::Core(CoreOp::ActionMap, declared, None)
+                if fun.bound.is_some()
+                    && crate::hir::executable::action_map_reference(declared) =>
+            {
+                if checked_core_callable(&callable, &signature, true, span)? {
+                    return Err(invalid());
+                }
+                eval.record(Event::VmIndirectCall);
+                let pending = eval.prepare_apply(
+                    callable,
+                    CallArgs::unary(argument),
+                    Some(CallArgs::unary(input.as_ref().clone())),
+                    Some(output.as_ref().clone()),
+                    span,
+                    Some(&mut mark),
+                )?;
+                let Evaluation::Value(mut value) = pending else {
+                    return Err(invalid());
+                };
+                let source = self.image.code.code[at.0 as usize].source;
+                let owner = crate::hir::executable::ContextSite::action_functor(source);
+                if !owner.owns_dynamic_origin(eval.p) {
+                    return Err(invalid());
+                }
+                super::super::contexts::own_context(&mut value, owner, span)?;
+                eval.record(Event::VmContextActionConstructed);
+                self.put(dest, value, span)
             }
             // The checked Core contract distinguishes ordinary leaf values
             // from inert host-action construction. Both complete without an
@@ -465,6 +495,40 @@ impl Machine<'_> {
         )
     }
 
+    fn reify_nominal_map(
+        &self,
+        eval: &Eval<'_>,
+        method: crate::resolve::SymbolId,
+        known: Option<FunctionId>,
+        signature: Type,
+        span: Span,
+    ) -> R<V> {
+        let invalid = || invariant(span, "invalid verified authored map reference");
+        if !crate::hir::executable::nominal_map_arrow(eval.p, method, &signature) {
+            return Err(invalid());
+        }
+        let callable = eval.load(0, method, span)?;
+        let (function, bound) = checked_user_callable(
+            self.image,
+            eval.p,
+            eval.callable_descriptors.as_deref(),
+            &callable,
+            &signature,
+            span,
+        )?;
+        if bound != 0
+            || known.is_some_and(|known| known != function)
+            || self
+                .image
+                .declaration(eval.p, function)
+                .map(|def| def.symbol)
+                != Some(method)
+        {
+            return Err(invalid());
+        }
+        Ok(Eval::specialize_result(callable, signature))
+    }
+
     pub(super) fn capture(
         &mut self,
         eval: &mut Eval<'_>,
@@ -490,37 +554,48 @@ impl Machine<'_> {
                 function,
             } => {
                 use crate::core::operation::ContextMethod;
-                use crate::hir::executable::nominal_map_arrow;
-                let invalid = || invariant(span, "invalid verified authored map reference");
                 let node = eval.p.node(source);
-                let signature = eval.type_at(&node.ty, env);
                 if !matches!(node.kind, ExprKind::Reference(Target::NominalContext(ContextMethod::Map, selected)) if selected == method)
-                    || !nominal_map_arrow(eval.p, method, &signature)
-                    || self
-                        .image
-                        .declaration(eval.p, function)
-                        .map(|def| def.symbol)
-                        != Some(method)
+                {
+                    return Err(invariant(span, "invalid verified authored map reference"));
+                }
+                let signature = eval.type_at(&node.ty, env);
+                let value =
+                    self.reify_nominal_map(eval, method, Some(function), signature, span)?;
+                (dest, value, Event::VmNamedReification)
+            }
+            Capture::FunctorMap { dest, head } => {
+                use super::super::evidence::ContextualMethod;
+                use crate::hir::executable::{action_map_reference, eager_map_reference};
+                let invalid = || invariant(span, "invalid verified lexical map reference");
+                let node = eval.p.node(source);
+                if !matches!(node.kind, ExprKind::Reference(Target::Contextual(CoreOp::Map, actual)) if actual == head)
                 {
                     return Err(invalid());
                 }
-                let callable = eval.load(0, method, span)?;
-                let target = checked_user_callable(
-                    self.image,
-                    eval.p,
-                    eval.callable_descriptors.as_deref(),
-                    &callable,
-                    &signature,
-                    span,
-                )?;
-                if target != (function, 0) {
-                    return Err(invalid());
+                let signature = eval.type_at(&node.ty, env);
+                let method = eval
+                    .contextual_method(CoreOp::Map, head, env)
+                    .ok_or_else(invalid)?;
+                eval.record(Event::VmContextualMapSelection);
+                match method {
+                    ContextualMethod::Source(method) => {
+                        let value = self.reify_nominal_map(eval, method, None, signature, span)?;
+                        (dest, value, Event::VmNamedReification)
+                    }
+                    ContextualMethod::Native(operation)
+                        if eager_map_reference(operation, &signature)
+                            || operation == CoreOp::ActionMap
+                                && action_map_reference(&signature) =>
+                    {
+                        return self.put(
+                            dest,
+                            crate::hir_eval::function(Function::Core(operation, signature, None)),
+                            span,
+                        );
+                    }
+                    _ => return Err(invalid()),
                 }
-                (
-                    dest,
-                    Eval::specialize_result(callable, signature),
-                    Event::VmNamedReification,
-                )
             }
             Capture::Native { dest } => {
                 let node = eval.p.node(source);

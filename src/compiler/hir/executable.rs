@@ -30,7 +30,8 @@ mod tuple_call;
 pub(crate) use tuple_call::TuplePlan;
 mod map_site;
 pub(crate) use map_site::{
-    eager_map_reference, map_signature, nominal_map, nominal_map_arrow, MapSite,
+    action_map_reference, eager_map_reference, map_signature, nominal_map, nominal_map_arrow,
+    MapSite,
 };
 mod sort_site;
 pub(crate) use sort_site::SortSite;
@@ -394,6 +395,10 @@ pub(crate) enum Capture {
         dest: Reg,
         method: SymbolId,
         function: FunctionId,
+    },
+    FunctorMap {
+        dest: Reg,
+        head: u32,
     },
     JoinKey {
         dest: Reg,

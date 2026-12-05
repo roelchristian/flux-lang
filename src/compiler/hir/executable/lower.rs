@@ -713,11 +713,25 @@ impl<'a> Lower<'a> {
             {
                 self.emit(id, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
+            ExprKind::Reference(Target::Contextual(CoreOp::Map, head))
+                if self.strict_action_claims
+                    && self.active_constructors.iter().any(|entry| {
+                        entry.head == *head
+                            && entry.capability.entails(crate::types::Class::Functor)
+                    })
+                    && map_site::lexical_map_reference(node, *head) =>
+            {
+                self.emit(
+                    id,
+                    Instruction::Capture(Capture::FunctorMap { dest, head: *head }),
+                )?;
+            }
             ExprKind::Reference(Target::Builtin(operation))
                 if self.strict_action_claims
                     && node.lift_mode.is_none()
                     && node.callee_type.is_none()
-                    && eager_map_reference(*operation, &node.ty) =>
+                    && (eager_map_reference(*operation, &node.ty)
+                        || *operation == CoreOp::ActionMap && action_map_reference(&node.ty)) =>
             {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
