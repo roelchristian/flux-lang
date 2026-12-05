@@ -350,6 +350,12 @@ fn action_functor_matches_reference_work_polls_and_effects() {
         include_str!("../../../../../tests/fixtures/consummatio/native-action-map.flx");
     let deferred_callback =
         include_str!("../../../../../tests/fixtures/consummatio/deferred-action-map-callback.flx");
+    let stream_fold =
+        include_str!("../../../../../tests/fixtures/consummatio/action-stream-fold-callback.flx");
+    let stream_fold_failure = stream_fold.replace("+ a x", "// a (- x 2n)");
+    let sequence_map =
+        include_str!("../../../../../tests/fixtures/consummatio/action-sequence-map-callback.flx");
+    let sequence_map_failure = sequence_map.replace("+ x 1z", "// x 0z");
     let deferred_callback_failure = deferred_callback.replace("+ x 1z", "// x 0z");
     let native_map_failure = native_map_reference.replace("+ x 1z", "// x 0z");
     let map_reference_failure = map_reference.replace("+ x 1z", "// x 0z");
@@ -364,6 +370,10 @@ lift(f:~a -> ~b): ~m[~a] -> ~m[~b] | functor ~m := @ &@: f
 "#;
     let bind_failure = DYNAMIC_ACTIONS.replace("+ x 10z", "// x 0z");
     for (source, expected) in [
+        (stream_fold, b"source\n6\n".as_slice()),
+        (&stream_fold_failure, b"source\n".as_slice()),
+        (sequence_map, b"source\n[2 5]\nsource\n[]\n".as_slice()),
+        (&sequence_map_failure, b"source\n".as_slice()),
         (
             ACTION_FUNCTOR,
             b"constructed\nsource\n7\nsource\n7\nsource\n10\n".as_slice(),
