@@ -1447,3 +1447,64 @@ fn audit_preserves_logical_charges_on_eager_and_root_faults() {
         }
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_record_update_does_not_publish_after_a_callback_fault_or_force_an_absent_row() {
+    for (source, status, stdout, owned, entered, published) in [
+        (
+            "<< rec\nfault(x:z):z := // x 0z\n!^ =>\n    ! print \"before\"\n    ! print (rec.over (rec.path &.value) &fault .{value := 7z})\n",
+            1,
+            b"before\n".as_slice(),
+            1,
+            1,
+            0,
+        ),
+        (
+            "<< rec\nfault(x:z):z := // x 0z\nmissing:?.{value:z} := ?0\n!^ =>\n    ! print (rec.over_some (rec.path &.value) &fault missing)\n",
+            0,
+            b"?0\n".as_slice(),
+            1,
+            0,
+            1,
+        ),
+        (
+            "<< rec\nmissing:?.{value:z} := ?0\nfactory(divisor:z):z -> z :=\n    checked := // 1z divisor\n    \\x -> + checked x\n!^ =>\n    ! print \"before\"\n    ! print (rec.over_some (rec.path &.value) (factory 0z) missing)\n",
+            1,
+            b"before\n".as_slice(),
+            0,
+            0,
+            0,
+        ),
+    ] {
+        let dir = TempDir::with_script("record-update-audit", "main.flx", source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(status));
+                assert_eq!(result.stdout, stdout);
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["backend"], "vm");
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"]["record_update_owned"], owned);
+            assert_eq!(v["paths"]["record_update_callback_entered"], entered);
+            assert_eq!(v["paths"]["record_update_callback_returned"], 0);
+            assert_eq!(v["paths"]["record_update_published"], published);
+        }
+    }
+}

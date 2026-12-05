@@ -81,6 +81,83 @@ fn locate<'a>(row: &'a V, name: &str, eval: &mut Eval<'_>, span: Span) -> R<(&'a
     Err(invariant(span, "admitted field path missing from record"))
 }
 
+fn find_focus<'a>(
+    path: &Path,
+    mut focus: &'a V,
+    eval: &mut Eval<'_>,
+    span: Span,
+    mut parent: impl FnMut(&'a Record, usize),
+) -> R<&'a V> {
+    for field in &path.fields {
+        let (fields, idx) = locate(focus, &field.label, eval, span)?;
+        parent(fields, idx);
+        focus = fields.get(idx).expect("located field").1;
+    }
+    Ok(focus)
+}
+
+fn replace_field(fields: &Record, idx: usize, value: V, eval: &mut Eval<'_>, span: Span) -> R<V> {
+    eval.charge_work(fields.len(), span)?;
+    record(fields.len(), span, fields.iter(), Some((idx, value)))
+}
+
+/// Owned record headers share the same backing as the input while the VM
+/// suspends the native operation to run its checked callback.
+pub(in crate::hir_eval) struct RecordUpdate {
+    parents: Vec<(Record, usize)>,
+    _scratch: resources::MemoryReservation,
+    optional: bool,
+}
+
+impl RecordUpdate {
+    pub(in crate::hir_eval) fn prepare(
+        lens: &V,
+        row: &V,
+        optional: bool,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<Option<(V, Self)>> {
+        let V::Lens(path) = lens else {
+            return Err(invariant(span, "missing checked record lens"));
+        };
+        let row = if optional {
+            match row {
+                V::Optional(None) => return Ok(None),
+                V::Optional(Some(row)) => row.as_ref(),
+                _ => return Err(invariant(span, "missing checked optional record")),
+            }
+        } else {
+            row
+        };
+        let count = path.fields.len();
+        let scratch =
+            resources::reserve_for::<(Record, usize)>(count).map_err(|why| error(span, why))?;
+        let mut parents = Vec::with_capacity(count);
+        let focus = find_focus(path, row, eval, span, |fields, idx| {
+            parents.push((fields.clone(), idx));
+        })?;
+        Ok(Some((
+            focus.clone(),
+            Self {
+                parents,
+                _scratch: scratch,
+                optional,
+            },
+        )))
+    }
+
+    pub(in crate::hir_eval) fn finish(self, mut value: V, eval: &mut Eval<'_>, span: Span) -> R<V> {
+        for (fields, idx) in self.parents.into_iter().rev() {
+            value = replace_field(&fields, idx, value, eval, span)?;
+        }
+        Ok(if self.optional {
+            V::Optional(Some(Rc::new(value)))
+        } else {
+            value
+        })
+    }
+}
+
 pub(super) fn apply(
     op: CoreOp,
     args: &[V],
@@ -137,7 +214,7 @@ pub(super) fn apply(
             let row = rest
                 .last()
                 .ok_or_else(|| invariant(span, "missing record operand"))?;
-            let mut focus = if optional {
+            let focus = if optional {
                 match row {
                     V::Optional(None) => return Ok(V::Optional(None)),
                     V::Optional(Some(some)) => some.as_ref(),
@@ -151,13 +228,11 @@ pub(super) fn apply(
             let _scratch =
                 resources::reserve_for::<(&Record, usize)>(count).map_err(|e| error(span, e))?;
             let mut parents = Vec::with_capacity(count);
-            for field in &path.fields {
-                let (fields, idx) = locate(focus, &field.label, eval, span)?;
+            let focus = find_focus(path, focus, eval, span, |fields, idx| {
                 if update {
                     parents.push((fields, idx));
                 }
-                focus = fields.get(idx).expect("located field").1;
-            }
+            })?;
             let mut out = match op {
                 RecSet => rest[0].clone(),
                 RecOver | RecOverSome => {
@@ -170,8 +245,7 @@ pub(super) fn apply(
                 _ => focus.clone(),
             };
             for (fields, idx) in parents.into_iter().rev() {
-                eval.charge_work(fields.len(), span)?;
-                out = record(fields.len(), span, fields.iter(), Some((idx, out)))?;
+                out = replace_field(fields, idx, out, eval, span)?;
             }
             Ok(if optional {
                 V::Optional(Some(Rc::new(out)))

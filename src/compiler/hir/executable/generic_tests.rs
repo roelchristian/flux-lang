@@ -586,6 +586,32 @@ fn composed_record_lenses_reject_a_mismatched_intermediate_type() {
     assert!(!admit(&source, true));
 }
 
+#[test]
+fn record_update_callbacks_preserve_nested_and_optional_rows() {
+    compare_instances(
+        r#"
+<< rec
+increment(x:z):z := + x 1z
+update(row:.{value:z, | ~r}):.{value:z, | ~r} :=
+    rec.over (rec.path &.value) &increment row
+maybe(row:?.{value:z, | ~r}):?.{value:z, | ~r} :=
+    rec.over_some (rec.path &.value) &increment row
+nested(row:.{inner:.{value:z, flag:b}, | ~r}):.{inner:.{value:z, flag:b}, | ~r} :=
+    rec.over (rec.then (rec.path &.inner) (rec.path &.value)) &increment row
+patch(row:.{value:z, flag:b}):.{value:z, flag:b} :=
+    rec.over (rec.path &.value) &increment row
+!^ =>
+    ! print (update .{note := "kept", value := 7z})
+    ! print (maybe (?1 .{value := 9z, spare := 1b}))
+    missing:?.{value:z, flag:b} := ?0
+    ! print (@ &maybe missing)
+    ! print (nested .{note := "kept", inner := .{flag := 1b, value := 5z}})
+    ! print (rec.over (rec.path &.inner) &patch .{inner := .{value := 11z, flag := 0b}})
+"#,
+        b"{note := kept; value := 8}\n?1 {value := 10; spare := 1b}\n?0\n{note := kept; inner := {flag := 1b; value := 6}}\n{inner := {value := 12; flag := 0b}}\n",
+    );
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

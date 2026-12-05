@@ -144,7 +144,8 @@ impl SeededGraph {
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)
-            | Callee::InclusiveScan(_) => {
+            | Callee::InclusiveScan(_)
+            | Callee::RecordUpdate(_) => {
                 self.seeded[owner] = true;
                 self.dynamic.push(owner);
             }

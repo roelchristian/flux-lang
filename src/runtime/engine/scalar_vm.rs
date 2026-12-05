@@ -60,6 +60,7 @@ mod filter_demand;
 mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
+mod record_update_demand;
 mod seeded;
 mod seq_bind_demand;
 mod sort_demand;
@@ -252,6 +253,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Join(_)
                     | Callee::Filter(_)
                     | Callee::InclusiveScan(_)
+                    | Callee::RecordUpdate(_)
             ) || matches!(call.callee, Callee::Context(site) if site.is_dynamic_action())
                 || matches!(call.callee, Callee::Stream(site) if site.generic)
                 || matches!(call.callee, Callee::Query(site) if site.generic)
@@ -1723,6 +1725,7 @@ impl<'a> Machine<'a> {
                             Callee::Join(_) => "join_keys",
                             Callee::Filter(_) => "filter_rows",
                             Callee::InclusiveScan(_) => "inclusive_scan",
+                            Callee::RecordUpdate(_) => "record_update",
                             Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
@@ -2133,6 +2136,10 @@ impl<'a> Machine<'a> {
                         Callee::Filter(site) => {
                             scope.builtin = true;
                             self.filter_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::RecordUpdate(site) => {
+                            scope.builtin = true;
+                            self.record_update_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::InclusiveScan(site) => {
                             scope.builtin = true;

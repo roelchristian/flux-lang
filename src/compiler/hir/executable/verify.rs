@@ -362,6 +362,7 @@ fn module_with_policy(
                         | Callee::Join(_)
                         | Callee::Filter(_)
                         | Callee::InclusiveScan(_)
+                        | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
                         | Callee::CapturedChoice(_)
@@ -2003,6 +2004,14 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(CoreOp::Filter), Callee::Filter(actual))
                         if self.image.generic_calls()
                             && FilterSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(CoreOp::RecOver | CoreOp::RecOverSome),
+                        Callee::RecordUpdate(actual),
+                    ) if self.strict_action_claims
+                        && RecordUpdateSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

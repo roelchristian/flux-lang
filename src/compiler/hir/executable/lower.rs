@@ -1245,6 +1245,11 @@ impl<'a> Lower<'a> {
                     Target::Builtin(CoreOp::Filter) if self.image.generic_calls() => {
                         Callee::Filter(FilterSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(CoreOp::RecOver | CoreOp::RecOverSome)
+                        if self.strict_action_claims =>
+                    {
+                        Callee::RecordUpdate(RecordUpdateSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::InclusiveScan) if self.image.generic_calls() => {
                         Callee::InclusiveScan(InclusiveScanSite::admit(self.source, id)?)
                     }
@@ -1957,6 +1962,8 @@ impl<'a> Lower<'a> {
                 || self.image.generic_calls() && FilterSite::admit(self.source, body).is_some()
                 || self.image.generic_calls()
                     && InclusiveScanSite::admit(self.source, body).is_some()
+                || self.strict_action_claims
+                    && RecordUpdateSite::admit(self.source, body).is_some()
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())

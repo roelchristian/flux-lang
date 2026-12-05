@@ -306,6 +306,15 @@ authored selector and requires the result to keep the same residual row.
 Contracts with exclusions absent from every direct record formal still
 need coverage when the fixed prefixes differ.
 
+Strict images also own `rec.over` and `rec.over_some` on structural
+records. The VM locates the checked focus before calling the updater,
+retains the path until the callback returns, and then reconstructs the
+record. Optional absence skips invocation after evaluating the authored
+operands. Tests cover nested callbacks, exact logical work, and publication
+only after success. The VM tracks owned parent headers while paused,
+where the synchronous HIR evaluator borrows those headers. Physical
+memory qualification remains open.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

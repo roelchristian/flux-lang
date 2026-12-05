@@ -21,6 +21,7 @@ pub(super) enum NativeFamily {
     Join,
     Filter,
     InclusiveScan,
+    RecordUpdate,
 }
 
 impl NativeFamily {
@@ -37,6 +38,7 @@ impl NativeFamily {
             Self::Join => Event::VmJoinCallbackEnter,
             Self::Filter => Event::VmFilterCallbackEnter,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackEnter,
+            Self::RecordUpdate => Event::VmRecordUpdateCallbackEnter,
         }
     }
     fn returned(self) -> Event {
@@ -52,6 +54,7 @@ impl NativeFamily {
             Self::Join => Event::VmJoinCallbackReturn,
             Self::Filter => Event::VmFilterCallbackReturn,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackReturn,
+            Self::RecordUpdate => Event::VmRecordUpdateCallbackReturn,
         }
     }
     fn publication(self) -> Event {
@@ -68,6 +71,7 @@ impl NativeFamily {
             Self::Join => Event::VmJoinPublication,
             Self::Filter => Event::VmFilterPublication,
             Self::InclusiveScan => Event::VmInclusiveScanPublication,
+            Self::RecordUpdate => Event::VmRecordUpdatePublication,
         }
     }
 }
@@ -90,6 +94,7 @@ pub(super) enum NativePending {
     Join(super::join_demand::JoinPending),
     Filter(super::filter_demand::FilterPending),
     InclusiveScan(super::inclusive_scan_demand::ScanPending),
+    RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
 }
 
 impl NativePending {
@@ -114,6 +119,9 @@ impl NativePending {
                 pending.accept(eval, value)?,
             )),
             Self::InclusiveScan(pending) => pending.accept(eval, value),
+            Self::RecordUpdate(update, span) => {
+                Ok(NativeStep::Done(update.finish(value, eval, span)?))
+            }
         }
     }
 }
@@ -354,6 +362,7 @@ impl NativeReturn {
             NativeFamily::Join => "equijoin",
             NativeFamily::Filter => "collection_filter",
             NativeFamily::InclusiveScan => "inclusive_scan",
+            NativeFamily::RecordUpdate => "record_update",
         }
     }
 }

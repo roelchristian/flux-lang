@@ -193,7 +193,8 @@ impl CallClaim {
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)
-            | Callee::InclusiveScan(_) => VerifiedDemand(None),
+            | Callee::InclusiveScan(_)
+            | Callee::RecordUpdate(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),
         }
     }

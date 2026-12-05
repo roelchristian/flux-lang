@@ -440,6 +440,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_join_callback_entries,
                 metrics.vm_filter_callback_entries,
                 metrics.vm_inclusive_scan_callback_entries,
+                metrics.vm_record_update_callback_entries,
                 metrics.vm_seeded_prefix_entries,
                 metrics.vm_seeded_element_entries,
             ]),
@@ -477,6 +478,19 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         ("join_published", metrics.vm_join_publications),
         ("filter_owned", metrics.vm_filter_owned),
         ("filter_published", metrics.vm_filter_publications),
+        ("record_update_owned", metrics.vm_record_update_owned),
+        (
+            "record_update_callback_entered",
+            metrics.vm_record_update_callback_entries,
+        ),
+        (
+            "record_update_callback_returned",
+            metrics.vm_record_update_callback_returns,
+        ),
+        (
+            "record_update_published",
+            metrics.vm_record_update_publications,
+        ),
         ("inclusive_scan_owned", metrics.vm_inclusive_scan_owned),
         (
             "inclusive_scan_published",
