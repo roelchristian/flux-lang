@@ -157,6 +157,8 @@ impl CallClaim {
                 CapturedChoice(targets.map(|target| (qualify(target.function), target.bound)))
             }
             Callee::Indirect => DynamicIndirect,
+            Callee::StagedTuple(plan) if plan.owns_fold_demand() => VerifiedDemand(None),
+            Callee::StagedTuple(TuplePlan::StreamFold { .. }) => NativeLeaf,
             Callee::StagedTuple(plan) => StagedTuple(region, plan),
             Callee::Seeded(plan) => Seeded {
                 first: qualify(plan.first.prefix.function),

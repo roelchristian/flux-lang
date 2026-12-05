@@ -73,7 +73,99 @@ impl Machine<'_> {
             source: self.image.code.code[at.0 as usize].source,
             span,
         };
+        if let TuplePlan::StreamFold {
+            operation, prefix, ..
+        } = plan
+        {
+            return self.apply_fold_tuple(eval, site, values, callable, (operation, prefix));
+        }
         self.advance_tuple_application(eval, site, Bundle { values, next: 0 }, callable, None)
+    }
+
+    fn apply_fold_tuple(
+        &mut self,
+        eval: &mut Eval<'_>,
+        site: Site,
+        values: resources::SharedValues<V>,
+        mut callable: V,
+        (operation, prefix): (CoreOp, u8),
+    ) -> R<()> {
+        let span = site.span;
+        let invalid = || {
+            invariant(
+                span,
+                "tuple fold lost its verified producer or operand types",
+            )
+        };
+        let source = eval.p.node(site.source);
+        let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &source.kind else {
+            return Err(invalid());
+        };
+        let [callee, tuple] = operands.as_slice() else {
+            return Err(invalid());
+        };
+        let Type::Tuple(types) = eval.type_at(&eval.p.node(*tuple).ty, self.active.env) else {
+            return Err(invalid());
+        };
+        let signature = eval.type_at(&eval.p.node(*callee).ty, self.active.env);
+        let result = eval.type_at(&source.ty, self.active.env);
+        let mut residual = &signature;
+        let V::Fun(fun) = &callable else {
+            return Err(invalid());
+        };
+        if !matches!(fun.code, Function::Core(actual, ..) if actual == operation)
+            || fun.bound.as_ref().map_or(0, |bound| bound.values.len()) != usize::from(prefix)
+            || types.len() != values.len()
+        {
+            return Err(invalid());
+        }
+        for (i, actual) in types.into_iter().enumerate() {
+            let Type::Fun(input, output) = residual else {
+                return Err(invalid());
+            };
+            if !equivalent_type(&actual, input) {
+                return Err(invalid());
+            }
+            let final_stage = i + 1 == values.len();
+            let operand = values[i].clone();
+            if final_stage && usize::from(prefix) + values.len() == 3 {
+                return self.apply_saturated_fold(
+                    eval,
+                    site.owner,
+                    (callable, operand),
+                    residual,
+                    Some(values),
+                    span,
+                );
+            }
+            if !super::captura::checked_native_core_callable(&callable, residual, span)? {
+                return Err(invalid());
+            }
+            eval.record(Event::VmIndirectCall);
+            let mut mark = eval.frames.len();
+            let args = if final_stage {
+                CallArgs::unary(operand)
+            } else {
+                eval.record(Event::UnaryValueBuffer);
+                CallArgs::Owned(vec![operand])
+            };
+            let out = if final_stage { &result } else { output };
+            let pending = eval.prepare_apply(
+                callable,
+                args,
+                Some(CallArgs::unary(actual)),
+                Some(out.clone()),
+                span,
+                final_stage.then_some(&mut mark),
+            )?;
+            let Evaluation::Value(value @ V::Fun(_)) = pending else {
+                return Err(invalid());
+            };
+            eval.record(Event::VmPartialCall);
+            callable = value;
+            residual = output;
+        }
+        self.put(site.owner.dest, callable, span)
     }
 
     #[inline(never)]

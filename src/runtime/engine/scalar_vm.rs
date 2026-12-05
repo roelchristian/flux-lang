@@ -256,7 +256,10 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                 || matches!(call.callee, Callee::Query(site) if site.generic)
                 || matches!(
                     call.callee,
-                    Callee::StagedTuple(crate::hir::executable::TuplePlan::Saturating { .. })
+                    Callee::StagedTuple(
+                        crate::hir::executable::TuplePlan::Saturating { .. }
+                            | crate::hir::executable::TuplePlan::StreamFold { .. }
+                    )
                 )
         })
     {

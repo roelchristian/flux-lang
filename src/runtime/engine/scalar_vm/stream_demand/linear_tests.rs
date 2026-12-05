@@ -289,6 +289,34 @@ startup := @ first (stream.take 1n plan)
     ! print (@ second (stream.take 0n plan))
 "#;
 
+const FOLD_TUPLE: &str = r#"<< stream
+append(acc:n, item:n):n := + (* 10n acc) item
+curried(acc:n):(n -> n) := \item -> append acc item
+by_seed : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold
+by_reducer : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+seeded := @ by_seed 4n
+plan := stream.range 1n 3n
+dependent := stream[y ; x: plan, y: stream.range x 2n]
+startup := @@ seeded (&curried, stream.take 1n plan)
+!^ =>
+    ! print startup
+    ! print (@@ by_seed (4n, &curried, dependent))
+    ! print (@@ by_reducer (&append, 4n, plan))
+    bundle := (&append, stream.take 0n plan)
+    ! print (@@ seeded bundle)
+    ready := @@ by_seed (4n, &append)
+    ! print (@ ready plan)
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const FOLD_TUPLE_FAULT: &str = r#"<< stream
+bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
+fold : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold
+!^ =>
+    ! print "before"
+    ! print (@@ fold (4n, &bad, stream.range 1n 2n))
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 const FOLD_REFERENCE_FAULT: &str = r#"<< stream
 bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
@@ -350,6 +378,11 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
     compare_every_boundary(FOLD_ITEM_FAULT, Some(b"before\n"));
     compare_every_boundary(FOLD_REFERENCE, Some(b"41\n4122334\n4123\n4\n"));
     compare_every_boundary(FOLD_REFERENCE_FAULT, Some(b"before\n"));
+    compare_every_boundary(FOLD_TUPLE, Some(b"41\n4122334\n4123\n4\n4123\n"));
+    compare_every_boundary(FOLD_TUPLE_FAULT, Some(b"before\n"));
+    let tuple_operand_fault =
+        FOLD_TUPLE_FAULT.replace("stream.range 1n 2n", "stream.range 1n (// 1n 0n)");
+    compare_every_boundary(&tuple_operand_fault, Some(b"before\n"));
     let iterate_fault = ITERATE.replace("+ x 1z", "// 1z (- 1z x)");
     compare_every_boundary(&iterate_fault, Some(b"[]\n"));
     for source in [CALLBACKS, SCANS, NESTED, SHAPE, SUSPENSIONS] {
@@ -383,6 +416,7 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
         FLATMAP,
         FOLD,
         FOLD_REFERENCE,
+        FOLD_TUPLE,
     ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm

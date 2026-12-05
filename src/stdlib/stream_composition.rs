@@ -576,6 +576,7 @@ pub(in crate::hir_eval) enum FoldSignature {
     Applied {
         ty: Type,
         _memory: MemoryReservation,
+        _tuple: Option<SharedValues<V>>,
     },
 }
 

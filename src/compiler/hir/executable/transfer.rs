@@ -56,12 +56,18 @@ impl ExecutableModule {
             return None;
         }
         let call = self.code.get(at.0 as usize)?;
-        let Instruction::Call { dest, site, .. } = call.op else {
+        let Instruction::Call {
+            dest,
+            site,
+            resume: transfer,
+        } = call.op
+        else {
             return None;
         };
         let descriptor = self.sites.get(site.0 as usize)?;
         let finish = self.code.get(resume.0 as usize)?;
         (descriptor.callee == Callee::StagedTuple(plan)
+            && (!matches!(plan, TuplePlan::StreamFold { .. }) || transfer.is_none())
             && descriptor.operands.len() == 2
             && finish.source == call.source
             && finish.op == Instruction::Finish(dest))

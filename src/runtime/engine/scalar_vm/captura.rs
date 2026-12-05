@@ -195,10 +195,6 @@ impl Machine<'_> {
                         .as_ref()
                         .is_some_and(|bound| bound.values.len() == 2) =>
             {
-                let seed = operation
-                    .stream_fold_seed()
-                    .expect("checked fold operation");
-                checked_core_callable(&callable, &signature, true, span)?;
                 let owner = self
                     .image
                     .code
@@ -207,26 +203,7 @@ impl Machine<'_> {
                     .ok_or_else(|| {
                         invariant(span, "missing verified indirect fold return owner")
                     })?;
-                let V::Fun(fun) = callable else {
-                    return Err(invalid());
-                };
-                eval.record(Event::VmIndirectCall);
-                let crate::hir_eval::value::BoundArgs {
-                    values,
-                    mut types,
-                    _memory,
-                } = eval.prepare_native_saturation(fun, argument, input, span)?;
-                // The canonical witnessed stream application charges the
-                // terminal after preparing the complete argument bundle.
-                eval.tick(span)?;
-                let values = values.try_into().map_err(|_| {
-                    invariant(span, "verified indirect stream fold has an invalid width")
-                })?;
-                let signature = crate::hir_eval::streams::FoldSignature::Applied {
-                    ty: types.swap_remove(1 - seed),
-                    _memory,
-                };
-                self.start_stream_fold(eval, owner, values, seed, signature, span)
+                self.apply_saturated_fold(eval, owner, (callable, argument), &signature, None, span)
             }
             // The checked Core contract distinguishes ordinary leaf values
             // from inert host-action construction. Both complete without an
@@ -264,6 +241,44 @@ impl Machine<'_> {
             }
             Function::OrderedCarrier(_) => Err(invalid()),
         }
+    }
+
+    pub(super) fn apply_saturated_fold(
+        &mut self,
+        eval: &mut Eval<'_>,
+        owner: ReturnSite,
+        (callable, argument): (V, V),
+        signature: &Type,
+        tuple: Option<crate::hir_eval::resources::SharedValues<V>>,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || invariant(span, "invalid verified fold saturation");
+        if checked_core_callable(&callable, signature, true, span)? {
+            return Err(invalid());
+        }
+        let (V::Fun(fun), Type::Fun(input, _)) = (callable, signature) else {
+            return Err(invalid());
+        };
+        let Function::Core(operation, ..) = &fun.code else {
+            return Err(invalid());
+        };
+        let seed = operation.stream_fold_seed().ok_or_else(invalid)?;
+        eval.record(Event::VmIndirectCall);
+        let crate::hir_eval::value::BoundArgs {
+            values,
+            mut types,
+            _memory,
+        } = eval.prepare_native_saturation(fun, argument, input, span)?;
+        // The canonical witnessed stream application charges the terminal
+        // after preparing the complete argument bundle.
+        eval.tick(span)?;
+        let values = values.try_into().map_err(|_| invalid())?;
+        let signature = crate::hir_eval::streams::FoldSignature::Applied {
+            ty: types.swap_remove(1 - seed),
+            _memory,
+            _tuple: tuple,
+        };
+        self.start_stream_fold(eval, owner, values, seed, signature, span)
     }
 
     #[allow(clippy::too_many_arguments)]
