@@ -47,7 +47,7 @@ impl ProjectPending {
     pub(super) fn start(
         eval: &mut Eval<'_>,
         callback: V,
-        signature: Type,
+        (signature, signature_storage): (Type, Option<resources::MemoryReservation>),
         source: V,
         target: Rc<TableSchema>,
         span: Span,
@@ -62,7 +62,7 @@ impl ProjectPending {
             output,
             callback,
             signature,
-            signature_storage: None,
+            signature_storage,
             next: 0,
             span,
         }
@@ -135,9 +135,6 @@ impl Machine<'_> {
                 "verified table projection lost its operands",
             ));
         };
-        let V::Table(table) = &source else {
-            return Err(invariant(span, "verified table projection lost its table"));
-        };
         let destination = self
             .image
             .code
@@ -145,22 +142,23 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified table projection destination"))?;
 
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedTableSelect);
-        let output = eval.type_at(call.result(), self.active.env);
-        let target = eval
-            .p
-            .instance_schema(&output)
-            .or_else(|| call.schema().cloned())
-            .ok_or_else(|| invariant(span, "table projection lost its checked output layout"))?;
-        let next = if let Some(result) =
-            crate::hir_eval::relational::project(eval, &mapper, table, &target, span)
-        {
-            NativeStep::Done(result?)
-        } else {
-            let signature = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
-            ProjectPending::start(eval, mapper, signature, source, target, span)?.into()
-        };
+        let next = prepare_table_select(
+            eval,
+            (mapper, source),
+            |eval| {
+                let output = eval.type_at(call.result(), self.active.env);
+                eval.p
+                    .instance_schema(&output)
+                    .or_else(|| call.schema().cloned())
+            },
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(*callback).ty, self.active.env),
+                    None,
+                )
+            },
+            span,
+        )?;
         self.advance_native(
             eval,
             destination,
@@ -170,4 +168,26 @@ impl Machine<'_> {
             span,
         )
     }
+}
+
+pub(super) fn prepare_table_select(
+    eval: &mut Eval<'_>,
+    (mapper, source): (V, V),
+    layout: impl FnOnce(&Eval<'_>) -> Option<Rc<TableSchema>>,
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<NativeStep> {
+    let V::Table(table) = &source else {
+        return Err(invariant(span, "verified table projection lost its table"));
+    };
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedTableSelect);
+    let target = layout(eval)
+        .ok_or_else(|| invariant(span, "table projection lost its checked output layout"))?;
+    if let Some(result) = crate::hir_eval::relational::project(eval, &mapper, table, &target, span)
+    {
+        return result.map(NativeStep::Done);
+    }
+    let signature = signature(eval);
+    ProjectPending::start(eval, mapper, signature, source, target, span).map(Into::into)
 }

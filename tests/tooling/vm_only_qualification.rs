@@ -7,10 +7,10 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = r#"<< df
+const UNOWNED: &str = r#"<< rec
 !^ =>
     ! print "before"
-    ! print (# [(@@ &df.select (&.r, #[.{r := .{x := 1z}}])) (@@ &df.select (&.r, #[.{r := .{x := -2z}}]))])
+    ! print (# [(@@ &rec.set (rec.path &.x, 1z, .{x := 2z})) (@@ &rec.set (rec.path &.x, 3z, .{x := 4z}))])
 "#;
 
 #[test]
@@ -182,6 +182,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/deferred-plan-references.flx"),
                 0,
                 include_str!("../fixtures/consummatio/deferred-plan-references.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/row-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/row-references.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/sequence-products.flx"),

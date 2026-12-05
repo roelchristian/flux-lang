@@ -13,24 +13,26 @@ impl TableSelectSite {
             return None;
         };
         let node = source.node(origin);
-        let Type::Fun(input, output) = &source.node(*callback).ty else {
-            return None;
-        };
-        let (Type::Table(row), Type::Table(mapped)) = (&source.node(*table).ty, call.result())
-        else {
-            return None;
-        };
         let layout = source.instance_schema(call.result())?;
         (call.operation() == CoreOp::TableSelect
             && call.lift().is_none()
             && node.callee_type.is_none()
             && matches!(&node.evidence, Some(crate::core::operation::Operation::Builtin(name))
                 if name == "df.select")
-            && matches!(mapped.as_ref(), Type::Record(_) | Type::Tuple(_))
-            && equivalent_type(input, row)
-            && equivalent_type(output, mapped)
+            && Self::checked_signature(
+                &source.node(*callback).ty,
+                &source.node(*table).ty,
+                call.result(),
+            )
             && call.schema() == Some(&layout))
         .then_some(Self { origin })
+    }
+
+    /// The call owner also checks the output layout against the result type.
+    pub(super) fn checked_signature(callback: &Type, table: &Type, result: &Type) -> bool {
+        matches!((callback, table, result),
+            (Type::Fun(input, output), Type::Table(row), Type::Table(mapped))
+                if equivalent_type(input, row) && equivalent_type(output, mapped))
     }
 }
 

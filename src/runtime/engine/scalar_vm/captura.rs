@@ -494,6 +494,31 @@ impl Machine<'_> {
                             span,
                         )
                     }
+                    CollectionReference::TableSelect => {
+                        let [callback, source] =
+                            <[V; 2]>::try_from(values).map_err(|_| invalid())?;
+                        let signature = types.into_iter().next().ok_or_else(invalid)?;
+                        let step = super::table_select_demand::prepare_table_select(
+                            eval,
+                            (callback, source),
+                            |eval| eval.p.instance_schema(output),
+                            |_| (signature, Some(_memory)),
+                            span,
+                        )?;
+                        Ok((NativeFamily::TableSelect, step))
+                    }
+                    CollectionReference::RecordUpdate { optional } => {
+                        let operands = <[V; 3]>::try_from(values).map_err(|_| invalid())?;
+                        let callback = types.into_iter().nth(1).ok_or_else(invalid)?;
+                        let step = super::record_update_demand::prepare_record_update(
+                            eval,
+                            optional,
+                            operands,
+                            |_| (callback, Some(_memory)),
+                            span,
+                        )?;
+                        Ok((NativeFamily::RecordUpdate, step))
+                    }
                     CollectionReference::Sort(operation) => {
                         let [selector, source] =
                             <[V; 2]>::try_from(values).map_err(|_| invalid())?;

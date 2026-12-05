@@ -1,0 +1,9 @@
+#[{value := 3} {value := 4} {value := 8}]
+#[{value := 4} {value := 5} {value := 9}]
+[#[{value := 3} {value := 4} {value := 8}] #[]]
+?0
+?1 {value := 10}
+[3 5]
+[]
+([4], [4])
+{value := 9}
