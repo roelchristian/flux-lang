@@ -96,6 +96,23 @@ keep(row:.{value:~a, | ~r}):.{value:~a, | ~r} := row
 }
 
 #[test]
+fn sequence_projection_preserves_authored_record_orders_and_quantified_fields() {
+    compare_instances(
+        r#"
+open(rows:[.{value:~a, | ~r}]):[~a] := .value rows
+closed(rows:[.{value:s,flag:b}]):[s] := .value rows
+keep(rows:[.{value:~a, | ~r}]):[.{value:~a, | ~r}] := rows
+!^ =>
+    ! print (open [.{flag := 0b, value := "a"} .{value := "b", flag := 1b}])
+    ! print (closed [.{flag := 0b, value := "c"} .{value := "d", flag := 1b}])
+    ! print (@ &open [.{flag := 0b, value := ?1 7z} .{value := ?0, flag := 1b}])
+    ! print (keep [.{flag := 0b, value := "left"} .{value := "right", flag := 1b}])
+"#,
+        b"[a b]\n[c d]\n[?1 7 ?0]\n[{flag := 0b; value := left} {value := right; flag := 1b}]\n",
+    );
+}
+
+#[test]
 fn open_record_projection_requires_its_fixed_field_and_type() {
     let field_type = Type::Var(1);
     let row = Type::Record(crate::types::Row {

@@ -116,7 +116,14 @@ impl Lower<'_> {
         let width = u16::try_from(width).ok()?;
         self.construct(owner, Construct::Begin { kind, width })?;
         let mut push = |this: &mut Self, index: u16, part, child, expected: &Type| -> Option<()> {
-            if &this.source.node(child).ty != expected {
+            let actual = &this.source.node(child).ty;
+            // A sequence can acquire its checked record layout from its
+            // caller. Each authored element keeps its own field order.
+            if actual != expected
+                && !(this.strict_action_claims
+                    && kind == Aggregate::Sequence
+                    && equivalent_type(actual, expected))
+            {
                 return None;
             }
             let operand = this.expr(child, locals, registers, depth + 1, None)?;

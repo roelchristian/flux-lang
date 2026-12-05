@@ -283,6 +283,12 @@ types, including aggregate values. Differential tests cover reordered
 fields, forwarding with a larger fixed prefix, indirect calls, partial
 application, callback invocation, and returned rows. Additional row
 exclusions and other row operations still need qualification.
+Strict sequence construction compares element types by rigid structural
+equivalence. A call can supply the sequence's checked record layout while
+each element keeps its authored field order. Sequence projections through
+open and closed callables return the same values as HIR and preserve the
+order of retained records.
+
 
 ## Constrained scalar arithmetic — D-B02
 

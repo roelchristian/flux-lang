@@ -142,7 +142,14 @@ impl Verify<'_> {
         let width = u16::try_from(count).map_err(|_| invalid("aggregate stage count overflow"))?;
         self.construct(owner, frame, Construct::Begin { kind, width })?;
         let mut check = |this: &mut Self, index: u16, part, child, expected: &Type| {
-            if &this.source.node(child).ty != expected {
+            let actual = &this.source.node(child).ty;
+            // A sequence can acquire its checked record layout from its
+            // caller. Each authored element keeps its own field order.
+            if actual != expected
+                && !(this.strict_action_claims
+                    && kind == Aggregate::Sequence
+                    && equivalent_type(actual, expected))
+            {
                 return Err(invalid("aggregate child type mismatch"));
             }
             let operand = this.expression(child, frame, depth + 1, None)?;
