@@ -1,7 +1,7 @@
 //! Explicit, demand-driven traversal of a bounded stream source graph.
 use super::{
-    error, invariant, unary, Cursor, Eval, Kind, Plan, Pull, Rc, SharedValues, Span, TrackedVec,
-    PLAN_NODES, R, STAGES, V,
+    error, invariant, unary, Cursor, Eval, Kind, Plan, Pull, PullInput, PullStep, Rc, SharedValues,
+    Span, StageDemand, StageReturn, TrackedVec, PLAN_NODES, R, STAGES, V,
 };
 
 #[derive(Clone, Copy)]
@@ -97,17 +97,17 @@ impl Branch {
             (MergePolicy::Zip, 1, Some(right)) => {
                 let left = self.zipped_left.take().expect("zip requested left first");
                 let tuple = SharedValues::try_collect(2, span, [Ok(left), Ok(right)])?;
-                Signal::Drive(Some(Some(V::Tuple(tuple))))
+                Signal::delivered(Some(Some(V::Tuple(tuple))))
             }
             (MergePolicy::Zip, _, None) => {
                 self.zipped_left = None;
-                Signal::Drive(Some(None))
+                Signal::delivered(Some(None))
             }
             (MergePolicy::Interleave, side, Some(value)) => {
                 self.turn = 1 - side;
-                Signal::Drive(Some(Some(value)))
+                Signal::delivered(Some(Some(value)))
             }
-            (_, _, Some(value)) => Signal::Drive(Some(Some(value))),
+            (_, _, Some(value)) => Signal::delivered(Some(Some(value))),
             (_, _, None) => Signal::Source,
         })
     }
@@ -194,9 +194,23 @@ impl GeneratorDemand {
 enum Signal {
     // None means the row has not asked upstream for input; Some(None)
     // delivers EOF and allows existing downstream buffers to flush.
-    Drive(Option<Option<V>>),
+    Drive(PullInput),
     Source,
     Return(Option<V>),
+}
+
+impl Signal {
+    fn delivered(value: Option<Option<V>>) -> Self {
+        Self::Drive(PullInput {
+            delivered: value,
+            item: None,
+        })
+    }
+}
+
+enum GraphStep {
+    Done(Option<V>),
+    Call { row: usize, demand: StageDemand },
 }
 
 pub(super) struct Graph {
@@ -310,13 +324,58 @@ impl Graph {
     }
 
     fn next(&mut self, eval: &mut Eval<'_>) -> R<Option<V>> {
-        let mut id = 0;
-        let mut signal = Signal::Drive(None);
+        let mut step = self.drive(0, Signal::delivered(None), eval)?;
+        loop {
+            match step {
+                GraphStep::Done(value) => return Ok(value),
+                GraphStep::Call { row, demand } => {
+                    let (resume, value) = demand.run(eval)?;
+                    step = self.accept(row, resume, eval, value)?;
+                }
+            }
+        }
+    }
+
+    fn accept(
+        &mut self,
+        row: usize,
+        resume: StageReturn,
+        eval: &mut Eval<'_>,
+        value: V,
+    ) -> R<GraphStep> {
+        let span = resume.owner.node().span;
+        let active = self.route.last().map_or(0, |parent| {
+            match self
+                .row(parent.row)
+                .branch
+                .as_ref()
+                .map(|branch| branch.children[parent.side])
+            {
+                Some(Child::Open(child)) => child,
+                _ => usize::MAX,
+            }
+        });
+        if active != row || !matches!(self.rows.get(row), Some(Slot::Live(_))) {
+            return Err(invariant(
+                span,
+                "stream callback returns to a foreign graph route",
+            ));
+        }
+        let input = resume.accept(&mut self.row_mut(row).cursor, value)?;
+        self.drive(row, Signal::Drive(input), eval)
+    }
+
+    fn drive(&mut self, mut id: usize, mut signal: Signal, eval: &mut Eval<'_>) -> R<GraphStep> {
         loop {
             signal = match signal {
                 Signal::Drive(input) => {
                     let cursor = &mut self.row_mut(id).cursor;
-                    let next = cursor.pull(eval, input)?;
+                    let next = match cursor.drive(eval, input)? {
+                        PullStep::Ready(ready) => ready,
+                        PullStep::Callback(demand) => {
+                            return Ok(GraphStep::Call { row: id, demand })
+                        }
+                    };
                     if cursor.closed_before.is_some() {
                         self.close_source(id);
                     }
@@ -344,7 +403,7 @@ impl Graph {
                         _ => unreachable!("checked branching source"),
                     };
                     let Some(side) = side else {
-                        signal = Signal::Drive(Some(None));
+                        signal = Signal::delivered(Some(None));
                         continue;
                     };
                     eval.tick(span)?;
@@ -374,11 +433,11 @@ impl Graph {
                         .try_push(ReturnTo { row: id, side })
                         .map_err(|why| error(span, why))?;
                     id = child;
-                    Signal::Drive(None)
+                    Signal::delivered(None)
                 }
                 Signal::Return(value) => {
                     let Some(parent) = self.route.pop() else {
-                        return Ok(value);
+                        return Ok(GraphStep::Done(value));
                     };
                     let child = id;
                     id = parent.row;
@@ -414,11 +473,17 @@ impl Graph {
                     let next = match policy {
                         Some(policy) => branch.received(policy, parent.side, value, span)?,
                         None => match value {
-                            Some(value) => Signal::Drive(Some(Some(value))),
+                            Some(value) => Signal::delivered(Some(Some(value))),
                             None => Signal::Source,
                         },
                     };
-                    if matches!(next, Signal::Drive(Some(None))) {
+                    if matches!(
+                        next,
+                        Signal::Drive(PullInput {
+                            delivered: Some(None),
+                            ..
+                        })
+                    ) {
                         self.close_source(id);
                     }
                     next

@@ -291,6 +291,27 @@ struct StageDemand {
     resume: StageReturn,
 }
 
+impl StageDemand {
+    fn run(self, eval: &mut Eval<'_>) -> R<(StageReturn, V)> {
+        let (callback, signature) = self.resume.callback()?;
+        let span = self.resume.owner.node().span;
+        let value = match self.arguments {
+            CollectArguments::Unary(argument) => unary(eval, callback, signature, argument, span)?,
+            CollectArguments::Dyadic([accumulator, item]) => {
+                let Kind::Then {
+                    step: Step::Scan(scan),
+                    ..
+                } = &self.resume.owner.node().kind
+                else {
+                    return Err(invariant(span, "dyadic stream request has no scan owner"));
+                };
+                scan.advance(eval, accumulator, item, span)?
+            }
+        };
+        Ok((self.resume, value))
+    }
+}
+
 struct StageReturn<Delivered = Option<Option<V>>> {
     owner: Rc<Plan>,
     index: usize,
@@ -611,27 +632,8 @@ impl Cursor {
         loop {
             match self.drive(eval, input)? {
                 PullStep::Ready(ready) => return Ok(ready),
-                PullStep::Callback(StageDemand { arguments, resume }) => {
-                    let (callback, signature) = resume.callback()?;
-                    let span = resume.owner.node().span;
-                    let value = match arguments {
-                        CollectArguments::Unary(argument) => {
-                            unary(eval, callback, signature, argument, span)?
-                        }
-                        CollectArguments::Dyadic([accumulator, item]) => {
-                            let Kind::Then {
-                                step: Step::Scan(scan),
-                                ..
-                            } = &resume.owner.node().kind
-                            else {
-                                return Err(invariant(
-                                    span,
-                                    "dyadic stream request has no scan owner",
-                                ));
-                            };
-                            scan.advance(eval, accumulator, item, span)?
-                        }
-                    };
+                PullStep::Callback(demand) => {
+                    let (resume, value) = demand.run(eval)?;
                     input = resume.accept(self, value)?;
                 }
             }
