@@ -47,6 +47,28 @@ noned:?array[d] := ?0
 }
 
 #[test]
+fn real_determinant_preserves_updates_from_underflowed_multipliers() {
+    // The first two pivot ratios round to zero. The third rounds to the
+    // smallest subnormal and also requires a row swap.
+    equivalent(
+        r#"
+<< "lin"
+large := :r (** 2z 800n)
+small := :r (/ 1z (** 2z 800n))
+leading := :r (** 2z 540n)
+trailing := :r (/ 3z (** 2z 536n))
+a := form [2n 2n] [large large (-: small) small]
+b := form [2n 2n] [large large small small]
+c := form [2n 2n] [(-: trailing) trailing leading leading]
+!^ =>
+    ! print (lin.det a, lin.det b, lin.det c)
+"#,
+        Outcome::Ok("(ok 2, ok 0, ok -96)\n"),
+        &[],
+    );
+}
+
+#[test]
 fn solver_domain_failures_are_typed_but_caps_are_fatal() {
     equivalent(
         r#"
