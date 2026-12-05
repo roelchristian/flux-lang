@@ -742,7 +742,11 @@ impl<'a> Lower<'a> {
                     if let Some(function) = self.symbols.get(symbol).copied() {
                         let declared = self.signature(function)?;
                         if !constructor_evidence::heads(declared).is_empty()
-                            && !signature_instance(declared, &node.ty)
+                            && !signature_instance_in(
+                                self.strict_action_claims.then_some(self.source),
+                                declared,
+                                &node.ty,
+                            )
                         {
                             return None;
                         }
@@ -1169,7 +1173,11 @@ impl<'a> Lower<'a> {
                                     && entry.capability.entails(crate::types::Class::Functor)
                             }) =>
                     {
-                        Callee::Map(MapSite::admit(self.source, id)?)
+                        Callee::Map(MapSite::admit_with_witness(
+                            self.source,
+                            id,
+                            self.strict_action_claims,
+                        )?)
                     }
                     Target::Builtin(
                         CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr,
@@ -1358,7 +1366,12 @@ impl<'a> Lower<'a> {
                         } else {
                             declared
                         };
-                        if generic && !signature_instance(declared, signature)
+                        if generic
+                            && !signature_instance_in(
+                                self.strict_action_claims.then_some(self.source),
+                                declared,
+                                signature,
+                            )
                             || !generic
                                 && node
                                     .callee_type
@@ -1429,7 +1442,7 @@ impl<'a> Lower<'a> {
                                         .find_map(Type::variable_id)
                                         .is_some())
                     }
-                    Callee::Map(site) => site.method.is_some(),
+                    Callee::Map(site) => site.method.is_some() || site.nominal_witness,
                     Callee::StagedTuple(plan) => plan.transfers_call(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
                     Callee::Indirect => self.image.generic_calls() || matches!(ty, Ty::Scalar(_)),

@@ -7,6 +7,7 @@ use crate::hir::CoreOp;
 /// invocation and native-demand callbacks use this check.
 pub(super) fn checked_user_callable(
     image: &Image,
+    program: &HirProgram,
     descriptors: Option<&crate::hir::CallableDescriptors>,
     callable: &V,
     signature: &Type,
@@ -39,7 +40,8 @@ pub(super) fn checked_user_callable(
             )
         } else {
             !image.code.generic_calls()
-                || !crate::hir::executable::signature_instance(
+                || !crate::hir::executable::signature_instance_in(
+                    image.code.general_actions().then_some(program),
                     result_type(&descriptor.declared, bound),
                     signature,
                 )
@@ -191,6 +193,7 @@ impl Machine<'_> {
             Function::User { .. } => {
                 let (function, bound) = checked_user_callable(
                     self.image,
+                    eval.p,
                     eval.callable_descriptors.as_deref(),
                     &callable,
                     &signature,
@@ -431,6 +434,7 @@ impl Machine<'_> {
                 let callable = eval.load(0, method, span)?;
                 let target = checked_user_callable(
                     self.image,
+                    eval.p,
                     eval.callable_descriptors.as_deref(),
                     &callable,
                     &signature,

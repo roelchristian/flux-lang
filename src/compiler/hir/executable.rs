@@ -770,7 +770,16 @@ fn generic_value_template(ty: &Type) -> bool {
 /// Prove one checked signature is an instantiation, including repeated
 /// variables. This never derives types from runtime value tags.
 pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
+    signature_instance_in(None, pattern, actual)
+}
+
+pub(crate) fn signature_instance_in(
+    nominal_source: Option<&HirProgram>,
+    pattern: &Type,
+    actual: &Type,
+) -> bool {
     fn fit<'a>(
+        nominal_source: Option<&HirProgram>,
         pattern: &Type,
         actual: &'a Type,
         bindings: &mut std::collections::BTreeMap<u32, &'a Type>,
@@ -779,7 +788,12 @@ pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
         match (pattern, actual) {
             (Type::ApplyCtor(id, item), actual) => {
                 use crate::types::{ConstructorHead as H, ConstructorHeadRef as R};
-                let Some((head, payload)) = actual.constructor_parts(|_| None) else {
+                let Some((head, payload)) = actual.constructor_parts(|owner| {
+                    nominal_source?
+                        .nominal_payload_positions
+                        .get(owner)
+                        .copied()
+                }) else {
                     return false;
                 };
                 let head = match head {
@@ -788,19 +802,35 @@ pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
                     R::Seq => H::Seq,
                     R::Action => H::Action,
                     R::Result(error) => H::Result(Box::new(error.clone())),
+                    R::Named(owner) | R::NamedFixed(owner, ..)
+                        if nominal_source.is_some_and(|source| {
+                            source.contextual_methods.contains_key(&(
+                                owner.clone(),
+                                crate::core::operation::ContextMethod::Map,
+                            ))
+                        }) =>
+                    {
+                        head.owned()
+                    }
                     _ => return false,
                 };
                 let consistent = match heads.get(id) {
                     Some(H::Result(previous)) => {
                         matches!(&head, H::Result(error) if equivalent_type(previous, error))
                     }
+                    Some(H::NamedFixed(previous)) => matches!(&head, H::NamedFixed(current)
+                        if previous.owner == current.owner
+                            && previous.position == current.position
+                            && previous.fixed.len() == current.fixed.len()
+                            && previous.fixed.iter().zip(&current.fixed)
+                                .all(|(a, b)| equivalent_type(a, b))),
                     Some(previous) => previous == &head,
                     None => {
                         heads.insert(*id, head);
                         true
                     }
                 };
-                consistent && fit(item, payload, bindings, heads)
+                consistent && fit(nominal_source, item, payload, bindings, heads)
             }
             (Type::Var(id), actual) => match bindings.get(id) {
                 Some(previous) => equivalent_type(previous, actual),
@@ -812,19 +842,26 @@ pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
             (Type::Seq(a), Type::Seq(b))
             | (Type::Optional(a), Type::Optional(b))
             | (Type::Action(a), Type::Action(b))
-            | (Type::Table(a), Type::Table(b)) => fit(a, b, bindings, heads),
+            | (Type::Table(a), Type::Table(b)) => fit(nominal_source, a, b, bindings, heads),
             (Type::Fun(a, b), Type::Fun(c, d))
             | (Type::Result(a, b), Type::Result(c, d))
             | (Type::Dict(a, b), Type::Dict(c, d)) => {
-                fit(a, c, bindings, heads) && fit(b, d, bindings, heads)
+                fit(nominal_source, a, c, bindings, heads)
+                    && fit(nominal_source, b, d, bindings, heads)
             }
             (Type::Tuple(a), Type::Tuple(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| fit(a, b, bindings, heads))
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|(a, b)| fit(nominal_source, a, b, bindings, heads))
             }
             (Type::Applied(a, xs), Type::Applied(b, ys)) => {
                 a == b
                     && xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|(a, b)| fit(a, b, bindings, heads))
+                    && xs
+                        .iter()
+                        .zip(ys)
+                        .all(|(a, b)| fit(nominal_source, a, b, bindings, heads))
             }
             (Type::Record(a), Type::Record(b)) => {
                 a.tail.is_none()
@@ -834,13 +871,14 @@ pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
                         b.fields
                             .iter()
                             .find(|(other, _)| name == other)
-                            .is_some_and(|(_, b)| fit(a, b, bindings, heads))
+                            .is_some_and(|(_, b)| fit(nominal_source, a, b, bindings, heads))
                     })
             }
             _ => pattern == actual,
         }
     }
     fit(
+        nominal_source,
         pattern,
         actual,
         &mut std::collections::BTreeMap::new(),

@@ -140,6 +140,7 @@ fn generic_user_callback_identity_rejects_equal_typed_foreign_epochs_and_signatu
     let own = callable(Rc::clone(descriptor));
     checked_user_callable(
         image,
+        prepared.hir(),
         Some(&descriptors),
         &own,
         &descriptor.declared,
@@ -150,6 +151,7 @@ fn generic_user_callback_identity_rejects_equal_typed_foreign_epochs_and_signatu
     let alien = callable(foreign.hir().callable_descriptor(descriptor.body).unwrap());
     assert!(checked_user_callable(
         image,
+        prepared.hir(),
         Some(&descriptors),
         &alien,
         &descriptor.declared,
@@ -160,9 +162,15 @@ fn generic_user_callback_identity_rejects_equal_typed_foreign_epochs_and_signatu
         Box::new(Type::Prim(crate::types::Prim::N)),
         Box::new(Type::Prim(crate::types::Prim::N)),
     );
-    assert!(
-        checked_user_callable(image, Some(&descriptors), &own, &wrong, Span::default()).is_err()
-    );
+    assert!(checked_user_callable(
+        image,
+        prepared.hir(),
+        Some(&descriptors),
+        &own,
+        &wrong,
+        Span::default()
+    )
+    .is_err());
     // A current, owned descriptor cannot forge a different declared input
     // merely by carrying the exact instance the caller expects. Closed user
     // bodies skip fitting in prepare_apply, so this must fail before entry.
@@ -177,6 +185,7 @@ fn generic_user_callback_identity_rejects_equal_typed_foreign_epochs_and_signatu
     Rc::make_mut(fun).instance = Some(descriptor.declared.clone());
     assert!(checked_user_callable(
         image,
+        prepared.hir(),
         Some(&descriptors),
         &forged,
         &descriptor.declared,

@@ -7,6 +7,7 @@ pub(crate) struct MapSite {
     pub(crate) origin: ExprId,
     pub(crate) head: Option<u32>,
     pub(crate) method: Option<(SymbolId, FunctionId)>,
+    pub(crate) nominal_witness: bool,
 }
 
 impl MapSite {
@@ -48,10 +49,19 @@ impl MapSite {
             origin,
             head: None,
             method: Some((*method, function)),
+            nominal_witness: false,
         })
     }
 
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        Self::admit_with_witness(source, origin, false)
+    }
+
+    pub(super) fn admit_with_witness(
+        source: &HirProgram,
+        origin: ExprId,
+        strict_action_claims: bool,
+    ) -> Option<Self> {
         let node = source.arena.get(origin.0)?;
         let ExprKind::Call(target, operands) = &node.kind else {
             return None;
@@ -118,6 +128,12 @@ impl MapSite {
             origin,
             head,
             method: None,
+            nominal_witness: strict_action_claims
+                && head.is_some()
+                && source
+                    .contextual_methods
+                    .keys()
+                    .any(|(_, method)| *method == crate::core::operation::ContextMethod::Map),
         })
     }
 }
@@ -361,6 +377,88 @@ mod tests {
             image.code[*at].op = Instruction::Capture(bad);
             assert!(verify::module_with_local_streams(ir, &image).is_err());
         }
+    }
+
+    #[test]
+    fn lexical_nominal_map_checks_fixed_arguments_and_the_witness_return_edge() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let lift = source
+            .groups
+            .iter()
+            .flatten()
+            .find(|definition| {
+                matches!(
+                    source.node(definition.body).kind,
+                    ExprKind::Call(Target::Contextual(CoreOp::Map, _), _)
+                )
+            })
+            .unwrap();
+        let relay = source
+            .groups
+            .iter()
+            .flatten()
+            .find(|definition| {
+                matches!(source.node(definition.body).kind,
+                ExprKind::Call(Target::Symbol(symbol), _) if symbol == lift.symbol)
+            })
+            .unwrap();
+        let instance = source
+            .arena
+            .iter()
+            .find_map(|node| {
+                let (_, arguments) = node.ty.nominal_parts()?;
+                (arguments.len() > 1
+                    && matches!(node.kind,
+                ExprKind::Call(Target::Symbol(symbol), _) if symbol == relay.symbol))
+                .then_some(node.callee_type.as_ref())
+                .flatten()
+            })
+            .unwrap();
+        assert!(signature_instance_in(
+            Some(source),
+            &lift.scheme.ty,
+            instance
+        ));
+        assert!(!signature_instance(&lift.scheme.ty, instance));
+        let mut changed = instance.clone();
+        let Type::Fun(_, tail) = &mut changed else {
+            panic!("callback")
+        };
+        let Type::Fun(_, result) = tail.as_mut() else {
+            panic!("carrier argument")
+        };
+        let Type::Applied(owner, arguments) = result.as_mut() else {
+            panic!("nominal result")
+        };
+        let mut missing_slot = source.clone();
+        missing_slot.nominal_payload_positions.remove(owner);
+        assert!(!signature_instance_in(
+            Some(&missing_slot),
+            &lift.scheme.ty,
+            instance
+        ));
+        arguments[0] = Type::Prim(Prim::B);
+        assert!(!signature_instance_in(
+            Some(source),
+            &lift.scheme.ty,
+            &changed
+        ));
+
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let call = image
+            .sites
+            .iter_mut()
+            .find(|call| matches!(call.callee, Callee::Map(site) if site.nominal_witness))
+            .unwrap();
+        let Callee::Map(site) = &mut call.callee else {
+            unreachable!()
+        };
+        site.nominal_witness = false;
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
     }
 
     #[test]

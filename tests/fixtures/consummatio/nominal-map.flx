@@ -28,9 +28,15 @@ size(x: s): n := # x
 prepare_box(f: ~a -> ~b): box[~a] -> box[~b] := @ &@: f
 prepare_tag(f: s -> n): tag[s, s, n] -> tag[s, n, n] := @ &@: f
 
+lift_map(f: ~a -> ~b, input: ~m[~a]): ~m[~b] | functor ~m := @: f input
+relay_map(f: ~a -> ~b, input: ~m[~a]): ~m[~b] | functor ~m := lift_map f input
+
 !^ =>
     ! print (unbox (@: &inc (boxed 4z)))
     ! print (unbox (@: &size (boxed "abc")))
     ! print (fields (@: &size (packed "key" "four" 5n)))
     ! print (unbox (@ (prepare_box &inc) (boxed 9z)))
     ! print (fields (@ (prepare_tag &size) (packed "value" "three" 6n)))
+    ! print (unbox (lift_map &inc (boxed 4z)))
+    ! print (fields (relay_map &size (packed "key" "four" 5n)))
+    ! print (relay_map &inc (?1 7z))

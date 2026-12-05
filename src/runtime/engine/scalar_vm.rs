@@ -1580,16 +1580,31 @@ impl<'a> Machine<'a> {
                         );
                         let captured = eval.type_at(&template, index);
                         let prepared = eval.type_at(&template, env);
-                        found = crate::hir::executable::equivalent_type(&captured, &prepared)
-                            && matches!(
-                                eval.contextual_method(CoreOp::Map, capture.head, env),
-                                Some(ContextualMethod::Native(
-                                    CoreOp::Map
-                                        | CoreOp::OptMap
-                                        | CoreOp::ResMap
-                                        | CoreOp::ActionMap
-                                ))
-                            );
+                        let method = eval.contextual_method(CoreOp::Map, capture.head, env);
+                        let supported = match method {
+                            Some(ContextualMethod::Native(
+                                CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ActionMap,
+                            )) => true,
+                            Some(ContextualMethod::Source(method))
+                                if self.image.code.general_actions() =>
+                            {
+                                use crate::core::operation::ContextMethod;
+                                prepared.nominal_parts().is_some_and(|(owner, args)| {
+                                    eval.p
+                                        .nominal_payload_positions
+                                        .get(owner)
+                                        .is_some_and(|position| *position < args.len())
+                                        && eval
+                                            .p
+                                            .contextual_methods
+                                            .get(&(owner.clone(), ContextMethod::Map))
+                                            == Some(&method)
+                                })
+                            }
+                            _ => false,
+                        };
+                        found = supported
+                            && crate::hir::executable::equivalent_type(&captured, &prepared);
                     }
                     break;
                 }
@@ -2085,12 +2100,7 @@ impl<'a> Machine<'a> {
                             self.query_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Map(site) => {
-                            if site.method.is_some() {
-                                self.authored_map(eval, (at, dest), site, args, mark, span)?;
-                            } else {
-                                scope.builtin = true;
-                                self.map_operation(eval, at, site, args, dest, span)?;
-                            }
+                            self.map_operation(eval, (at, dest), site, args, mark, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;

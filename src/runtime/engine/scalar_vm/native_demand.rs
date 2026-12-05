@@ -441,6 +441,7 @@ impl Machine<'_> {
         if matches!(value, V::Fun(fun) if matches!(fun.code, Function::User { .. })) {
             let (target, _) = captura::checked_user_callable(
                 self.image,
+                eval.p,
                 eval.callable_descriptors.as_deref(),
                 value,
                 signature,
@@ -806,6 +807,7 @@ impl Machine<'_> {
                             );
                             let (target, _) = captura::checked_user_callable(
                                 self.image,
+                                eval.p,
                                 eval.callable_descriptors.as_deref(),
                                 &callback,
                                 &signature,

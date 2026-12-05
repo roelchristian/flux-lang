@@ -156,23 +156,19 @@ enum MapCarrier {
 }
 
 impl Machine<'_> {
-    pub(super) fn authored_map(
+    fn authored_map(
         &mut self,
         eval: &mut Eval<'_>,
         (at, dest): (Pc, Reg),
-        site: MapSite,
+        (site, method): (MapSite, crate::resolve::SymbolId),
         args: CallArgs<V>,
         mut mark: usize,
         span: Span,
     ) -> R<()> {
-        use crate::core::operation::ContextMethod;
         use crate::hir::executable::{map_signature, nominal_map};
         let invalid = || invariant(span, "invalid verified authored map method");
-        let (method, target) = site.method.ok_or_else(invalid)?;
         let node = eval.p.node(site.origin);
-        let ExprKind::Call(Target::NominalContext(ContextMethod::Map, checked), operands) =
-            &node.kind
-        else {
+        let ExprKind::Call(_, operands) = &node.kind else {
             return Err(invalid());
         };
         let [callback, input] = operands.as_slice() else {
@@ -181,20 +177,21 @@ impl Machine<'_> {
         let callback = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
         let input = eval.type_at(&eval.p.node(*input).ty, self.active.env);
         let output = eval.type_at(&node.ty, self.active.env);
-        if *checked != method || !nominal_map(eval.p, method, &callback, &input, &output) {
+        if !nominal_map(eval.p, method, &callback, &input, &output) {
             return Err(invalid());
         }
         let callable = eval.load(0, method, span)?;
         let signature = map_signature(&callback, &input, &output);
         let (function, bound) = captura::checked_user_callable(
             self.image,
+            eval.p,
             eval.callable_descriptors.as_deref(),
             &callable,
             &signature,
             span,
         )?;
         if bound != 0
-            || function != target
+            || site.method.is_some_and(|(_, target)| function != target)
             || self.image.declaration(eval.p, function).map(|d| d.symbol) != Some(method)
         {
             return Err(invalid());
@@ -234,13 +231,14 @@ impl Machine<'_> {
     pub(super) fn map_operation(
         &mut self,
         eval: &mut Eval<'_>,
-        at: Pc,
+        (at, dest): (Pc, Reg),
         site: MapSite,
         args: CallArgs<V>,
-        dest: Reg,
+        mark: usize,
         span: Span,
     ) -> R<()> {
         use super::super::evidence::ContextualMethod;
+        use crate::core::operation::ContextMethod;
         use crate::hir::executable::equivalent_type;
         let invalid = || invariant(span, "invalid verified map source or constructor witness");
         let node = eval.p.node(site.origin);
@@ -260,19 +258,37 @@ impl Machine<'_> {
                 ),
                 None,
             ) => (operands, *operation),
+            (ExprKind::Call(Target::NominalContext(ContextMethod::Map, method), _), None)
+                if site.method.is_some_and(|(checked, _)| checked == *method) =>
+            {
+                return self.authored_map(eval, (at, dest), (site, *method), args, mark, span);
+            }
             (ExprKind::Call(Target::Contextual(CoreOp::Map, head), operands), Some(checked))
                 if *head == checked =>
             {
-                let Some(ContextualMethod::Native(
-                    operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ActionMap),
-                )) = eval.contextual_method(CoreOp::Map, checked, self.active.env)
-                else {
-                    return Err(invalid());
-                };
-                (operands, operation)
+                match eval.contextual_method(CoreOp::Map, checked, self.active.env) {
+                    Some(ContextualMethod::Native(
+                        operation @ (CoreOp::Map
+                        | CoreOp::OptMap
+                        | CoreOp::ResMap
+                        | CoreOp::ActionMap),
+                    )) => (operands, operation),
+                    Some(ContextualMethod::Source(method)) if site.nominal_witness => {
+                        return self.authored_map(
+                            eval,
+                            (at, dest),
+                            (site, method),
+                            args,
+                            mark,
+                            span,
+                        );
+                    }
+                    _ => return Err(invalid()),
+                }
             }
             _ => return Err(invalid()),
         };
+        self.scopes.last_mut().ok_or_else(invalid)?.builtin = true;
         let [callback, input] = operands.as_slice() else {
             return Err(invariant(span, "verified map has no callback operand"));
         };

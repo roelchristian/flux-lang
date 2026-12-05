@@ -1422,7 +1422,11 @@ impl<'a> Verify<'a> {
                             .callable_descriptor(self.owners[function.0 as usize].body)
                             .ok_or_else(|| invalid("missing constructor callable descriptor"))?;
                         if !constructor_evidence::heads(&descriptor.declared).is_empty()
-                            && !signature_instance(&descriptor.declared, &node.ty)
+                            && !signature_instance_in(
+                                self.strict_action_claims.then_some(self.source),
+                                &descriptor.declared,
+                                &node.ty,
+                            )
                         {
                             return Err(invalid(
                                 "constructor callable reference changed its source instance",
@@ -1905,9 +1909,13 @@ impl<'a> Verify<'a> {
                             && frame.info.constructor(*head).is_some_and(|entry| {
                                 entry.capability.entails(crate::types::Class::Functor)
                             })
-                            && MapSite::admit(self.source, id) == Some(actual) =>
+                            && MapSite::admit_with_witness(
+                                self.source,
+                                id,
+                                self.strict_action_claims,
+                            ) == Some(actual) =>
                     {
-                        false
+                        actual.nominal_witness
                     }
                     (
                         Target::Builtin(
@@ -2072,7 +2080,12 @@ impl<'a> Verify<'a> {
                         } else {
                             declared
                         };
-                        if generic && !signature_instance(declared, signature)
+                        if generic
+                            && !signature_instance_in(
+                                self.strict_action_claims.then_some(self.source),
+                                declared,
+                                signature,
+                            )
                             || !generic
                                 && node
                                     .callee_type

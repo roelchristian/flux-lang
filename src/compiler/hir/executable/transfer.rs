@@ -166,11 +166,18 @@ impl ExecutableModule {
         let Instruction::Call {
             dest,
             site,
-            resume: None,
+            resume: authored_resume,
         } = located.op
         else {
             return None;
         };
+        let expected_resume = match terminal {
+            Callee::Map(site) if site.nominal_witness => Some(Pc(at.0.checked_add(2)?)),
+            _ => None,
+        };
+        if authored_resume != expected_resume {
+            return None;
+        }
         let descriptor = self.sites.get(site.0 as usize)?;
         let finish = self.code.get(resume.0 as usize)?;
         (descriptor.callee == terminal
@@ -273,7 +280,8 @@ impl ExecutableModule {
                     }
                     Callee::Map(site) => {
                         site.origin == instruction.source
-                            && site.method.is_some_and(|(_, function)| function == callee)
+                            && (site.nominal_witness
+                                || site.method.is_some_and(|(_, function)| function == callee))
                             && matches!(target.origin, Origin::Named { .. })
                             && target.arity == 2
                             && descriptor.operands.len() == 2

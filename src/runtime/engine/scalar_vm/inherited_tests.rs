@@ -300,6 +300,7 @@ fn inherited_evidence_rejects_forged_instance_and_missing_or_malformed_parent_be
         // cannot detect the false captured type or missing lexical owner.
         captura::checked_user_callable(
             image,
+            eval.p,
             eval.callable_descriptors.as_deref(),
             &forged,
             &expected,

@@ -30,7 +30,7 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
             (
                 include_str!("../fixtures/consummatio/nominal-map.flx"),
                 0,
-                "5\n3\n(key, 4, 5)\n10\n(value, 5, 6)\n",
+                "5\n3\n(key, 4, 5)\n10\n(value, 5, 6)\n5\n(key, 4, 5)\n?1 8\n",
             ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
