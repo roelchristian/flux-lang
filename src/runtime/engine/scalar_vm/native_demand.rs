@@ -86,11 +86,11 @@ pub(super) enum NativePending {
 }
 
 impl NativePending {
-    fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+    fn accept(self, machine: &Machine<'_>, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match self {
             Self::Stream(pending) => pending.accept(eval, value),
             Self::LinearStream(pending) => pending.accept(eval, value),
-            Self::GraphStream(pending) => pending.accept(eval, value),
+            Self::GraphStream(pending) => pending.accept(machine, eval, value),
             Self::Query(pending) => {
                 super::query_demand::query_step(pending.accept(eval, value)?, eval)
             }
@@ -516,7 +516,7 @@ impl Machine<'_> {
                                     eval.finish_frame_scope(mark, &value, |_| frame_free);
                                     eval.record(family.entered());
                                     eval.record(family.returned());
-                                    step = token.accept(eval, value)?;
+                                    step = token.accept(self, eval, value)?;
                                     // Immediate native leaves and partial prefixes
                                     // resume this loop, never the Rust call stack.
                                     continue;
@@ -684,7 +684,7 @@ impl Machine<'_> {
         self.active = caller;
         let family = packet.family;
         eval.record(family.returned());
-        let step = token.accept(eval, value)?;
+        let step = token.accept(self, eval, value)?;
         let site_span = packet.site_span;
         self.advance_native(eval, destination, family, step, Some(packet), site_span)
     }

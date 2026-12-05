@@ -1,5 +1,5 @@
 //! Adapt a parked graph row to the native callback return stack.
-use super::{scan_request, NativePending, NativeRequest, NativeStep, Span, Type};
+use super::{scan_request, Machine, NativePending, NativeRequest, NativeStep, Span, Type};
 use crate::hir_eval::{
     error, invariant, resources,
     streams::{CollectArguments, GraphCollectPending, GraphCollectStep},
@@ -57,6 +57,7 @@ impl GraphStreamPending {
 
     pub(in super::super) fn accept(
         mut self: Box<Self>,
+        machine: &Machine<'_>,
         eval: &mut Eval<'_>,
         value: V,
     ) -> R<NativeStep> {
@@ -76,7 +77,11 @@ impl GraphStreamPending {
             };
             eval.finish_checked_frame_scope(scan.mark, &value, output);
         }
-        match pending.accept(eval, value)? {
+        match pending.accept(eval, value, |callback, signature, at, eval| {
+            machine
+                .checked_native_callable(eval, callback, signature, at)
+                .map(|_| ())
+        })? {
             GraphCollectStep::Done(value) => Ok(NativeStep::Done(value)),
             GraphCollectStep::Call { arguments, pending } => {
                 let (request, scan) = Self::request(eval, arguments, &pending)?;

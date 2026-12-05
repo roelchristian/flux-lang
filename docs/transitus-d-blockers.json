@@ -36,8 +36,8 @@
           "reason": "Action Functor method lacks the generic VM-owned contextual method route; HIR prints before then 2, while the reviewed VM artifact refuses entry admission."
         },
         {
-          "reproduction": "Run the bounded graph source case in tests/tooling/consummatio_routes.rs.",
-          "reason": "Bounded Iterate and Unfold use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. FlatMap remains open."
+          "reproduction": "Run the strict dependent stream case in tests/tooling/consummatio_routes.rs and the work and cancellation sweep in stream_demand/linear_tests.rs.",
+          "reason": "Bounded Iterate, Unfold, and FlatMap use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. Stream fold and foldwith terminals and controlled resource qualification remain open."
         },
         {
           "reproduction": "Run distinct_global_record_types_fit_the_verified_whole_type_pool in tests/tooling/consummatio_whole_types.rs under backend-audit and vm-only-qualification.",
@@ -76,12 +76,12 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Stream generators/merge/flat-map, additional query stages and Action/nominal contextual methods remain open."
+        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Verified native continuations also cover stream generators, merge and dependent FlatMap collection. Stream fold and foldwith terminals and Action/nominal contextual methods remain open."
       },
       "remaining_examples": [
         {
-          "reproduction": "Run the bounded FlatMap source in D-B02 and the FlatMap-under-Merge refusal regression.",
-          "reason": "Iterate and Unfold have owned generator continuations, and Merge owns its static branches. FlatMap still needs to verify and resume each dynamically returned child."
+          "reproduction": "Run the bounded FlatMap, Merge and generator-failure differential regressions in stream_demand/linear_tests.rs.",
+          "reason": "FlatMap now verifies the retained callbacks in each dynamically returned child before opening it. Iterate, Unfold and static merge branches retain their existing VM coverage."
         },
         {
           "reproduction": "Run the Action Functor source in D-B02 and inspect constructor_evidence.rs supported contextual method classification.",

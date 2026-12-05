@@ -223,11 +223,12 @@ impl Machine<'_> {
             ));
         }
         if let Some((source, at)) = CollectCursor::unsupported_source(&plan, site.generic) {
-            if site.generic && source == UnsupportedStreamSource::Merge {
-                if let Some(at) = GraphCollect::unsupported(&plan) {
-                    eval.record(Event::VmUnsupportedRoute);
-                    return Err(invariant(at, "stream source continuation is not VM-owned"));
-                }
+            if site.generic
+                && matches!(
+                    source,
+                    UnsupportedStreamSource::Merge | UnsupportedStreamSource::FlatMap
+                )
+            {
                 let reader =
                     GraphCollect::open(&plan, eval, span, |callback, signature, at, eval| {
                         self.checked_native_callable(eval, callback, signature, at)

@@ -237,6 +237,29 @@ fault := stream.map &bad rhs
     ! print (stream.collect concat)
 "#;
 
+const FLATMAP: &str = r#"<< stream
+plus(offset:n,item:n):n := + offset item
+spread(x:n):stream[n] := stream.concat (stream.map (@ &plus x) (stream.range 1n 2n)) ([: 1n (stream.repeat x))
+choose(x:n):stream[n] := ? (= x 1n) (stream.repeat 7n) (stream.repeat (// x 0n))
+outer := stream.range 1n 2n
+plan := stream[y ; x: outer, y: spread x]
+bounded := stream[y ; x: outer, y: choose x]
+!^ =>
+    ! print (stream.collect plan)
+    ! print (stream.collect ([: 4n bounded))
+    ! print (stream.collect ([: 0n bounded))
+    ! print (stream.collect plan)
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const GENERATOR_FAULT: &str = r#"<< stream
+choose(x:n):stream[n] := ? (= x 1n) ([: 1n (stream.repeat 7n)) (stream.repeat (// x 0n))
+plan := stream[y ; x: stream.range 1n 2n, y: choose x]
+!^ =>
+    ! print "before"
+    ! print (stream.collect plan)
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 #[test]
 fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
@@ -250,6 +273,11 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
         MERGE,
         Some(b"[2 3 4 8 9]\n[2 8 3 9 4]\n[(2, 2) (3, 3) (4, 4)]\n[0 2 5 9 17 26]\n[2]\n[]\n[2 3 4 8 9]\n"),
     );
+    compare_every_boundary(
+        FLATMAP,
+        Some(b"[2 3 1 3 4 2]\n[7 7 7 7]\n[]\n[2 3 1 3 4 2]\n"),
+    );
+    compare_every_boundary(GENERATOR_FAULT, Some(b"before\n"));
     let iterate_fault = ITERATE.replace("+ x 1z", "// 1z (- 1z x)");
     compare_every_boundary(&iterate_fault, Some(b"[]\n"));
     for source in [CALLBACKS, SCANS, NESTED, SHAPE, SUSPENSIONS] {
@@ -280,6 +308,7 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
         ITERATE,
         UNFOLD,
         MERGE,
+        FLATMAP,
     ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm
@@ -295,70 +324,6 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
                 .unwrap();
             assert_eq!(output.status, 0);
             assert!(!output.stdout.is_empty());
-        }
-    }
-}
-
-#[cfg(feature = "backend-audit")]
-#[test]
-fn generic_linear_collect_refuses_unowned_source_protocols_after_prior_effects() {
-    use crate::hir_eval::engine::audit::Request;
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let sources = [
-        "inner := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]\nplan := stream.concat (stream.range 1n 2n) inner",
-        "plan := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]",
-    ];
-    for plan in sources {
-        let source = format!("<< stream\n{plan}\n!^ =>\n    ! print \"before\"\n    ! print (stream.collect ([: 2n plan))\n");
-        let syntax = parser::parse(&source).unwrap();
-        let ready = prepare(&syntax, Mode::Script).unwrap();
-        for optimize in [false, true] {
-            let path = std::env::temp_dir().join(format!(
-                "flux-linear-frontier-{}-{}.jsonl",
-                std::process::id(),
-                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            let mut output = Vec::new();
-            let result = Request::during_strict_test(path.clone(), || {
-                ExecutionBackend::Vm.during(|| {
-                    ready.run_with_host_execution_metrics(
-                        &mut FsInput,
-                        &mut std::io::empty(),
-                        &[],
-                        &mut output,
-                        RuntimeOptions {
-                            optimize,
-                            ..RuntimeOptions::default()
-                        },
-                        true,
-                    )
-                })
-            });
-            let error = result.unwrap_err();
-            assert!(
-                error
-                    .message
-                    .contains("stream source continuation is not VM-owned"),
-                "{error}"
-            );
-            assert_eq!(output, b"before\n", "earlier authored effects are retained");
-            let contents = std::fs::read_to_string(&path).unwrap();
-            std::fs::remove_file(path).unwrap();
-            let row: serde_json::Value = serde_json::from_str(contents.trim()).unwrap();
-            for field in [
-                "hir_eval_entries",
-                "hir_fallback_entries",
-                "hir_root_action_entries",
-                "reference_eval_entries",
-                "reference_reentries_refused",
-            ] {
-                assert_eq!(row[field], 0, "{field}");
-            }
-            assert_eq!(row["paths"]["stream_owned"], 0);
-            assert_eq!(row["paths"]["stream_published"], 0);
-            assert_eq!(row["unsupported_entries"], 1);
-            assert_eq!(row["static_unsupported_entries"], 0);
-            assert_eq!(row["runtime_unsupported_entries"], 1);
         }
     }
 }

@@ -16,6 +16,7 @@ const UNOWNED: &str = r#"!^ =>
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
     for optimize in [false, true] {
         for (source, status, stdout) in [
+            (include_str!("../fixtures/consummatio/preview-stream-demand.flx"), 0, ""),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
@@ -181,36 +182,28 @@ fn vm_only_qualification_cli_and_profiles_execute_without_hir_dispatch() {
 
 #[test]
 fn vm_only_qualification_missing_owner_fails_before_authored_effects() {
-    for (source, refusal) in [
-        (UNOWNED, "VM backend cannot own this program entry"),
-        (
-            include_str!("../fixtures/consummatio/preview-stream-demand.flx"),
-            "stream source continuation is not VM-owned",
-        ),
-    ] {
-        let directory = TempDir::with_script("vm-only-unowned", "unowned.flx", source);
-        for backend in [None, Some("vm"), Some("hir")] {
-            let mut command = flux();
-            if let Some(backend) = backend {
-                command.args(["--backend", backend]);
-            }
-            let output = command
-                .current_dir(directory.path())
-                .arg("unowned.flx")
-                .output()
-                .unwrap();
-            assert!(!output.status.success());
-            assert!(output.stdout.is_empty(), "{output:?}");
-            let stderr = String::from_utf8(output.stderr).unwrap();
-            assert!(
-                stderr.contains(if backend == Some("hir") {
-                    "HIR and Preview are unavailable"
-                } else {
-                    refusal
-                }),
-                "{stderr}"
-            );
+    let directory = TempDir::with_script("vm-only-unowned", "unowned.flx", UNOWNED);
+    for backend in [None, Some("vm"), Some("hir")] {
+        let mut command = flux();
+        if let Some(backend) = backend {
+            command.args(["--backend", backend]);
         }
+        let output = command
+            .current_dir(directory.path())
+            .arg("unowned.flx")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(if backend == Some("hir") {
+                "HIR and Preview are unavailable"
+            } else {
+                "VM backend cannot own this program entry"
+            }),
+            "{stderr}"
+        );
     }
 }
 

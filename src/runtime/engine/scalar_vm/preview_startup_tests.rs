@@ -79,13 +79,7 @@ fn preview_legacy_demand_startup_preserves_work_effects_cancellation_and_first_f
                 }
             }
             assert!(reached);
-            let strict = basic(ExecutionBackend::Vm, 1_000_000);
-            assert!(strict.1.is_empty());
-            assert!(strict
-                .0
-                .unwrap_err()
-                .message
-                .contains("stream source continuation is not VM-owned"));
+            assert_eq!(basic(ExecutionBackend::Vm, 1_000_000), expected);
 
             let poll = |backend: ExecutionBackend, cutoff| {
                 let mut output = Vec::new();

@@ -1,11 +1,11 @@
-//! A real runtime protocol decline is observable after a VM-owned prefix;
-//! resource/domain failures do not manufacture unsupported-route witnesses.
+//! Check owned runtime routes and their publication, including failures that
+//! must preserve the authored prefix and the first diagnostic.
 #[cfg(feature = "backend-audit")]
 use crate::support::{configure_execution, flux, TempDir};
 
 #[cfg(feature = "backend-audit")]
 #[test]
-fn runtime_route_decline_records_its_typed_native_preflight_boundary() {
+fn dependent_stream_collection_records_owned_graph_callbacks() {
     let source = r#"<< stream
 plan := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]
 !^ =>
@@ -13,7 +13,7 @@ plan := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]
     ! print (stream.collect plan)
     ! print "after"
 "#;
-    let directory = TempDir::with_script("consummatio-runtime-route", "main.flx", source);
+    let directory = TempDir::with_script("consummatio-dependent-stream", "main.flx", source);
     for optimize in [false, true] {
         let sidecar = directory.join(if optimize {
             "optimized.jsonl"
@@ -30,18 +30,21 @@ plan := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]
             .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
             .output()
             .unwrap();
-        assert!(!output.status.success());
-        assert_eq!(output.stdout, b"before\n");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"before\n[1 1 2 2]\nafter\n");
         let raw = std::fs::read_to_string(sidecar).unwrap();
         assert_eq!(raw.lines().count(), 1);
         let row: serde_json::Value = serde_json::from_str(raw.trim()).unwrap();
         assert_eq!(row["backend"], "vm");
         assert!(row["vm_instructions"].as_u64().unwrap() > 0);
-        assert_eq!(row["unsupported_entries"], 1);
+        assert_eq!(row["unsupported_entries"], 0);
         assert_eq!(row["static_unsupported_entries"], 0);
-        assert_eq!(row["runtime_unsupported_entries"], 1);
-        assert_eq!(row["paths"]["stream_owned"], 0);
-        assert_eq!(row["paths"]["stream_published"], 0);
+        assert_eq!(row["runtime_unsupported_entries"], 0);
+        assert_eq!(row["paths"]["stream_owned"], 1);
+        assert_eq!(row["paths"]["stream_published"], 1);
+        assert_eq!(row["paths"]["stream_pull"], 4);
+        assert_eq!(row["paths"]["stream_callback_entered"], 6);
+        assert_eq!(row["paths"]["stream_callback_returned"], 6);
         for key in [
             "hir_eval_entries",
             "hir_fallback_entries",

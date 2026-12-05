@@ -297,6 +297,7 @@ impl Graph {
         plan: Rc<Plan>,
         eval: &mut Eval<'_>,
         span: Span,
+        verify: impl FnOnce(&Plan, &Eval<'_>) -> R<()>,
     ) -> R<()> {
         let prefix = self.row(row).child_prefix();
         if prefix + usize::from(plan.node().shape.depth) > STAGES {
@@ -305,6 +306,7 @@ impl Graph {
                 "stream plan stage limit exceeded by a dependent generator",
             ));
         }
+        verify(&plan, eval)?;
         let cursor = Cursor::open(&plan, eval, span)?;
         let inner = self.push(Row::new(cursor, prefix), span)?;
         self.row_mut(row)
@@ -327,7 +329,7 @@ impl Graph {
                 GraphStep::Generate { row, demand } => {
                     let (callback, signature, span) = generator_callback(&demand.owner)?;
                     let value = unary(eval, callback, signature, demand.argument, span)?;
-                    step = self.accept_generator(row, demand.owner, eval, value)?;
+                    step = self.accept_generator(row, demand.owner, eval, value, |_, _| Ok(()))?;
                 }
             }
         }
@@ -372,6 +374,7 @@ impl Graph {
         owner: Rc<Plan>,
         eval: &mut Eval<'_>,
         value: V,
+        verify: impl FnOnce(&Plan, &Eval<'_>) -> R<()>,
     ) -> R<GraphStep> {
         let (_, _, span) = generator_callback(&owner)?;
         self.require_active(row, span)?;
@@ -390,7 +393,7 @@ impl Graph {
         let V::Stream(plan) = value else {
             return Err(invariant(span, "stream generator returned a non-stream"));
         };
-        self.open_generator(row, plan, eval, span)?;
+        self.open_generator(row, plan, eval, span, verify)?;
         self.drive(row, Signal::Source, eval)
     }
 
@@ -565,71 +568,76 @@ pub(in crate::hir_eval) enum GraphCollectStep {
     },
 }
 
+enum GraphReturn {
+    Stage(StageReturn),
+    Generator(Rc<Plan>),
+}
+
 pub(in crate::hir_eval) struct GraphCollectPending {
     collect: GraphCollect,
     row: usize,
-    resume: StageReturn,
+    resume: GraphReturn,
+}
+
+fn check_plan(
+    plan: &Plan,
+    eval: &Eval<'_>,
+    mut check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
+) -> R<()> {
+    let proof = walk_plan(plan, |node| {
+        let result = match &node.kind {
+            Kind::Then { step, .. } => match step {
+                Step::Map {
+                    callback,
+                    signature,
+                }
+                | Step::Filter {
+                    callback,
+                    signature,
+                }
+                | Step::TakeWhile {
+                    callback,
+                    signature,
+                } => check(callback, signature, node.span, eval),
+                Step::Scan(scan) => check(&scan.callback, &scan.signature, node.span, eval),
+                _ => Ok(()),
+            },
+            Kind::Iterate {
+                callback,
+                signature,
+                ..
+            }
+            | Kind::Unfold {
+                callback,
+                signature,
+                ..
+            } => check(callback, signature, node.span, eval),
+            Kind::FlatMap {
+                callback,
+                signature,
+                ..
+            } => check(callback, signature, node.span, eval),
+            _ => Ok(()),
+        };
+        match result {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(error) => ControlFlow::Break(error),
+        }
+    });
+    if let ControlFlow::Break(error) = proof {
+        return Err(error);
+    }
+    Ok(())
 }
 
 impl GraphCollect {
-    pub(in crate::hir_eval) fn unsupported(plan: &Plan) -> Option<Span> {
-        match walk_plan(plan, |node| match node.kind {
-            Kind::FlatMap { .. } => ControlFlow::Break(node.span),
-            _ => ControlFlow::Continue(()),
-        }) {
-            ControlFlow::Break(span) => Some(span),
-            ControlFlow::Continue(()) => None,
-        }
-    }
-
     pub(in crate::hir_eval) fn open(
         plan: &Rc<Plan>,
         eval: &mut Eval<'_>,
         span: Span,
-        mut check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
+        check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
     ) -> R<Self> {
-        let proof = walk_plan(plan, |node| {
-            let result = match &node.kind {
-                Kind::Then { step, .. } => match step {
-                    Step::Map {
-                        callback,
-                        signature,
-                    }
-                    | Step::Filter {
-                        callback,
-                        signature,
-                    }
-                    | Step::TakeWhile {
-                        callback,
-                        signature,
-                    } => check(callback, signature, node.span, eval),
-                    Step::Scan(scan) => check(&scan.callback, &scan.signature, node.span, eval),
-                    _ => Ok(()),
-                },
-                Kind::Iterate {
-                    callback,
-                    signature,
-                    ..
-                }
-                | Kind::Unfold {
-                    callback,
-                    signature,
-                    ..
-                } => check(callback, signature, node.span, eval),
-                Kind::FlatMap { .. } => Err(invariant(
-                    node.span,
-                    "stream source continuation is not VM-owned",
-                )),
-                _ => Ok(()),
-            };
-            match result {
-                Ok(()) => ControlFlow::Continue(()),
-                Err(error) => ControlFlow::Break(error),
-            }
-        });
-        if let ControlFlow::Break(error) = proof {
-            return Err(error);
-        }
+        check_plan(plan, eval, check)?;
         let cursor = Cursor::open(plan, eval, span)?;
         Ok(Self {
             graph: Graph::open(cursor, span)?,
@@ -656,11 +664,15 @@ impl GraphCollect {
                         SharedValues::from_tracked(self.values),
                     )));
                 }
-                GraphStep::Generate { demand, .. } => {
-                    return Err(invariant(
-                        demand.owner.node().span,
-                        "stream source continuation is not VM-owned",
-                    ));
+                GraphStep::Generate { row, demand } => {
+                    return Ok(GraphCollectStep::Call {
+                        arguments: CollectArguments::Unary(demand.argument),
+                        pending: GraphCollectPending {
+                            collect: self,
+                            row,
+                            resume: GraphReturn::Generator(demand.owner),
+                        },
+                    });
                 }
                 GraphStep::Call { row, demand } => {
                     return Ok(GraphCollectStep::Call {
@@ -668,7 +680,7 @@ impl GraphCollect {
                         pending: GraphCollectPending {
                             collect: self,
                             row,
-                            resume: demand.resume,
+                            resume: GraphReturn::Stage(demand.resume),
                         },
                     });
                 }
@@ -679,19 +691,33 @@ impl GraphCollect {
 
 impl GraphCollectPending {
     pub(in crate::hir_eval) fn callback(&self) -> R<(&V, &Type, Span)> {
-        let (callback, signature) = self.resume.callback()?;
-        Ok((callback, signature, self.resume.owner.node().span))
+        match &self.resume {
+            GraphReturn::Stage(resume) => {
+                let (callback, signature) = resume.callback()?;
+                Ok((callback, signature, resume.owner.node().span))
+            }
+            GraphReturn::Generator(owner) => generator_callback(owner),
+        }
     }
 
     pub(in crate::hir_eval) fn accept(
         mut self,
         eval: &mut Eval<'_>,
         value: V,
+        check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
     ) -> R<GraphCollectStep> {
-        let step = self
-            .collect
-            .graph
-            .accept(self.row, self.resume, eval, value)?;
+        let step = match self.resume {
+            GraphReturn::Stage(resume) => {
+                self.collect.graph.accept(self.row, resume, eval, value)?
+            }
+            GraphReturn::Generator(owner) => self.collect.graph.accept_generator(
+                self.row,
+                owner,
+                eval,
+                value,
+                |plan, eval| check_plan(plan, eval, check),
+            )?,
+        };
         self.collect.advance(step, eval)
     }
 }
