@@ -102,6 +102,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "array [2] [1 5]\n?1 2\n?0\n?0\n6\narray [3 2] [1 4 2 5 3 6]\narray [0 2] []\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/dense-single-axis.flx"),
+                0,
+                "array [2] [?1 13 ?1 24]\narray [2] [1b 1b]\narray [3 2] [7 7 71 72 713 724]\narray [2 2] [1 13 2 24]\narray [2 2] [1 2 4 6]\narray [2] [4 6]\narray [2] [?0 ?0]\narray [2 1] [7 7]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

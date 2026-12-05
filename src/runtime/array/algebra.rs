@@ -82,7 +82,7 @@ pub(super) fn last_axis(input: &Dense, span: Span) -> R<usize> {
     })
 }
 
-pub(super) fn axis(index: &V, input: &Dense, span: Span) -> R<usize> {
+pub(in crate::hir_eval) fn axis(index: &V, input: &Dense, span: Span) -> R<usize> {
     exact_index(index)
         .map_err(|e| error(span, e))?
         .checked_sub(1)
@@ -90,7 +90,8 @@ pub(super) fn axis(index: &V, input: &Dense, span: Span) -> R<usize> {
         .ok_or_else(|| error(span, "array axis must be within the one-based rank"))
 }
 
-pub(super) enum LaneOp<'a> {
+#[derive(Clone, Copy)]
+pub(in crate::hir_eval) enum LaneOp<'a> {
     Intrinsic(CoreOp, &'a Type),
     Reduce {
         callback: &'a V,
@@ -109,13 +110,66 @@ pub(super) enum LaneOp<'a> {
     },
 }
 
-pub(super) fn along_axis(
+pub(in crate::hir_eval) enum AxisPreparation {
+    Complete(V),
+    Lanes(SingleAxisLanes),
+}
+
+pub(in crate::hir_eval) struct SingleAxisLanes {
+    shape: Rc<[usize]>,
+    pub(in crate::hir_eval) width: usize,
+    lanes: usize,
+    stride: usize,
+    output_width: usize,
+    scatter: bool,
+    output: Vec<V>,
+    lease: resources::MemoryReservation,
+    next: usize,
+    checkpoint: crate::hir_eval::cancellation::Periodic,
+}
+
+impl SingleAxisLanes {
+    pub(in crate::hir_eval) fn begin(&mut self, span: Span) -> R<Option<usize>> {
+        if self.next == self.lanes {
+            return Ok(None);
+        }
+        self.checkpoint.step().map_err(|why| error(span, why))?;
+        let lane = self.next;
+        self.next += 1;
+        Ok(Some(lane))
+    }
+
+    fn base(&self, lane: usize, width: usize) -> usize {
+        (lane / self.stride) * width * self.stride + lane % self.stride
+    }
+
+    pub(in crate::hir_eval) fn value(&self, input: &Dense, lane: usize, item: usize) -> V {
+        input.value(self.base(lane, self.width) + item * self.stride)
+    }
+
+    pub(in crate::hir_eval) fn emit(&mut self, lane: usize, item: usize, value: V) {
+        if self.scatter {
+            let index = self.base(lane, self.output_width) + item * self.stride;
+            self.output[index] = value;
+        } else {
+            self.output.push(value);
+        }
+    }
+
+    pub(in crate::hir_eval) fn finish(self, span: Span) -> R<V> {
+        Dense::pack_values_reserved(self.shape, self.output, self.lease, span)
+    }
+}
+
+// Both backends use the original packed eligibility before falling back to
+// the ordered callback schedule. A packed kernel never enters authored code.
+pub(in crate::hir_eval) fn prepare_single_axis(
     input: &Dense,
     axis: usize,
     op: LaneOp<'_>,
     eval: &mut Eval<'_>,
     span: Span,
-) -> R<V> {
+) -> R<AxisPreparation> {
     let width = input.shape[axis];
     let seeded_scan = matches!(op, LaneOp::Seeded { scan: true, .. });
     let inclusive = matches!(op, LaneOp::Inclusive { .. });
@@ -131,13 +185,13 @@ pub(super) fn along_axis(
     // be large), but a zero-width axis may still have nonempty output lanes.
     let n = volume(&shape, span)?;
     if n == 0 {
-        return Dense::pack(shape.into(), [].into(), span);
+        return Dense::pack(shape.into(), [].into(), span).map(AxisPreparation::Complete);
     }
     let shape: Rc<[usize]> = shape.into();
     if let LaneOp::Intrinsic(op, ty) = op {
         eval.charge_work(input.len().saturating_add(n), span)?;
         if let Some(result) = packed::intrinsic(input, axis, shape.clone(), op, ty, span) {
-            return result;
+            return result.map(AxisPreparation::Complete);
         }
     }
     if let LaneOp::Seeded {
@@ -150,38 +204,58 @@ pub(super) fn along_axis(
     {
         let plan = packed::ScanPlan::new(input, axis, shape.clone(), scan, span);
         if let Some(result) = packed::seeded(plan, (item, accumulator), (callback, seed), eval) {
-            return result;
+            return result.map(AxisPreparation::Complete);
         }
     }
     if let LaneOp::Reduce { callback, item } = op {
         let plan = packed::ScanPlan::new(input, axis, shape.clone(), false, span);
         if let Some(result) = packed::unseeded(plan, item, callback, eval) {
-            return result;
+            return result.map(AxisPreparation::Complete);
         }
     }
     let lease = resources::reserve_for::<V>(n).map_err(|message| error(span, message))?;
     let output_width = width + usize::from(seeded_scan);
     let lanes = if scan { n / output_width } else { n };
     let stride = input.shape[axis + 1..].iter().product::<usize>();
-    let base = |lane, len| (lane / stride) * len * stride + lane % stride;
     let scatter = scan && stride != 1;
-    let mut result = if scatter {
+    let result = if scatter {
         vec![V::Unit; n]
     } else {
         Vec::with_capacity(n)
     };
-    let emit = |result: &mut Vec<V>, index, value| {
-        if scatter {
-            result[index] = value;
-        } else {
-            result.push(value);
-        }
+    Ok(AxisPreparation::Lanes(SingleAxisLanes {
+        shape,
+        width,
+        lanes,
+        stride,
+        output_width,
+        scatter,
+        output: result,
+        lease,
+        next: 0,
+        checkpoint: crate::hir_eval::cancellation::Periodic::new(),
+    }))
+}
+
+pub(super) fn along_axis(
+    input: &Dense,
+    axis: usize,
+    op: LaneOp<'_>,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let mut lanes = match prepare_single_axis(input, axis, op, eval, span)? {
+        AxisPreparation::Complete(value) => return Ok(value),
+        AxisPreparation::Lanes(lanes) => lanes,
     };
-    let checkpoint = crate::hir_eval::cancellation::Periodic::new();
-    for lane in 0..lanes {
-        checkpoint.step().map_err(|e| error(span, e))?;
-        let start = base(lane, width);
-        let mut items = (0..width).map(|i| input.value(start + i * stride));
+    let scan = matches!(
+        op,
+        LaneOp::Inclusive { .. } | LaneOp::Seeded { scan: true, .. }
+    );
+    while let Some(lane) = lanes.begin(span)? {
+        let start = lanes.base(lane, lanes.width);
+        let stride = lanes.stride;
+        let mut items = (0..lanes.width).map(|i| input.value(start + i * stride));
         let value = match op {
             LaneOp::Intrinsic(op, ty) => match op {
                 CoreOp::Sum | CoreOp::Product => {
@@ -189,11 +263,11 @@ pub(super) fn along_axis(
                 }
                 CoreOp::Min | CoreOp::Max => {
                     let Some(mut best) = items.next() else {
-                        result.push(V::Optional(None));
+                        lanes.emit(lane, 0, V::Optional(None));
                         continue;
                     };
                     for item in items {
-                        checkpoint.step().map_err(|e| error(span, e))?;
+                        lanes.checkpoint.step().map_err(|e| error(span, e))?;
                         let cmp = order(&best, &item).map_err(|e| error(span, e))?;
                         if if op == CoreOp::Min {
                             cmp.is_gt()
@@ -208,7 +282,7 @@ pub(super) fn along_axis(
                 CoreOp::All | CoreOp::Any => {
                     let all = op == CoreOp::All;
                     V::Bool(items.try_fold(all, |acc, item| {
-                        checkpoint.step().map_err(|e| error(span, e))?;
+                        lanes.checkpoint.step().map_err(|e| error(span, e))?;
                         let item = as_bool(&item).map_err(|e| error(span, e))?;
                         Ok(if all { acc & item } else { acc | item })
                     })?)
@@ -231,12 +305,11 @@ pub(super) fn along_axis(
                     .next()
                     .ok_or_else(|| invariant(span, "empty checked inclusive scan lane"))?;
                 eval.charge_work(1, span)?;
-                let output = base(lane, width);
-                emit(&mut result, output, acc.clone());
+                lanes.emit(lane, 0, acc.clone());
                 for (i, value) in items.enumerate() {
                     eval.charge_work(1, span)?;
                     acc = eval.apply_dyadic(callback, (acc, item), (value, item), item, span)?;
-                    emit(&mut result, output + (i + 1) * stride, acc.clone());
+                    lanes.emit(lane, i + 1, acc.clone());
                 }
                 acc
             }
@@ -248,9 +321,8 @@ pub(super) fn along_axis(
                 scan,
             } => {
                 let mut acc = seed.clone();
-                let output = base(lane, width + 1);
                 if scan {
-                    emit(&mut result, output, acc.clone());
+                    lanes.emit(lane, 0, acc.clone());
                 }
                 for (i, value) in items.enumerate() {
                     acc = eval.apply_dyadic(
@@ -261,17 +333,17 @@ pub(super) fn along_axis(
                         span,
                     )?;
                     if scan {
-                        emit(&mut result, output + (i + 1) * stride, acc.clone());
+                        lanes.emit(lane, i + 1, acc.clone());
                     }
                 }
                 acc
             }
         };
         if !scan {
-            result.push(value);
+            lanes.emit(lane, 0, value);
         }
     }
-    Dense::pack_values_reserved(shape, result, lease, span)
+    lanes.finish(span)
 }
 
 /// Accumulate each checked product before advancing either operand.  The

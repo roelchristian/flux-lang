@@ -1275,9 +1275,14 @@ impl<'a> Lower<'a> {
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::MultiInput(MultiInputSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes)
-                        if self.strict_action_claims || self.image.complete_callables =>
-                    {
+                    Target::Builtin(
+                        CoreOp::ArrayReduceAxes
+                        | CoreOp::ArrayFoldAxes
+                        | CoreOp::ArrayReduce
+                        | CoreOp::ArrayFold
+                        | CoreOp::ArrayScanAxis
+                        | CoreOp::ArrayInclusiveScanAxis,
+                    ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::AxisReduction(AxisReductionSite::admit(self.source, id)?)
                     }
                     Target::Builtin(CoreOp::DistinctBy)

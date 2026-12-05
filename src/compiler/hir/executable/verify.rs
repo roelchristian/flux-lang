@@ -2057,7 +2057,14 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (
-                        Target::Builtin(CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes),
+                        Target::Builtin(
+                            CoreOp::ArrayReduceAxes
+                            | CoreOp::ArrayFoldAxes
+                            | CoreOp::ArrayReduce
+                            | CoreOp::ArrayFold
+                            | CoreOp::ArrayScanAxis
+                            | CoreOp::ArrayInclusiveScanAxis,
+                        ),
                         Callee::AxisReduction(site),
                     ) if (self.strict_action_claims || self.image.complete_callables)
                         && AxisReductionSite::admit(self.source, id) == Some(site) =>

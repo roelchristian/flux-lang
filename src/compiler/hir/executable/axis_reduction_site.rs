@@ -9,7 +9,10 @@ pub(crate) struct AxisReductionSite {
 
 impl AxisReductionSite {
     pub(super) fn arity(self) -> usize {
-        if self.operation == CoreOp::ArrayFoldAxes {
+        if matches!(
+            self.operation,
+            CoreOp::ArrayFoldAxes | CoreOp::ArrayFold | CoreOp::ArrayScanAxis
+        ) {
             4
         } else {
             3
@@ -20,8 +23,15 @@ impl AxisReductionSite {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
-        if !matches!(operation, CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes)
-            || call.lift().is_some()
+        if !matches!(
+            operation,
+            CoreOp::ArrayReduceAxes
+                | CoreOp::ArrayFoldAxes
+                | CoreOp::ArrayReduce
+                | CoreOp::ArrayFold
+                | CoreOp::ArrayScanAxis
+                | CoreOp::ArrayInclusiveScanAxis
+        ) || call.lift().is_some()
             || source.node(origin).callee_type.is_some()
             || !call.source_operation_matches(ir)
         {

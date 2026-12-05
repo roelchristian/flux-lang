@@ -1,0 +1,17 @@
+<< arr
+append(acc:z,item:z):z := + (* acc 10z) item
+flip(flag:b,item:z):b := /= flag (= (% item 2z) 0z)
+a := form [2n 2n] [1z 2z 3z 4z]
+view := arr.axes [2n 1n] a
+empty:[z] := []
+zero_width := form [2n 0n] empty
+reduced := arr.red 2n &append view
+!^ =>
+    ! print reduced
+    ! print (arr.fold 2n &flip 0b a)
+    ! print (arr.scana 1n &append 7z a)
+    ! print (append\[2] view)
+    ! print (+\[1] a)
+    ! print (arr.fold 1n &+ 0z a)
+    ! print (arr.red 2n &append zero_width)
+    ! print (arr.scana 2n &append 7z zero_width)
