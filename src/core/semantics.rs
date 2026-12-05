@@ -302,6 +302,8 @@ fn callback_free(op: CoreOp) -> bool {
             | ParquetWrite
             | CsvDecode
             | CsvEncode
+            | JsonDecode
+            | JsonEncode
             // Post-operand construction only. Shape and schema failures
             // remain checked and this does not authorize folding operands.
             | ArrayForm

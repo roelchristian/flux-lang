@@ -20,6 +20,15 @@ impl NativeCallableContract {
     /// later partial application. Templates are admitted only at source;
     /// invocation must supply a closed checked instance.
     pub(crate) fn admit(operation: CoreOp, signature: &Type, template: bool) -> Option<Self> {
+        Self::admit_in(None, operation, signature, template)
+    }
+
+    pub(crate) fn admit_in(
+        program: Option<&HirProgram>,
+        operation: CoreOp,
+        signature: &Type,
+        template: bool,
+    ) -> Option<Self> {
         let spec = crate::builtins::for_operation(operation)?;
         // Format options require the source literal checked at a direct leaf.
         if spec.availability != Availability::Runtime
@@ -44,11 +53,17 @@ impl NativeCallableContract {
         if Self::value_transport(operation, &inputs, output, template) {
             return Some(Self::ValueTransport);
         }
-        if contract.effect == Effect::Pure
-            && crate::hir::NativeKernelSite::leaf_signature_domain(
+        let leaf = if matches!(
+            operation,
+            CoreOp::CsvDecode | CoreOp::CsvEncode | CoreOp::JsonDecode | CoreOp::JsonEncode
+        ) {
+            super::super::kernel_call::codec_signature(program, operation, &inputs, output)
+        } else {
+            crate::hir::NativeKernelSite::leaf_signature_domain(
                 operation, &inputs, output, template,
             )
-        {
+        };
+        if contract.effect == Effect::Pure && leaf {
             return Some(Self::Leaf);
         }
         Self::host_constructor(operation, &inputs, output, template)

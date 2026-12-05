@@ -1,0 +1,27 @@
+<< json
+<< csv
+
+entry :: { amount:z, price:d, tag:?s }
+observation ::
+    value : q
+    note : ?s
+
+decode_json : s -> entry^jsonerr := &json.decode
+decode_csv : s -> #observation^csverr := &csv.decode
+receipt : entry^jsonerr := json.decode "{\"tag\":null,\"price\":12.50,\"amount\":340282366920938463463374607431768211457}"
+bad_json : entry^jsonerr := @ decode_json "{"
+rows : #observation^csverr := @ decode_csv "note,value\n,17/6\n"
+bad_csv : #observation^csverr := csv.decode "note,value\nx,bad\nshort\n"
+
+!^ =>
+    ! print (^ =>
+        row := ^? receipt
+        ^? json.encode row
+    )
+    ! print bad_json
+    ! print (^ =>
+        t := ^? rows
+        encoded := ^? csv.encode t
+        == encoded "value,note\r\n17/6,\r\n"
+    )
+    ! print bad_csv

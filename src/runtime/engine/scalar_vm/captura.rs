@@ -106,8 +106,13 @@ pub(super) fn instantiate_native_reference(
 /// A native value call uses the same complete contract for a direct dynamic
 /// application and for a native-demand callback. Neither a matching runtime
 /// tag nor a partial prefix grants permission to invoke authored code.
-pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span: Span) -> R<bool> {
-    checked_core_callable(callable, signature, false, span)
+pub(super) fn checked_native_core_callable(
+    program: Option<&HirProgram>,
+    callable: &V,
+    signature: &Type,
+    span: Span,
+) -> R<bool> {
+    checked_core_callable(program, callable, signature, false, span)
 }
 
 /// Only a complete consumer scheduler can use this proof. Ordinary native
@@ -124,7 +129,7 @@ pub(super) fn checked_fold_callback(callable: &V, signature: &Type, span: Span) 
     {
         return Ok(false);
     }
-    checked_core_callable(callable, signature, true, span)?;
+    checked_core_callable(None, callable, signature, true, span)?;
     Ok(true)
 }
 
@@ -143,6 +148,7 @@ pub(super) fn is_saturated_action_map(callable: &V) -> bool {
 }
 
 fn checked_core_callable(
+    program: Option<&HirProgram>,
     callable: &V,
     signature: &Type,
     demand_continuation: bool,
@@ -175,10 +181,18 @@ fn checked_core_callable(
             || *operation == CoreOp::ActionMap
                 && crate::hir::executable::action_map_reference(declared));
     if count >= spec.arity
+        || *operation == CoreOp::CsvDecode
+            && (schema.is_none()
+                || program
+                    .and_then(|source| source.instance_schema(declared))
+                    .as_ref()
+                    != schema.as_ref())
         || !verified_fold
             && !verified_map
-            && crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
-                .is_none()
+            && crate::hir::executable::NativeCallableContract::admit_in(
+                program, *operation, declared, false,
+            )
+            .is_none()
         || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
         || fun
             .instance
@@ -336,7 +350,7 @@ impl Machine<'_> {
             | Function::Constructor(..)
             | Function::LinearSolver(_) => {
                 let partial = if matches!(fun.code, Function::Core(..)) {
-                    checked_native_core_callable(&callable, &signature, span)?
+                    checked_native_core_callable(Some(eval.p), &callable, &signature, span)?
                 } else {
                     matches!(&fun.code, Function::Constructor(_, arity)
                         if fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 < *arity)
@@ -379,7 +393,7 @@ impl Machine<'_> {
         };
         let owner = crate::hir::executable::ContextSite::action_functor(source);
         if !is_saturated_action_map(&callable)
-            || checked_core_callable(&callable, signature, true, span)?
+            || checked_core_callable(Some(eval.p), &callable, signature, true, span)?
             || !owner.owns_dynamic_origin(eval.p)
         {
             return Err(invalid());
@@ -415,7 +429,7 @@ impl Machine<'_> {
         span: Span,
     ) -> R<super::native_demand::NativeStep> {
         let invalid = || invariant(span, "invalid verified map saturation");
-        if checked_core_callable(&callable, signature, true, span)? {
+        if checked_core_callable(Some(eval.p), &callable, signature, true, span)? {
             return Err(invalid());
         }
         let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {

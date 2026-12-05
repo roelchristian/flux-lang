@@ -2,6 +2,7 @@
 mod capabilities;
 mod constructors;
 mod context;
+mod json_schema;
 mod nominal_traversal;
 pub(crate) use capabilities::{
     minimal_requirements, nominal_context_requirements, valid_nominal_context_scheme, Capabilities,
@@ -9,6 +10,7 @@ pub(crate) use capabilities::{
 };
 pub(crate) use constructors::{checked_nominal_payload, ConstructorHeadRef};
 pub use constructors::{ConstructorHead, FixedNominalHead};
+pub(crate) use json_schema::json_decodable;
 mod display;
 mod lens;
 

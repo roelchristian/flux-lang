@@ -1983,3 +1983,41 @@ fn household_values_verify_standard_error_identity() {
         false,
     ));
 }
+
+#[test]
+fn data_codecs_preserve_schema_order_and_typed_failures() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/data-codecs.flx"),
+        b"ok {\"amount\":340282366920938463463374607431768211457,\"price\":12.50,\"tag\":null}\nerr invalidjson EOF while parsing an object at line 1 column 1\nok 1b\nerr rowerr 3\n",
+    );
+}
+
+#[test]
+fn data_codecs_reject_reordered_csv_layout_evidence() {
+    use crate::hir::{ExecutionIr, NativeKernelSite, TableSchema};
+
+    let parsed = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/data-codecs.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let origin = source
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                &node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::CsvDecode), _)
+            )
+        })
+        .map(ExprId)
+        .unwrap();
+    assert!(NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(&source), origin).is_some());
+    let schema = source.arena[origin.0].table_schema.as_mut().unwrap();
+    let TableSchema::Named(fields) = std::rc::Rc::make_mut(schema) else {
+        unreachable!()
+    };
+    fields.swap(0, 1);
+    assert!(NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(&source), origin).is_none());
+}

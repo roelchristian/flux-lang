@@ -287,7 +287,11 @@ pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId, open_rows: boo
     }
     match node.kind {
         ExprKind::Reference(Target::Builtin(op)) => {
-            NativeCallableContract::admit(op, &node.ty, true).is_some()
+            let schema_verified = op != CoreOp::CsvDecode
+                || node.table_schema.is_some()
+                    && source.instance_schema(&node.ty) == node.table_schema;
+            (schema_verified
+                && NativeCallableContract::admit_in(Some(source), op, &node.ty, true).is_some())
                 || StreamSite::fold_reference(op, &node.ty).is_some()
         }
         ExprKind::Reference(Target::Constructor(ctor)) => {

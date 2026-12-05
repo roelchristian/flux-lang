@@ -1,6 +1,9 @@
 //! A native call's source-bound metadata, borrowed from admitted HIR.
 //! This is not permission to execute earlier, skip operands, or force a value.
-use super::{CoreOp, ExecutionIr, ExprId, ExprKind, ExprNode, LiftMode, Span, TableSchema, Target};
+use super::{
+    CoreOp, ExecutionIr, ExprId, ExprKind, ExprNode, HirProgram, LiftMode, Span, TableSchema,
+    Target,
+};
 use crate::{
     core::operation::Operation,
     types::{Prim, Type},
@@ -40,6 +43,8 @@ fn household_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bo
     }
 }
 
+mod codecs;
+pub(super) use codecs::codec_signature;
 mod host_constructor;
 mod seeded;
 mod tabular_transport;
@@ -639,7 +644,25 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        if !Self::leaf_signature_domain(operation, &inputs, call.result(), template) {
+        let verified = if matches!(
+            operation,
+            CoreOp::CsvDecode | CoreOp::CsvEncode | CoreOp::JsonDecode | CoreOp::JsonEncode
+        ) {
+            let program = ir.program();
+            let schema_verified = if operation == CoreOp::CsvDecode {
+                call.schema().is_some()
+                    && program.instance_schema(call.result()).as_ref() == call.schema()
+            } else {
+                call.schema().is_none()
+            };
+            call.lift().is_none()
+                && call.source_operation_matches(ir)
+                && schema_verified
+                && codec_signature(Some(program), operation, &inputs, call.result())
+        } else {
+            Self::leaf_signature_domain(operation, &inputs, call.result(), template)
+        };
+        if !verified {
             return None;
         }
         let contract = spec.execution_contract(&inputs, call.result(), call.lift());
@@ -752,6 +775,12 @@ impl NativeKernelSite {
         output: &Type,
         template: bool,
     ) -> bool {
+        if matches!(
+            operation,
+            CoreOp::CsvDecode | CoreOp::CsvEncode | CoreOp::JsonDecode | CoreOp::JsonEncode
+        ) {
+            return codec_signature(None, operation, inputs, output);
+        }
         if operation.callback_free_household() {
             return household_signature(operation, inputs, output);
         }
