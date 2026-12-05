@@ -1551,6 +1551,11 @@ impl ExecutableModule {
             .or_else(|| self.record_replacement_site(ir, source))
             .or_else(|| super::NativeKernelSite::admit_leaf(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
+            .or_else(|| {
+                self.generic_calls()
+                    .then(|| super::NativeKernelSite::admit_result_transport(ir, source))
+                    .flatten()
+            })
             .or_else(|| super::NativeKernelSite::admit_host_constructor(ir, source))
             .or_else(|| super::NativeKernelSite::admit_tabular_transport(ir, source))
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))

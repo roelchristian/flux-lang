@@ -79,6 +79,10 @@ impl NativeCallableContract {
             (CoreOp::ResOptional, [Type::Result(input, _)], Type::Optional(output)) => {
                 equivalent_type(input, output)
             }
+            (CoreOp::ResultSuccess, [input], Type::Result(output, _)) => {
+                equivalent_type(input, output)
+            }
+            (CoreOp::ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
             (
                 CoreOp::Lookup,
                 [index, Type::Seq(input) | Type::Table(input)],
@@ -266,6 +270,24 @@ mod tests {
             &[&result],
             &output,
             false
+        ));
+        assert!(NativeCallableContract::value_transport(
+            CoreOp::ResOk,
+            &[&result],
+            &Type::Prim(Prim::B),
+            false,
+        ));
+        assert!(NativeCallableContract::value_transport(
+            CoreOp::ResultSuccess,
+            &[&payload],
+            &result,
+            false,
+        ));
+        assert!(!NativeCallableContract::value_transport(
+            CoreOp::ResultSuccess,
+            &[&nominal(8)],
+            &result,
+            false,
         ));
         let variable = Type::Var(7);
         let optional = Type::Optional(Box::new(variable.clone()));

@@ -180,6 +180,18 @@ impl NativeKernelSite {
     /// particular, transporting a nominal/action/callable value does not
     /// authorize executing any operation belonging to that payload.
     pub(crate) fn admit_value_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        Self::value_transport(ir, origin, false)
+    }
+
+    pub(crate) fn admit_result_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        match call.operation() {
+            CoreOp::ResOptional | CoreOp::ResOk => Self::value_transport(ir, origin, true),
+            _ => None,
+        }
+    }
+
+    fn value_transport(ir: ExecutionIr<'_>, origin: ExprId, template: bool) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         if call.lift().is_some()
             || call.source.callee_type.is_some()
@@ -197,7 +209,7 @@ impl NativeKernelSite {
             call.operation(),
             &inputs,
             call.result(),
-            false,
+            template,
         )
         .then_some(Self {
             origin,

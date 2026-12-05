@@ -92,8 +92,8 @@
           "reason": "A complete query constructor image does not establish ownership of later callback demand."
         },
         {
-          "reproduction": "Run the mandatory fixed finalization.flx corpus case with strict audit at both policies; it uses res.maperr.",
-          "reason": "The Result error-mapping callback protocol is distinct from Optional/Result success Map and remains unqualified."
+          "reproduction": "Run the mandatory fixed finalization.flx corpus case with strict audit at both policies.",
+          "reason": "Canonical finalization now runs with no reference entries or refusals and matches HIR output and logical work. The fixed-corpus positive witness requirements and full resource qualification remain open."
         }
       ]
     },
