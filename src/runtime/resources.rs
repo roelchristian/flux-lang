@@ -571,6 +571,11 @@ impl<T> std::ops::DerefMut for TrackedVec<T> {
 }
 
 impl MemoryReservation {
+    pub(super) fn grow(&mut self, bytes: usize) -> super::NumericResult<()> {
+        self.absorb(self.additional(bytes)?);
+        Ok(())
+    }
+
     fn empty() -> Self {
         Self {
             reservation: LEDGER.with_borrow(|s| s.as_ref().map(|ledger| (Rc::clone(ledger), 0))),

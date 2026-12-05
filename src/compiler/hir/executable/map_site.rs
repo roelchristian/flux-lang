@@ -278,7 +278,7 @@ pub(super) fn leaf_reference(
     source: &HirProgram,
     origin: ExprId,
     open_rows: bool,
-    allow_data_fold: bool,
+    complete_demand: bool,
 ) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
@@ -295,7 +295,7 @@ pub(super) fn leaf_reference(
             ContextSite::admit_reference(source, origin).is_some()
         }
         ExprKind::Reference(Target::Builtin(op)) => {
-            if !allow_data_fold && matches!(op, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil) {
+            if !complete_demand && matches!(op, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil) {
                 return false;
             }
             let schema_verified = op != CoreOp::CsvDecode
@@ -304,6 +304,9 @@ pub(super) fn leaf_reference(
             (schema_verified
                 && NativeCallableContract::admit_in(Some(source), op, &node.ty, true).is_some())
                 || StreamSite::fold_reference(op, &node.ty).is_some()
+                || complete_demand
+                    && node.table_schema.is_none()
+                    && ReductionReference::admit(op, &node.ty).is_some()
         }
         ExprKind::Reference(Target::Constructor(ctor)) => {
             constructor_reference_arity(source, ctor, &node.ty).is_some()

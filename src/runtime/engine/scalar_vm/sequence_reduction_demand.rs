@@ -90,7 +90,7 @@ pub(super) fn prepare_sequence_reduction(
     eval: &mut Eval<'_>,
     operation: CoreOp,
     (reducer, source): (V, SharedValues<V>),
-    signature: impl FnOnce(&Eval<'_>) -> Type,
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
     span: Span,
 ) -> R<(NativeFamily, NativeStep)> {
     let scan = operation == CoreOp::InclusiveScan;
@@ -112,7 +112,7 @@ pub(super) fn prepare_sequence_reduction(
             NativeStep::Done(V::Optional(source.first().cloned().map(Rc::new)))
         }
     } else {
-        let signature = signature(eval);
+        let (signature, signature_storage) = signature(eval);
         let output = if scan {
             let prefix = ValueBuilder::try_slots(source.len()).map_err(|why| error(span, why))?;
             eval.charge_work(1, span)?;
@@ -126,7 +126,7 @@ pub(super) fn prepare_sequence_reduction(
             output,
             reducer,
             signature,
-            signature_storage: None,
+            signature_storage,
             next: 1,
             span,
         }
@@ -167,7 +167,12 @@ impl Machine<'_> {
             eval,
             site.operation,
             (reducer, source),
-            |eval| eval.type_at(&eval.p.node(*callback).ty, self.active.env),
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(*callback).ty, self.active.env),
+                    None,
+                )
+            },
             span,
         )?;
         self.advance_native(eval, destination, family, step, None, span)

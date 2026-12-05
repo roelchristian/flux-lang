@@ -227,7 +227,12 @@ impl Machine<'_> {
             eval,
             site.operation,
             &args,
-            |eval| eval.type_at(&eval.p.node(callback).ty, self.active.env),
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(callback).ty, self.active.env),
+                    None,
+                )
+            },
             |eval| eval.type_at(&eval.p.node(input).ty, self.active.env),
             span,
         )?;
@@ -246,7 +251,7 @@ pub(super) fn prepare_axis_reduction(
     eval: &mut Eval<'_>,
     operation: CoreOp,
     args: &[V],
-    callback_type: impl FnOnce(&Eval<'_>) -> Type,
+    callback_type: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
     input_type: impl FnOnce(&Eval<'_>) -> Type,
     span: Span,
 ) -> R<NativeStep> {
@@ -265,7 +270,7 @@ pub(super) fn prepare_axis_reduction(
     // Witnessed dispatch and dense kernel entry are separate charges.
     eval.tick(span)?;
     eval.tick(span)?;
-    let signature = callback_type(eval);
+    let (signature, argument_storage) = callback_type(eval);
     let mut state = if matches!(operation, CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes) {
         let axes = axis_value.ok_or_else(invalid)?;
         let lanes = ReductionLanes::new(axes, input, false, eval, span)?;
@@ -317,11 +322,19 @@ pub(super) fn prepare_axis_reduction(
         }
     };
     if let Some(pair) = state.next(eval, None, span)? {
-        let bytes = type_heap_bytes(&signature)
-            .map_err(|why| error(span, why))?
-            .checked_add(size_of::<AxisReductionPending>())
-            .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?;
-        let storage = resources::reserve(bytes).map_err(|why| error(span, why))?;
+        let fail = |why| error(span, why);
+        let storage = if let Some(mut storage) = argument_storage {
+            storage
+                .grow(size_of::<AxisReductionPending>())
+                .map_err(fail)?;
+            storage
+        } else {
+            let bytes = type_heap_bytes(&signature)
+                .map_err(fail)?
+                .checked_add(size_of::<AxisReductionPending>())
+                .ok_or_else(|| fail(resources::TRACKED_MEMORY_LIMIT))?;
+            resources::reserve(bytes).map_err(fail)?
+        };
         Box::new(AxisReductionPending {
             state,
             span,

@@ -271,37 +271,20 @@ impl Machine<'_> {
                             "dynamic Action has no verified constructor origin",
                         ));
                     }
-                    let eager_map = super::captura::is_saturated_eager_map(&function);
-                    if eager_map
-                        || super::captura::checked_fold_callback(&function, signature, child_span)?
+                    if let Some(demand) =
+                        self.checked_core_demand(&function, signature, child_span)?
                     {
                         let mark = eval.frames.len();
                         let frame_free = Eval::application_frame_free(&function, 1, Some(output));
                         eval.record(Event::VmContextCallbackEntered);
-                        let (family, step) = if eager_map {
-                            (
-                                NativeFamily::Map,
-                                Self::prepare_saturated_map(
-                                    eval,
-                                    (function, argument),
-                                    signature,
-                                    false,
-                                    child_span,
-                                )?,
-                            )
-                        } else {
-                            (
-                                NativeFamily::StreamFold,
-                                self.prepare_saturated_fold(
-                                    eval,
-                                    (function, argument),
-                                    signature,
-                                    None,
-                                    false,
-                                    child_span,
-                                )?,
-                            )
-                        };
+                        let (family, step) = self.prepare_core_demand(
+                            eval,
+                            demand,
+                            (function, argument),
+                            signature,
+                            false,
+                            child_span,
+                        )?;
                         return self.advance_context_native(
                             eval,
                             force,

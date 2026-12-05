@@ -1,0 +1,27 @@
+<< arr
+digits(a:z,x:z):z := + (* a 10z) x
+fail(a:z,x:z):z := :z (/ a x)
+even_flip(flag:b,x:z):b := /= flag (= (% x 2z) 0z)
+source(items:[z]):![z] := ! =>
+    seen := ! print "source"
+    items
+make_action(f:[z] -> ?z): ![z] -> !?z := @ &@: f
+reduce : [z] -> ?z := @ &@/ &digits
+array := form [2n 2n] [1z 2z 3z 4z]
+view := arr.axes [2n 1n] array
+empty:[z] := []
+zero_width := form [2n 0n] empty
+first_axis := @ &arr.red 1n
+fold_axes := @ &arr.folds [1n 2n]
+!^ =>
+    ! print (@ reduce [1z 2z 3z])
+    ! print (@@ &@/ (&fail, empty), @@ &@/ (&fail, [9z]))
+    ! print (@: reduce [[1z 2z] [] [3z]])
+    ! print (! (@ (make_action reduce) (source [4z 5z])))
+    ! print (@@ &@/ (&digits, view))
+    ! print (@@ first_axis (&digits, view))
+    ! print (@@ &/: (&even_flip, 0b, view))
+    ! print (@@ fold_axes (&digits, 7z, array))
+    ! print (@@ &arr.scan (&digits, 7z, view))
+    ! print (@@ &arr.scana (1n, &digits, 7z, view))
+    ! print (@@ &@/ (&fail, zero_width))
