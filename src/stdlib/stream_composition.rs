@@ -4,7 +4,7 @@ use super::{
     Span, StageDemand, StageReturn, TrackedVec, PLAN_NODES, R, STAGES, V,
 };
 
-use super::{push_collect, CollectArguments, Step};
+use super::{push_collect, resources::MemoryReservation, CollectArguments, Step};
 use crate::{
     hir::{ExprId, HirProgram},
     types::Type,
@@ -571,11 +571,28 @@ pub(in crate::hir_eval) enum GraphDemandStep {
     },
 }
 
+pub(in crate::hir_eval) enum FoldSignature {
+    Source(ExprId),
+    Applied {
+        ty: Type,
+        _memory: MemoryReservation,
+    },
+}
+
+impl FoldSignature {
+    fn ty<'a>(&'a self, program: &'a HirProgram) -> &'a Type {
+        match self {
+            Self::Source(operand) => &program.node(*operand).ty,
+            Self::Applied { ty, .. } => ty,
+        }
+    }
+}
+
 enum Terminal {
     Collect(TrackedVec<V>),
     Fold {
         callback: V,
-        signature: ExprId,
+        signature: FoldSignature,
         accumulator: Option<V>,
     },
 }
@@ -661,13 +678,13 @@ impl GraphDemand {
     pub(in crate::hir_eval) fn fold(
         plan: &Rc<Plan>,
         callback: V,
-        signature: ExprId,
+        signature: FoldSignature,
         seed: V,
         eval: &mut Eval<'_>,
         span: Span,
         mut check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
     ) -> R<Self> {
-        check(&callback, &eval.p.node(signature).ty, span, eval)?;
+        check(&callback, signature.ty(eval.p), span, eval)?;
         Self::open_terminal(
             plan,
             Terminal::Fold {
@@ -748,8 +765,21 @@ impl GraphDemand {
                         Terminal::Collect(values) => {
                             V::Sequence(SharedValues::from_tracked(values))
                         }
-                        Terminal::Fold { accumulator, .. } => accumulator
-                            .ok_or_else(|| invariant(self.span, "stream fold lost its result"))?,
+                        Terminal::Fold {
+                            signature,
+                            accumulator,
+                            ..
+                        } => {
+                            let value = accumulator.ok_or_else(|| {
+                                invariant(self.span, "stream fold lost its result")
+                            })?;
+                            if matches!(signature, FoldSignature::Applied { .. }) {
+                                crate::hir_eval::wide::guard_embedded(value)
+                                    .map_err(|why| error(self.span, why))?
+                            } else {
+                                value
+                            }
+                        }
                     };
                     return Ok(GraphDemandStep::Done(value));
                 }
@@ -795,7 +825,7 @@ impl GraphDemandPending {
                     callback,
                     signature,
                     ..
-                } => Ok((callback, &program.node(*signature).ty, self.demand.span)),
+                } => Ok((callback, signature.ty(program), self.demand.span)),
                 Terminal::Collect(_) => {
                     Err(invariant(self.demand.span, "unexpected fold callback"))
                 }

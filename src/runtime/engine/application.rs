@@ -131,6 +131,32 @@ impl Eval<'_> {
         self.apply_args(f, args, Some(CallArgs::unary(input)), Some(output), span)
     }
 
+    /// Prepare the final operand of an independently checked native demand.
+    /// Retain the same scratch lease as an ordinary saturated core application.
+    pub(super) fn prepare_native_saturation(
+        &mut self,
+        function: Rc<Fun>,
+        argument: V,
+        input: &Type,
+        span: Span,
+    ) -> R<BoundArgs> {
+        self.begin_application(span, true)?;
+        if self.execution_metrics.is_some() && Rc::strong_count(&function) > 1 {
+            self.record(Event::SharedCallableCopy);
+        }
+        let function = Rc::unwrap_or_clone(function);
+        let prefix = function.bound.as_deref().ok_or_else(|| {
+            invariant(span, "verified native saturation lost its argument prefix")
+        })?;
+        admit_args(
+            Some(prefix),
+            CallArgs::unary(argument),
+            std::iter::once(input),
+            false,
+            span,
+        )
+    }
+
     /// Same authored application boundary but never transfers into a Flux
     /// body. Used only by the strict startup join over verified bare fields.
     pub(in crate::hir_eval) fn apply_join_projection(

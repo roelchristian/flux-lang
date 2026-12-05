@@ -72,6 +72,39 @@ impl ExecutableModule {
         })
     }
 
+    pub(crate) fn indirect_demand_return_site(
+        &self,
+        caller: FunctionId,
+        at: Pc,
+    ) -> Option<ReturnSite> {
+        let owner = self.functions.get(caller.0 as usize)?;
+        let resume = Pc(at.0.checked_add(1)?);
+        if !self.generic_calls() || at.0 < owner.start.0 || resume.0 >= owner.end.0 {
+            return None;
+        }
+        let call = self.code.get(at.0 as usize)?;
+        let Instruction::Call {
+            dest,
+            site,
+            resume: Some(after),
+        } = call.op
+        else {
+            return None;
+        };
+        let descriptor = self.sites.get(site.0 as usize)?;
+        let finish = self.code.get(resume.0 as usize)?;
+        (after.0 == resume.0.checked_add(1)?
+            && descriptor.callee == Callee::Indirect
+            && descriptor.operands.len() == 2
+            && finish.source == call.source
+            && finish.op == Instruction::Finish(dest))
+        .then_some(ReturnSite {
+            caller,
+            dest,
+            resume,
+        })
+    }
+
     pub(crate) fn stream_return_site(
         &self,
         caller: FunctionId,

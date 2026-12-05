@@ -9,7 +9,7 @@ use super::{
 use crate::{
     hir::{executable::StreamSite, CoreOp},
     hir_eval::streams::{
-        CollectArguments, CollectCursor, CollectStep, GraphDemand, PendingCollect,
+        CollectArguments, CollectCursor, CollectStep, FoldSignature, GraphDemand, PendingCollect,
         UnsupportedStreamSource,
     },
 };
@@ -174,6 +174,47 @@ fn stream_step(step: CollectStep, tickets: Tickets, eval: &mut Eval<'_>) -> R<Na
 }
 
 impl Machine<'_> {
+    pub(super) fn start_stream_fold(
+        &mut self,
+        eval: &mut Eval<'_>,
+        destination: ReturnSite,
+        [first, second, plan]: [V; 3],
+        seed_position: usize,
+        signature: FoldSignature,
+        span: Span,
+    ) -> R<()> {
+        let V::Stream(plan) = plan else {
+            return Err(invariant(span, "verified fold lost its stream operand"));
+        };
+        let (seed, callback) = if seed_position == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let reader = GraphDemand::fold(
+            &plan,
+            callback,
+            signature,
+            seed,
+            eval,
+            span,
+            |callback, signature, at, eval| {
+                self.checked_native_callable(eval, callback, signature, at)
+                    .map(|_| ())
+            },
+        )?;
+        eval.record(Event::VmOwnedStreamFold);
+        let step = graph::GraphStreamPending::start(reader.step(eval)?, eval, span)?;
+        self.advance_native(
+            eval,
+            destination,
+            NativeFamily::StreamFold,
+            step,
+            None,
+            span,
+        )
+    }
+
     #[inline(never)]
     pub(super) fn stream_operation(
         &mut self,
@@ -225,37 +266,17 @@ impl Machine<'_> {
                 return Err(invariant(span, "stream fold has no generic demand owner"));
             }
             let mut values = args.into_iter();
-            let (Some(first), Some(second), Some(V::Stream(plan)), None) =
+            let (Some(first), Some(second), Some(plan), None) =
                 (values.next(), values.next(), values.next(), values.next())
             else {
                 return Err(invariant(span, "verified fold lost its operands"));
             };
-            let (seed, callback) = if seed_position == 0 {
-                (first, second)
-            } else {
-                (second, first)
-            };
-            let signature = call.operands()[1 - seed_position];
-            let reader = GraphDemand::fold(
-                &plan,
-                callback,
-                signature,
-                seed,
-                eval,
-                span,
-                |callback, signature, at, eval| {
-                    self.checked_native_callable(eval, callback, signature, at)
-                        .map(|_| ())
-                },
-            )?;
-            eval.record(Event::VmOwnedStreamFold);
-            let step = graph::GraphStreamPending::start(reader.step(eval)?, eval, span)?;
-            return self.advance_native(
+            return self.start_stream_fold(
                 eval,
                 destination,
-                NativeFamily::StreamFold,
-                step,
-                None,
+                [first, second, plan],
+                seed_position,
+                FoldSignature::Source(call.operands()[1 - seed_position]),
                 span,
             );
         }

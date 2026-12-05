@@ -272,6 +272,33 @@ startup := stream.foldwith &append 4n (stream.take 1n plan)
     ! print (stream.fold 1n &+ plan)
 "#;
 
+const FOLD_REFERENCE: &str = r#"<< stream
+append(acc:n, item:n):n := + (* 10n acc) item
+curried(acc:n):(n -> n) := \item -> append acc item
+by_seed : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold
+by_reducer : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+first := @ (@ by_seed 4n) &curried
+second := @ (@ by_reducer &append) 4n
+plan := stream.range 1n 3n
+dependent := stream[y ; x: plan, y: stream.range x 2n]
+startup := @ first (stream.take 1n plan)
+!^ =>
+    ! print startup
+    ! print (@ first dependent)
+    ! print (@ second plan)
+    ! print (@ second (stream.take 0n plan))
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const FOLD_REFERENCE_FAULT: &str = r#"<< stream
+bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+held := @ (@ fold &bad) 4n
+!^ =>
+    ! print "before"
+    ! print (@ held (stream.range 1n 2n))
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 const FOLD_PREFIX_FAULT: &str = r#"<< stream
 bad(acc:n):(n -> n) :=
@@ -321,6 +348,8 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
     compare_every_boundary(FOLD, Some(b"41\n4123\n4122334\n41234\n4\n7\n"));
     compare_every_boundary(FOLD_PREFIX_FAULT, Some(b"before\n"));
     compare_every_boundary(FOLD_ITEM_FAULT, Some(b"before\n"));
+    compare_every_boundary(FOLD_REFERENCE, Some(b"41\n4122334\n4123\n4\n"));
+    compare_every_boundary(FOLD_REFERENCE_FAULT, Some(b"before\n"));
     let iterate_fault = ITERATE.replace("+ x 1z", "// 1z (- 1z x)");
     compare_every_boundary(&iterate_fault, Some(b"[]\n"));
     for source in [CALLBACKS, SCANS, NESTED, SHAPE, SUSPENSIONS] {
@@ -353,6 +382,7 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
         MERGE,
         FLATMAP,
         FOLD,
+        FOLD_REFERENCE,
     ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm

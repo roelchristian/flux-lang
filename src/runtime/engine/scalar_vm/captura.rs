@@ -58,6 +58,15 @@ pub(super) fn checked_user_callable(
 /// application and for a native-demand callback. Neither a matching runtime
 /// tag nor a partial prefix grants permission to invoke authored code.
 pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span: Span) -> R<bool> {
+    checked_core_callable(callable, signature, false, span)
+}
+
+fn checked_core_callable(
+    callable: &V,
+    signature: &Type,
+    fold_continuation: bool,
+    span: Span,
+) -> R<bool> {
     use super::super::evidence::{fun_arg, result_type};
     let invalid = || {
         invariant(
@@ -75,12 +84,12 @@ pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span:
     let prefix = fun.bound.as_ref();
     let count = prefix.map_or(0, |bound| bound.values.len());
     let partial = count + 1 < spec.arity;
-    let prefix_only = partial
+    let verified_fold = (partial || fold_continuation)
         && operation.stream_fold_seed().is_some()
         && declared.find_map(Type::variable_id).is_none()
         && crate::hir::executable::StreamSite::fold_reference(*operation, declared).is_some();
     if count >= spec.arity
-        || !prefix_only
+        || !verified_fold
             && crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
                 .is_none()
         || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
@@ -178,6 +187,46 @@ impl Machine<'_> {
                     mark,
                     span,
                 )
+            }
+            Function::Core(operation, ..)
+                if operation.stream_fold_seed().is_some()
+                    && fun
+                        .bound
+                        .as_ref()
+                        .is_some_and(|bound| bound.values.len() == 2) =>
+            {
+                let seed = operation
+                    .stream_fold_seed()
+                    .expect("checked fold operation");
+                checked_core_callable(&callable, &signature, true, span)?;
+                let owner = self
+                    .image
+                    .code
+                    .indirect_demand_return_site(self.active.function, at)
+                    .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
+                    .ok_or_else(|| {
+                        invariant(span, "missing verified indirect fold return owner")
+                    })?;
+                let V::Fun(fun) = callable else {
+                    return Err(invalid());
+                };
+                eval.record(Event::VmIndirectCall);
+                let crate::hir_eval::value::BoundArgs {
+                    values,
+                    mut types,
+                    _memory,
+                } = eval.prepare_native_saturation(fun, argument, input, span)?;
+                // The canonical witnessed stream application charges the
+                // terminal after preparing the complete argument bundle.
+                eval.tick(span)?;
+                let values = values.try_into().map_err(|_| {
+                    invariant(span, "verified indirect stream fold has an invalid width")
+                })?;
+                let signature = crate::hir_eval::streams::FoldSignature::Applied {
+                    ty: types.swap_remove(1 - seed),
+                    _memory,
+                };
+                self.start_stream_fold(eval, owner, values, seed, signature, span)
             }
             // The checked Core contract distinguishes ordinary leaf values
             // from inert host-action construction. Both complete without an

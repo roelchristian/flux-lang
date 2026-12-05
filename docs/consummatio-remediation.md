@@ -172,7 +172,8 @@ The graph cursor verifies callbacks in a generated child against the
 active image before opening it. The dependent depth check remains ahead
 of child preflight. Direct stream fold and foldwith calls reuse that reader
 and the checked two-stage return, including when the prefix executes an
-authored body. First-class stream fold references still need qualification.
+authored body. First-class fold references can saturate through checked unary application.
+Tuple-applied stream fold references still need a verified continuation.
 
 Generic query materialization also covers Project, Filter, Join, and
 Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.
