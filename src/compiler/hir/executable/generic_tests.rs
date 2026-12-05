@@ -816,6 +816,67 @@ summary := df.describe rows
 }
 
 #[test]
+fn generic_table_rows_preserve_schema_across_direct_and_indirect_calls() {
+    compare_instances(
+        r#"
+<< df
+describe(table) := df.describe table
+forward(table) := describe table
+schema(table) := df.schema table
+empty:#.{x:?z} := #[]
+!^ =>
+    ! print (describe #[.{x := 2z} .{x := 4z}])
+    ! print (forward empty)
+    ! print (@ &describe #[(1z, "a") (3z, "b")])
+    ! print (schema #[(1z, "a")])
+"#,
+        b"#[{column := x; type := z; rows := 2; missing := 0; mean := ?1 3}]\n\
+#[{column := x; type := ?z; rows := 0; missing := 0; mean := ?0}]\n\
+#[{column := 1; type := z; rows := 2; missing := 0; mean := ?1 2} {column := 2; type := s; rows := 2; missing := 0; mean := ?0}]\n\
+[(1, z) (2, s)]\n",
+    );
+}
+
+#[test]
+fn generic_table_row_instances_require_structural_and_consistent_rows() {
+    let table = |row| Type::Table(Box::new(row));
+    let variable = table(Type::Var(0));
+    let signature = Type::Tuple(vec![variable.clone(), variable]);
+    assert!(generic_value_template(&signature));
+
+    let row = |fields: &[(&str, Prim)]| {
+        table(Type::Record(crate::types::Row {
+            fields: fields
+                .iter()
+                .map(|(name, ty)| ((*name).into(), Type::Prim(*ty)))
+                .collect(),
+            tail: None,
+        }))
+    };
+    let named = row(&[("x", Prim::Z), ("y", Prim::S)]);
+    let reordered = row(&[("y", Prim::S), ("x", Prim::Z)]);
+    let positional = table(Type::Tuple(vec![Type::Prim(Prim::Z), Type::Prim(Prim::S)]));
+    let forged = table(Type::Prim(Prim::Z));
+
+    assert!(signature_instance(
+        &signature,
+        &Type::Tuple(vec![named.clone(), reordered])
+    ));
+    assert!(signature_instance(
+        &signature,
+        &Type::Tuple(vec![positional.clone(), positional.clone()])
+    ));
+    assert!(!signature_instance(
+        &signature,
+        &Type::Tuple(vec![named, positional])
+    ));
+    assert!(!signature_instance(
+        &signature,
+        &Type::Tuple(vec![forged.clone(), forged])
+    ));
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

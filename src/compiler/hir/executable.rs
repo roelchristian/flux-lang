@@ -809,7 +809,27 @@ fn generic_value_template(ty: &Type) -> bool {
     if variables.is_empty() {
         return false;
     }
-    let arguments = vec![Type::Prim(Prim::Unit); variables.len()];
+    let mut table_rows = std::collections::BTreeSet::new();
+    ty.visit(|part| {
+        if let Type::Table(row) = part {
+            if let Type::Var(id) = row.as_ref() {
+                table_rows.insert(*id);
+            }
+        }
+    });
+    // A unit is a useful witness for a value variable, but cannot be a
+    // table row. Use an empty tuple to test the template's representation;
+    // each actual invocation still checks its own row type.
+    let arguments: Vec<_> = variables
+        .iter()
+        .map(|id| {
+            if table_rows.contains(id) {
+                Type::Tuple(Vec::new())
+            } else {
+                Type::Prim(Prim::Unit)
+            }
+        })
+        .collect();
     Type::instantiate_templates(std::slice::from_ref(ty), &variables, &arguments)
         .is_some_and(|closed| vm_whole_type(&closed[0], true))
 }
@@ -886,8 +906,12 @@ pub(crate) fn signature_instance_in(
             },
             (Type::Seq(a), Type::Seq(b))
             | (Type::Optional(a), Type::Optional(b))
-            | (Type::Action(a), Type::Action(b))
-            | (Type::Table(a), Type::Table(b)) => fit(source, a, b, bindings, heads, rows),
+            | (Type::Action(a), Type::Action(b)) => fit(source, a, b, bindings, heads, rows),
+            (Type::Table(a), Type::Table(b)) => {
+                (!matches!(a.as_ref(), Type::Var(_))
+                    || matches!(b.as_ref(), Type::Record(_) | Type::Tuple(_) | Type::Var(_)))
+                    && fit(source, a, b, bindings, heads, rows)
+            }
             (Type::Fun(a, b), Type::Fun(c, d))
             | (Type::Result(a, b), Type::Result(c, d))
             | (Type::Dict(a, b), Type::Dict(c, d)) => {
