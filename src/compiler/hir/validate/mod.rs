@@ -548,7 +548,10 @@ pub(super) fn scalar_callable_instances(p: &HirProgram) -> Result<(), Error> {
         def.scheme.constraints.iter().any(|constraint| {
             matches!(
                 constraint.class,
-                crate::types::Class::Num | crate::types::Class::Ord | crate::types::Class::Hash
+                crate::types::Class::Num
+                    | crate::types::Class::Ord
+                    | crate::types::Class::Hash
+                    | crate::types::Class::Eq
             )
         })
     }) {

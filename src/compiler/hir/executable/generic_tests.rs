@@ -1041,6 +1041,64 @@ unique : [.{id:z,label:s}] -> [.{id:z,label:s}] => =.[.id]
 }
 
 #[test]
+fn generic_set_operations_use_lexical_equality() {
+    let script = r#"
+<< df
+unique(items:[~a]):[~a] | eq ~a := =. items
+unique_rows(rows:#.{id:~a}):#.{id:~a} | eq ~a := df.distinct rows
+merge_rows(left:#.{id:~a},right:#.{id:~a}):#.{id:~a} | eq ~a := df.union left right
+!^ =>
+    ! print (@ &unique [[1z] [1z] [2z]])
+    ! print (unique_rows #[.{id := "a"} .{id := "a"}])
+    ! print (merge_rows #[.{id := 2z} .{id := 1z}] #[.{id := 1z} .{id := 3z}])
+"#;
+    compare_instances(
+        script,
+        b"[[1] [2]]\n#[{id := a}]\n#[{id := 2} {id := 1} {id := 3}]\n",
+    );
+
+    let parsed = parser::parse(script).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    for def in source.groups.iter().flatten() {
+        if !scalar_evidence::definition(def) {
+            continue;
+        }
+        let admit = |def: &Definition| {
+            super::super::NativeKernelSite::admit_leaf_with_equality(
+                ExecutionIr::from_prepared(source),
+                def.body,
+                |item| scalar_evidence::structural_class(crate::types::Class::Eq, item, Some(def)),
+            )
+        };
+        assert!(admit(def).is_some());
+        let mut forged = def.clone();
+        forged.scheme.constraints[0].class = crate::types::Class::Num;
+        assert!(admit(&forged).is_none());
+    }
+
+    let mut forged = source.clone();
+    let unique = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| {
+            matches!(
+                source.node(def.body).kind,
+                ExprKind::Call(Target::Builtin(CoreOp::Distinct), _)
+            )
+        })
+        .unwrap();
+    let reference = forged.arena.iter_mut().find(|node| {
+        matches!(node.kind, ExprKind::Reference(Target::Symbol(id)) if id == unique.symbol)
+    }).unwrap();
+    let function = Type::Fun(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::Z)));
+    let items = Type::Seq(Box::new(function));
+    reference.ty = Type::Fun(Box::new(items.clone()), Box::new(items));
+    assert!(super::super::validate::scalar_callable_instances(&forged).is_err());
+}
+
+#[test]
 fn relational_sets_preserve_first_occurrences_and_left_schema() {
     compare_instances(
         r#"

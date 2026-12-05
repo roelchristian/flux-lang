@@ -1,6 +1,6 @@
 //! Source-bound selection of the first row for each checked key.
 use super::*;
-use crate::types::{Capabilities, Class};
+use crate::types::Class;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DistinctBySite {
@@ -32,27 +32,13 @@ impl DistinctBySite {
                 Some(crate::core::operation::Operation::Builtin(name)) if name == "df.distinctby")
             && equivalent_type(input, item)
             && equivalent_type(rows, call.result())
-            && checked_hash_key(key, owner.and_then(|owner| owner.definition(source))))
+            && scalar_evidence::structural_class(
+                Class::Hash,
+                key,
+                owner.and_then(|owner| owner.definition(source)),
+            ))
         .then_some(Self { origin })
     }
-}
-
-pub(super) fn checked_hash_key(key: &Type, definition: Option<&Definition>) -> bool {
-    if !crate::types::admissible_owned_type(key) {
-        return false;
-    }
-    let mut requirements = Vec::new();
-    Capabilities::default()
-        .obligations(Class::Hash, key, &mut requirements)
-        .is_ok()
-        && requirements.iter().all(|required| {
-            definition.is_some_and(|def| {
-                scalar_evidence::definition(def)
-                    && def.scheme.constraints.iter().any(|constraint| {
-                        constraint.ty == required.ty && constraint.class.entails(required.class)
-                    })
-            })
-        })
 }
 
 #[cfg(test)]
