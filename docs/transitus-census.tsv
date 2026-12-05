@@ -2,6 +2,8 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	structural-values-owned	mixed	Static dense access and binding, structural table views, cross joins and failure construction verify their payloads and schema evidence before using the shared value kernels.	src/compiler/hir/kernel_call.rs	fn admit_dense_access(
+policy	dictionary-comprehension-owned	mixed	The VM resumes checked key and value projections in order. The shared dictionary builder admits each key before evaluating its value.	src/compiler/hir/executable/dictionary_site.rs	fn admit(
 policy	numeric-values-owned	mixed	Closed intrinsic reductions and checked exact arithmetic verify their numeric carriers and result types, including optional lane outcomes and standard numeric errors.	src/compiler/hir/kernel_call/numeric_values.rs	fn numeric_value_signature(
 policy	data-codecs-owned	mixed	Closed CSV and JSON codecs verify standard error identity and decode layouts from checked types while sharing the kernels and resource checkpoints.	src/compiler/hir/kernel_call/codecs.rs	fn codec_signature(
 policy	household-values-owned	mixed	Checked text, lexical paths, Gregorian dates and regex search share bounded pure kernels. Result signatures retain standard error identity and formatting retains its literal options.	src/compiler/hir/kernel_call.rs	fn household_signature(
@@ -162,8 +164,6 @@ operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResul
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate
 operation.CoreOp	staged-tuple	ApplyTuple
-operation.CoreOp	core-gap	ArrayBindVector
-operation.CoreOp	core-gap	ArrayGet
 operation.CoreOp	core-gap	ArrayScan
 operation.CoreOp	dense-derived-contraction-owned	ArrayDerivedContract
 operation.CoreOp	dense-axis-reduction-owned	ArrayReduceAxes ArrayFoldAxes ArrayReduce ArrayFold ArrayScanAxis ArrayInclusiveScanAxis
@@ -174,9 +174,9 @@ operation.CoreOp	aligned-multi-input-owned	AlignedMap SequencePairMap
 operation.CoreOp	dense-multi-input-owned	ArrayRankPair ArrayRankMany ArrayCartesianMany
 operation.CoreOp	dense-pairwise-owned	ArrayZip ArrayOuter
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil AsofJoin
-operation.CoreOp	core-gap	ComposedUnwrap ComposedWrap ComprehensionDictionary
+operation.CoreOp	core-gap	ComposedUnwrap ComposedWrap
 operation.CoreOp	core-gap	ContextApply ContextBind ContextCollect ContextPure
-operation.CoreOp	core-gap	ContextTraverse CrossJoin
+operation.CoreOp	core-gap	ContextTraverse
 operation.CoreOp	core-gap	Default
 operation.CoreOp	core-gap	Execute
 operation.CoreOp	core-gap	Group GroupAll GroupAny GroupCor
@@ -187,6 +187,8 @@ operation.CoreOp	core-gap	Iterate
 operation.CoreOp	spectral-demand	LinEigshApply
 operation.CoreOp	map-owned	Map ArrayMap OptMap ResMap ResMapErr
 operation.CoreOp	core-gap	MaterializeSequence
+operation.CoreOp	structural-values-owned	ArrayBindVector ArrayGet CrossJoin ResultFailure StructuralRows
+operation.CoreOp	dictionary-comprehension-owned	ComprehensionDictionary
 operation.CoreOp	numeric-values-owned	CheckedDiv Max Mean Median Min Percentile Quantize StdDev Variance
 operation.CoreOp	data-codecs-owned	CsvDecode CsvEncode JsonDecode JsonEncode
 operation.CoreOp	household-values-owned	DtDate DtDays FsBase FsJoin RenderFormat RenderScalar RxFind StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim StrUpper
@@ -196,9 +198,8 @@ operation.CoreOp	core-gap	QueryJoin QueryLeft QuerySemi
 operation.CoreOp	core-gap	Reduce
 operation.CoreOp	record-replacement	RecDrop RecGet RecMerge RecPath RecPreview RecSet RecThen
 operation.CoreOp	record-update-owned	RecOver RecOverSome
-operation.CoreOp	core-gap	ResultFailure
 operation.CoreOp	core-gap	StreamConcat StreamInterleave
-operation.CoreOp	core-gap	StreamZip StructuralRows
+operation.CoreOp	core-gap	StreamZip
 operation.CoreOp	table-reshape-owned	TableExplode TablePivot TableUnpivot
 operation.CoreOp	optional-sequence-owned	Fill PresentOnly
 operation.CoreOp	table-describe-owned	TableDescribeInfo
@@ -297,6 +298,7 @@ image.Callee	map-owned	Map
 image.Callee	dense-derived-contraction-owned	DerivedContraction
 image.Callee	sequence-traversal-owned	SequenceTraversal
 image.Callee	numerical-solver-owned	Numerical
+image.Callee	dictionary-comprehension-owned	DictionaryComprehension
 image.Callee	sequence-applicative-owned	SequenceApplicative
 image.Callee	partial-context-owned	PartialContext
 image.Callee	staged-window-map-owned	WindowMap
@@ -349,8 +351,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

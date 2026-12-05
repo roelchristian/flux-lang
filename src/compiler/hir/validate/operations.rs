@@ -487,7 +487,7 @@ pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
 
 // Check the collection kinds used for both direct and first-class dispatch.
 // Ranks, dimensions and promotion have their own runtime and inference rules.
-pub(super) fn dense_signature(
+pub(in crate::compiler::hir) fn dense_signature(
     op: CoreOp,
     inputs: &[&Type],
     output: &Type,

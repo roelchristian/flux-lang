@@ -222,6 +222,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(?1 5/2, ?1 5/2, ?1 1, ?1 0, ?1 3/2)\n(?0, ?0, ?1 1)\n(array [2] [?1 3 ?1 8], array [2] [?1 1 ?1 5], array [2] [?0 ?0])\n(2.34, ok 2/3, err divzero)\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/structural-values.flx"),
+                0,
+                "(b, [4 8], 0, [{label := a; score := 4} {label := b; score := 8}])\n([({label := a; score := 4}, {tag := x}) ({label := a; score := 4}, {tag := y}) ({label := b; score := 8}, {tag := x}) ({label := b; score := 8}, {tag := y})], 0)\n(#{3 : 9; 1 : 1; 2 : 4}, 3)\n(err missing, err again)\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

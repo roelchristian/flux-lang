@@ -2496,3 +2496,37 @@ fn probability_preserves_bulk_admission_failures() {
         assert_eq!(v["reference_eval_entries"], 0);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn dictionary_comprehension_preserves_key_and_value_failure_order() {
+    for (items, expected) in [
+        ("1z 0z", "duplicate dictionary key"),
+        ("0z 1z", "division by zero"),
+    ] {
+        let source =
+            format!("!^ =>\n    ! print \"before\"\n    ! print #{{0z : / 1z . ; [{items}]}}\n");
+        let dir = TempDir::with_script("dictionary-comprehension-audit", "main.flx", &source);
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(result.stdout, b"before\n");
+            assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
+            let mut rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            (result.stderr, rows.pop().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir, vm);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["reference_eval_entries"], 0);
+    }
+}

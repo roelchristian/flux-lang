@@ -120,19 +120,19 @@ fn open_record_projection_requires_its_fixed_field_and_type() {
         tail: Some(2),
     });
     assert_eq!(
-        structural_projection(&row, "value", &field_type, true),
+        structural_projection(None, &row, "value", &field_type, true),
         Some(u8::MAX)
     );
     assert_eq!(
-        structural_projection(&row, "value", &field_type, false),
+        structural_projection(None, &row, "value", &field_type, false),
         None
     );
     assert_eq!(
-        structural_projection(&row, "other", &field_type, true),
+        structural_projection(None, &row, "other", &field_type, true),
         None
     );
     assert_eq!(
-        structural_projection(&row, "value", &Type::Var(3), true),
+        structural_projection(None, &row, "value", &Type::Var(3), true),
         None
     );
 }
@@ -2055,4 +2055,12 @@ fn numeric_reductions_require_matching_optional_lanes() {
         &real,
         false
     ));
+}
+
+#[test]
+fn structural_values_preserve_order_schema_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/structural-values.flx"),
+        b"(b, [4 8], 0, [{label := a; score := 4} {label := b; score := 8}])\n([({label := a; score := 4}, {tag := x}) ({label := a; score := 4}, {tag := y}) ({label := b; score := 8}, {tag := x}) ({label := b; score := 8}, {tag := y})], 0)\n(#{3 : 9; 1 : 1; 2 : 4}, 3)\n(err missing, err again)\n",
+    );
 }

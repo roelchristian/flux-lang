@@ -207,6 +207,7 @@ fn closed_data_keeps_shared_complexity_and_evidence_restrictions() {
     let lifted = |ty, depth| (0..depth).fold(ty, |item, _| Type::Seq(Box::new(item)));
     assert_eq!(
         structural_projection(
+            None,
             &lifted(row.clone(), 127),
             "x",
             &lifted(z.clone(), 127),
@@ -215,7 +216,7 @@ fn closed_data_keeps_shared_complexity_and_evidence_restrictions() {
         Some(0)
     );
     assert_eq!(
-        structural_projection(&lifted(row, 128), "x", &lifted(z.clone(), 128), false),
+        structural_projection(None, &lifted(row, 128), "x", &lifted(z.clone(), 128), false),
         None
     );
     assert!(!structural_type(&Type::Record(Row {

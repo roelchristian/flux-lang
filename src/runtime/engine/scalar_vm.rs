@@ -59,6 +59,7 @@ mod cell_map_demand;
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod consummatio_sort_tests;
 mod derived_contraction_demand;
+mod dictionary_demand;
 mod distinct_by_demand;
 mod dyadic_demand;
 mod filter_demand;
@@ -264,6 +265,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::WindowMap(_)
                     | Callee::PartialContext(_)
                     | Callee::SequenceApplicative(_)
+                    | Callee::DictionaryComprehension(_)
                     | Callee::SequenceTraversal(_)
                     | Callee::Numerical(_)
                     | Callee::Pairwise(_)
@@ -1759,6 +1761,7 @@ impl<'a> Machine<'a> {
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
                             Callee::PartialContext(_) => "partial_context",
+                            Callee::DictionaryComprehension(_) => "dictionary_comprehension",
                             Callee::SequenceApplicative(_) => "sequence_applicative",
                             Callee::Pairwise(_) => "array_pairwise",
                             Callee::CellMap(_) => "array_cell_map",
@@ -2187,6 +2190,10 @@ impl<'a> Machine<'a> {
                         Callee::DerivedContraction(site) => {
                             scope.builtin = true;
                             self.derived_contraction_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::DictionaryComprehension(site) => {
+                            scope.builtin = true;
+                            self.dictionary_comprehension(eval, at, site, args, dest, span)?;
                         }
                         Callee::SequenceApplicative(site) => {
                             scope.builtin = true;

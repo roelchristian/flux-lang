@@ -30,10 +30,13 @@ impl NativeCallableContract {
         template: bool,
     ) -> Option<Self> {
         let spec = crate::builtins::for_operation(operation)?;
-        // Format options require the source literal checked at a direct leaf.
+        // Formatting and static dense access require evidence at the direct source call.
         if spec.availability != Availability::Runtime
             || spec.arity == 0
-            || operation == CoreOp::RenderFormat
+            || matches!(
+                operation,
+                CoreOp::RenderFormat | CoreOp::ArrayGet | CoreOp::ArrayBindVector
+            )
         {
             return None;
         }
@@ -53,7 +56,9 @@ impl NativeCallableContract {
         if Self::value_transport(operation, &inputs, output, template) {
             return Some(Self::ValueTransport);
         }
-        let leaf = if matches!(
+        let leaf = if operation == CoreOp::StructuralRows {
+            super::super::kernel_call::structural_rows_signature(program, &inputs, output)
+        } else if matches!(
             operation,
             CoreOp::CsvDecode | CoreOp::CsvEncode | CoreOp::JsonDecode | CoreOp::JsonEncode
         ) {
@@ -99,6 +104,9 @@ impl NativeCallableContract {
             }
             (CoreOp::ResultSuccess, [input], Type::Result(output, _)) => {
                 equivalent_type(input, output)
+            }
+            (CoreOp::ResultFailure, [input], Type::Result(_, error)) => {
+                equivalent_type(input, error)
             }
             (CoreOp::ResOk, [Type::Result(..)], Type::Prim(Prim::B)) => true,
             (

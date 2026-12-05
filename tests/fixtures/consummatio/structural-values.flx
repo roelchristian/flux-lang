@@ -1,0 +1,24 @@
+<< arr
+<< df
+
+reading :: { label:s, score:z }
+vector := [|reading {label := "a", score := 4z} reading {label := "b", score := 8z}]
+[|first second] := vector
+chosen := arr.get [2n] vector
+table:#reading := #: [first second]
+empty:#reading := #[]
+view:#reading -> #.{label:s,score:z} := &df.structural
+structural := @ view table
+tags := #[.{tag := "x"} .{tag := "y"}]
+cross:#reading -> #.{tag:s} -> #(reading, .{tag:s}) := &df.cross
+with_readings := @ cross table
+joined := @ with_readings tags
+square_map := #{. : * . . ; [3z 1z 2z]}
+failure:s -> z^s := &^0
+failed:z^s := ^0 "missing"
+
+!^ =>
+    ! print (.label chosen, .score structural, # (df.structural empty), :# table)
+    ! print (:# joined, # (df.cross empty tags))
+    ! print (square_map, # square_map)
+    ! print (failed, @ failure "again")

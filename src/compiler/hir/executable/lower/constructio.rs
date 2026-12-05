@@ -137,7 +137,11 @@ impl Lower<'_> {
                     push(self, index, Part::Value, child, ty)?;
                 }
             }
-            (ExprKind::Record(fields), Type::Record(row)) if fields.len() == row.fields.len() => {
+            (ExprKind::Record(fields), ty) => {
+                let row = record_layout(self.source, ty)?;
+                if row.tail.is_some() || fields.len() != row.fields.len() {
+                    return None;
+                }
                 for (index, (label, child)) in (0..width).zip(fields) {
                     let (_, ty) = row
                         .fields
