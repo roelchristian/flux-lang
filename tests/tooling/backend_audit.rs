@@ -1559,8 +1559,9 @@ fn strict_table_reshape_retains_empty_schema_and_stops_on_callback_fault() {
 divide(row:.{x:z}):[(s,z)] := [("result", // 8z (.x row))]
 values(row:.{x:z}):[z] := [.x row]
 empty:#.{x:z} := #[]
+expanded := df.explode &values empty
 !^ =>
-    ! print (df.explode &values empty)
+    ! print expanded
     ! print (df.unpivot &divide #[.{x := 2z} .{x := 0z} .{x := 1z}])
 "#;
     let dir = TempDir::with_script("table-reshape-audit", "main.flx", source);

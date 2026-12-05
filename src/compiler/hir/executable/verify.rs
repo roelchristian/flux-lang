@@ -2029,7 +2029,7 @@ impl<'a> Verify<'a> {
                     (
                         Target::Builtin(CoreOp::TableExplode | CoreOp::TableUnpivot),
                         Callee::TableReshape(actual),
-                    ) if self.strict_action_claims
+                    ) if (self.strict_action_claims || self.image.complete_callables)
                         && TableReshapeSite::admit(self.source, id) == Some(actual) =>
                     {
                         false

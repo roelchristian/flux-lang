@@ -1055,10 +1055,13 @@ fn table_reshape_preserves_row_order_empty_schemas_and_work() {
 << df
 rows := #[("a",[1z 2z]) ("b",[])]
 empty := [: 0n rows
+values(row:(s,[z])):[z] := .2 row
 pick(row:(s,[z])) := [("column", # .2 row)]
+exploded := df.explode &values rows
+unpivoted := df.unpivot &pick rows
 !^ =>
-    ! print (df.explode &.2 rows)
-    ! print (df.unpivot &pick rows)
+    ! print exploded
+    ! print unpivoted
     ! print (df.explode &.2 empty)
     ! print (df.unpivot &pick empty)
 "#,
