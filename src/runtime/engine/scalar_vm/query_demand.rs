@@ -2,6 +2,7 @@
 //! protocol. A suspended barrier cannot re-enter the HIR evaluator.
 use super::super::call_args::CallArgs;
 use super::filter_demand::{start_filter, FilterPending, FilterStep};
+use super::join_demand::key_request;
 use super::native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep};
 use super::sort_demand::{start_sort, SortPending, SortStep};
 use super::*;
@@ -11,7 +12,10 @@ use crate::{
         executable::{query_window_signature, QuerySite},
         CoreOp,
     },
-    hir_eval::relational::query::demand::{RowOperation, Step, Ticket},
+    hir_eval::{
+        joins::{JoinCursor, JoinStep},
+        relational::query::demand::{GraphAdmission, QueryFrontier, RowOperation, Step, Ticket},
+    },
 };
 
 /// Keep row-stage custody outside the historical query return layout.
@@ -27,6 +31,7 @@ enum RowPending {
     Sort(SortPending),
     Filter(FilterPending),
     Project(ProjectPending),
+    Join(Box<JoinCursor>, resources::MemoryReservation),
 }
 
 enum RowStep {
@@ -63,6 +68,16 @@ impl QueryRowPending {
             RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
             RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
             RowPending::Project(project) => project.accept(eval, value)?,
+            RowPending::Join(mut join, memory) => {
+                join.accept(eval, value)?;
+                match join.step(eval)? {
+                    JoinStep::Done(value) => RowStep::Done(value),
+                    JoinStep::Call(request) => RowStep::Call(
+                        key_request(request, eval.backend)?,
+                        RowPending::Join(join, memory),
+                    ),
+                }
+            }
         };
         match next {
             RowStep::Call(request, row) => Ok(NativeStep::Call(
@@ -146,10 +161,6 @@ impl Machine<'_> {
                     "generic query demand has no complete callable image",
                 ));
             }
-            if let Some((_, at)) = Ticket::unsupported_stage(&plan) {
-                eval.record(Event::VmUnsupportedRoute);
-                return Err(invariant(at, "query stage protocol is not VM-owned"));
-            }
             let output = eval.type_at(call.result(), self.active.env);
             let Type::Table(row) = output else {
                 return Err(invariant(
@@ -157,10 +168,27 @@ impl Machine<'_> {
                     "generic query terminal lost its row witness",
                 ));
             };
-            Ticket::prepare_generic(&plan, &row, eval.p, &mut |callback, signature, at| {
+            let mut check = |callback: &V, signature: &Type, at| {
                 self.checked_native_callable(eval, callback, signature, at)
                     .is_ok()
-            })
+            };
+            match Ticket::frontier(&plan) {
+                None => Ticket::prepare_generic(&plan, &row, eval.p, &mut check),
+                Some((QueryFrontier::Join, _)) => {
+                    match Ticket::prepare_graph(&plan, &row, eval.p, &mut check)? {
+                        GraphAdmission::Owned(ticket) => Some(ticket),
+                        GraphAdmission::Invalid => None,
+                        GraphAdmission::Unsupported(at) => {
+                            eval.record(Event::VmUnsupportedRoute);
+                            return Err(invariant(at, "query stage protocol is not VM-owned"));
+                        }
+                    }
+                }
+                Some((QueryFrontier::Aggregate, at)) => {
+                    eval.record(Event::VmUnsupportedRoute);
+                    return Err(invariant(at, "query stage protocol is not VM-owned"));
+                }
+            }
         } else if site.distinct_terminal {
             let Type::Table(row) = call.result() else {
                 return Err(invariant(
@@ -216,6 +244,29 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                     eval.backend,
                 )?;
                 return Ok(NativeStep::Call(request, NativePending::Query(pending)));
+            }
+            Step::Join(stage) => {
+                let (mut join, resume, span) = stage.into_parts();
+                match join.step(eval)? {
+                    JoinStep::Done(value) => step = resume.accept(eval, value)?,
+                    JoinStep::Call(request) => {
+                        let bytes = join.retained_bytes().map_err(|why| error(span, why))?;
+                        let join_memory =
+                            resources::reserve(bytes).map_err(|why| error(span, why))?;
+                        let memory = resources::reserve_for::<RowStorage>(1)
+                            .map_err(|why| error(span, why))?;
+                        return Ok(NativeStep::Call(
+                            key_request(request, eval.backend)?,
+                            NativePending::QueryRows(QueryRowPending {
+                                row: RowPending::Join(Box::new(join), join_memory),
+                                storage: Box::new(RowStorage {
+                                    resume,
+                                    _memory: memory,
+                                }),
+                            }),
+                        ));
+                    }
+                }
             }
             Step::Rows(stage) => {
                 let (callback, signature, source, operation, span, resume) = stage.into_parts();

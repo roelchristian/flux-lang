@@ -13,7 +13,7 @@ use crate::{
     },
 };
 
-fn key_request(request: KeyRequest, backend: ExecutionBackend) -> R<NativeRequest> {
+pub(super) fn key_request(request: KeyRequest, backend: ExecutionBackend) -> R<NativeRequest> {
     if request.projection_only {
         return Err(invariant(
             request.span,

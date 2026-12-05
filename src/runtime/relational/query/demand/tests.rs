@@ -308,7 +308,7 @@ fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work(
         Plan::Project(mapper(row(), Type::Prim(Prim::Z)), input.clone()),
         70,
     );
-    assert!(Ticket::unsupported_stage(&wrong_projection).is_none());
+    assert!(Ticket::frontier(&wrong_projection).is_none());
     assert!(
         Ticket::prepare_generic(&wrong_projection, &row(), program, &mut |_, _, _| panic!(
             "projection output must match the checked row"
@@ -326,7 +326,7 @@ fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work(
             Plan::Filter(mapper(domain, result), input.clone()),
             90,
         );
-        assert!(Ticket::unsupported_stage(&forged).is_none());
+        assert!(Ticket::frontier(&forged).is_none());
         assert!(
             Ticket::prepare_generic(&forged, &row(), program, &mut |_, _, _| panic!(
                 "no callback admission for a forged predicate signature"
@@ -397,6 +397,7 @@ fn generic_query_ordering_return_rejects_foreign_owner_schema_and_stack() {
         cursor.tasks.push(Visit::Execute(parent.clone()));
         RowResume {
             owner: owner.clone(),
+            parked_values: 0,
             cursor,
             schema: input.schema.clone(),
         }
@@ -477,4 +478,42 @@ fn generic_query_schema_relates_labels_rigidly_without_changing_actual_order() {
         &nominal_row,
         &TableSchema::Named(vec![("value".into(), second)])
     ));
+}
+
+#[test]
+fn shared_join_preflight_visits_each_identity_once_and_reserves_both_stacks() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let mut plan = source();
+    let joins = 50;
+    for at in 0..joins {
+        plan = node(
+            &row(),
+            plan.schema.clone(),
+            Plan::Join {
+                op: CoreOp::SemiJoin,
+                left_key: mapper(row(), Type::Prim(Prim::Z)),
+                right_key: mapper(row(), Type::Prim(Prim::Z)),
+                left: plan.clone(),
+                right: plan,
+            },
+            at,
+        );
+    }
+    let mut checks = 0;
+    let GraphAdmission::Owned(ticket) =
+        Ticket::prepare_graph(&plan, &row(), program, &mut |_, _, _| {
+            checks += 1;
+            true
+        })
+        .ok()
+        .unwrap()
+    else {
+        panic!("shared query graph must admit");
+    };
+    assert_eq!(checks, 2 * joins);
+    assert_eq!(ticket.owned_extent, NonZeroUsize::new(2 * joins + 1));
+    assert_eq!(ticket.owned_values.get(), joins + 1);
 }

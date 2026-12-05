@@ -121,6 +121,41 @@ plan := query.select &project (query.from rows)
     ! print (query.run (query.limit 0n plan))
 "#;
 
+const JOIN: &str = r#"<< query
+left := #: .{key := [2z 1z 2z], slot := [1z 2z 3z]}
+right := #: .{key := [2z 2z], slot := [4z 5z]}
+key(row:.{slot:z,key:z}):z := + (.key row) 0z
+keep(row:.{key:z,slot:z}):b := > (.key row) 0z
+copy(row:.{key:z,slot:z}):.{key:z,slot:z} := .{key := + (.key row) 0z, slot := .slot row}
+l := query.select &copy (query.from left)
+r := query.filter &keep (query.from right)
+inner := query.join &key &key l r
+outer := query.left &key &key l r
+semi := query.semi &key &key l r
+anti := query.anti &key &key l r
+shared := query.semi &key &key semi semi
+!^ =>
+    ! print (# query.run inner)
+    ! print (# query.run outer)
+    ! print (.slot (query.run semi))
+    ! print (.slot (query.run anti))
+    ! print (.slot (query.run shared))
+    ! print (# query.run inner)
+"#;
+
+const JOIN_FAULT: &str = r#"<< query
+left := #: .{key := [1z]}
+right := #: .{key := [0z]}
+broken_key(row:.{key:z}):z := // 1z 0z
+broken_row(row:.{key:z}):b := > (// 1z (.key row)) 0z
+l := query.from left
+r := query.filter &broken_row (query.from right)
+plan := query.join &broken_key &broken_key l r
+!^ =>
+    ! print "before"
+    ! print (query.run (query.limit 0n plan))
+"#;
+
 const SHAPE: &str = r#"<< arr
 << query
 erase(array:[|z]):[|z] := array
@@ -306,6 +341,8 @@ fn generic_query_ordering_preserves_every_work_and_cancellation_boundary() {
     compare(FILTER_FAULT, true, Some(b"before\n"));
     compare(PROJECT, true, None);
     compare(PROJECT_FAULT, true, Some(b"before\n"));
+    compare(JOIN, true, Some(b"4\n5\n[1 3]\n[2]\n[1 3]\n4\n"));
+    compare(JOIN_FAULT, true, Some(b"before\n"));
     compare(&mandatory(12), true, Some(b"[3 6 9]\n[3 6 9]\n"));
 }
 
@@ -325,6 +362,7 @@ fn vm_only_generic_query_ordering_runs_without_recursive_hir() {
         NESTED.to_owned(),
         FILTER.to_owned(),
         PROJECT.to_owned(),
+        JOIN.to_owned(),
         mandatory(6000),
     ] {
         for optimize in [false, true] {
@@ -351,8 +389,8 @@ fn generic_query_ordering_reports_only_explicit_unsupported_live_protocols() {
     use crate::hir_eval::engine::audit::Request;
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     for plan in [
-        "query.join &key_of &key_of source source",
         "query.aggregate &key_of &summarize source",
+        "query.join &key_of &key_of source (query.aggregate &key_of &summarize source)",
     ] {
         let source = format!(
             r#"<< query

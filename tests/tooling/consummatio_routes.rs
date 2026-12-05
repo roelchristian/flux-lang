@@ -251,3 +251,41 @@ source := query.from rows
         assert_eq!(row["paths"]["query_callback_returned"], 3);
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn deferred_query_join_owns_both_key_callbacks_and_publishes() {
+    let source = r#"<< query
+lhs := query.from (#: .{key := [1z 2z]})
+rhs := query.from (#: .{key := [2z 3z]})
+key(row:.{key:z}):z := + (.key row) 0z
+plan := query.join &key &key lhs rhs
+!^ =>
+    ! print (# query.run plan)
+"#;
+    let directory = TempDir::with_script("consummatio-query-join", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("query-join-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let output = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"1\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["query_published"], 1);
+        assert_eq!(row["paths"]["query_callback_entered"], 4);
+        assert_eq!(row["paths"]["query_callback_returned"], 4);
+    }
+}
