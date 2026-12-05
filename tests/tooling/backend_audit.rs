@@ -1553,6 +1553,43 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn dense_cell_maps_fail_before_publication_and_skip_callbacks_for_invalid_axes() {
+    for (axes, callback_entries) in [("[1n]", 3), ("[2n]", 2)] {
+        let source = format!(
+            "<< arr\nsize(cell:array[z]):n := # cell\nfail(cell:array[z]):n := // (# cell) 0n\n!^ =>\n    ! print (arr.rankmap 1n &size (#* [2n 0n] []))\n    ! print (arr.@[] {axes} [1n] &fail (#* [2n] [4z 5z]))\n"
+        );
+        let dir = TempDir::with_script("cell-map-audit", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert_eq!(result.stdout, b"array [2] [0 0]\n");
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"]["cell_map_callback_entered"], callback_entries);
+            assert_eq!(v["paths"]["cell_map_callback_returned"], 2);
+            assert_eq!(v["paths"]["cell_map_published"], 1);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn dense_pairwise_keeps_first_callback_fault_and_suppresses_partial_output() {
     let source = r#"
 << arr

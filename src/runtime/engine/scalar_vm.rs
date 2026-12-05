@@ -54,6 +54,7 @@ mod preview_startup_tests;
 mod query_demand;
 mod ready_entries;
 use ready_entries::{OwnedReadyEntry, ReadyEntries, ReadyEntry};
+mod cell_map_demand;
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod consummatio_sort_tests;
 mod distinct_by_demand;
@@ -254,6 +255,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Map(_)
                     | Callee::Sort(_)
                     | Callee::Pairwise(_)
+                    | Callee::CellMap(_)
                     | Callee::SeqBind(_)
                     | Callee::Join(_)
                     | Callee::Filter(_)
@@ -1730,6 +1732,7 @@ impl<'a> Machine<'a> {
                             Callee::Map(_) => "sequence_map",
                             Callee::Sort(_) => "stable_sort",
                             Callee::Pairwise(_) => "array_pairwise",
+                            Callee::CellMap(_) => "array_cell_map",
                             Callee::SeqBind(_) => "sequence_bind",
                             Callee::Join(_) => "join_keys",
                             Callee::Filter(_) => "filter_rows",
@@ -2136,6 +2139,10 @@ impl<'a> Machine<'a> {
                         Callee::Pairwise(site) => {
                             scope.builtin = true;
                             self.pairwise_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::CellMap(site) => {
+                            scope.builtin = true;
+                            self.cell_map_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;

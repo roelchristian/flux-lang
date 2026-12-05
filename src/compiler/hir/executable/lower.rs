@@ -1261,6 +1261,11 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Pairwise(PairwiseSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(CoreOp::ArrayRankMap | CoreOp::ArrayWindowMap)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        Callee::CellMap(CellMapSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::DistinctBy)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -2009,7 +2014,8 @@ impl<'a> Lower<'a> {
                         || DistinctBySite::admit(self.source, body, Some(origin)).is_some())
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (TableReshapeSite::admit(self.source, body, Some(origin)).is_some()
-                        || PairwiseSite::admit(self.source, body).is_some())
+                        || PairwiseSite::admit(self.source, body).is_some()
+                        || CellMapSite::admit(self.source, body).is_some())
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())
