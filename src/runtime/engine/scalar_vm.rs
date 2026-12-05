@@ -65,6 +65,7 @@ mod dyadic_demand;
 mod filter_demand;
 mod group_demand;
 mod group_summary_demand;
+mod iterate_demand;
 mod join_demand;
 mod map_demand;
 mod multi_input_demand;
@@ -280,6 +281,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Join(_)
                     | Callee::Filter(_)
                     | Callee::SequenceReduction(_)
+                    | Callee::Iterate(_)
                     | Callee::RecordUpdate(_)
                     | Callee::TableSelect(_)
                     | Callee::TableReshape(_)
@@ -1784,6 +1786,7 @@ impl<'a> Machine<'a> {
                                     "sequence_reduce"
                                 }
                             }
+                            Callee::Iterate(_) => "iterate",
                             Callee::RecordUpdate(_) => "record_update",
                             Callee::TableSelect(_) => "table_select",
                             Callee::TableReshape(_) => "table_reshape",
@@ -2270,6 +2273,10 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.sequence_reduction_operation(eval, at, site, args, dest, span)?;
                         }
+                        Callee::Iterate(site) => {
+                            scope.builtin = true;
+                            self.iterate_operation(eval, at, site, args, dest, span)?;
+                        }
                         Callee::Numerical(site) => {
                             scope.builtin = true;
                             self.numerical_operation(eval, at, site, args, dest, span)?;
@@ -2707,6 +2714,19 @@ impl<'a> Machine<'a> {
                 Instruction::BranchFalse { cond, next } => {
                     if !as_bool(&self.take(cond, span)?).map_err(|why| error(span, why))? {
                         self.active.pc = next;
+                    }
+                }
+                Instruction::OptionalDefault { stored, dest, join } => {
+                    match self.take(stored, span)? {
+                        V::Optional(Some(payload)) => {
+                            self.put(dest, payload.as_ref().clone(), span)?;
+                            self.end_value(eval, dest, span)?;
+                            self.active.pc = join;
+                        }
+                        V::Optional(None) => {}
+                        _ => {
+                            return Err(invariant(span, "verified default operand is not Optional"))
+                        }
                     }
                 }
                 Instruction::TailArm => {

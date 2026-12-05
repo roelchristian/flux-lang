@@ -52,6 +52,8 @@ policy	nominal-map	mixed	Strict complete action images can call an authored Func
 policy	sort-owned	mixed	In an independently verified complete callable image, stable Seq/Table Sort evaluates selector expressions and keys in authored order, retains the canonical row/key reservation, and publishes through the shared VM callback scheduler and stable permutation. Runtime callable identity, guards and resource checks remain mandatory; a partial image confers no callback authority.	src/runtime/engine/scalar_vm/sort_demand.rs	fn sort_operation(
 policy	sequence-bind-owned	mixed	Complete callable images schedule each strict sequence Bind callback through the shared VM return stack, then append its returned sequence using the same canonical output buffer, per-input tick and append work/limits as HIR. Callback guards, source operation/window/result and live epoch remain independently checked. This grants no deferred or arbitrary constructor-method ownership.	src/runtime/engine/scalar_vm/seq_bind_demand.rs	fn seq_bind_operation(
 policy	filter-owned	mixed	Complete callable images consume strict Seq/Table Filter predicates through checked VM callbacks, then admit each selected row in canonical order. Exact boolean masks retain their separate callback-free gather path. Source predicate or mask type, result carrier, schema, callback guards and cursor destination are verified; purity alone never admits a predicate callback.	src/runtime/engine/scalar_vm/filter_demand.rs	fn filter_operation(
+policy	optional-default-owned	mixed	Verified eager expressions evaluate the optional operand first. The present payload completes the expression directly, and absence transfers to the selected fallback with its original scope.	src/compiler/hir/executable.rs	fn checked_optional_default(
+policy	iteration-owned	mixed	Verified counted iteration shares natural count admission and the per-application work charge with HIR. Each transition runs through the checked VM callback scheduler.	src/runtime/engine/scalar_vm/iterate_demand.rs	fn iterate_operation(
 policy	sequence-reduction-owned	mixed	Verified callable images check seedless reductions, inclusive scans, and their return destinations. Both share ordered VM reducer applications. Only a scan reserves prefix storage.	src/runtime/engine/scalar_vm/sequence_reduction_demand.rs	fn sequence_reduction_operation(
 policy	table-dropna-owned	mixed	Strict images verify an optional-returning callback for the unchanged table type. The VM resumes the filter cursor with the original row and native table construction preserves the live input schema.	src/runtime/engine/scalar_vm/filter_demand.rs	FilterMode::DropNa
 policy	table-reshape-owned	mixed	Strict action and complete startup images verify df.explode, df.unpivot, and df.pivot callback results and output schemas. Pivot verifies closed or lexically constrained Hash keys. Pivot preserves key, label, and cell order using the shared grouping and publication code. The VM requests rows in order and reuses the shared expansion builder to enforce work and row limits after each callback return.	src/runtime/engine/scalar_vm/table_reshape_demand.rs	fn table_reshape_operation(
@@ -175,11 +177,11 @@ operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil AsofJoin
 operation.CoreOp	action-applicatives-owned	ComposedUnwrap ComposedWrap
 operation.CoreOp	core-gap	ContextApply ContextBind ContextCollect ContextPure
 operation.CoreOp	core-gap	ContextTraverse
-operation.CoreOp	core-gap	Default
+operation.CoreOp	optional-default-owned	Default
 operation.CoreOp	core-gap	Execute
 operation.CoreOp	group-summary-owned	GroupAll GroupAny GroupCor GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin GroupProduct GroupQuantile GroupSd GroupSum GroupVariance
 operation.CoreOp	sequence-reduction-owned	InclusiveScan Reduce
-operation.CoreOp	core-gap	Iterate
+operation.CoreOp	iteration-owned	Iterate
 operation.CoreOp	spectral-demand	LinEigshApply
 operation.CoreOp	map-owned	Map ArrayMap OptMap ResMap ResMapErr
 operation.CoreOp	core-gap	MaterializeSequence
@@ -305,6 +307,7 @@ image.Callee	sort-owned	Sort
 image.Callee	sequence-bind-owned	SeqBind
 image.Callee	filter-owned	Filter
 image.Callee	sequence-reduction-owned	SequenceReduction
+image.Callee	iteration-owned	Iterate
 image.Callee	record-update-owned	RecordUpdate
 image.Callee	table-select-owned	TableSelect
 image.Callee	table-reshape-owned	TableReshape
@@ -350,8 +353,8 @@ native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	action-applicatives-owned	InertContext
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan SequenceReduce RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter SequenceReduction RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan SequenceReduce Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter SequenceReduction Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension
 sequence_reduction.ReductionOutput	sequence-reduction-owned	Last Prefix
 dyadic_demand.DyadicStage	native-demand-edge	Prefix Item
 dyadic_demand.DyadicReturn	native-demand-edge	Request Value
@@ -366,7 +369,7 @@ image.Aggregate	constructio-step	Sequence Record Dictionary
 image.Part	constructio-step	Key Value
 image.Instruction	closed-recovery	EnterRecoveryArm RecoverScalarResult WrapScalarResult
 image.Instruction	guarded-host-leaf	ConstructHostLeaf ForceHostLeaf
-image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move Return TailArm
+image.Instruction	vm-loop	BranchFalse Enter Finish Jump Move OptionalDefault Return TailArm
 
 kernel.KernelFamily	native-site	Dense Query Spectrum Stream
 kernel.KernelFamily	ordinary-dense-unary	OrdinaryDenseUnary

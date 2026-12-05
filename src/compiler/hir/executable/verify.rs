@@ -368,6 +368,7 @@ fn module_with_policy(
                         | Callee::Join(_)
                         | Callee::Filter(_)
                         | Callee::SequenceReduction(_)
+                        | Callee::Iterate(_)
                         | Callee::DistinctBy(_)
                         | Callee::GroupSummary(_)
                         | Callee::Group(_)
@@ -1829,6 +1830,36 @@ impl<'a> Verify<'a> {
                     Instruction::Control(ControlEdge::Propagate { value, dest }),
                 )?;
             }
+            ExprKind::Call(Target::Builtin(CoreOp::Default), _)
+                if self.image.generic_calls()
+                    && (self.strict_action_claims || self.image.complete_callables) =>
+            {
+                let (fallback, stored) = checked_optional_default(self.source, id)
+                    .ok_or_else(|| invalid("invalid optional default operands"))?;
+                let stored = self.expression(stored, frame, depth + 1, None)?;
+                let &Instruction::OptionalDefault {
+                    stored: actual,
+                    dest: target,
+                    join,
+                } = self.take(id, frame)?
+                else {
+                    return Err(invalid("missing optional default branch"));
+                };
+                if actual != stored || target != dest {
+                    return Err(invalid(
+                        "optional default branch reads or writes a foreign register",
+                    ));
+                }
+                self.expect(id, frame, Instruction::TailArm)?;
+                let source = self.expression(fallback, frame, depth + 1, None)?;
+                self.expect(id, frame, Instruction::Move { dest, source })?;
+                if join.0 as usize != self.pc {
+                    return Err(invalid(
+                        "optional default branch has a misdirected join edge",
+                    ));
+                }
+                return Ok(dest);
+            }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);
                 let call = self
@@ -2181,6 +2212,12 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(CoreOp::TableSelect), Callee::TableSelect(actual))
                         if (self.strict_action_claims || self.image.complete_callables)
                             && TableSelectSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(CoreOp::Iterate), Callee::Iterate(actual))
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && IterateSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

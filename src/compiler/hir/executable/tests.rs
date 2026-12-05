@@ -1621,3 +1621,40 @@ nominal_transpose(input:array[stamp]):array[stamp] := |: input
         }
     }
 }
+
+#[test]
+fn optional_default_verifier_rejects_a_foreign_destination_and_join() {
+    let syntax = crate::parser::parse("a := ?? 9z (?1 4z)\n").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let (index, stored, dest, join) = image
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(index, instruction)| match instruction.op {
+            Instruction::OptionalDefault { stored, dest, join } => {
+                Some((index, stored, dest, join))
+            }
+            _ => None,
+        })
+        .unwrap();
+    for op in [
+        Instruction::OptionalDefault {
+            stored,
+            dest: stored,
+            join,
+        },
+        Instruction::OptionalDefault {
+            stored,
+            dest,
+            join: Pc(join.0 - 1),
+        },
+    ] {
+        let original = std::mem::replace(&mut image.code[index].op, op);
+        assert!(verify::module(ir, &image).is_err());
+        image.code[index].op = original;
+    }
+}

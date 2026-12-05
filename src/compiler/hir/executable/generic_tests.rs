@@ -1335,6 +1335,65 @@ fn reduction_overloads_preserve_callback_order_empty_lanes_and_work() {
 }
 
 #[test]
+fn optional_defaults_and_counted_iteration_preserve_effect_order_and_work_cutoffs() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/eager-control.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/eager-control.stdout"),
+    );
+}
+
+#[test]
+fn eager_control_reports_the_first_authored_fault() {
+    for source in [
+        r#"
+late := ! =>
+    noticed := ! print "fallback"
+    7z
+!^ =>
+    ! print "before"
+    ! print (?? (! late) (?1 (:z (/ 1z 0z))))
+"#,
+        r#"
+step(x:z):z := (? =>
+    = x 0z : :z (/ 1z 0z)
+    _ : - x 1z
+)
+!^ =>
+    ! print "before"
+    ! print (@ (@** 184467440737095516160n &step) 2z)
+"#,
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let fault = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let error = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                        )
+                    })
+                    .unwrap_err();
+                (output, error.structured().unwrap().primary, error.message)
+            };
+            let hir = fault(ExecutionBackend::Hir);
+            assert_eq!(hir.0, b"before\n");
+            assert!(hir.2.contains("division by zero"), "{hir:?}");
+            assert_eq!(fault(ExecutionBackend::Vm), hir);
+        }
+    }
+}
+
+#[test]
 fn implicit_dense_reducers_validate_rank_before_entering_a_callback() {
     for call in [
         "@/ &broken scalar",

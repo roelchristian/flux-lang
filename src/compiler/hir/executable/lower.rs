@@ -1049,6 +1049,28 @@ impl<'a> Lower<'a> {
                     Instruction::Control(ControlEdge::Propagate { value, dest }),
                 )?;
             }
+            ExprKind::Call(Target::Builtin(CoreOp::Default), _)
+                if self.image.generic_calls()
+                    && (self.strict_action_claims || self.image.complete_callables) =>
+            {
+                let (fallback, stored) = checked_optional_default(self.source, id)?;
+                let stored = self.expr(stored, locals, registers, depth + 1, None)?;
+                let branch = self.emit(
+                    id,
+                    Instruction::OptionalDefault {
+                        stored,
+                        dest,
+                        join: Pc(0),
+                    },
+                )?;
+                self.emit(id, Instruction::TailArm)?;
+                let source = self.expr(fallback, locals, registers, depth + 1, None)?;
+                self.emit(id, Instruction::Move { dest, source })?;
+                let join = self.pc();
+                self.image.code[branch.0 as usize].op =
+                    Instruction::OptionalDefault { stored, dest, join };
+                return Some(dest);
+            }
             ExprKind::Call(target, args) => {
                 let native_lift = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
                     let ir = ExecutionIr::from_prepared(self.source);
@@ -1393,6 +1415,11 @@ impl<'a> Lower<'a> {
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
                         Callee::TableSelect(TableSelectSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(CoreOp::Iterate)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        Callee::Iterate(IterateSite::admit(self.source, id)?)
                     }
                     Target::Builtin(op)
                         if self.image.generic_calls()
@@ -2103,6 +2130,10 @@ impl<'a> Lower<'a> {
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             let admitted = matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
+                || op == CoreOp::Default
+                    && self.image.generic_calls()
+                    && (self.strict_action_claims || self.image.complete_callables)
+                    && checked_optional_default(self.source, body).is_some()
                 || self.image.generic_calls()
                     && ContextSite::supports(
                         op,
@@ -2139,6 +2170,7 @@ impl<'a> Lower<'a> {
                         || GroupSummarySite::admit(self.source, body, Some(origin)).is_some()
                         || GroupSite::admit(self.source, body, Some(origin)).is_some()
                         || WindowColumnSite::admit(self.source, body, Some(origin)).is_some()
+                        || IterateSite::admit(self.source, body).is_some()
                         || DistinctBySite::admit(self.source, body, Some(origin)).is_some())
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (TableReshapeSite::admit(self.source, body, Some(origin)).is_some()
