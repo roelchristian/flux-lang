@@ -120,6 +120,7 @@ counters! {
     vm_borrowed_small_indirect_calls: VmBorrowedSmallIndirectCall,
     vm_partial_calls: VmPartialCall,
     vm_tail_transfers: VmTailTransfer,
+    vm_input_shape_guards: VmInputShapeGuard,
     vm_shape_calls: VmShapeCall,
     vm_shape_returns: VmShapeReturn,
     vm_seeded_sites: VmSeededSite,

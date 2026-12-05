@@ -281,6 +281,33 @@ fn embedding_child() {
 
 #[cfg(feature = "backend-audit")]
 #[test]
+fn strict_audit_witnesses_a_vm_input_shape_guard_that_rejects() {
+    let dir = TempDir::new("strict-shape-fault-audit");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("benchmarks/qualification/transitus/shape-fault.flx");
+    for optimize in ["0", "1"] {
+        let proof = dir.join(format!("shape-{optimize}.jsonl"));
+        let result = flux()
+            .args(["--backend", "vm"])
+            .arg(&source)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(result.stdout, b"entered\n");
+        assert!(String::from_utf8_lossy(&result.stderr)
+            .contains("array argument 1 axis 1 dimension mismatch"));
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(proof).unwrap()).unwrap();
+        assert_eq!(row["paths"]["shape_guard"], 1);
+        assert_eq!(row["hir_eval_entries"], 0);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
 fn strict_audit_counts_only_executed_fold_callback_bodies() {
     let dir = TempDir::new("strict-seeded-fold-audit");
     let source =

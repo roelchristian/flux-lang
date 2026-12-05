@@ -366,7 +366,11 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         ),
         (
             "shape_guard",
-            total(&[metrics.vm_shape_calls, metrics.vm_shape_returns]),
+            total(&[
+                metrics.vm_input_shape_guards,
+                metrics.vm_shape_calls,
+                metrics.vm_shape_returns,
+            ]),
         ),
         ("pattern_match", metrics.vm_match_dispatched),
         ("typed_propagation", metrics.vm_propagate),

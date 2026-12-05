@@ -103,6 +103,16 @@ impl Eval<'_> {
         let Some(contract) = &descriptor.shape_contract else {
             return Ok(None);
         };
+        if self.backend == crate::ExecutionBackend::Vm
+            && (contract.broadcast.is_some()
+                || contract
+                    .inputs
+                    .iter()
+                    .zip(values)
+                    .any(|(shape, _)| shape.is_some()))
+        {
+            self.record(super::measure::Event::VmInputShapeGuard);
+        }
         let mut bindings = Bindings {
             dimensions: [None; MAX_VARIABLES],
             first_frame: None,
