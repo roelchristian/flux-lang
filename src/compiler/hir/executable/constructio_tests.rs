@@ -86,3 +86,29 @@ fn construction_verifier_rejects_foreign_stages_bindings_and_nominal_targets() {
         |op| *op = Construct::LeaveBlock,
     );
 }
+
+#[test]
+fn reordered_startup_record_operands_require_rigid_field_identity() {
+    let parsed = crate::parser::parse(
+        "rows:#.{amount:?z,label:s} := #[.{label := \"left\",amount := ?1 2z}]",
+    )
+    .unwrap();
+    let plan = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+    let ir = plan.execution_ir();
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    verify::module(ir, &image).unwrap();
+
+    let mut source = plan.hir().clone();
+    let row = source
+        .arena
+        .iter_mut()
+        .find_map(|node| match (&node.kind, &mut node.ty) {
+            (ExprKind::Record(_), Type::Record(row)) => Some(row),
+            _ => None,
+        })
+        .unwrap();
+    row.fields[0].0 = "forged".into();
+    assert!(verify::module(ExecutionIr::from_prepared(&source), &image).is_err());
+}

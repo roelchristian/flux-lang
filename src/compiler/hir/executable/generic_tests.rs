@@ -796,6 +796,26 @@ fn table_describe_rejects_a_forged_result_or_schema() {
 }
 
 #[test]
+fn reordered_startup_table_keeps_authored_rows_and_declared_schema() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{amount:?z,label:s} := #[.{label := "left", amount := ?1 2z} .{amount := ?0, label := "right"} .{label := "last", amount := ?1 5z}]
+summary := df.describe rows
+!^ =>
+    ! print rows
+    ! print (:# rows)
+    ! print (df.schema rows)
+    ! print summary
+"#,
+        b"#[{amount := ?1 2; label := left} {amount := ?0; label := right} {amount := ?1 5; label := last}]\n\
+[{label := left; amount := ?1 2} {amount := ?0; label := right} {label := last; amount := ?1 5}]\n\
+[(amount, ?z) (label, s)]\n\
+#[{column := amount; type := ?z; rows := 3; missing := 1; mean := ?1 7/2} {column := label; type := s; rows := 3; missing := 0; mean := ?0}]\n",
+    );
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

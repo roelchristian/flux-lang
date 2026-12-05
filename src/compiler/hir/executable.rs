@@ -341,6 +341,26 @@ pub(crate) enum Aggregate {
     Dictionary,
 }
 
+impl Aggregate {
+    fn accepts_child(
+        self,
+        actual: &Type,
+        expected: &Type,
+        owner: Option<Origin>,
+        strict_actions: bool,
+    ) -> bool {
+        // Sequence slots retain their authored values. Startup can therefore
+        // store a closed record in its original order under a checked row type
+        // with the same labels and field types.
+        actual == expected
+            || self == Self::Sequence
+                && (strict_actions
+                    || matches!(owner, Some(Origin::Initializer { .. }))
+                        && matches!(expected, Type::Record(row) if row.tail.is_none()))
+                && equivalent_type(actual, expected)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Part {
     Value,

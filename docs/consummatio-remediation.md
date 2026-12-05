@@ -354,6 +354,13 @@ layout. The kernel reads the live input columns, preserving named and
 positional order and the existing row counts, missing counts, and means.
 An empty input still produces one description row per declared column.
 
+Ordinary VM startup accepts a sequence of closed named records whose
+field types agree by label. Lowering and verification check the same
+relation while retaining the authored record construction order. The
+existing table constructor reads the declared schema, and materialized
+row values keep their authored field order. This also covers reordered
+table literals consumed immediately by an eager description.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

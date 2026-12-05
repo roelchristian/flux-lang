@@ -117,13 +117,8 @@ impl Lower<'_> {
         self.construct(owner, Construct::Begin { kind, width })?;
         let mut push = |this: &mut Self, index: u16, part, child, expected: &Type| -> Option<()> {
             let actual = &this.source.node(child).ty;
-            // A sequence can acquire its checked record layout from its
-            // caller. Each authored element keeps its own field order.
-            if actual != expected
-                && !(this.strict_action_claims
-                    && kind == Aggregate::Sequence
-                    && equivalent_type(actual, expected))
-            {
+            let owner_origin = this.active_owner.as_ref().map(|(origin, _, _)| *origin);
+            if !kind.accepts_child(actual, expected, owner_origin, this.strict_action_claims) {
                 return None;
             }
             let operand = this.expr(child, locals, registers, depth + 1, None)?;

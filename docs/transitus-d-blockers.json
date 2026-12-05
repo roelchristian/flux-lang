@@ -230,7 +230,7 @@
       "remediation": {
         "state": "implemented-pending-integrated-review",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "Authored returns, Map guards, generic query ordering rows/barriers and equijoin declared keys use existing rigid equivalent_type while retaining actual physical field/schema order. Focused work/cancellation/provenance tests pass. Join replay preserves and explains the old oracle's reordered-key failure rather than asserting universal historical equality."
+        "scope": "Authored returns, Map guards, generic query ordering rows/barriers, equijoin declared keys, and closed record sequences in startup use existing rigid equivalent_type while retaining actual physical field/schema order. Focused work/cancellation/provenance tests pass. Join replay preserves and explains the old oracle's reordered-key failure rather than asserting universal historical equality."
       }
     },
     {
