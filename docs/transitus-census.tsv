@@ -28,6 +28,7 @@ policy	sequence-bind-owned	mixed	Complete callable images schedule each strict s
 policy	filter-owned	mixed	Complete callable images consume strict Seq/Table Filter predicates through checked VM callbacks, then admit each selected row in canonical order. Exact boolean masks retain their separate callback-free gather path. Source predicate or mask type, result carrier, schema, callback guards and cursor destination are verified; purity alone never admits a predicate callback.	src/runtime/engine/scalar_vm/filter_demand.rs	fn filter_operation(
 policy	inclusive-scan-owned	mixed	Complete callable images verify a homogeneous eager sequence reducer and its return destination. The VM schedules ordered reducer applications and publishes the tracked prefix only after success.	src/runtime/engine/scalar_vm/inclusive_scan_demand.rs	fn inclusive_scan_operation(
 policy	table-dropna-owned	mixed	Strict images verify an optional-returning callback for the unchanged table type. The VM resumes the filter cursor with the original row and native table construction preserves the live input schema.	src/runtime/engine/scalar_vm/filter_demand.rs	FilterMode::DropNa
+policy	table-assembly-leaf	native-owned	Checked table construction, extension, and collection concatenation reuse native kernels after verifying column types, disjoint extension labels, and output schemas. Live schema and length checks retain their authored fault order.	src/compiler/hir/kernel_call/tabular_transport.rs	fn admit_table_assembly(
 policy	relational-set-leaf	native-owned	Verified whole-value distinct and table union check structural Eq, compatible operand types, and exact output layout. The shared native kernels retain first occurrences.	src/compiler/hir/kernel_call.rs	fn admit_set_leaf(
 policy	distinct-by-owned	mixed	Strict keyed distinct verifies the callback and its Hash key, either closed or backed by a checked lexical constraint. The VM invokes the key through the shared native demand machinery and publishes first rows through the canonical grouping cursor.	src/runtime/engine/scalar_vm/distinct_by_demand.rs	fn distinct_by_operation(
 policy	table-select-owned	mixed	Strict images verify eager table projection signatures and output layouts. The shared native row cursor drives callbacks through the VM and retains the schema for empty tables. The existing pure column projection remains available.	src/runtime/engine/scalar_vm/table_select_demand.rs	fn table_select_operation(
@@ -133,13 +134,13 @@ operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis A
 operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindowMap ArrayWindows ArrayZip
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil AsofJoin CheckedDiv CheckedExp CheckedLn
 operation.CoreOp	core-gap	CheckedLog CheckedSqrt ComposedUnwrap ComposedWrap ComprehensionDictionary
-operation.CoreOp	core-gap	Concat ContextApply ContextBind ContextCollect ContextPure
+operation.CoreOp	core-gap	ContextApply ContextBind ContextCollect ContextPure
 operation.CoreOp	core-gap	ContextTraverse CrossJoin CsvDecode CsvEncode
 operation.CoreOp	core-gap	CxAbs CxAdjoint CxArg CxConj CxDot CxExp CxIm CxLn CxMake CxMatMul CxPolar CxRe CxRoot CxSqrt
 operation.CoreOp	core-gap	Default DistBernoulli DistBeta DistBinomial DistCdf DistChisq
 operation.CoreOp	core-gap	DistDuniform DistExponential DistF DistGamma DistGeometric DistMean DistNormal DistPdf DistPoisson
 operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar DtDate DtDays Execute
-operation.CoreOp	core-gap	Extend FsBase FsJoin Group GroupAll GroupAny GroupCor
+operation.CoreOp	core-gap	FsBase FsJoin Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce
 operation.CoreOp	inclusive-scan-owned	InclusiveScan
@@ -174,12 +175,13 @@ operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
 operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
 operation.CoreOp	core-gap	StreamZip StructuralRows SuffixWindowMap
-operation.CoreOp	core-gap	TableExplode TableFrom TablePivot
+operation.CoreOp	core-gap	TableExplode TablePivot
 operation.CoreOp	core-gap	TableUnpivot
 operation.CoreOp	optional-sequence-owned	Fill PresentOnly
 operation.CoreOp	table-describe-owned	TableDescribeInfo
 operation.CoreOp	table-schema-owned	TableSchemaInfo
 operation.CoreOp	table-dropna-owned	DropNa
+operation.CoreOp	table-assembly-leaf	Concat Extend TableFrom
 operation.CoreOp	relational-set-leaf	Distinct TableDistinct TableUnion
 operation.CoreOp	distinct-by-owned	DistinctBy
 operation.CoreOp	table-select-owned	TableSelect

@@ -1023,6 +1023,32 @@ combine(a:#.{id:z,label:s},b:#.{label:s,id:z}) := df.union a b
 }
 
 #[test]
+fn table_assembly_preserves_columns_rows_and_work() {
+    compare_instances(
+        r#"
+<< df
+left := #: .{id := [1z 2z], value := [?1 "a" ?0]}
+right:#.{id:z,value:?s} := #[.{id := 3z, value := ?1 "c"}]
+extended := df.extend .{flag := [1b 0b]} left
+no_rows:#.{id:z} := #[]
+no_notes:[s] := []
+combine(a:#.{id:z,value:?s},b:#.{id:z,value:?s}) := df.concat a b
+!^ =>
+    ! print left
+    ! print extended
+    ! print (combine left right)
+    ! print (df.schema (df.extend .{note := no_notes} no_rows))
+    ! print (+: [1z] [2z 3z])
+"#,
+        b"#[{id := 1; value := ?1 a} {id := 2; value := ?0}]\n\
+#[{id := 1; value := ?1 a; flag := 1b} {id := 2; value := ?0; flag := 0b}]\n\
+#[{id := 1; value := ?1 a} {id := 2; value := ?0} {id := 3; value := ?1 c}]\n\
+[(id, z) (note, s)]\n\
+[1 2 3]\n",
+    );
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

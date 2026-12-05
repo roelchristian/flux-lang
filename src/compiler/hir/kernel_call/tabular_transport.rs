@@ -6,7 +6,7 @@ use crate::{
     builtins::{Availability, Effect},
     core::semantics::CallbackBehavior,
     hir::{
-        executable::{table_row_type, value_transport_type},
+        executable::{equivalent_type, table_row_type, value_transport_type},
         KernelFamily,
     },
 };
@@ -57,10 +57,81 @@ impl NativeKernelSite {
                 family: KernelFamily::ValueTransport,
             })
     }
+
+    pub(super) fn admit_table_assembly(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        call: KernelCallDescriptor<'_>,
+    ) -> Option<Self> {
+        let program = ir.program();
+        let result = call.result();
+        let operation = call.operation();
+        let ty = |id| &program.node(id).ty;
+
+        if call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || result != &call.source.ty
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let valid = match (operation, call.operands(), result) {
+            (CoreOp::Concat, [left, right], Type::Seq(_) | Type::Table(_)) => {
+                // The kernel checks live table schemas before joining rows.
+                // Labels can agree by type while their live order differs.
+                equivalent_type(ty(*left), result) && equivalent_type(ty(*right), result)
+            }
+            (CoreOp::TableFrom, [input], Type::Table(output)) => match ty(*input) {
+                Type::Seq(row) => equivalent_type(row, output) && table_row_type(output),
+                Type::Record(columns) => match output.as_ref() {
+                    Type::Record(row) => {
+                        columns.fields.len() == row.fields.len() && columns_match(columns, row)
+                    }
+                    _ => false,
+                },
+                _ => false,
+            },
+            (CoreOp::Extend, [columns, input], Type::Table(output)) => {
+                let (Type::Record(columns), Type::Table(input), Type::Record(output)) =
+                    (ty(*columns), ty(*input), output.as_ref())
+                else {
+                    return None;
+                };
+                let Type::Record(input) = input.as_ref() else {
+                    return None;
+                };
+                input.tail.is_none()
+                    && input.fields.len() + columns.fields.len() == output.fields.len()
+                    && input.fields.iter().all(|(name, field)| {
+                        !columns.fields.iter().any(|(other, _)| name == other)
+                            && output.fields.iter().any(|(other, actual)| {
+                                name == other && equivalent_type(field, actual)
+                            })
+                    })
+                    && columns_match(columns, output)
+            }
+            _ => false,
+        };
+        let layout = program.instance_schema(result);
+        (valid && call.schema() == layout.as_ref()).then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::Leaf,
+        })
+    }
+}
+
+fn columns_match(columns: &crate::types::Row, output: &crate::types::Row) -> bool {
+    columns.tail.is_none()
+        && output.tail.is_none()
+        && !columns.fields.is_empty()
+        && columns.fields.iter().all(|(name, column)| {
+            matches!(column, Type::Seq(item) if output.fields.iter().any(|(label, field)|
+                name == label && equivalent_type(item, field)))
+        })
 }
 
 pub(super) fn schema_matches_row(schema: &TableSchema, row: &Type) -> bool {
-    use crate::hir::executable::equivalent_type;
     match (schema, row) {
         (TableSchema::Positional(fields), Type::Tuple(items)) => {
             fields.len() == items.len()
@@ -85,6 +156,41 @@ pub(super) fn schema_matches_row(schema: &TableSchema, row: &Type) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_assembly_rejects_forged_column_types_and_result_layouts() {
+        let syntax = crate::parser::parse(
+            "<< df\nrows := #: .{id := [?1 1z]}\nmore := df.extend .{flag := [1b]} rows\n!^ =>\n    ! print (df.concat more more)",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        for operation in [CoreOp::TableFrom, CoreOp::Extend, CoreOp::Concat] {
+            let (origin, input) = source
+                .arena
+                .iter()
+                .enumerate()
+                .find_map(|(index, node)| match &node.kind {
+                    ExprKind::Call(Target::Builtin(op), ids) if *op == operation => {
+                        Some((ExprId(index), ids[0]))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let admit = |source: &crate::hir::HirProgram| {
+                NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), origin)
+            };
+            assert!(admit(source).is_some(), "{operation:?}");
+
+            let mut forged = source.clone();
+            forged.arena[origin.0].table_schema = None;
+            assert!(admit(&forged).is_none());
+
+            let mut forged = source.clone();
+            forged.arena[input.0].ty = Type::Prim(Prim::Z);
+            assert!(admit(&forged).is_none());
+        }
+    }
 
     #[test]
     fn tabular_transport_keeps_exact_row_schema_and_operation_identity() {

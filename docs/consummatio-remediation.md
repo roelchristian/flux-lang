@@ -376,6 +376,13 @@ fields were authored in different orders. Keyed distinct uses the same
 ordered grouping cursor as HIR, suspends while the VM evaluates each
 key, keeps the first original row, and publishes only after completion. Generic keyed callables retain lexical Hash evidence from their checked input type. The verifier rechecks Hash at authored references and direct calls.
 
+Verified table assembly also owns column-record construction with
+optional or structural cells, disjoint named extension, and collection
+concatenation. The site verifies each column-to-field type and the
+declared result schema. The existing kernels retain live schema order
+and report extension-length or concatenation-schema failures in the
+original operation.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

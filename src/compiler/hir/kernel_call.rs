@@ -418,6 +418,12 @@ impl NativeKernelSite {
         ) {
             return Self::admit_set_leaf(ir, origin, call);
         }
+        if matches!(
+            operation,
+            CoreOp::Concat | CoreOp::TableFrom | CoreOp::Extend
+        ) {
+            return Self::admit_table_assembly(ir, origin, call);
+        }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.
         // Callback freedom alone does not establish that boundary.
