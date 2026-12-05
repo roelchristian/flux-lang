@@ -49,8 +49,19 @@ fn eliminate(
         }
         let pivot = a[rank * n + col];
         for i in rank + 1..m {
-            let factor = a[i * n + col] / pivot;
+            let entry = a[i * n + col];
+            let factor = entry / pivot;
             a[i * n + col] = factor;
+            // A tiny determinant multiplier can lose bits (or round to zero)
+            // even when its product with a pivot-row entry is representable.
+            // Keep the quotient's exponent separate until forming the update.
+            let scaled_factor = if tol == 0.0 && entry != 0.0 && factor.abs() < f64::MIN_POSITIVE {
+                let (entry, entry_exp) = libm::frexp(entry);
+                let (pivot, pivot_exp) = libm::frexp(pivot);
+                Some((entry / pivot, entry_exp - pivot_exp))
+            } else {
+                None
+            };
             for j in col + 1..n {
                 checkpoint()?;
                 let diagonal = a[rank * n + j];
@@ -59,7 +70,13 @@ fn eliminate(
                 // amplifying a rounded quotient with FMA in simple exact
                 // cancellations (for example, 1 - (1/3)*3).
                 *cell = bounded(if tol == 0.0 {
-                    *cell - factor * diagonal
+                    let update = if let Some((mantissa, exponent)) = scaled_factor {
+                        let (diagonal, diagonal_exp) = libm::frexp(diagonal);
+                        libm::scalbn(mantissa * diagonal, exponent + diagonal_exp)
+                    } else {
+                        factor * diagonal
+                    };
+                    *cell - update
                 } else {
                     (-factor).mul_add(diagonal, *cell)
                 })?;
