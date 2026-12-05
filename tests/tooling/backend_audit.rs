@@ -281,6 +281,32 @@ fn embedding_child() {
 
 #[cfg(feature = "backend-audit")]
 #[test]
+fn strict_audit_counts_only_executed_fold_callback_bodies() {
+    let dir = TempDir::new("strict-seeded-fold-audit");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("benchmarks/qualification/transitus/fold.flx");
+    for optimize in ["0", "1"] {
+        let proof = dir.join(format!("fold-{optimize}.jsonl"));
+        let result = flux()
+            .args(["--backend", "vm"])
+            .arg(&source)
+            .env("FLUX_OPTIMIZE", optimize)
+            .env("FLUX_BACKEND_AUDIT", &proof)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert_eq!(result.stdout, b"(123456, 77)\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(proof).unwrap()).unwrap();
+        assert_eq!(row["paths"]["indirect_call"], 12);
+        assert_eq!(row["paths"]["strict_fold_vm_returns"], 12);
+        assert_eq!(row["hir_eval_entries"], 0);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
 fn continuatio_witnesses_only_the_executed_scalar_fragments() {
     let dir = TempDir::new("backend-audit-continuatio");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/effects/continuatio");

@@ -341,6 +341,21 @@ impl Drop for Observation<'_> {
 fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
     let total = |counts: &[usize]| counts.iter().copied().fold(0usize, usize::saturating_add);
     for (path, count) in [
+        (
+            "indirect_call",
+            total(&[
+                metrics.vm_indirect_calls,
+                metrics.vm_seeded_prefix_entries,
+                metrics.vm_seeded_element_entries,
+            ]),
+        ),
+        (
+            "strict_fold_vm_returns",
+            total(&[
+                metrics.vm_fold_callback_vm_returns,
+                metrics.vm_seeded_fold_body_returns,
+            ]),
+        ),
         ("host_force", metrics.vm_host_leaf_entered),
         (
             "suspend",

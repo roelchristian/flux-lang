@@ -143,6 +143,9 @@ impl Machine<'_> {
         });
         self.regs.truncate(self.active.base);
         self.active = caller;
+        if site.mode == SeededMode::Fold {
+            eval.record(Event::VmSeededFoldBodyReturn);
+        }
         let next = self.accept_seeded(eval, site, awaited.token, value)?;
         self.advance_seeded(eval, site, next, Some(packet))
     }

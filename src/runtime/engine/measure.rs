@@ -127,6 +127,7 @@ counters! {
     vm_seeded_prefix_returns: VmSeededPrefixReturn,
     vm_seeded_element_entries: VmSeededElementEnter,
     vm_seeded_element_returns: VmSeededElementReturn,
+    vm_seeded_fold_body_returns: VmSeededFoldBodyReturn,
     vm_seeded_fold_publications: VmSeededFoldPublication,
     vm_seeded_scan_publications: VmSeededScanPublication,
     vm_fold_callback_resumes: VmFoldCallbackResume,
