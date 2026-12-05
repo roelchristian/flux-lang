@@ -387,8 +387,8 @@ fn registrum_opcode_pair_survey() {
         ("arith", "poly(x:z):z := + (* x x) (* 3z x)\n!^ =>\n    ! print poly 7z\n", "70\n"),
         ("recursion", "sum(x:n):n := ? =>\n    = x 0n : 0n\n    _ : + x (sum (- x 1n))\n!^ =>\n    ! print sum 11n\n", "66\n"),
         ("short_circuit", "pick(x:q):q := ? =>\n    = x 0q : 7q\n    _ : / 1q x\n!^ =>\n    ! print pick 0q\n", "7\n"),
-        // Sequence transposition still uses HIR for eager startup and is the fallback control.
-        ("fallback", "xs := |: [[1z 2z]]\n!^ =>\n    ! print xs\n", "[[1] [2]]\n"),
+        // Sequence variance still uses HIR for eager startup and is the fallback control.
+        ("fallback", "xs := var [1q 3q]\n!^ =>\n    ! print xs\n", "?1 1\n"),
     ];
     for optimize in [false, true] {
         let normal = RuntimeOptions {
@@ -452,7 +452,7 @@ fn registrum_opcode_pair_survey() {
                     "fallback did not publish startup through the VM"
                 );
                 assert_eq!(
-                    fallback, 11,
+                    fallback, 10,
                     "explicit Preview stayed on HIR for this control"
                 );
             } else {

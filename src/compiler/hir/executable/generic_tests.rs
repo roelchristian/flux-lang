@@ -1061,8 +1061,10 @@ last := df.drop 1n (rev rows)
     ! print (sect 2n 5n [1z 2z 3z])
     ! print (rev ([: 2n "éλx"))
     ! print (,. [[1z 2z] [] [3z]])
+    ! print (|: [[1z 2z 3z] [4z 5z 6z]])
 "#,
-        "#[{label := a; id := 1}]\n[(label, s) (id, z)]\n[2 3]\nλé\n[1 2 3]\n".as_bytes(),
+        "#[{label := a; id := 1}]\n[(label, s) (id, z)]\n[2 3]\nλé\n[1 2 3]\n[[1 4] [2 5] [3 6]]\n"
+            .as_bytes(),
     );
 }
 

@@ -420,7 +420,12 @@ impl NativeKernelSite {
         }
         if matches!(
             operation,
-            CoreOp::Concat | CoreOp::TableFrom | CoreOp::Extend | CoreOp::Reverse | CoreOp::Flatten
+            CoreOp::Concat
+                | CoreOp::TableFrom
+                | CoreOp::Extend
+                | CoreOp::Reverse
+                | CoreOp::Flatten
+                | CoreOp::Transpose
         ) {
             return Self::admit_collection_transport(ir, origin, call);
         }

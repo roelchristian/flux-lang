@@ -1676,7 +1676,7 @@ empty:#.{id:z,label:s} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
-fn strict_table_assembly_preserves_length_and_live_schema_faults() {
+fn strict_collection_transport_preserves_kernel_faults() {
     for (source, diagnostic) in [
         (
             "<< df\nrows:#.{id:z} := #[.{id := 1z}]\n!^ =>\n    ! print (df.extend .{flag := [1b 0b]} rows)\n",
@@ -1686,8 +1686,12 @@ fn strict_table_assembly_preserves_length_and_live_schema_faults() {
             "<< df\nleft:#.{id:z,label:s} := #[.{id := 1z, label := \"a\"}]\nright:#.{label:s,id:z} := #[.{label := \"b\", id := 2z}]\n!^ =>\n    ! print (df.concat left right)\n",
             "concatenation requires matching collection kinds and table schemas",
         ),
+        (
+            "!^ =>\n    ! print (|: [[1z 2z] [3z]])\n",
+            "transpose requires a rectangular sequence",
+        ),
     ] {
-        let dir = TempDir::with_script("table-assembly-audit", "main.flx", source);
+        let dir = TempDir::with_script("collection-transport-audit", "main.flx", source);
         for optimize in ["0", "1"] {
             let run = |backend: &str, mode: &str| {
                 let proof = dir.join(format!("{backend}-{optimize}.jsonl"));

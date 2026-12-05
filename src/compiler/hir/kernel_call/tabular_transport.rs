@@ -83,6 +83,11 @@ impl NativeKernelSite {
                 matches!(ty(*input), Type::Seq(rows)
                     if matches!(rows.as_ref(), Type::Seq(item) if equivalent_type(item, output)))
             }
+            (CoreOp::Transpose, [input], Type::Seq(rows))
+                if matches!(rows.as_ref(), Type::Seq(_)) =>
+            {
+                equivalent_type(ty(*input), result)
+            }
             (CoreOp::Concat, [left, right], Type::Seq(_) | Type::Table(_)) => {
                 // The kernel checks live table schemas before joining rows.
                 // Labels can agree by type while their live order differs.
