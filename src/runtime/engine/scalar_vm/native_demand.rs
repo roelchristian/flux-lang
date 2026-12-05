@@ -701,7 +701,7 @@ impl Machine<'_> {
                                     &signature,
                                     source,
                                     span,
-                                    &mut mark,
+                                    Some(&mut mark),
                                 )?;
                                 eval.finish_frame_scope(mark, &value, |_| frame_free);
                                 eval.record(drive.family.entered());

@@ -155,7 +155,10 @@ impl ContextSite {
             }
             ExprKind::Call(Target::Builtin(operation), _) => {
                 self.op == *operation
-                    || self.op == CoreOp::ActionMap && MapSite::admit(source, self.origin).is_some()
+                    || self.op == CoreOp::ActionMap
+                        && (*operation == CoreOp::ActionBind
+                            && Self::admit_dynamic(source, self.origin).is_some()
+                            || MapSite::admit(source, self.origin).is_some())
             }
             ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
             _ => false,

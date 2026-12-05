@@ -1,0 +1,14 @@
+<< act
+inc(x:z):z := + x 1z
+source(x:z):!z := ! =>
+    printed := ! print "source"
+    x
+make_action(f:z -> z): !z -> !z := @ &@: f
+boxed(value: !z): !(!z) := ! =>
+    printed := ! print "outer"
+    value
+!^ =>
+    bind := act.bind (make_action &inc) (boxed (source 6z))
+    ! print "constructed"
+    ! print (! bind)
+    ! print (! bind)

@@ -277,7 +277,7 @@ impl Machine<'_> {
                     &signature,
                     source,
                     span,
-                    &mut mark,
+                    Some(&mut mark),
                 )?;
                 self.put(dest, value, span)
             }
@@ -325,7 +325,7 @@ impl Machine<'_> {
         signature: &Type,
         source: ExprId,
         span: Span,
-        mark: &mut usize,
+        mark: Option<&mut usize>,
     ) -> R<V> {
         let invalid = || invariant(span, "invalid verified Action map application");
         let Type::Fun(input, output) = signature else {
@@ -339,13 +339,19 @@ impl Machine<'_> {
             return Err(invalid());
         }
         eval.record(Event::VmIndirectCall);
+        let arguments = if mark.is_some() {
+            CallArgs::unary(argument)
+        } else {
+            eval.record(Event::UnaryValueBuffer);
+            CallArgs::Owned(vec![argument])
+        };
         let pending = eval.prepare_apply(
             callable,
-            CallArgs::unary(argument),
+            arguments,
             Some(CallArgs::unary(input.as_ref().clone())),
             Some(output.as_ref().clone()),
             span,
-            Some(mark),
+            mark,
         )?;
         let Evaluation::Value(mut value) = pending else {
             return Err(invalid());

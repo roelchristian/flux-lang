@@ -216,6 +216,8 @@ impl Machine<'_> {
                         "invalid checked context callback signature",
                     ));
                 };
+                let action_map =
+                    site.is_dynamic_action() && super::captura::is_saturated_action_map(&function);
                 let target = if site.is_dynamic_action() {
                     if !self.image.code.generic_calls() || !site.owns_dynamic_origin(eval.p) {
                         return Err(invariant(
@@ -229,7 +231,11 @@ impl Machine<'_> {
                             "dynamic Action callback needs a nested native force continuation",
                         ));
                     }
-                    self.checked_native_callable(eval, &function, signature, child_span)?
+                    if action_map {
+                        None
+                    } else {
+                        self.checked_native_callable(eval, &function, signature, child_span)?
+                    }
                 } else {
                     let target = site.callback.ok_or_else(|| {
                         invariant(
@@ -242,21 +248,32 @@ impl Machine<'_> {
                 };
                 let mark = eval.frames.len();
                 let frame_free = Eval::application_frame_free(&function, 1, Some(output));
-                let arguments = if matches!(&function, V::Fun(fun) if matches!(fun.code, Function::Core(..)))
-                {
-                    eval.record(Event::UnaryValueBuffer);
-                    CallArgs::Owned(vec![argument])
+                let pending = if action_map {
+                    Evaluation::Value(Self::prepare_action_map(
+                        eval,
+                        (function, argument),
+                        signature,
+                        site.origin,
+                        child_span,
+                        None,
+                    )?)
                 } else {
-                    CallArgs::unary(argument)
+                    let arguments = if matches!(&function, V::Fun(fun) if matches!(fun.code, Function::Core(..)))
+                    {
+                        eval.record(Event::UnaryValueBuffer);
+                        CallArgs::Owned(vec![argument])
+                    } else {
+                        CallArgs::unary(argument)
+                    };
+                    eval.prepare_apply(
+                        function,
+                        arguments,
+                        Some(CallArgs::unary((**input).clone())),
+                        Some((**output).clone()),
+                        child_span,
+                        None,
+                    )?
                 };
-                let pending = eval.prepare_apply(
-                    function,
-                    arguments,
-                    Some(CallArgs::unary((**input).clone())),
-                    Some((**output).clone()),
-                    child_span,
-                    None,
-                )?;
                 let (body, env) = match pending {
                     Evaluation::Value(value) if site.is_dynamic_action() => {
                         eval.finish_frame_scope(mark, &value, |_| frame_free);

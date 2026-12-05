@@ -47,6 +47,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "constructed\nsource\n7\nsource\n7\nsource\n9\nsource\n11\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/deferred-action-map-callback.flx"),
+                0,
+                "constructed\nouter\nsource\n7\nouter\nsource\n7\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
