@@ -682,15 +682,11 @@ impl Machine<'_> {
                                 let source = self.image.code.code
                                     [drive.destination.resume.0 as usize]
                                     .source;
-                                // Only a final tuple stage or an authored eager
-                                // map supplies a force-time origin for the plan.
+                                // The checked demand destination retains the
+                                // authored origin even across nested cursors.
                                 let owns_origin = mode == ApplicationMode::TupleFinal
                                     || mode == ApplicationMode::Callback
-                                        && matches!(drive.family, NativeFamily::Map)
-                                        && drive.parents.is_none()
-                                        && crate::hir::executable::ContextSite::owns_map_callback(
-                                            eval.p, source,
-                                        );
+                                        && matches!(drive.family, NativeFamily::Map);
                                 if !owns_origin {
                                     return Err(invariant(
                                         span,

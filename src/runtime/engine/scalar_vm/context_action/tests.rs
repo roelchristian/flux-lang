@@ -373,7 +373,7 @@ lift(f:~a -> ~b): ~m[~a] -> ~m[~b] | functor ~m := @ &@: f
         (pure_reference, b"".as_slice()),
         (
             native_map_reference,
-            b"constructed\nsource\n7\nsource\n7\n".as_slice(),
+            b"constructed\nsource\n7\nsource\n7\nsource\n9\nsource\n11\n".as_slice(),
         ),
         (&native_map_failure, b"constructed\nsource\n".as_slice()),
         (ACTION_FUNCTOR_FAILURE, b"constructed\nsource\n".as_slice()),
