@@ -88,6 +88,44 @@ fn construction_verifier_rejects_foreign_stages_bindings_and_nominal_targets() {
 }
 
 #[test]
+fn pipeline_verifier_rejects_foreign_stage_layout_and_operand() {
+    let parsed = crate::parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/explicit-pipelines.flx"
+    ))
+    .unwrap();
+    let prepared = crate::semantic::prepare(&parsed, crate::semantic::Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let (index, stage, layout, operand) = image
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(index, instruction)| match instruction.op {
+            Instruction::Construct(Construct::OpenPipelineStage {
+                stage,
+                layout,
+                operand,
+            }) => Some((index, stage, layout, operand)),
+            _ => None,
+        })
+        .expect("verified pipeline stage");
+    for (stage, layout, operand) in [
+        (stage + 1, layout, operand),
+        (stage, LayoutId::ROOT, operand),
+        (stage, layout, Reg(u16::MAX)),
+    ] {
+        image.code[index].op = Instruction::Construct(Construct::OpenPipelineStage {
+            stage,
+            layout,
+            operand,
+        });
+        assert!(verify::module(ir, &image).is_err());
+    }
+}
+
+#[test]
 fn reordered_startup_record_operands_require_rigid_field_identity() {
     let parsed = crate::parser::parse(
         "rows:#.{amount:?z,label:s} := #[.{label := \"left\",amount := ?1 2z}]",

@@ -5,6 +5,53 @@ impl Lower<'_> {
         self.emit(owner, Instruction::Construct(op)).map(|_| ())
     }
 
+    pub(super) fn emit_pipeline(
+        &mut self,
+        owner: ExprId,
+        dest: Reg,
+        locals: &HashMap<SymbolId, Reg>,
+        registers: &mut Vec<Ty>,
+        depth: usize,
+    ) -> Option<()> {
+        let node = self.source.node(owner);
+        let (stages, reaches_tail) = pipeline_prefix(self.source, node)?;
+        let mut previous = None;
+        for (index, stage) in stages.iter().enumerate() {
+            if let Some(symbol) = stage.input {
+                let slots = self.source.lexical_slots()?;
+                let layout = slots.entry(stage.expr)?;
+                if block_slot(self.source, layout, symbol) != Some(0) {
+                    return None;
+                }
+                self.construct(
+                    owner,
+                    Construct::OpenPipelineStage {
+                        stage: u16::try_from(index).ok()?,
+                        layout,
+                        operand: previous?,
+                    },
+                )?;
+            }
+            if reaches_tail && index + 1 == stages.len() {
+                self.emit(owner, Instruction::TailArm)?;
+            }
+            previous = Some(self.expr(stage.expr, locals, registers, depth + 1, None)?);
+            if stage.input.is_some() {
+                self.construct(owner, Construct::LeaveBlock)?;
+            }
+        }
+        if node.ty != Type::Never {
+            self.emit(
+                owner,
+                Instruction::Move {
+                    dest,
+                    source: previous?,
+                },
+            )?;
+        }
+        Some(())
+    }
+
     pub(super) fn emit_block(
         &mut self,
         owner: ExprId,

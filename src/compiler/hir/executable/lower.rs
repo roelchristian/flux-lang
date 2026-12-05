@@ -640,7 +640,7 @@ impl<'a> Lower<'a> {
             return None;
         }
         let ty = self.ty(&node.ty)?;
-        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. }) {
+        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_)) {
             return None;
         }
         let dest = if let Some(reg) = assigned {
@@ -1030,6 +1030,10 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Match { .. } | ExprKind::Recover { .. } if self.image.islands => {
                 self.emit_arms(id, dest, locals, registers, depth)?;
+                return Some(dest);
+            }
+            ExprKind::Pipeline(_) if self.image.islands => {
+                self.emit_pipeline(id, dest, locals, registers, depth)?;
                 return Some(dest);
             }
             ExprKind::Fallible { .. } if self.image.islands => {

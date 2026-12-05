@@ -138,6 +138,21 @@ impl Machine<'_> {
         })
     }
 
+    fn open_lexical_scope(&mut self, owner: ExprId, env: usize, span: Span) -> R<()> {
+        let lease = BlockLease {
+            activation: self.active.base,
+            owner,
+            parent_env: self.active.env,
+            boundary: None,
+        };
+        self.construction(span)?
+            .blocks
+            .try_push(lease)
+            .map_err(|why| error(span, why))?;
+        self.active.env = env;
+        Ok(())
+    }
+
     #[inline(never)]
     pub(super) fn construct(
         &mut self,
@@ -151,20 +166,29 @@ impl Machine<'_> {
                 if eval.block_layout(owner, span)? != layout {
                     return Err(invariant(span, "verified block layout differs"));
                 }
-                let parent_env = self.active.env;
-                let activation = self.active.base;
-                let env = eval.block_frame(owner, super::LexicalEnv::Linked(parent_env), span)?;
-                self.construction(span)?
-                    .blocks
-                    .try_push(BlockLease {
-                        activation,
-                        owner,
-                        parent_env,
-                        boundary: None,
-                    })
-                    .map_err(|why| error(span, why))?;
-                self.active.env = env;
+                let env =
+                    eval.block_frame(owner, super::LexicalEnv::Linked(self.active.env), span)?;
+                self.open_lexical_scope(owner, env, span)?;
                 eval.record(Event::VmOrdinaryBlock);
+            }
+            Construct::OpenPipelineStage {
+                stage,
+                layout,
+                operand,
+            } => {
+                let invalid = || invariant(span, "verified pipeline stage lacks its input");
+                let ExprKind::Pipeline(stages) = &eval.p.node(owner).kind else {
+                    return Err(invalid());
+                };
+                let stage = stages.get(usize::from(stage)).ok_or_else(invalid)?;
+                let input = stage.input.ok_or_else(invalid)?;
+                if eval.entry_layout(stage.expr, span)? != layout {
+                    return Err(invariant(span, "verified pipeline stage layout differs"));
+                }
+                let value = self.take(operand, span)?;
+                let env = eval.frame(self.active.env, layout, span)?;
+                eval.put(env, input, value, span)?;
+                self.open_lexical_scope(owner, env, span)?;
             }
             Construct::InstallCallable { step, slot } => {
                 self.staged_block(owner, span)?;

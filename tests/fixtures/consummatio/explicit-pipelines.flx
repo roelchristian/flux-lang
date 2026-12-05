@@ -1,0 +1,23 @@
+failure ::
+    | bad z
+
+initial := |(3z ; + $ 2z ; |($ ; * $ 2z))
+make(x:z):z -> z := |(x ; \n -> + $ n)
+same(x:~a):~a := |(x ; $)
+count(down:z, total:z):z := ? (= down 0z) total (|(- down 1z ; count $ (+ total 1z)))
+checked(x:z):z ^ failure := ^ =>
+    ? (= x 0z) (^: bad x) (* 2z x)
+through(x:z):z ^ failure := ^ =>
+    |(x ; ^? checked $ ; + $ 1z)
+stop(x:z):z ^ failure := ^ =>
+    |(x ; ^: bad $ ; // 1z 0z)
+announce(x:z):!z := ! =>
+    printed := ! print ("stage", x)
+    + x 1z
+
+!^ =>
+    ! print (initial, @ (make 8z) 6z, same "held", same 4z)
+    ! print (count 9z 0z)
+    ! print (through 3z, through 0z, stop 7z)
+    answer := |(2z ; ! (announce $) ; + $ 4z)
+    ! print answer

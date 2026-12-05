@@ -10,6 +10,59 @@ impl Verify<'_> {
         self.expect(owner, frame, Instruction::Construct(op))
     }
 
+    pub(super) fn verify_pipeline(
+        &mut self,
+        owner: ExprId,
+        dest: Reg,
+        frame: &mut Frame<'_>,
+        depth: usize,
+    ) -> Result<(), Error> {
+        let node = self.source.node(owner);
+        let invalid = |message| diagnose(node.span, message);
+        let (stages, reaches_tail) = pipeline_prefix(self.source, node)
+            .ok_or_else(|| invalid("pipeline result differs from its reached final stage"))?;
+        let mut previous = None;
+        for (index, stage) in stages.iter().enumerate() {
+            if let Some(symbol) = stage.input {
+                let layout = self
+                    .source
+                    .lexical_slots()
+                    .and_then(|slots| slots.entry(stage.expr))
+                    .filter(|layout| block_slot(self.source, *layout, symbol) == Some(0))
+                    .ok_or_else(|| invalid("pipeline stage lacks its checked input slot"))?;
+                self.construct(
+                    owner,
+                    frame,
+                    Construct::OpenPipelineStage {
+                        stage: u16::try_from(index)
+                            .map_err(|_| invalid("pipeline stage index overflow"))?,
+                        layout,
+                        operand: previous
+                            .ok_or_else(|| invalid("pipeline stage lacks an input value"))?,
+                    },
+                )?;
+            }
+            if reaches_tail && index + 1 == stages.len() {
+                self.expect(owner, frame, Instruction::TailArm)?;
+            }
+            previous = Some(self.expression(stage.expr, frame, depth + 1, None)?);
+            if stage.input.is_some() {
+                self.construct(owner, frame, Construct::LeaveBlock)?;
+            }
+        }
+        if node.ty != Type::Never {
+            self.expect(
+                owner,
+                frame,
+                Instruction::Move {
+                    dest,
+                    source: previous.ok_or_else(|| invalid("pipeline has no result"))?,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn verify_block(
         &mut self,
         owner: ExprId,
