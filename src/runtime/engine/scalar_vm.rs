@@ -61,6 +61,7 @@ mod filter_demand;
 mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
+mod pairwise_demand;
 mod record_update_demand;
 mod seeded;
 mod seq_bind_demand;
@@ -252,6 +253,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Indirect
                     | Callee::Map(_)
                     | Callee::Sort(_)
+                    | Callee::Pairwise(_)
                     | Callee::SeqBind(_)
                     | Callee::Join(_)
                     | Callee::Filter(_)
@@ -1727,6 +1729,7 @@ impl<'a> Machine<'a> {
                             Callee::Traversal(_) => "traversal_demand",
                             Callee::Map(_) => "sequence_map",
                             Callee::Sort(_) => "stable_sort",
+                            Callee::Pairwise(_) => "array_pairwise",
                             Callee::SeqBind(_) => "sequence_bind",
                             Callee::Join(_) => "join_keys",
                             Callee::Filter(_) => "filter_rows",
@@ -2129,6 +2132,10 @@ impl<'a> Machine<'a> {
                         }
                         Callee::Map(site) => {
                             self.map_operation(eval, (at, dest), site, args, mark, span)?;
+                        }
+                        Callee::Pairwise(site) => {
+                            scope.builtin = true;
+                            self.pairwise_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;

@@ -1553,6 +1553,45 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn dense_pairwise_keeps_first_callback_fault_and_suppresses_partial_output() {
+    let source = r#"
+<< arr
+divide(x:z,y:z):z := // x y
+!^ =>
+    ! print (arr.zip &divide (#* [0n] []) (#* [1n] [0z]))
+    ! print (arr.outer &divide (#* [2n] [8z 9z]) (#* [3n] [2z 0z 1z]))
+"#;
+    let dir = TempDir::with_script("pairwise-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(result.stdout, b"array [0] []\n");
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["pairwise_callback_entered"], 2);
+        assert_eq!(v["paths"]["pairwise_callback_returned"], 1);
+        assert_eq!(v["paths"]["pairwise_published"], 1);
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn strict_table_reshape_retains_empty_schema_and_stops_on_callback_fault() {
     let source = r#"
 << df

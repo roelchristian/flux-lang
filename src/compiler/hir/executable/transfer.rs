@@ -150,6 +150,7 @@ impl ExecutableModule {
             Callee::Traversal(site) => (site.origin, 2),
             Callee::Map(site) => (site.origin, 2),
             Callee::Sort(site) => (site.origin, 2),
+            Callee::Pairwise(site) => (site.origin, 3),
             Callee::SeqBind(site) => (site.origin, 2),
             Callee::Join(site) => (site.origin, 4),
             Callee::Filter(site) => (site.origin, 2),

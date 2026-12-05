@@ -1208,6 +1208,14 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_pairwise_owns_broadcast_outer_empty_and_scalar_shapes() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-pairwise.flx"),
+        b"array [2 3] [13 14 15 23 24 25]\narray [2 3] [13 14 15 23 24 25]\narray [0] []\narray [2] [71 72]\narray [2] [6 6]\n",
+    );
+}
+
+#[test]
 fn table_reshape_preserves_row_order_empty_schemas_and_work() {
     compare_instances(
         r#"

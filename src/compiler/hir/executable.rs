@@ -34,7 +34,9 @@ pub(crate) use map_site::{
     action_map_reference, eager_map_reference, map_signature, nominal_map, nominal_map_arrow,
     MapSite,
 };
+mod pairwise_site;
 mod sort_site;
+pub(crate) use pairwise_site::PairwiseSite;
 pub(crate) use sort_site::SortSite;
 mod seq_bind_site;
 pub(crate) use seq_bind_site::SeqBindSite;
@@ -301,6 +303,7 @@ pub(crate) enum Callee {
     Traversal(TraversalSite),
     Map(MapSite),
     Sort(SortSite),
+    Pairwise(PairwiseSite),
     SeqBind(SeqBindSite),
     Join(JoinSite),
     Filter(FilterSite),
