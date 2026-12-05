@@ -46,6 +46,7 @@ fn household_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bo
 mod codecs;
 pub(super) use codecs::codec_signature;
 mod host_constructor;
+mod numeric_values;
 mod seeded;
 mod tabular_transport;
 pub(crate) use seeded::{SeededMode, SeededSite};
@@ -616,7 +617,7 @@ impl NativeKernelSite {
         {
             return None;
         }
-        if operation.callback_free_household()
+        if (operation.callback_free_household() || operation.callback_free_numeric_values())
             && (call.lift().is_some()
                 || call.schema().is_some()
                 || !call.source_operation_matches(ir))
@@ -783,6 +784,9 @@ impl NativeKernelSite {
         }
         if operation.callback_free_household() {
             return household_signature(operation, inputs, output);
+        }
+        if operation.callback_free_numeric_values() {
+            return numeric_values::numeric_value_signature(operation, inputs, output);
         }
         if let Some(spec) =
             crate::builtins::for_operation(operation).filter(|spec| spec.callback_free_math())

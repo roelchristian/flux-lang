@@ -1,0 +1,15 @@
+<< math
+
+average := avg [1q 2q 3q 4q]
+middle : [q] -> ?q := &med
+grid := form [2n 2n] [3r 1r 8r 5r]
+no_reals:[r] := []
+no_exact:[q] := []
+no_ints:[z] := []
+empty := form [2n 0n] no_reals
+
+!^ =>
+    ! print (average, @ middle [1q 4q], var [2q 4q], sd [3r 3r], pct 25n [6q 0q])
+    ! print (avg no_exact, >/ no_ints, </ [2d 1d])
+    ! print (>/ grid, </ grid, >/ empty)
+    ! print (math.quantize 2n 2.345d, math.div 2z 3n, math.div 2q 0q)

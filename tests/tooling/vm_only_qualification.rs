@@ -217,6 +217,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "ok {\"amount\":340282366920938463463374607431768211457,\"price\":12.50,\"tag\":null}\nerr invalidjson EOF while parsing an object at line 1 column 1\nok 1b\nerr rowerr 3\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/numeric-reductions.flx"),
+                0,
+                "(?1 5/2, ?1 5/2, ?1 1, ?1 0, ?1 3/2)\n(?0, ?0, ?1 1)\n(array [2] [?1 3 ?1 8], array [2] [?1 1 ?1 5], array [2] [?0 ?0])\n(2.34, ok 2/3, err divzero)\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
