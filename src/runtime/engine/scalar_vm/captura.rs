@@ -74,9 +74,15 @@ pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span:
     let spec = crate::builtins::for_operation(*operation).ok_or_else(invalid)?;
     let prefix = fun.bound.as_ref();
     let count = prefix.map_or(0, |bound| bound.values.len());
+    let partial = count + 1 < spec.arity;
+    let prefix_only = partial
+        && operation.stream_fold_seed().is_some()
+        && declared.find_map(Type::variable_id).is_none()
+        && crate::hir::executable::StreamSite::fold_reference(*operation, declared).is_some();
     if count >= spec.arity
-        || crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
-            .is_none()
+        || !prefix_only
+            && crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
+                .is_none()
         || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
         || fun
             .instance
@@ -93,7 +99,7 @@ pub(super) fn checked_native_core_callable(callable: &V, signature: &Type, span:
     {
         return Err(invalid());
     }
-    Ok(count + 1 < spec.arity)
+    Ok(partial)
 }
 
 /// Called only after checking the native contract, at an actual application.

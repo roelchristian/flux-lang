@@ -47,22 +47,11 @@ impl StreamSite {
                 }
             }
             (CoreOp::StreamFold | CoreOp::StreamFoldWith, [first, second, plan]) => {
-                let seed = operation.stream_fold_seed()?;
-                let operands = [*first, *second];
-                let accumulator = ty(operands[seed]);
-                let Type::Fun(input, residual) = ty(operands[1 - seed]) else {
-                    return None;
-                };
-                let Type::Fun(item, output) = residual.as_ref() else {
-                    return None;
-                };
-                if ![input.as_ref(), output.as_ref(), call.result()]
-                    .into_iter()
-                    .all(|part| equivalent_type(part, accumulator))
-                    || !equivalent_type(ty(*plan).stream_element()?, item)
-                {
-                    return None;
-                }
+                Self::fold_operands(
+                    operation,
+                    [ty(*first), ty(*second), ty(*plan)],
+                    call.result(),
+                )?;
             }
             _ => return None,
         }
@@ -73,6 +62,38 @@ impl StreamSite {
             stored: false,
             generic: true,
         })
+    }
+
+    /// A reference may be constructed and partially applied using the
+    /// same checked operand roles as a direct terminal. This proof conveys
+    /// no authority to execute the callback when the reference saturates.
+    pub(crate) fn fold_reference(operation: CoreOp, signature: &Type) -> Option<()> {
+        let Type::Fun(first, residual) = signature else {
+            return None;
+        };
+        let Type::Fun(second, residual) = residual.as_ref() else {
+            return None;
+        };
+        let Type::Fun(plan, result) = residual.as_ref() else {
+            return None;
+        };
+        Self::fold_operands(operation, [first, second, plan], result)
+    }
+
+    fn fold_operands(operation: CoreOp, operands: [&Type; 3], result: &Type) -> Option<()> {
+        let seed = operation.stream_fold_seed()?;
+        let accumulator = operands[seed];
+        let Type::Fun(input, residual) = operands[1 - seed] else {
+            return None;
+        };
+        let Type::Fun(item, output) = residual.as_ref() else {
+            return None;
+        };
+        ([input.as_ref(), output.as_ref(), result]
+            .into_iter()
+            .all(|part| equivalent_type(part, accumulator))
+            && equivalent_type(operands[2].stream_element()?, item))
+        .then_some(())
     }
 
     pub(super) fn can_stage(op: CoreOp) -> bool {
@@ -269,6 +290,22 @@ mod tests {
     use super::*;
 
     const LOCAL: &str = include_str!("../../../../benchmarks/fluxus_b08/local-alias.flx");
+
+    #[test]
+    fn stream_fold_reference_proves_operand_roles_without_immediate_call_authority() {
+        let natural = Type::Prim(Prim::N);
+        let item = Type::Prim(Prim::Z);
+        let arrow = |first, second| Type::Fun(Box::new(first), Box::new(second));
+        let reducer = arrow(natural.clone(), arrow(item.clone(), natural.clone()));
+        let remaining = arrow(Type::stream(item), natural.clone());
+        let signature = arrow(natural.clone(), arrow(reducer.clone(), remaining.clone()));
+        let reverse = arrow(reducer, arrow(natural, remaining));
+        assert!(StreamSite::fold_reference(CoreOp::StreamFold, &signature).is_some());
+        assert!(StreamSite::fold_reference(CoreOp::StreamFoldWith, &reverse).is_some());
+        assert!(StreamSite::fold_reference(CoreOp::StreamFoldWith, &signature).is_none());
+        assert!(StreamSite::fold_reference(CoreOp::StreamFold, &reverse).is_none());
+        assert!(NativeCallableContract::admit(CoreOp::StreamFold, &signature, false).is_none());
+    }
 
     #[test]
     fn stream_fold_verifies_its_spelling_operand_roles_and_finish() {

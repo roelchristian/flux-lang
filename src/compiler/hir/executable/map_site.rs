@@ -81,7 +81,8 @@ impl MapSite {
 
 /// A native function value is constructed without running its kernel. Only
 /// an independently checked immediate-value contract may subsequently use
-/// synchronous application; a constructed action still needs an owned force.
+/// synchronous saturated application. An effect or callback-bearing reference
+/// still needs its own verified demand continuation.
 pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
@@ -96,6 +97,7 @@ pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId) -> bool {
     match node.kind {
         ExprKind::Reference(Target::Builtin(op)) => {
             NativeCallableContract::admit(op, &node.ty, true).is_some()
+                || StreamSite::fold_reference(op, &node.ty).is_some()
         }
         ExprKind::Reference(Target::Constructor(ctor)) => {
             constructor_reference_arity(source, ctor, &node.ty).is_some()
