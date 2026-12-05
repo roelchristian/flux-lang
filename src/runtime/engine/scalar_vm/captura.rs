@@ -75,7 +75,6 @@ pub(super) fn instantiate_native_reference(
         return Ok(value);
     };
     if fun.bound.is_some()
-        || fun.instance.is_some()
         || declared.find_map(Type::variable_id).is_none()
         || NativeCallableContract::admit(*operation, declared, true).is_none()
     {
@@ -85,7 +84,10 @@ pub(super) fn instantiate_native_reference(
     if instance.find_map(Type::variable_id).is_some() {
         return Ok(value);
     }
-    if !signature_instance_in(None, declared, &instance)
+    if fun.instance.as_ref().is_some_and(|existing| {
+        !crate::hir::executable::equivalent_type(existing, declared)
+            && !crate::hir::executable::equivalent_type(existing, &instance)
+    }) || !signature_instance_in(None, declared, &instance)
         || NativeCallableContract::admit(*operation, &instance, false).is_none()
     {
         return Err(invariant(
