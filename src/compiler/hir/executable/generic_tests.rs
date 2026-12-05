@@ -57,6 +57,57 @@ made(x:~a):.{first:~a,second:~a} := .{second := x,first := x}
     );
 }
 
+#[test]
+fn open_record_instances_preserve_residual_rows_across_call_forms() {
+    compare_instances(
+        r#"
+get(row:.{x:z, | ~r}):z := .x row
+forward(row:.{x:z, | ~r}):z := get row
+keep(row:.{x:z, | ~r}):.{x:z, | ~r} := row
+prefixed(seed:z,row:.{x:z, | ~r}):z := + seed (.x row)
+!^ =>
+    ! print (get .{other := "left", x := 7z})
+    ! print (forward .{x := 9z, extra := 0z})
+    ! print (keep .{other := "preserved", x := 11z})
+    ! print (@ &get .{other := 1z, x := 13z})
+    part := @ &prefixed 2z
+    ! print (@ part .{extra := "right", x := 15z})
+"#,
+        b"7\n9\n{other := preserved; x := 11}\n13\n17\n",
+    );
+}
+
+#[test]
+fn open_record_signature_requires_fixed_fields_and_consistent_residuals() {
+    let parsed = parser::parse("get(row:.{x:z, | ~r}):z := .x row").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let fixed = Type::Prim(Prim::Z);
+    let extra = Type::Prim(Prim::S);
+    let row = |fields, tail| Type::Record(crate::types::Row { fields, tail });
+    let open = row(vec![("x".into(), fixed.clone())], Some(1));
+    let pattern = Type::Tuple(vec![open.clone(), open]);
+    let first = row(
+        vec![("extra".into(), extra.clone()), ("x".into(), fixed.clone())],
+        None,
+    );
+    let reordered = row(
+        vec![("x".into(), fixed.clone()), ("extra".into(), extra.clone())],
+        None,
+    );
+    let accepts = |second: Type| {
+        signature_instance_in(
+            Some(source),
+            &pattern,
+            &Type::Tuple(vec![first.clone(), second]),
+        )
+    };
+    assert!(accepts(reordered));
+    assert!(!accepts(row(vec![("extra".into(), extra.clone())], None)));
+    assert!(!accepts(row(vec![("x".into(), extra)], None)));
+    assert!(!accepts(row(vec![("x".into(), fixed)], None)));
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

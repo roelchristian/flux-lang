@@ -384,7 +384,7 @@ impl<'a> Lower<'a> {
         }
         if let Some((_, _, variables)) = &self.active_owner {
             if self.image.generic_calls()
-                && template_variables(ty)
+                && signature_variables(ty)
                     .iter()
                     .any(|id| !variables.contains(id))
             {
@@ -416,7 +416,7 @@ impl<'a> Lower<'a> {
     }
 
     fn intern_whole(&mut self, ty: &'a Type, initializer: bool) -> Option<Ty> {
-        if !(self.image.admits_whole_type(ty)
+        if !(self.image.admits_whole_type(ty, self.strict_action_claims)
             || initializer && self.image.startup_claim.register_type(ty))
         {
             return None;
@@ -939,8 +939,12 @@ impl<'a> Lower<'a> {
                 let &[child] = args.as_slice() else {
                     return None;
                 };
-                let field_slot =
-                    structural_projection(&self.source.node(child).ty, field, &node.ty)?;
+                let field_slot = structural_projection(
+                    &self.source.node(child).ty,
+                    field,
+                    &node.ty,
+                    self.strict_action_claims,
+                )?;
                 let operand = self.expr(child, locals, registers, depth + 1, None)?;
                 self.emit(
                     id,
@@ -1856,7 +1860,8 @@ impl<'a> Lower<'a> {
             .iter()
             .all(|witness| witness.class == crate::types::Class::Applicative)
             || self.image.generic_calls() && constructor_evidence::definition(def).is_some())
-            && def.scheme.row_lacks.is_empty()
+            && (def.scheme.row_lacks.is_empty()
+                || self.strict_action_claims && structural_row_contract(def))
             && !self
                 .source
                 .action_effect_contracts()

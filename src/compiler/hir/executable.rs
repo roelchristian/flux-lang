@@ -698,7 +698,7 @@ fn island_signature<'a>(
     let mut ty = declared;
     let mut input = Vec::with_capacity(formals);
     let mut variables = if structural_evidence {
-        template_variables(declared)
+        signature_variables(declared)
     } else {
         Vec::new()
     };
@@ -735,11 +735,24 @@ fn island_signature<'a>(
 }
 
 fn template_variables(ty: &Type) -> Vec<u32> {
+    collect_variables(ty, false)
+}
+
+fn signature_variables(ty: &Type) -> Vec<u32> {
+    collect_variables(ty, true)
+}
+
+fn collect_variables(ty: &Type, rows: bool) -> Vec<u32> {
     let mut variables = Vec::new();
     ty.visit(|part| {
-        if let Type::Var(id) = part {
-            if !variables.contains(id) {
-                variables.push(*id);
+        let id = match part {
+            Type::Var(id) => Some(*id),
+            Type::Record(row) if rows => row.tail,
+            _ => None,
+        };
+        if let Some(id) = id {
+            if !variables.contains(&id) {
+                variables.push(id);
             }
         }
     });
@@ -781,25 +794,23 @@ pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
 }
 
 pub(crate) fn signature_instance_in(
-    nominal_source: Option<&HirProgram>,
+    source: Option<&HirProgram>,
     pattern: &Type,
     actual: &Type,
 ) -> bool {
     fn fit<'a>(
-        nominal_source: Option<&HirProgram>,
+        source: Option<&HirProgram>,
         pattern: &Type,
         actual: &'a Type,
         bindings: &mut std::collections::BTreeMap<u32, &'a Type>,
         heads: &mut std::collections::BTreeMap<u32, crate::types::ConstructorHead>,
+        rows: &mut std::collections::BTreeMap<u32, crate::types::Row>,
     ) -> bool {
         match (pattern, actual) {
             (Type::ApplyCtor(id, item), actual) => {
                 use crate::types::{ConstructorHead as H, ConstructorHeadRef as R};
                 let Some((head, payload)) = actual.constructor_parts(|owner| {
-                    nominal_source?
-                        .nominal_payload_positions
-                        .get(owner)
-                        .copied()
+                    source?.nominal_payload_positions.get(owner).copied()
                 }) else {
                     return false;
                 };
@@ -810,7 +821,7 @@ pub(crate) fn signature_instance_in(
                     R::Action => H::Action,
                     R::Result(error) => H::Result(Box::new(error.clone())),
                     R::Named(owner) | R::NamedFixed(owner, ..)
-                        if nominal_source.is_some_and(|source| {
+                        if source.is_some_and(|source| {
                             source.contextual_methods.contains_key(&(
                                 owner.clone(),
                                 crate::core::operation::ContextMethod::Map,
@@ -837,7 +848,7 @@ pub(crate) fn signature_instance_in(
                         true
                     }
                 };
-                consistent && fit(nominal_source, item, payload, bindings, heads)
+                consistent && fit(source, item, payload, bindings, heads, rows)
             }
             (Type::Var(id), actual) => match bindings.get(id) {
                 Some(previous) => equivalent_type(previous, actual),
@@ -849,18 +860,17 @@ pub(crate) fn signature_instance_in(
             (Type::Seq(a), Type::Seq(b))
             | (Type::Optional(a), Type::Optional(b))
             | (Type::Action(a), Type::Action(b))
-            | (Type::Table(a), Type::Table(b)) => fit(nominal_source, a, b, bindings, heads),
+            | (Type::Table(a), Type::Table(b)) => fit(source, a, b, bindings, heads, rows),
             (Type::Fun(a, b), Type::Fun(c, d))
             | (Type::Result(a, b), Type::Result(c, d))
             | (Type::Dict(a, b), Type::Dict(c, d)) => {
-                fit(nominal_source, a, c, bindings, heads)
-                    && fit(nominal_source, b, d, bindings, heads)
+                fit(source, a, c, bindings, heads, rows) && fit(source, b, d, bindings, heads, rows)
             }
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len()
                     && a.iter()
                         .zip(b)
-                        .all(|(a, b)| fit(nominal_source, a, b, bindings, heads))
+                        .all(|(a, b)| fit(source, a, b, bindings, heads, rows))
             }
             (Type::Applied(a, xs), Type::Applied(b, ys)) => {
                 a == b
@@ -868,26 +878,52 @@ pub(crate) fn signature_instance_in(
                     && xs
                         .iter()
                         .zip(ys)
-                        .all(|(a, b)| fit(nominal_source, a, b, bindings, heads))
+                        .all(|(a, b)| fit(source, a, b, bindings, heads, rows))
             }
             (Type::Record(a), Type::Record(b)) => {
-                a.tail.is_none()
-                    && b.tail.is_none()
-                    && a.fields.len() == b.fields.len()
-                    && a.fields.iter().all(|(name, a)| {
-                        b.fields
-                            .iter()
-                            .find(|(other, _)| name == other)
-                            .is_some_and(|(_, b)| fit(nominal_source, a, b, bindings, heads))
-                    })
+                if !a.fields.iter().all(|(name, a)| {
+                    b.fields
+                        .iter()
+                        .find(|(other, _)| name == other)
+                        .is_some_and(|(_, b)| fit(source, a, b, bindings, heads, rows))
+                }) {
+                    return false;
+                }
+                match a.tail {
+                    Some(tail) if source.is_some() => {
+                        let residual = crate::types::Row {
+                            fields: b
+                                .fields
+                                .iter()
+                                .filter(|(name, _)| {
+                                    !a.fields.iter().any(|(fixed, _)| fixed == name)
+                                })
+                                .cloned()
+                                .collect(),
+                            tail: b.tail,
+                        };
+                        match rows.entry(tail) {
+                            std::collections::btree_map::Entry::Vacant(entry) => {
+                                entry.insert(residual);
+                                true
+                            }
+                            std::collections::btree_map::Entry::Occupied(entry) => {
+                                equivalent_row(entry.get(), &residual)
+                            }
+                        }
+                    }
+                    Some(_) => false,
+                    None => b.tail.is_none() && a.fields.len() == b.fields.len(),
+                }
             }
             _ => pattern == actual,
         }
     }
     fit(
-        nominal_source,
+        source,
         pattern,
         actual,
+        &mut std::collections::BTreeMap::new(),
         &mut std::collections::BTreeMap::new(),
         &mut std::collections::BTreeMap::new(),
     )
@@ -913,16 +949,7 @@ pub(crate) fn equivalent_type(a: &Type, b: &Type) -> bool {
         (Type::Applied(a, xs), Type::Applied(b, ys)) => {
             a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| equivalent_type(a, b))
         }
-        (Type::Record(a), Type::Record(b)) => {
-            a.tail == b.tail
-                && a.fields.len() == b.fields.len()
-                && a.fields.iter().all(|(name, a)| {
-                    b.fields
-                        .iter()
-                        .find(|(other, _)| name == other)
-                        .is_some_and(|(_, b)| equivalent_type(a, b))
-                })
-        }
+        (Type::Record(a), Type::Record(b)) => equivalent_row(a, b),
         _ => false,
     }
 }
@@ -947,31 +974,72 @@ fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: Sym
 /// The compiler's type-tree authority bounds this walk; representation adds
 /// no field-count, label-size or shallower type-tree eligibility limits.
 /// A nominal type is an identity, not a recursive walk of its schema.
+fn equivalent_row(a: &crate::types::Row, b: &crate::types::Row) -> bool {
+    a.tail == b.tail
+        && a.fields.len() == b.fields.len()
+        && a.fields.iter().all(|(name, a)| {
+            b.fields
+                .iter()
+                .find(|(other, _)| name == other)
+                .is_some_and(|(_, b)| equivalent_type(a, b))
+        })
+}
+
+/// Only admit row exclusions already guaranteed by the fixed fields of
+/// every occurrence of the corresponding quantified row.
+fn structural_row_contract(def: &Definition) -> bool {
+    let scheme = &def.scheme;
+    scheme
+        .ty
+        .find_map(|ty| {
+            let Type::Record(row) = ty else { return None };
+            let id = row.tail?;
+            let labels = row.fields.iter().map(|(name, _)| name.clone()).collect();
+            (!scheme.vars.contains(&id) || scheme.row_lacks.get(&id) != Some(&labels)).then_some(())
+        })
+        .is_none()
+        && scheme.row_lacks.keys().all(|id| {
+            scheme
+                .ty
+                .find_map(|ty| {
+                    matches!(ty, Type::Record(row) if row.tail == Some(*id)).then_some(())
+                })
+                .is_some()
+        })
+}
+
 fn structural_value_type(ty: &Type, actions: bool) -> bool {
-    fn visit(ty: &Type, actions: bool) -> bool {
+    structural_value_type_in(ty, actions, false)
+}
+
+fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool) -> bool {
+    fn visit(ty: &Type, actions: bool, open_rows: bool) -> bool {
         match ty {
             Type::Tuple(items) | Type::Applied(_, items) => {
-                items.iter().all(|item| visit(item, actions))
+                items.iter().all(|item| visit(item, actions, open_rows))
             }
-            Type::Record(row) if row.tail.is_none() => {
-                row.fields.iter().all(|(_, item)| visit(item, actions))
-            }
+            Type::Record(row) if (row.tail.is_none() || open_rows) => row
+                .fields
+                .iter()
+                .all(|(_, item)| visit(item, actions, open_rows)),
             Type::Seq(item) | Type::Optional(item) | Type::ApplyCtor(_, item) => {
-                visit(item, actions)
+                visit(item, actions, open_rows)
             }
             Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_) | Type::Record(_)) => {
-                visit(row, actions)
+                visit(row, actions, open_rows)
             }
-            Type::Result(ok, err) => visit(ok, actions) && visit(err, actions),
+            Type::Result(ok, err) => {
+                visit(ok, actions, open_rows) && visit(err, actions, open_rows)
+            }
             Type::Dict(key, value) | Type::Fun(key, value) => {
-                visit(key, actions) && visit(value, actions)
+                visit(key, actions, open_rows) && visit(value, actions, open_rows)
             }
-            Type::Action(item) if actions => visit(item, actions),
+            Type::Action(item) if actions => visit(item, actions, open_rows),
             Type::Prim(_) | Type::Nominal(_) => true,
             _ => false,
         }
     }
-    crate::types::admissible_owned_type(ty) && visit(ty, actions)
+    crate::types::admissible_owned_type(ty) && visit(ty, actions, open_rows)
 }
 
 fn structural_type(ty: &Type) -> bool {
@@ -1042,7 +1110,7 @@ pub(crate) fn constructor_reference_arity(
 /// Use the admitted field identity, not the shape of a sampled value. A
 /// record's declaration-derived index is only a hint for the shared runtime
 /// accessor: old clients can supply the same closed row in another order.
-fn structural_projection(input: &Type, field: &str, result: &Type) -> Option<u8> {
+fn structural_projection(input: &Type, field: &str, result: &Type, open_rows: bool) -> Option<u8> {
     if !crate::types::admissible_owned_type(input) || !crate::types::admissible_owned_type(result) {
         return None;
     }
@@ -1051,7 +1119,11 @@ fn structural_projection(input: &Type, field: &str, result: &Type) -> Option<u8>
         input = row;
         result = output;
     }
-    if !structural_type(input) {
+    if !(structural_type(input)
+        || open_rows
+            && matches!(input, Type::Record(_))
+            && structural_value_type_in(input, true, true))
+    {
         return None;
     }
     let (slot, item) = match input {
@@ -1065,7 +1137,7 @@ fn structural_projection(input: &Type, field: &str, result: &Type) -> Option<u8>
                 .iter()
                 .enumerate()
                 .find(|(_, (name, _))| name == field)?;
-            (slot, item)
+            (if row.tail.is_some() { usize::MAX } else { slot }, item)
         }
         _ => unreachable!("structural input kind"),
     };
@@ -1411,10 +1483,11 @@ impl ExecutableModule {
         self.general_actions() && !self.action_imports.is_empty()
     }
 
-    fn admits_whole_type(&self, ty: &Type) -> bool {
+    fn admits_whole_type(&self, ty: &Type, open_rows: bool) -> bool {
         // Transporting an inert action is an ordinary value operation. Its
         // eventual force still requires a separately verified action owner.
         vm_whole_type(ty, self.islands)
+            || open_rows && structural_value_type_in(ty, true, true)
             || self.generic_calls()
                 && (generic_value_template(ty) || constructor_evidence::carrier_template(ty))
             || self.query_window_lane() && query_site::window_register(ty)

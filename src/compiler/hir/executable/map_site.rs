@@ -278,7 +278,7 @@ pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
         return matches!(&node.ty, Type::Fun(input, output)
-            if structural_projection(input, field, output).is_some())
+            if structural_projection(input, field, output, false).is_some())
             && node.lift_mode.is_none()
             && node.callee_type.is_none();
     }

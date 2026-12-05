@@ -271,6 +271,17 @@ polymorphism does not qualify these row, class or traversal contracts.
 Sources and raw both-policy observations are retained in
 `/tmp/qualification-remaining-contract/summary.json`.
 
+## Open-row callable evidence — D-B02
+
+Strict composed actions can invoke checked functions with structural open
+rows. Call admission verifies every fixed field and the consistency of
+repeated residual rows. Definition admission permits quantified row
+exclusions supplied by the fixed fields of every occurrence. Open-row
+projection uses the checked label, and return specialization uses the
+existing invocation evidence. Differential tests cover reordered fields,
+forwarding, partial application and returned rows. Additional row
+exclusions and other row operations still need qualification.
+
 ## Rigid record-type equivalence — D-B12
 
 Checked closed record types compare rigidly by label, without binding

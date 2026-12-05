@@ -41,11 +41,11 @@
         },
         {
           "reproduction": "Run the strict query differential regressions in src/runtime/engine/scalar_vm/query_demand/ordering_tests.rs.",
-          "reason": "All current query materialization stages own their keys and summaries. General aggregate image capacity and open callable and row evidence still require qualification."
+          "reason": "All current query materialization stages own their keys and summaries. General aggregate image capacity and broader callable and row evidence still require qualification."
         },
         {
-          "program": "get(row:.{x:z, | ~r}):z := .x row\n!^ =>\n    ! print (get .{x := 7z, other := \"kept\"})\n",
-          "reason": "Open-row evidence is not covered by closed ordinary polymorphism. Both-policy independent reproduction: /tmp/qualification-remaining-contract/summary.json."
+          "reproduction": "Run open_record_instances_preserve_residual_rows_across_call_forms and open_record_signature_requires_fixed_fields_and_consistent_residuals.",
+          "reason": "Strict composed actions now own the open-row projection example, including direct, forwarded, indirect and partial calls and returns. Callable contracts with additional row exclusions and other row operations still need qualification."
         },
         {
           "program": "twice(x:~a):~a | num ~a := + x x\n!^ =>\n    ! print (twice 7z)\n",

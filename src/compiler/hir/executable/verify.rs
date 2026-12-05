@@ -521,7 +521,7 @@ impl<'a> Verify<'a> {
         let has_startup = image.islands && !image.general_actions();
         let mut whole_types = HashMap::new();
         for (index, ty) in image.whole_types.iter().enumerate() {
-            if !(image.admits_whole_type(ty)
+            if !(image.admits_whole_type(ty, strict_action_claims)
                 || has_startup && image.startup_claim.register_type(ty))
                 || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
             {
@@ -838,6 +838,7 @@ impl<'a> Verify<'a> {
                         && !(self.image.generic_calls()
                             && constructor_evidence::definition(def).is_some())
                         || !def.scheme.row_lacks.is_empty()
+                            && !(self.strict_action_claims && structural_row_contract(def))
                         || self.source.shape_contracts(def.symbol).is_some()
                             && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self
@@ -861,7 +862,7 @@ impl<'a> Verify<'a> {
             let (inputs, result, variables) =
                 island_signature(declared, formals.len(), self.image.generic_calls(), |ty| {
                     self.image
-                        .admits_whole_type(ty)
+                        .admits_whole_type(ty, self.strict_action_claims)
                         .then(|| self.whole_types.get(ty).copied())
                         .flatten()
                 })
@@ -917,7 +918,7 @@ impl<'a> Verify<'a> {
             return None;
         }
         if self.image.generic_calls()
-            && template_variables(ty).iter().any(|id| {
+            && signature_variables(ty).iter().any(|id| {
                 !frame.info.variables.contains(id)
                     && !frame
                         .info
@@ -941,7 +942,7 @@ impl<'a> Verify<'a> {
                 {
                     Some(Ty::Variable(*id))
                 }
-                _ if self.image.admits_whole_type(ty)
+                _ if self.image.admits_whole_type(ty, self.strict_action_claims)
                     || matches!(frame.owner.origin, Origin::Initializer { .. })
                         && self.image.startup_claim.register_type(ty) =>
                 {
@@ -1672,9 +1673,13 @@ impl<'a> Verify<'a> {
                 let &[child] = args.as_slice() else {
                     return Err(invalid("invalid structural projection arity"));
                 };
-                let field_slot =
-                    structural_projection(&self.source.node(child).ty, field, &node.ty)
-                        .ok_or_else(|| invalid("invalid structural projection field or result"))?;
+                let field_slot = structural_projection(
+                    &self.source.node(child).ty,
+                    field,
+                    &node.ty,
+                    self.strict_action_claims,
+                )
+                .ok_or_else(|| invalid("invalid structural projection field or result"))?;
                 let operand = self.expression(child, frame, depth + 1, None)?;
                 self.expect(
                     id,
