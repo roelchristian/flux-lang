@@ -9,6 +9,7 @@ mod layout;
 mod ordered;
 mod rank;
 mod reduce;
+pub(in crate::hir_eval) use reduce::{AxisLane, ReductionLanes};
 mod window;
 
 /// The window view appends one cell dimension per validated axis.

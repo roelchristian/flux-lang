@@ -1208,6 +1208,14 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_axis_reductions_preserve_axis_order_empty_lanes_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-axis-reductions.flx"),
+        b"array [] [?1 1324]\narray [] [1234]\narray [2] [1b 1b]\narray [2] [?0 ?0]\narray [2] [7 7]\narray [0] []\narray [] [10]\narray [2] [4 6]\n",
+    );
+}
+
+#[test]
 fn dense_native_kernels_preserve_geometry_payloads_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-native-kernels.flx"),

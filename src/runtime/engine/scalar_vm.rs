@@ -54,6 +54,7 @@ mod preview_startup_tests;
 mod query_demand;
 mod ready_entries;
 use ready_entries::{OwnedReadyEntry, ReadyEntries, ReadyEntry};
+mod axis_reduction_demand;
 mod cell_map_demand;
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod consummatio_sort_tests;
@@ -257,6 +258,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Sort(_)
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
+                    | Callee::AxisReduction(_)
                     | Callee::MultiInput(_)
                     | Callee::SeqBind(_)
                     | Callee::Join(_)
@@ -1735,6 +1737,7 @@ impl<'a> Machine<'a> {
                             Callee::Sort(_) => "stable_sort",
                             Callee::Pairwise(_) => "array_pairwise",
                             Callee::CellMap(_) => "array_cell_map",
+                            Callee::AxisReduction(_) => "array_axis_reduction",
                             Callee::MultiInput(_) => "array_multi_input",
                             Callee::SeqBind(_) => "sequence_bind",
                             Callee::Join(_) => "join_keys",
@@ -2150,6 +2153,10 @@ impl<'a> Machine<'a> {
                         Callee::MultiInput(site) => {
                             scope.builtin = true;
                             self.multi_input_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::AxisReduction(site) => {
+                            scope.builtin = true;
+                            self.axis_reduction_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;
