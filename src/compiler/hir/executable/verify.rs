@@ -837,8 +837,8 @@ impl<'a> Verify<'a> {
                         .any(|witness| witness.class != crate::types::Class::Applicative)
                         && !(self.image.generic_calls()
                             && constructor_evidence::definition(def).is_some())
-                        || !def.scheme.row_lacks.is_empty()
-                            && !(self.strict_action_claims && structural_row_contract(def))
+                        || !(def.scheme.row_lacks.is_empty()
+                            || self.strict_action_claims && structural_row_contract(def))
                         || self.source.shape_contracts(def.symbol).is_some()
                             && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self
