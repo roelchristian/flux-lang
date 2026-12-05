@@ -451,7 +451,9 @@ impl NativeKernelSite {
         {
             return None;
         }
-        if (operation.callback_free_tensor() || operation.callback_free_indexed_sequence())
+        if (operation.callback_free_tensor()
+            || operation.callback_free_indexed_sequence()
+            || operation.callback_free_sequence_product())
             && (call.lift().is_some()
                 || call.schema().is_some()
                 || !call.source_operation_matches(ir))
@@ -589,6 +591,11 @@ impl NativeKernelSite {
         }
         if operation.callback_free_indexed_sequence()
             && !indexed_sequence_signature(operation, inputs, output)
+        {
+            return false;
+        }
+        if operation.callback_free_sequence_product()
+            && !super::validate::checked_sequence_product_signature(operation, inputs, output)
         {
             return false;
         }
