@@ -5,7 +5,7 @@ use super::{
     Target,
 };
 use crate::{
-    core::operation::Operation,
+    core::operation::{ContextKind, Operation},
     types::{Prim, Type},
 };
 use std::rc::Rc;
@@ -114,8 +114,8 @@ impl<'hir> KernelCallDescriptor<'hir> {
         self.source.span
     }
 
-    /// Lowering preserves the authored spelling when a checked collection
-    /// operand selects a stream/query kernel. Reconstruct that selection
+    /// Lowering preserves the authored spelling when checked operands
+    /// select a contextual, stream or query kernel. Reconstruct that selection
     /// rather than comparing the surface operation with its lowered target.
     pub(super) fn source_operation_matches(&self, ir: ExecutionIr<'_>) -> bool {
         let Some(Operation::Builtin(name)) = &self.source.evidence else {
@@ -129,6 +129,13 @@ impl<'hir> KernelCallDescriptor<'hir> {
         let Some(surface) = crate::builtins::lookup(name).and_then(|spec| spec.op) else {
             return false;
         };
+        if let (CoreOp::Map, [_, input]) = (surface, self.operands) {
+            if let Some(selected) = ContextKind::outer(&ir.program().node(*input).ty)
+                .and_then(|kind| surface.contextual_kernel_for(kind))
+            {
+                return selected == self.operation;
+            }
+        }
         if matches!(
             (surface, self.operation),
             (

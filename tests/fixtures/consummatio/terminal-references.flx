@@ -1,0 +1,25 @@
+<< stream
+<< query
+key(row:.{k:z}):z := .k row
+bump(x:z):z := + x 1z
+numbers := stream.map &bump (stream.from [3z 1z 2z])
+empty := stream.take 0n numbers
+collect_values := &stream.collect
+ordered := query.sort &key 0b (query.from #[.{k := 3z} .{k := 1z} .{k := 2z}])
+run_rows := &query.run
+paired := query.join &key &key ordered (query.from #[.{k := 2z} .{k := 2z} .{k := 4z}])
+pending_query := ! =>
+    noted := ! print "plan"
+    ordered
+!^ =>
+    ! print (@ collect_values numbers)
+    ! print (@: collect_values [numbers empty])
+    ! print (@ collect_values (stream.zip numbers (stream.from ["a" "b"])))
+    ! print (@ run_rows ordered)
+    ! print (@: run_rows [ordered (query.limit 1n ordered)])
+    ! print (@ run_rows paired)
+    summary := @ &query.profile ordered
+    ! print (.rows summary, .work summary, .table summary)
+    materialized := @: run_rows pending_query
+    ! print "saved"
+    ! print (! materialized)

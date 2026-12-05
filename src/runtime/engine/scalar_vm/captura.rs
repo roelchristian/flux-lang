@@ -313,10 +313,8 @@ impl Machine<'_> {
             }
             return Ok(Some(CoreDemand::Map));
         }
-        if fun.bound.as_ref().is_some_and(|bound| {
-            crate::builtins::for_operation(*operation)
-                .is_some_and(|spec| bound.values.len() + 1 == spec.arity)
-        }) {
+        let bound = fun.bound.as_ref().map_or(0, |prefix| prefix.values.len());
+        if crate::builtins::for_operation(*operation).is_some_and(|spec| bound + 1 == spec.arity) {
             if let Some(collection) =
                 CollectionReference::admit(program, *operation, declared, schema.as_deref(), None)
             {
@@ -360,17 +358,44 @@ impl Machine<'_> {
                 let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
                     return Err(invalid());
                 };
+                eval.record(Event::VmIndirectCall);
+                if fun.bound.is_none() {
+                    eval.begin_native_application(&fun, tail_target, span)?;
+                    return match (collection, argument) {
+                        (CollectionReference::StreamCollect, V::Stream(plan)) => {
+                            eval.tick(span)?;
+                            let step =
+                                self.open_verified_stream(eval, &plan, (true, None), span)?;
+                            Ok((NativeFamily::Stream, step))
+                        }
+                        (CollectionReference::QueryTerminal(operation), V::Query(plan)) => {
+                            let row = match (operation, output.as_ref()) {
+                                (CoreOp::QueryMaterialize, Type::Table(row)) => row,
+                                (CoreOp::QueryProfile, _) => {
+                                    input.query_row().ok_or_else(invalid)?
+                                }
+                                _ => return Err(invalid()),
+                            };
+                            let step =
+                                self.prepare_generic_query(eval, operation, plan, row, span)?;
+                            Ok((NativeFamily::Query, step))
+                        }
+                        _ => Err(invalid()),
+                    };
+                }
                 let schema = match (&fun.code, collection) {
                     (Function::Core(_, _, schema), CollectionReference::Join(_)) => schema.clone(),
                     _ => None,
                 };
-                eval.record(Event::VmIndirectCall);
                 let crate::hir_eval::value::BoundArgs {
                     values,
                     mut types,
                     _memory,
                 } = eval.prepare_native_saturation(fun, argument, input, tail_target, span)?;
                 match collection {
+                    CollectionReference::StreamCollect | CollectionReference::QueryTerminal(_) => {
+                        Err(invalid())
+                    }
                     CollectionReference::SequenceReduction(operation) => {
                         let [reducer, V::Sequence(source)] =
                             <[V; 2]>::try_from(values).map_err(|_| invalid())?

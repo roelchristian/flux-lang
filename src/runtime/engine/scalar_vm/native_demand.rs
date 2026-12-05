@@ -818,6 +818,8 @@ impl Machine<'_> {
                         let value = if matches!(
                             drive.family,
                             NativeFamily::Map
+                                | NativeFamily::Stream
+                                | NativeFamily::Query
                                 | NativeFamily::AxisReduction
                                 | NativeFamily::SequenceReduce
                                 | NativeFamily::InclusiveScan

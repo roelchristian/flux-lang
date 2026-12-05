@@ -141,10 +141,7 @@ impl Eval<'_> {
         tail_target: bool,
         span: Span,
     ) -> R<BoundArgs> {
-        self.begin_application(span, tail_target)?;
-        if self.execution_metrics.is_some() && Rc::strong_count(&function) > 1 {
-            self.record(Event::SharedCallableCopy);
-        }
+        self.begin_native_application(&function, tail_target, span)?;
         let function = Rc::unwrap_or_clone(function);
         let prefix = function.bound.as_deref().ok_or_else(|| {
             invariant(span, "verified native saturation lost its argument prefix")
@@ -156,6 +153,21 @@ impl Eval<'_> {
             false,
             span,
         )
+    }
+
+    /// An unbound unary terminal keeps its operand in the native cursor and
+    /// needs no copied prefix. Charge the same application checkpoint.
+    pub(super) fn begin_native_application(
+        &mut self,
+        function: &Rc<Fun>,
+        tail_target: bool,
+        span: Span,
+    ) -> R<()> {
+        self.begin_application(span, tail_target)?;
+        if self.execution_metrics.is_some() && Rc::strong_count(function) > 1 {
+            self.record(Event::SharedCallableCopy);
+        }
+        Ok(())
     }
 
     /// Same authored application boundary but never transfers into a Flux
