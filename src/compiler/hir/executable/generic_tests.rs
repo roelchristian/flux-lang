@@ -344,6 +344,76 @@ fn ordering_callable_instances_reject_forged_boolean_specialization() {
     assert!(super::super::validate::scalar_callable_instances(&source).is_err());
 }
 
+#[test]
+fn open_row_replacement_preserves_generic_fields_and_residual_order() {
+    compare_instances(
+        r#"
+<< rec
+direct(row:.{value:z, | ~r}):.{value:z, | ~r} := rec.set (rec.path &.value) 5z row
+set(row:.{value:~a, | ~r},next:~a):.{value:~a, | ~r} := .={value := next} row
+!^ =>
+    ! print (direct .{flag := 0b, value := 2z})
+    ! print (set .{flag := 1b, value := 7z, note := "kept"} 19z)
+    ! print (@@ &set (.{value := ["old"], spare := ?1 6z}, ["new" "value"]))
+"#,
+        b"{flag := 0b; value := 5}\n{flag := 1b; value := 19; note := kept}\n{value := [new value]; spare := ?1 6}\n",
+    );
+}
+
+#[test]
+fn open_table_projection_uses_checked_fields_from_each_layout() {
+    compare_instances(
+        r#"
+values(rows:#.{value:~a, | ~r}):[~a] := .value rows
+first := #: .{flag := [0b 1b], value := ["a" "b"]}
+second := #: .{value := [7z 9z], extra := [0z 1z]}
+!^ =>
+    ! print (values first)
+    ! print (@ &values second)
+"#,
+        b"[a b]\n[7 9]\n",
+    );
+}
+
+#[test]
+fn open_row_replacement_requires_the_fixed_field_and_residual_type() {
+    let parsed =
+        parser::parse("set(row:.{value:z, | ~r}):.{value:z, | ~r} := .={value := 19z} row")
+            .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let site = |op| {
+        let index = source.arena.iter().position(|node| {
+            matches!(node.kind, ExprKind::Call(Target::Builtin(found), _) if found == op)
+        }).unwrap();
+        ExprId(index)
+    };
+    let path = site(CoreOp::RecPath);
+    let set = site(CoreOp::RecSet);
+    let admit = |source: &HirProgram, id, open_rows| {
+        super::super::NativeKernelSite::admit_record_replacement(
+            ExecutionIr::from_prepared(source),
+            id,
+            open_rows,
+        )
+        .is_some()
+    };
+    assert!(admit(source, path, true));
+    assert!(admit(source, set, true));
+    assert!(!admit(source, path, false));
+    let mut forged = source.clone();
+    let ExprKind::Call(_, args) = &source.node(path).kind else {
+        unreachable!()
+    };
+    forged.arena[args[0].0].kind = ExprKind::Reference(Target::Projection("missing".into()));
+    assert!(!admit(&forged, path, true));
+    let Type::Record(row) = &mut forged.arena[set.0].ty else {
+        unreachable!()
+    };
+    row.tail = Some(u32::MAX);
+    assert!(!admit(&forged, set, true));
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

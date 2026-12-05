@@ -45,7 +45,7 @@
         },
         {
           "reproduction": "Run open_record_instances_preserve_residual_rows_across_call_forms and open_record_fields_preserve_ordinary_and_residual_type_evidence.",
-          "reason": "Strict composed actions now own the open-row projection example, including independently quantified field types, forwarded prefixes, indirect and partial calls, and callbacks. Sequence projection also accepts rigidly equivalent element types with reordered record labels. Additional row exclusions and broader collection routes still need qualification."
+          "reason": "Strict composed actions now own the open-row projection example, including independently quantified field types, forwarded prefixes, indirect and partial calls, and callbacks. Sequence projection also accepts rigidly equivalent element types with reordered record labels. Open table projection and same-type open-record replacement are covered by focused tests. Field removal across open row contracts and broader collection routes still need qualification."
         },
         {
           "reproduction": "Run checked_numeric_operators_preserve_authored_domains and constrained_operators_reject_forged_operand_and_class_evidence.",

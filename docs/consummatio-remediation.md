@@ -290,6 +290,14 @@ open and closed callables return the same values as HIR and preserve the
 order of retained records.
 
 
+Open record field replacement uses the independently checked named lens
+and the callback-free record kernel in strict images. The literal update
+syntax passes its checked open-record operands through tuple application.
+Tests cover explicit lenses, generic replacement values, retained fields
+and field order, and rejection of a forged selector or residual row.
+Open table projection is also exercised with distinct checked column
+layouts. Removing a field across an open row contract remains unsupported.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

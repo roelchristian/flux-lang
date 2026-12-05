@@ -1661,9 +1661,10 @@ impl ExecutableModule {
         &self,
         ir: ExecutionIr<'_>,
         source: ExprId,
+        open_rows: bool,
     ) -> Option<super::NativeKernelSite> {
         self.generic_calls()
-            .then(|| super::NativeKernelSite::admit_record_replacement(ir, source))
+            .then(|| super::NativeKernelSite::admit_record_replacement(ir, source, open_rows))
             .flatten()
     }
 
@@ -1672,6 +1673,7 @@ impl ExecutableModule {
         ir: ExecutionIr<'_>,
         owner: Origin,
         source: ExprId,
+        open_rows: bool,
     ) -> Option<super::NativeKernelSite> {
         super::NativeKernelSite::admit(ir, source)
             .or_else(|| {
@@ -1697,7 +1699,7 @@ impl ExecutableModule {
                     super::NativeKernelSite::admit_composed_rows(ir, source)
                 }
             })
-            .or_else(|| self.record_replacement_site(ir, source))
+            .or_else(|| self.record_replacement_site(ir, source, open_rows))
             .or_else(|| super::NativeKernelSite::admit_leaf(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {

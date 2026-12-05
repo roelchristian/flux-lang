@@ -274,11 +274,11 @@ pub(crate) fn nominal_map(
 /// an independently checked immediate-value contract may subsequently use
 /// synchronous saturated application. An effect or callback-bearing reference
 /// still needs its own verified demand continuation.
-pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId) -> bool {
+pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId, open_rows: bool) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
         return matches!(&node.ty, Type::Fun(input, output)
-            if structural_projection(input, field, output, false).is_some())
+            if structural_projection(input, field, output, open_rows).is_some())
             && node.lift_mode.is_none()
             && node.callee_type.is_none();
     }

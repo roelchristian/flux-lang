@@ -460,6 +460,7 @@ mod tests {
         assert!(NativeKernelSite::admit_record_replacement(
             ExecutionIr::from_prepared(&forged),
             path.origin,
+            false,
         )
         .is_none());
 
@@ -479,6 +480,7 @@ mod tests {
         assert!(NativeKernelSite::admit_record_replacement(
             ExecutionIr::from_prepared(&forged),
             set,
+            false,
         )
         .is_none());
     }

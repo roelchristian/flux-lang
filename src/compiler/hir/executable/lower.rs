@@ -738,7 +738,9 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Reference(
                 Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
-            ) if self.image.generic_calls() && map_site::leaf_reference(self.source, id) => {
+            ) if self.image.generic_calls()
+                && map_site::leaf_reference(self.source, id, self.strict_action_claims) =>
+            {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
             ExprKind::Reference(Target::NominalContext(
@@ -916,7 +918,8 @@ impl<'a> Lower<'a> {
                 };
                 if !(structural_type(&node.ty)
                     || self.strict_action_claims
-                        && constructor_evidence::carrier_template(&node.ty))
+                        && (constructor_evidence::carrier_template(&node.ty)
+                            || structural_value_type_in(&node.ty, true, true)))
                     || items.len() != types.len()
                 {
                     return None;
@@ -1307,7 +1310,13 @@ impl<'a> Lower<'a> {
                                 id,
                                 &self.image.startup_claim,
                             )
-                            .or_else(|| self.image.record_replacement_site(ir, id))?,
+                            .or_else(|| {
+                                self.image.record_replacement_site(
+                                    ir,
+                                    id,
+                                    self.strict_action_claims,
+                                )
+                            })?,
                         )
                     }
                     Target::Builtin(_) if self.image.islands => {
@@ -1355,6 +1364,7 @@ impl<'a> Lower<'a> {
                                         ExecutionIr::from_prepared(self.source),
                                         self.active_owner.as_ref()?.0,
                                         id,
+                                        self.strict_action_claims,
                                     )
                                     .or(native_lift)?,
                             )
@@ -1960,7 +1970,12 @@ impl<'a> Lower<'a> {
                     .is_some()
                 || self
                     .image
-                    .post_operand_site(ExecutionIr::from_prepared(self.source), origin, body)
+                    .post_operand_site(
+                        ExecutionIr::from_prepared(self.source),
+                        origin,
+                        body,
+                        self.strict_action_claims,
+                    )
                     .is_some();
             if !admitted {
                 return;

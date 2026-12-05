@@ -43,7 +43,12 @@ fn ordinary_action_form_rejects_foreign_origin_window_finish_and_startup_tag() {
         .all(|(a, b)| ir.program().node(*a).ty == ir.program().node(*b).ty));
     assert!(NativeKernelSite::admit(ir, original.origin).is_none());
     assert!(image
-        .post_operand_site(ir, Origin::Anonymous(original.origin), original.origin)
+        .post_operand_site(
+            ir,
+            Origin::Anonymous(original.origin),
+            original.origin,
+            false
+        )
         .is_none());
 
     for bad in [

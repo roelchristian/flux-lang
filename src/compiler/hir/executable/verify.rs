@@ -1418,7 +1418,9 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Reference(
                 Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
-            ) if self.image.generic_calls() && map_site::leaf_reference(self.source, id) => {
+            ) if self.image.generic_calls()
+                && map_site::leaf_reference(self.source, id, self.strict_action_claims) =>
+            {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
             ExprKind::Reference(Target::NominalContext(
@@ -1651,7 +1653,8 @@ impl<'a> Verify<'a> {
                 };
                 if !(structural_type(&node.ty)
                     || self.strict_action_claims
-                        && constructor_evidence::carrier_template(&node.ty))
+                        && (constructor_evidence::carrier_template(&node.ty)
+                            || structural_value_type_in(&node.ty, true, true)))
                     || items.len() != types.len()
                 {
                     return Err(invalid(
@@ -2053,13 +2056,20 @@ impl<'a> Verify<'a> {
                                     id,
                                     &self.image.startup_claim,
                                 )
-                                .or_else(|| self.image.record_replacement_site(ir, id))
+                                .or_else(|| {
+                                    self.image.record_replacement_site(
+                                        ir,
+                                        id,
+                                        self.strict_action_claims,
+                                    )
+                                })
                             } else {
                                 self.image
                                     .post_operand_site(
                                         ExecutionIr::from_prepared(self.source),
                                         frame.owner.origin,
                                         id,
+                                        self.strict_action_claims,
                                     )
                                     .or(native_lift)
                             }) == Some(actual) =>

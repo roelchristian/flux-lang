@@ -135,7 +135,11 @@ pub(crate) struct NativeKernelSite {
 impl NativeKernelSite {
     /// A checked named lens and replacement pass through the ordinary
     /// record kernel after their operands have returned.
-    pub(crate) fn admit_record_replacement(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+    pub(crate) fn admit_record_replacement(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        open_rows: bool,
+    ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let program = ir.program();
         let operation = call.operation();
@@ -145,13 +149,20 @@ impl NativeKernelSite {
             _ => return None,
         };
         let (root, focus) = lens.lens_parts()?;
+        let Type::Record(row) = root else {
+            return None;
+        };
+        let open = row.tail.is_some();
         if call.lift().is_some()
             || call.source.callee_type.is_some()
             || call.result() != &call.source.ty
             || !call.source_operation_matches(ir)
-            || !matches!(root, Type::Record(row) if row.tail.is_none())
-            || !Self::leaf_type_domain(root, false)
-            || !Self::leaf_type_domain(focus, false)
+            || open && !open_rows
+            || !row
+                .fields
+                .iter()
+                .all(|(_, field)| Self::leaf_type_domain(field, open))
+            || !Self::leaf_type_domain(focus, open)
         {
             return None;
         }
