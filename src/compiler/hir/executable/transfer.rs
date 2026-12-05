@@ -104,6 +104,7 @@ impl ExecutableModule {
             Callee::SeqBind(site) => (site.origin, 2),
             Callee::Join(site) => (site.origin, 4),
             Callee::Filter(site) => (site.origin, 2),
+            Callee::InclusiveScan(site) => (site.origin, 2),
             Callee::Spectral(site) => (site.origin, SpectralSite::WIDTH),
             _ => return None,
         };

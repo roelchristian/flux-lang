@@ -259,6 +259,11 @@ def witness(case, policy):
         # One six-element fold and one empty fold. Both publish through the
         # verified seeded instruction, not the older strict fold bridge.
         exact = {"seeded_fold_published": 2}
+    elif case.name == "reconciliation":
+        exact = {
+            "inclusive_scan_owned": 1, "inclusive_scan_published": 1,
+            "inclusive_scan_callback_entered": 6, "inclusive_scan_callback_returned": 6,
+        }
     elif case.name == CONTEXTUAL_TRAVERSAL:
         exact = CONTEXTUAL_TRAVERSAL_COUNTS
     elif case.name == COMPOSED:

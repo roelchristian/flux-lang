@@ -18,6 +18,7 @@ pub(super) enum NativeFamily {
     SeqBind,
     Join,
     Filter,
+    InclusiveScan,
 }
 
 impl NativeFamily {
@@ -32,6 +33,7 @@ impl NativeFamily {
             Self::SeqBind => Event::VmSequenceBindCallbackEnter,
             Self::Join => Event::VmJoinCallbackEnter,
             Self::Filter => Event::VmFilterCallbackEnter,
+            Self::InclusiveScan => Event::VmInclusiveScanCallbackEnter,
         }
     }
     fn returned(self) -> Event {
@@ -45,6 +47,7 @@ impl NativeFamily {
             Self::SeqBind => Event::VmSequenceBindCallbackReturn,
             Self::Join => Event::VmJoinCallbackReturn,
             Self::Filter => Event::VmFilterCallbackReturn,
+            Self::InclusiveScan => Event::VmInclusiveScanCallbackReturn,
         }
     }
     fn publication(self) -> Event {
@@ -58,6 +61,7 @@ impl NativeFamily {
             Self::SeqBind => Event::VmSequenceBindPublication,
             Self::Join => Event::VmJoinPublication,
             Self::Filter => Event::VmFilterPublication,
+            Self::InclusiveScan => Event::VmInclusiveScanPublication,
         }
     }
 }
@@ -76,6 +80,7 @@ pub(super) enum NativePending {
     SeqBind(super::seq_bind_demand::SeqBindPending),
     Join(super::join_demand::JoinPending),
     Filter(super::filter_demand::FilterPending),
+    InclusiveScan(super::inclusive_scan_demand::ScanPending),
 }
 
 impl NativePending {
@@ -94,6 +99,7 @@ impl NativePending {
             Self::SeqBind(pending) => pending.accept(eval, value),
             Self::Join(pending) => pending.accept(eval, value),
             Self::Filter(pending) => pending.accept(eval, value),
+            Self::InclusiveScan(pending) => pending.accept(eval, value),
         }
     }
 }
@@ -141,7 +147,7 @@ impl NativeRequest {
     pub(super) fn checked_scalar_dyadic(
         callback: &V,
         signature: &Type,
-        [first, second]: [V; 2],
+        arguments: impl FnOnce() -> [V; 2],
         span: Span,
         backend: ExecutionBackend,
     ) -> R<Option<Self>> {
@@ -159,6 +165,7 @@ impl NativeRequest {
         {
             return Ok(None);
         }
+        let [first, second] = arguments();
         Ok(Some(Self {
             callable: NativeCallable::ScalarDyadic {
                 callback: callback.clone(),
@@ -252,6 +259,7 @@ impl NativeReturn {
             NativeFamily::SeqBind => "sequence_bind",
             NativeFamily::Join => "equijoin",
             NativeFamily::Filter => "collection_filter",
+            NativeFamily::InclusiveScan => "inclusive_scan",
         }
     }
 }

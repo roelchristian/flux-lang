@@ -53,3 +53,6 @@ mod consummatio_join;
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 mod consummatio_filter;
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+mod consummatio_reconciliation;

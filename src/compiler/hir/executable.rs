@@ -38,6 +38,8 @@ mod join_site;
 pub(crate) use join_site::JoinSite;
 mod filter_site;
 pub(crate) use filter_site::FilterSite;
+mod inclusive_scan_site;
+pub(crate) use inclusive_scan_site::InclusiveScanSite;
 mod native_callable;
 pub(crate) use native_callable::NativeCallableContract;
 mod traversal_site;
@@ -288,6 +290,7 @@ pub(crate) enum Callee {
     SeqBind(SeqBindSite),
     Join(JoinSite),
     Filter(FilterSite),
+    InclusiveScan(InclusiveScanSite),
     Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),
@@ -1477,6 +1480,16 @@ impl ExecutableModule {
         Ok(image)
     }
 
+    fn record_replacement_site(
+        &self,
+        ir: ExecutionIr<'_>,
+        source: ExprId,
+    ) -> Option<super::NativeKernelSite> {
+        self.generic_calls()
+            .then(|| super::NativeKernelSite::admit_record_replacement(ir, source))
+            .flatten()
+    }
+
     fn post_operand_site(
         &self,
         ir: ExecutionIr<'_>,
@@ -1507,6 +1520,7 @@ impl ExecutableModule {
                     super::NativeKernelSite::admit_composed_rows(ir, source)
                 }
             })
+            .or_else(|| self.record_replacement_site(ir, source))
             .or_else(|| super::NativeKernelSite::admit_leaf(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| super::NativeKernelSite::admit_host_constructor(ir, source))

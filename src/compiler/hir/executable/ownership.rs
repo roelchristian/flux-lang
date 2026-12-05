@@ -180,7 +180,8 @@ impl CallClaim {
             | Callee::Sort(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)
-            | Callee::Filter(_) => VerifiedDemand(None),
+            | Callee::Filter(_)
+            | Callee::InclusiveScan(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),
         }
     }
@@ -190,13 +191,12 @@ impl CallClaim {
         match self.target {
             Ordinary(owner) | Captured { target: owner, .. } => [Some(owner), None, None, None],
             CapturedChoice([(a, _), (b, _)]) => [Some(a), Some(b), None, None],
-            StagedTuple(region, plan) => std::array::from_fn(|i| {
-                let (target, _) = plan.stage(i)?;
-                Some(OwnedFunction {
-                    region,
-                    function: target.function,
-                })
-            }),
+            StagedTuple(region, plan) => {
+                let [a, b, c] = plan
+                    .owners()
+                    .map(|owner| owner.map(|function| OwnedFunction { region, function }));
+                [a, b, c, None]
+            }
             Seeded {
                 first,
                 second,

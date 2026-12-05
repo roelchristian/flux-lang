@@ -28,6 +28,8 @@ ENUMS = {
     "kernel": ("src/compiler/hir/kernel_call.rs", "KernelFamily"),
     "native_callable": ("src/compiler/hir/executable/native_callable.rs", "NativeCallableContract"),
     "native_demand": ("src/runtime/engine/scalar_vm/native_demand.rs", "NativeFamily NativePending NativeStep NativeCallable"),
+    "inclusive_scan": ("src/runtime/engine/scalar_vm/inclusive_scan_demand.rs", "Stage"),
+    "tuple_call": ("src/compiler/hir/executable/tuple_call.rs", "TuplePlan"),
     "sort_demand": ("src/runtime/engine/scalar_vm/sort_demand.rs", "SortStep"),
     "query_demand": ("src/runtime/relational/query/demand.rs", "Protocol UnsupportedQueryStage Visit Step"),
     "join_demand": ("src/stdlib/joins/pairs/cursor.rs", "JoinStep Stage"),
@@ -240,12 +242,14 @@ def require_route_selection(root):
     require("src/runtime/engine/scalar_vm.rs",
             "ExecutionBackend::during_registrum(enabled, run)",
             "if image.has_factory_forces() || image.has_dynamic_forces() || image.sites.iter()"
-            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_)) "
+            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_) | Callee::InclusiveScan(_)) "
             "|| matches!(call.callee, Callee::Stream(site) if site.generic) "
-            "|| matches!(call.callee, Callee::Query(site) if site.generic) }) { return false; }",
+            "|| matches!(call.callee, Callee::Query(site) if site.generic) "
+            "|| matches!(call.callee, Callee::StagedTuple(crate::hir::executable::TuplePlan::Saturating { .. })) }) { return false; }",
             "if image.sites.iter().any(|call| { matches!(call.callee, Callee::Native(site)"
             " if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)"
-            " || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead | KernelFamily::HostConstructor)) }) { return false; }"
+            " || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead | KernelFamily::HostConstructor)"
+            " || matches!(site.operation, CoreOp::RecPath | CoreOp::RecSet)) }) { return false; }"
             " let mut needs_context = false;",
             ".filter(|image| backend != ExecutionBackend::Preview || in_legacy_action_preview(image))")
     require("src/cli/config.rs",

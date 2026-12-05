@@ -1024,13 +1024,13 @@ impl<'a> Lower<'a> {
                             self.source,
                             id,
                             &self.captura,
-                            |flow, output, saturated| {
+                            self.image.generic_calls(),
+                            |flow| {
                                 let function = *self.bodies.get(&flow.body)?;
                                 let decl = &self.decls[function.0 as usize];
                                 (decl.variables.is_empty()
-                                    && decl.formals.len() == usize::from(flow.arity)
-                                    && (!saturated || &self.source.node(flow.body).ty == output))
-                                    .then_some(function)
+                                    && decl.formals.len() == usize::from(flow.arity))
+                                .then_some(function)
                             },
                         )?)
                     }
@@ -1156,6 +1156,9 @@ impl<'a> Lower<'a> {
                     Target::Builtin(CoreOp::Filter) if self.image.generic_calls() => {
                         Callee::Filter(FilterSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(CoreOp::InclusiveScan) if self.image.generic_calls() => {
+                        Callee::InclusiveScan(InclusiveScanSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(op)
                         if self.image.generic_calls() && JoinSite::supports(*op) =>
                     {
@@ -1203,12 +1206,16 @@ impl<'a> Lower<'a> {
                         Callee::Query(site)
                     }
                     Target::Builtin(_) if initializer.is_some() => {
-                        Callee::Native(startup::initializer_kernel(
-                            ExecutionIr::from_prepared(self.source),
-                            initializer?,
-                            id,
-                            &self.image.startup_claim,
-                        )?)
+                        let ir = ExecutionIr::from_prepared(self.source);
+                        Callee::Native(
+                            startup::initializer_kernel(
+                                ir,
+                                initializer?,
+                                id,
+                                &self.image.startup_claim,
+                            )
+                            .or_else(|| self.image.record_replacement_site(ir, id))?,
+                        )
                     }
                     Target::Builtin(_) if self.image.islands => {
                         let owner = |body| {
@@ -1838,6 +1845,8 @@ impl<'a> Lower<'a> {
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && FilterSite::admit(self.source, body).is_some()
+                || self.image.generic_calls()
+                    && InclusiveScanSite::admit(self.source, body).is_some()
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())

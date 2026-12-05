@@ -9,7 +9,7 @@ mod nominal_functors;
 mod nominal_structures;
 mod operations;
 mod ordered_effects;
-mod records;
+pub(super) mod records;
 mod streams;
 use super::{
     ConstructorDef, CoreOp, Definition, ExprId, ExprKind, HirProgram, Pattern, Span, Step,

@@ -80,7 +80,7 @@ fn linear_stream_step(step: CollectStep, eval: &mut Eval<'_>) -> R<NativeStep> {
                 NativeRequest::checked_scalar_dyadic(
                     callback,
                     signature,
-                    [accumulator, item],
+                    || [accumulator, item],
                     span,
                     eval.backend,
                 )?

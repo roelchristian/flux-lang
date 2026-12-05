@@ -360,6 +360,7 @@ fn module_with_policy(
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
                         | Callee::Filter(_)
+                        | Callee::InclusiveScan(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
                         | Callee::CapturedChoice(_)
@@ -1894,6 +1895,12 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
+                    (Target::Builtin(CoreOp::InclusiveScan), Callee::InclusiveScan(actual))
+                        if self.image.generic_calls()
+                            && InclusiveScanSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
                     (Target::Builtin(op), Callee::Traversal(actual))
                         if self.image.islands
                             && TraversalSite::supports(*op)
@@ -1929,12 +1936,14 @@ impl<'a> Verify<'a> {
                             && (actual.operation != CoreOp::QueryMaterialize
                                 || self.query_site(id).is_none())
                             && (if initializer {
+                                let ir = ExecutionIr::from_prepared(self.source);
                                 startup::initializer_kernel(
-                                    ExecutionIr::from_prepared(self.source),
+                                    ir,
                                     frame.owner.origin,
                                     id,
                                     &self.image.startup_claim,
                                 )
+                                .or_else(|| self.image.record_replacement_site(ir, id))
                             } else {
                                 self.image
                                     .post_operand_site(
@@ -2054,19 +2063,27 @@ impl<'a> Verify<'a> {
                             self.source,
                             id,
                             &self.captura,
-                            |flow, output, saturated| {
+                            self.image.generic_calls(),
+                            |flow| {
                                 let function = *self.bodies.get(&flow.body)?;
                                 let decl = self.image.functions.get(function.0 as usize)?;
                                 (decl.variables.is_empty()
                                     && self.image.capture_heads(function).next().is_none()
-                                    && decl.arity == flow.arity
-                                    && (!saturated || &self.source.node(flow.body).ty == output))
+                                    && decl.arity == flow.arity)
                                     .then_some(function)
                             },
                         );
                         if expected != Some(actual)
                             || actual.final_target().is_some_and(|last| {
-                                self.image.functions[last.function.0 as usize].result != ty
+                                let returned =
+                                    self.image.functions[last.function.0 as usize].result;
+                                returned != ty
+                                    && !(matches!(actual, TuplePlan::Saturating { .. })
+                                        && self
+                                            .image
+                                            .checked_type(returned)
+                                            .zip(self.image.checked_type(ty))
+                                            .is_some_and(|(a, b)| equivalent_type(&a, &b)))
                             })
                         {
                             return Err(invalid("staged tuple targets, prefixes or result differ"));

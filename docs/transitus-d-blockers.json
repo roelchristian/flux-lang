@@ -28,7 +28,7 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the unchanged compiler type authority instead of independent VM width/depth/arity eligibility caps. Full HIR/native totality and aggregate image bounds remain open."
+        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the compiler's shared type authority for width, depth and arity. Canonical reconciliation exercises VM-owned inclusive sequence Scan, closed record replacement and a tuple application that fully saturates one checked callable. Full HIR/native totality and aggregate image bounds remain open."
       },
       "remaining_examples": [
         {
@@ -45,7 +45,7 @@
         },
         {
           "reproduction": "Inspect UnsupportedQueryStage in src/runtime/relational/query/demand.rs and its Project/Filter/Join/Aggregate frontier regressions; run the supported generic Sort/Limit/Distinct/Reshape/Window controls alongside them.",
-          "reason": "These callback-taking query stages still lack generic VM-owned native demand. Authored nominal higher-kinded methods and wider staged tuple application also need explicit coverage review."
+          "reason": "These callback-taking query stages still lack generic VM-owned native demand. Authored nominal higher-kinded methods and wider tuple applications that transfer through multiple callable bodies also need coverage review."
         },
         {
           "program": "get(row:.{x:z, | ~r}):z := .x row\n!^ =>\n    ! print (get .{x := 7z, other := \"kept\"})\n",
@@ -58,10 +58,6 @@
         {
           "program": "inc(x:z):z := + x 1z\n!^ =>\n    ! print (@: &inc [|1z 2z])\n",
           "reason": "Eager dense-array callbacks need an owned general traversal; Seq/Table/Dict Map does not qualify this representation."
-        },
-        {
-          "reproduction": "Run /tmp/consummatio-post-zip-prefixes/reconciliation-8.flx and reconciliation-9.flx with the archived cf1bcd23 Filter executable; the latter adds balances := +\\ variances. Exact prefix sources and results: /tmp/consummatio-filter-prefixes/summary.json.",
-          "reason": "General unseeded eager Scan remains outside the owned fold/scan contract after the newly owned Filter initializer."
         }
       ]
     },
@@ -108,13 +104,13 @@
         "execution-ownership"
       ],
       "status": "open",
-      "problem": "Whole-workload strict ownership is incomplete. The Filter engineering snapshot owns 18 of 19 mandatory families at both policies; reconciliation now first refuses when its unseeded Scan initializer is added. All later source changes require a fresh integrated replay.",
+      "problem": "Whole-workload strict ownership requires an integrated replay of every mandatory family and closure probe on the same candidate. The reconciliation workload now has focused strict ownership evidence under both optimizer policies.",
       "reproduction": "With an ordinary backend-audit build: python3 -B tools/consummatio_semantics.py --binary target/debug/flux --seed 130013 --cases 8 --depth 3 --shrink-steps 0 --out /tmp/consummatio-ownership-repro (fresh directory). Also run benchmarks/qualification/transitus_perf.py with --check-only, an exact build receipt and no --case filter.",
       "closure_criterion": "Every mandatory whole workload and existing ownership/closure probe passes at both optimizer policies with exact output/work and zero legacy/refusal counters.",
       "remediation": {
         "state": "implemented-pending-integrated-review",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "Archived phase-2 release owns 17/19 families; later immutable debug evidence owns 18/19 after generic query ordering, SeqBind, six equijoins and Filter. Reconciliation Scan remains refused. General host-action support has focused no-HIR positives; neither engineering matrix qualifies the final release candidate."
+        "scope": "The reconciliation follow-up verifies canonical output and 401 logical work units through strict VM and HIR profiles at both optimizer policies. Its untimed debug replay passes all 38 rows across the 19 workload families. Full candidate qualification remains open."
       }
     },
     {

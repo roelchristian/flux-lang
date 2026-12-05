@@ -198,9 +198,9 @@ class AttributionTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         audit = (root / "src" / "runtime" / "engine" / "audit.rs").read_text(encoding="utf-8")
         base = audit.split('"paths": {', 1)[1].split("},", 1)[0]
-        extended = audit.split("for (path, count) in [", 1)[1].split("] {", 1)[0]
         keys = set(re.findall(r'"([a-z0-9_]+)"\s*:\s*metrics\.', base))
-        keys.update(re.findall(r'"([a-z0-9_]+)",\s*metrics\.', extended))
+        for extended in re.findall(r"for \(path, count\) in \[(.*?)\] \{", audit, re.S):
+            keys.update(re.findall(r'"([a-z0-9_]+)",\s*metrics\.', extended))
         self.assertIn("ready_packed_committed", keys)
         self.assertIn("seeded_fold_published", keys)
         with TemporaryDirectory() as scratch:

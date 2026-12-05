@@ -19,6 +19,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
+                include_str!("../../benchmarks/workloads/composite/reconciliation.flx"),
+                0,
+                include_str!("../../benchmarks/workloads/composite/expected/reconciliation.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/startup-optionals.flx"),
                 0,
                 "(?0, ?1 7)\n",

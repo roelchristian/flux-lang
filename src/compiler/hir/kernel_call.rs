@@ -133,6 +133,49 @@ pub(crate) struct NativeKernelSite {
 }
 
 impl NativeKernelSite {
+    /// A checked named lens and replacement pass through the ordinary
+    /// record kernel after their operands have returned.
+    pub(crate) fn admit_record_replacement(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let program = ir.program();
+        let operation = call.operation();
+        let lens = match (operation, call.operands()) {
+            (CoreOp::RecPath, [_]) => call.result(),
+            (CoreOp::RecSet, [lens, _, _]) => &program.node(*lens).ty,
+            _ => return None,
+        };
+        let (root, focus) = lens.lens_parts()?;
+        if call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || call.result() != &call.source.ty
+            || !call.source_operation_matches(ir)
+            || !matches!(root, Type::Record(row) if row.tail.is_none())
+            || !Self::leaf_type_domain(root, false)
+            || !Self::leaf_type_domain(focus, false)
+        {
+            return None;
+        }
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &program.node(*id).ty)
+            .collect();
+        super::validate::records::signature(
+            program,
+            operation,
+            &inputs,
+            call.result(),
+            Some(call.operands()),
+            call.span(),
+        )
+        .ok()?;
+        Some(Self {
+            origin,
+            operation,
+            family: KernelFamily::Leaf,
+        })
+    }
+
     /// A passive retrieval is separate from numeric leaf dispatch. In
     /// particular, transporting a nominal/action/callable value does not
     /// authorize executing any operation belonging to that payload.

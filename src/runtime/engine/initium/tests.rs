@@ -1561,9 +1561,11 @@ fn initium_literal_rows_startup_preserves_work_and_first_cell_failure() {
 }
 
 #[test]
-fn initium_literal_rows_startup_still_refuses_unowned_reconciliation_schedule() {
+fn initium_owns_the_complete_reconciliation_schedule() {
     const FULL: &str =
         include_str!("../../../../benchmarks/workloads/composite/reconciliation.flx");
+    const GOLDEN: &[u8] =
+        include_bytes!("../../../../benchmarks/workloads/composite/expected/reconciliation.stdout");
     program(FULL, |ready| {
         for optimize in [false, true] {
             let options = RuntimeOptions {
@@ -1572,15 +1574,26 @@ fn initium_literal_rows_startup_still_refuses_unowned_reconciliation_schedule() 
             };
             let (hir, reference) =
                 ExecutionBackend::Hir.during(|| measured(&ready, false, options));
-            assert!(!hir.is_empty());
-            assert!(reference.is_ok());
-            let ((out, vm), partial) =
+            let (hir_status, _, hir_work) = reference.unwrap();
+            let ((out, vm), transitions) =
                 trace(|| ExecutionBackend::Vm.during(|| measured(&ready, false, options)));
-            assert!(out.is_empty() && partial.is_empty());
-            assert!(vm
-                .unwrap_err()
-                .message
-                .contains("VM backend cannot own an eager initializer"));
+            let (vm_status, metrics, vm_work) = vm.unwrap();
+            assert_eq!((vm_status, vm_work), (hir_status, hir_work));
+            assert_eq!(vm_status, 0);
+            assert_eq!(hir, GOLDEN);
+            assert_eq!(out, GOLDEN);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
+            assert_eq!(metrics.vm_unsupported_routes, 0);
+            assert_eq!(metrics.vm_inclusive_scan_publications, 1);
+            assert_eq!(transitions.len(), 12 * 3);
+            for (slot, steps) in transitions.chunks_exact(3).enumerate() {
+                let Transition::Enter(_, expr, function) = steps[0] else {
+                    panic!("missing verified initializer entry: {steps:?}");
+                };
+                assert_eq!(steps, initializer(slot, expr, function));
+            }
         }
     });
 }
