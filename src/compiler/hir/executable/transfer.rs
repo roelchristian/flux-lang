@@ -152,6 +152,7 @@ impl ExecutableModule {
             Callee::Sort(site) => (site.origin, 2),
             Callee::WindowMap(site) => (site.origin, site.arity()),
             Callee::PartialContext(site) => (site.origin, site.arity()),
+            Callee::SequenceApplicative(site) => (site.origin, site.arity()),
             Callee::Pairwise(site) => (site.origin, 3),
             Callee::CellMap(site) => (site.origin, site.arity()),
             Callee::AxisReduction(site) => (site.origin, site.arity()),

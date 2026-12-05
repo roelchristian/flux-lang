@@ -2274,3 +2274,44 @@ fn partial_applicative_runs_the_first_stage_before_opening_the_right_context() {
         assert_eq!(v["paths"]["partial_context_published"], published);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn sequence_applicative_finishes_left_stages_before_right_callbacks() {
+    for (left, right, entered, returned) in [
+        ("[2z 0z]", "[0z]", 2, 1),
+        ("[2z 0z]", "empty", 2, 1),
+        ("[2z 1z]", "[0z]", 3, 2),
+    ] {
+        let source = format!(
+            "<< seq\nempty : [z] := []\nmake(x:z):z -> z := \\y -> // x y\nfirst(x:z):z -> z := make (// 10z x)\n!^ =>\n    ! print (seq.lift2 &first {left} {right})\n"
+        );
+        let dir = TempDir::with_script("sequence-applicative-audit", "main.flx", &source);
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            let mut rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            (result.stderr, rows.pop().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir, vm);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["sequence_applicative_callback_entered"], entered);
+        assert_eq!(
+            v["paths"]["sequence_applicative_callback_returned"],
+            returned
+        );
+        assert_eq!(v["paths"]["sequence_applicative_published"], 0);
+    }
+}

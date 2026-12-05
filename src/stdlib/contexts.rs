@@ -60,7 +60,7 @@ pub(in crate::hir_eval) struct OutputBuffer {
 }
 
 impl OutputBuffer {
-    fn reserve(&mut self, count: usize, exact: bool, span: Span) -> R<()> {
+    pub(in crate::hir_eval) fn reserve(&mut self, count: usize, exact: bool, span: Span) -> R<()> {
         let limit = resources::limits().max_elements;
         let required = self
             .items
@@ -93,6 +93,23 @@ impl OutputBuffer {
             .map_err(|_| error(span, "context combinator allocation failed"))?;
         self.leases.push(lease);
         Ok(())
+    }
+
+    pub(in crate::hir_eval) fn application(functions: usize, inputs: usize, span: Span) -> R<Self> {
+        let count = functions
+            .checked_mul(inputs)
+            .ok_or_else(|| sequence_limit(span))?;
+        let mut buffer = Self::default();
+        buffer.reserve(count, true, span)?;
+        Ok(buffer)
+    }
+
+    pub(in crate::hir_eval) fn items(&self) -> &[V] {
+        &self.items
+    }
+
+    pub(in crate::hir_eval) fn push(&mut self, value: V) {
+        self.items.push(value);
     }
 
     pub(in crate::hir_eval) fn append(
@@ -194,13 +211,8 @@ fn sequence_apply(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let count = functions
-        .len()
-        .checked_mul(xs.len())
-        .ok_or_else(|| sequence_limit(span))?;
-    let mut result = OutputBuffer::default();
-    result.reserve(count, true, span)?;
-    if count != 0 {
+    let mut result = OutputBuffer::application(functions.len(), xs.len(), span)?;
+    if !xs.is_empty() {
         for f in functions {
             for x in xs {
                 eval.tick(span)?;

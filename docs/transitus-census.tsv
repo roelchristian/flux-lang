@@ -2,6 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	sequence-applicative-owned	mixed	Verified sequence application preserves function-major order. Lift2 completes every first stage before the shared product reservation and right-stage callbacks.	src/runtime/engine/scalar_vm/sequence_applicative_demand.rs	fn sequence_applicative_operation(
 policy	partial-context-owned	mixed	Verified Optional and Result operations select checked callback stages and retain the original containers until return.	src/runtime/engine/scalar_vm/partial_context_demand.rs	fn partial_context_operation(
 policy	context-values-owned	mixed	Checked callback-free Optional, Result and sequence operations preserve carrier types, failure values and collection work through the shared runtime.	src/compiler/hir/kernel_call.rs	fn context_value_signature(
 policy	collection-template-owned	mixed	Strict and complete callable images verify passive collection kernel signatures against lexical type variables and recheck each instantiated carrier signature before entry.	src/compiler/hir/kernel_call.rs	fn admit_collection_template(
@@ -134,6 +135,7 @@ operation.CoreOp	actio-context	ActionBind ActionBindOptional ActionBindResult Ac
 operation.CoreOp	actio-context-leaf	IoPrint IoRead
 operation.CoreOp	action-form	ArrayForm
 operation.CoreOp	staged-window-map-owned	PrefixWindowMap SequenceBlockMap SequenceWindowMap SuffixWindowMap
+operation.CoreOp	sequence-applicative-owned	SeqAp SeqLift2
 operation.CoreOp	partial-context-owned	OptOrElse OptFilter OptFold OptBind ResBind ResBimap OptAp OptLift2 ResAp ResLift2
 operation.CoreOp	context-values-owned	OptCollect OptGuard OptJoin OptResult OptZip ResCollect ResJoin ResPartition SeqCollect SeqJoin SequencePure
 operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
@@ -187,7 +189,7 @@ operation.CoreOp	record-update-owned	RecOver RecOverSome
 operation.CoreOp	core-gap	RenderFormat RenderScalar
 operation.CoreOp	core-gap	ResultFailure RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
-operation.CoreOp	core-gap	SeqAp SeqLift2 SeqTraverse
+operation.CoreOp	core-gap	SeqTraverse
 operation.CoreOp	core-gap	StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
 operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
 operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
@@ -293,6 +295,7 @@ image.Callee	query-owned	Query
 image.Callee	traversal-owned	Traversal
 image.Callee	map-owned	Map
 image.Callee	dense-derived-contraction-owned	DerivedContraction
+image.Callee	sequence-applicative-owned	SequenceApplicative
 image.Callee	partial-context-owned	PartialContext
 image.Callee	staged-window-map-owned	WindowMap
 image.Callee	dense-axis-reduction-owned	AxisReduction
@@ -344,8 +347,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

@@ -157,6 +157,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(?1 5, ?0, ?0)\n(ok 9, err function, err right)\n(?1 7, ?1 7)\n(?0, ?0)\n(ok 0, err left, err right)\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/sequence-applicative.flx"),
+                0,
+                "[3 5 4 8]\n([], [])\n[4 3 5 4]\n[4 5 5 6]\n([], [])\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

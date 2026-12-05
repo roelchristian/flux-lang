@@ -143,6 +143,7 @@ impl SeededGraph {
             | Callee::Sort(_)
             | Callee::WindowMap(_)
             | Callee::PartialContext(_)
+            | Callee::SequenceApplicative(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)

@@ -1769,3 +1769,11 @@ fn partial_applicative_preserves_failure_precedence_and_work() {
         b"(?1 5, ?0, ?0)\n(ok 9, err function, err right)\n(?1 7, ?1 7)\n(?0, ?0)\n(ok 0, err left, err right)\n",
     );
 }
+
+#[test]
+fn sequence_applicative_preserves_function_major_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/sequence-applicative.flx"),
+        b"[3 5 4 8]\n([], [])\n[4 3 5 4]\n[4 5 5 6]\n([], [])\n",
+    );
+}
