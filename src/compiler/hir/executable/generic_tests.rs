@@ -732,11 +732,11 @@ rows:#.{amount:?z,label:s} := #[.{amount := ?1 2z, label := "left"} .{amount := 
 empty:#.{amount:?z,label:s} := #[]
 pos:#(r,?s) := #[(1.0r, ?1 "a") (5.0r, ?0)]
 summary := df.describe rows
-describe(table) := df.describe table
+describe(table:#.{amount:?~a,label:s}) := df.describe table
 !^ =>
     ! print summary
     ! print (describe empty)
-    ! print (describe pos)
+    ! print (df.describe pos)
 "#,
         b"#[{column := amount; type := ?z; rows := 3; missing := 1; mean := ?1 7/2} {column := label; type := s; rows := 3; missing := 0; mean := ?0}]\n\
 #[{column := amount; type := ?z; rows := 0; missing := 0; mean := ?0} {column := label; type := s; rows := 0; missing := 0; mean := ?0}]\n\
