@@ -42,6 +42,7 @@ mod constructio;
 #[cfg(test)]
 mod constructio_tests;
 mod context_action;
+mod data_fold_demand;
 mod executable_cache;
 pub(super) use executable_cache::explicit_plan;
 pub(crate) use executable_cache::VmPlanCache;

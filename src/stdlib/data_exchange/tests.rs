@@ -580,7 +580,7 @@ fn folded_ipc_quota_is_raw_wire_not_replayed_decoder_bytes() {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, Eq, PartialEq)]
 struct FoldTrace {
     opened: usize,
     closed_at: Vec<usize>,
@@ -722,6 +722,21 @@ fn run_fold_host(
     Ok((sink.bytes, metrics))
 }
 
+fn fold_test_modes() -> impl Iterator<Item = (crate::ExecutionBackend, bool)> {
+    use crate::ExecutionBackend::{Hir, Vm};
+    let backends: &[_] = if cfg!(feature = "vm-only-qualification") {
+        &[Vm]
+    } else {
+        &[Hir, Vm]
+    };
+    [false, true].into_iter().flat_map(move |optimize| {
+        backends
+            .iter()
+            .copied()
+            .map(move |backend| (backend, optimize))
+    })
+}
+
 #[test]
 fn arrow_fold_until_stops_after_the_current_frame_and_reopens_on_every_force() {
     use crate::hir_eval::io_budget::IoLimits;
@@ -736,38 +751,40 @@ fn arrow_fold_until_stops_after_the_current_frame_and_reopens_on_every_force() {
         "0b",
         "\n!^ =>\n    ! print (! direct)\n    ! print (! indirect)\n    ! print (! direct)\n",
     );
-    for optimize in [false, true] {
-        let mut host = FoldHost::new(&wire);
-        let (out, metrics) = run_fold_host(&unforced, &mut host, optimize).unwrap();
-        assert!(out.is_empty());
-        assert_eq!(metrics.input_bytes, 0);
-        assert_eq!(host.trace.borrow().opened, 0);
-        assert_eq!(host.trace.borrow().released, 0);
+    for (backend, optimize) in fold_test_modes() {
+        backend.during(|| {
+            let mut host = FoldHost::new(&wire);
+            let (out, metrics) = run_fold_host(&unforced, &mut host, optimize).unwrap();
+            assert!(out.is_empty());
+            assert_eq!(metrics.input_bytes, 0);
+            assert_eq!(host.trace.borrow().opened, 0);
+            assert_eq!(host.trace.borrow().released, 0);
 
-        let (out, metrics) = IoLimits {
-            max_input_bytes: Some(3 * boundary as u64),
-            max_output_bytes: None,
-        }
-        .during(|| run_fold_host(&force, &mut host, optimize))
-        .unwrap();
-        assert_eq!(out, b"ok 11\nok 11\nok 11\n");
-        assert_eq!(metrics.input_bytes, 3 * boundary as u64);
-        let trace = host.trace.borrow();
-        assert_eq!(trace.opened, 3);
-        assert_eq!(trace.closed_at, [boundary; 3]);
-        assert_eq!(trace.eof_probes, 0);
+            let (out, metrics) = IoLimits {
+                max_input_bytes: Some(3 * boundary as u64),
+                max_output_bytes: None,
+            }
+            .during(|| run_fold_host(&force, &mut host, optimize))
+            .unwrap();
+            assert_eq!(out, b"ok 11\nok 11\nok 11\n");
+            assert_eq!(metrics.input_bytes, 3 * boundary as u64);
+            let trace = host.trace.borrow();
+            assert_eq!(trace.opened, 3);
+            assert_eq!(trace.closed_at, [boundary; 3]);
+            assert_eq!(trace.eof_probes, 0);
 
-        let mut host = FoldHost::new(&wire);
-        let error = IoLimits {
-            max_input_bytes: Some(boundary as u64 - 1),
-            max_output_bytes: None,
-        }
-        .during(|| run_fold_host(&force, &mut host, optimize))
-        .unwrap_err();
-        assert_eq!(error.message, "R0001: runtime input byte limit exceeded");
-        // The metered reader may inspect one rejected byte at the quota.
-        assert_eq!(host.trace.borrow().closed_at, [boundary]);
-        assert_eq!(host.trace.borrow().released, 1);
+            let mut host = FoldHost::new(&wire);
+            let error = IoLimits {
+                max_input_bytes: Some(boundary as u64 - 1),
+                max_output_bytes: None,
+            }
+            .during(|| run_fold_host(&force, &mut host, optimize))
+            .unwrap_err();
+            assert_eq!(error.message, "R0001: runtime input byte limit exceeded");
+            // The metered reader may inspect one rejected byte at the quota.
+            assert_eq!(host.trace.borrow().closed_at, [boundary]);
+            assert_eq!(host.trace.borrow().released, 1);
+        });
     }
 }
 
@@ -781,39 +798,41 @@ fn arrow_fold_until_keeps_demanded_faults_in_authored_order_and_closes() {
     // that would have failed fatally with a successfully decoded batch.
     let faulting = fold_hir("// a 0z", "0b", force);
     let demanding = fold_hir("+ a (+/ .id batch)", "1b", force);
-    for optimize in [false, true] {
-        for (hir, bytes) in [
-            (&faulting, &wire[..boundary - 1]),
-            (&demanding, wire.as_slice()),
-        ] {
-            let mut host = FoldHost::new(bytes);
-            let (out, metrics) = run_fold_host(hir, &mut host, optimize).unwrap();
-            let out = String::from_utf8(out).unwrap();
-            assert!(
-                out.starts_with("err invaliddata") && out.contains("truncated"),
-                "{out}"
-            );
-            assert_eq!(metrics.input_bytes, bytes.len() as u64);
-            assert_eq!(host.trace.borrow().closed_at, [bytes.len()]);
-        }
+    for (backend, optimize) in fold_test_modes() {
+        backend.during(|| {
+            for (hir, bytes) in [
+                (&faulting, &wire[..boundary - 1]),
+                (&demanding, wire.as_slice()),
+            ] {
+                let mut host = FoldHost::new(bytes);
+                let (out, metrics) = run_fold_host(hir, &mut host, optimize).unwrap();
+                let out = String::from_utf8(out).unwrap();
+                assert!(
+                    out.starts_with("err invaliddata") && out.contains("truncated"),
+                    "{out}"
+                );
+                assert_eq!(metrics.input_bytes, bytes.len() as u64);
+                assert_eq!(host.trace.borrow().closed_at, [bytes.len()]);
+            }
 
-        let mut host = FoldHost::new(&wire);
-        let error = run_fold_host(&faulting, &mut host, optimize).unwrap_err();
-        assert!(error.message.contains("division by zero"));
-        assert_eq!(host.trace.borrow().closed_at, [boundary]);
-        assert_eq!(host.trace.borrow().released, 1);
+            let mut host = FoldHost::new(&wire);
+            let error = run_fold_host(&faulting, &mut host, optimize).unwrap_err();
+            assert!(error.message.contains("division by zero"));
+            assert_eq!(host.trace.borrow().closed_at, [boundary]);
+            assert_eq!(host.trace.borrow().released, 1);
 
-        let (complete, _) = ipc_stream(2, 2);
-        let mut host = FoldHost::new(&complete);
-        let (out, _) = run_fold_host(&demanding, &mut host, optimize).unwrap();
-        assert_eq!(out, b"ok 16\n");
-        assert_eq!(host.trace.borrow().closed_at, [complete.len()]);
+            let (complete, _) = ipc_stream(2, 2);
+            let mut host = FoldHost::new(&complete);
+            let (out, _) = run_fold_host(&demanding, &mut host, optimize).unwrap();
+            assert_eq!(out, b"ok 16\n");
+            assert_eq!(host.trace.borrow().closed_at, [complete.len()]);
 
-        let (empty, _) = ipc_stream(0, 2);
-        let mut host = FoldHost::new(&empty);
-        let (out, _) = run_fold_host(&faulting, &mut host, optimize).unwrap();
-        assert_eq!(out, b"ok 10\n"); // Never calls the callback for empty batches.
-        assert_eq!(host.trace.borrow().closed_at, [empty.len()]);
+            let (empty, _) = ipc_stream(0, 2);
+            let mut host = FoldHost::new(&empty);
+            let (out, _) = run_fold_host(&faulting, &mut host, optimize).unwrap();
+            assert_eq!(out, b"ok 10\n"); // Never calls the callback for empty batches.
+            assert_eq!(host.trace.borrow().closed_at, [empty.len()]);
+        });
     }
 }
 
@@ -821,40 +840,185 @@ fn arrow_fold_until_keeps_demanded_faults_in_authored_order_and_closes() {
 fn arrow_fold_until_cancellation_is_fatal_and_drops_the_open_reader() {
     let (wire, boundary) = ipc_stream(2, 2);
     let hir = fold_hir("// a 0z", "0b", "\n!^ =>\n    ! print (! direct)\n");
-    let mut host = FoldHost::new(&wire);
-    let token = crate::CancellationToken::new();
-    host.cancel_at = Some((boundary, token.clone()));
-    let mut out = Vec::new();
-    let error = crate::hir_eval::run_with_host_cancellation(
-        &hir,
-        &mut host,
-        &mut io::empty(),
-        &[],
-        &mut out,
-        crate::RuntimeOptions::default(),
-        &token,
-    )
-    .unwrap_err();
-    // Observe the signal at the host read boundary before entering F.
-    assert_eq!(error.message, "R0001: execution cancelled");
-    assert!(out.is_empty());
-    assert_eq!(host.trace.borrow().closed_at, [boundary]);
-    assert_eq!(host.trace.borrow().released, 1);
+    for (backend, optimize) in fold_test_modes() {
+        let mut host = FoldHost::new(&wire);
+        let token = crate::CancellationToken::new();
+        host.cancel_at = Some((boundary, token.clone()));
+        let mut out = Vec::new();
+        let error = backend
+            .during(|| {
+                crate::hir_eval::run_with_host_cancellation(
+                    &hir,
+                    &mut host,
+                    &mut io::empty(),
+                    &[],
+                    &mut out,
+                    crate::RuntimeOptions {
+                        optimize,
+                        ..Default::default()
+                    },
+                    &token,
+                )
+            })
+            .unwrap_err();
+        // Observe the signal at the host read boundary before entering F.
+        assert_eq!(error.message, "R0001: execution cancelled");
+        assert!(out.is_empty());
+        assert_eq!(host.trace.borrow().closed_at, [boundary]);
+        assert_eq!(host.trace.borrow().released, 1);
+    }
 }
 
 #[test]
 fn scoped_arrow_failed_acquisition_creates_no_release_obligation() {
     let hir = fold_hir("// a 0z", "0b", "\n!^ =>\n    ! print (! direct)\n");
-    for optimize in [false, true] {
+    for (backend, optimize) in fold_test_modes() {
         let mut host = FoldHost::new(&[]);
         host.fail_open = true;
-        let (out, metrics) = run_fold_host(&hir, &mut host, optimize).unwrap();
+        let (out, metrics) = backend
+            .during(|| run_fold_host(&hir, &mut host, optimize))
+            .unwrap();
         assert!(String::from_utf8(out).unwrap().starts_with("err dataio"));
         assert_eq!(metrics.input_bytes, 0);
         let trace = host.trace.borrow();
         assert_eq!(trace.opened, 0);
         assert_eq!(trace.released, 0);
         assert!(trace.closed_at.is_empty());
+    }
+}
+
+#[test]
+fn arrow_fold_forces_a_full_stream_directly_and_through_action_map() {
+    let syntax = crate::parser::parse(
+        r#"
+<< arrow
+<< act
+row :: { id:z }
+add(total:z, batch:#row):z := + total (+/ .id batch)
+keep(value:(z^dataerr)):z^dataerr := value
+pending := arrow.fold "inline-fixture.arrow" 10z &add
+mapped := act.map &keep pending
+!^ =>
+    ! print (! pending)
+    ! print (! mapped)
+"#,
+    )
+    .unwrap();
+    let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let (wire, _) = ipc_stream(2, 2);
+    let mut work_by_policy = [None, None];
+    for (backend, optimize) in fold_test_modes() {
+        let mut host = FoldHost::new(&wire);
+        let mut sink = FoldSink {
+            bytes: Vec::new(),
+            trace: host.trace.clone(),
+        };
+        let (exit, execution, logical) = backend
+            .during(|| {
+                prepared.run_with_host_execution_metrics(
+                    &mut host,
+                    &mut io::empty(),
+                    &[],
+                    &mut sink,
+                    crate::RuntimeOptions {
+                        optimize,
+                        ..Default::default()
+                    },
+                    true,
+                )
+            })
+            .unwrap_or_else(|error| panic!("{backend:?}: {error}"));
+        assert_eq!(exit.status, 0);
+        assert_eq!(sink.bytes, b"ok 16\nok 16\n");
+        let work = logical.unwrap().work_units;
+        assert_eq!(
+            work,
+            *work_by_policy[usize::from(optimize)].get_or_insert(work)
+        );
+        let trace = host.trace.borrow();
+        assert_eq!(trace.opened, 2);
+        assert_eq!(trace.closed_at, [wire.len(); 2]);
+        assert_eq!(trace.released, 2);
+        if backend == crate::ExecutionBackend::Vm {
+            assert_eq!(execution.vm_owned_data_folds, 2);
+            assert_eq!(execution.vm_data_fold_publications, 2);
+            assert_eq!(execution.vm_data_fold_callback_entries, 8);
+            assert_eq!(execution.vm_data_fold_callback_returns, 8);
+            assert_eq!(execution.hir_dispatches, 0);
+            assert_eq!(execution.hir_fallback_dispatches, 0);
+            assert_eq!(execution.hir_root_action_entries, 0);
+        }
+    }
+}
+
+#[cfg(not(feature = "vm-only-qualification"))]
+#[test]
+fn arrow_fold_work_and_cancel_limits_close_the_same_read_prefix() {
+    use crate::{
+        hir_eval::cancellation::during_poll_countdown,
+        ExecutionBackend::{Hir, Vm},
+    };
+
+    let hir = fold_hir(
+        "+ a (+/ .id batch)",
+        "1b",
+        "\n!^ =>\n    ! print (! direct)\n    ! print (! indirect)\n",
+    );
+    let (wire, _) = ipc_stream(2, 2);
+    for optimize in [false, true] {
+        let run = |backend: crate::ExecutionBackend, work, polls| {
+            let mut host = FoldHost::new(&wire);
+            let mut stdout = Vec::new();
+            let token = crate::CancellationToken::new();
+            let mut options = crate::RuntimeOptions {
+                optimize,
+                ..Default::default()
+            };
+            options.resources.max_work = work;
+            let mut invoke = || {
+                backend
+                    .during(|| {
+                        crate::hir_eval::run_with_host_cancellation(
+                            &hir,
+                            &mut host,
+                            &mut io::empty(),
+                            &[],
+                            &mut stdout,
+                            options,
+                            &token,
+                        )
+                    })
+                    .map(|exit| exit.status)
+            };
+            let result = if let Some(polls) = polls {
+                during_poll_countdown(polls, invoke)
+            } else {
+                invoke()
+            };
+            let trace = std::mem::take(&mut *host.trace.borrow_mut());
+            (result, stdout, trace)
+        };
+        let reference = run(Hir, 1_000_000, None);
+        assert_eq!(reference.0, Ok(0));
+        assert_eq!(run(Vm, 1_000_000, None), reference);
+        assert!((1..1024).any(|work| {
+            let expected = run(Hir, work, None);
+            assert_eq!(
+                run(Vm, work, None),
+                expected,
+                "optimize={optimize}, work={work}"
+            );
+            expected == reference
+        }));
+        assert!((0..1024).any(|polls| {
+            let expected = run(Hir, 1_000_000, Some(polls));
+            assert_eq!(
+                run(Vm, 1_000_000, Some(polls)),
+                expected,
+                "optimize={optimize}, poll={polls}"
+            );
+            expected == reference
+        }));
     }
 }
 

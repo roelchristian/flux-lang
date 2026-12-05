@@ -40,22 +40,14 @@ struct IpcStats {
 }
 
 /// Shared IPC stream admission for eager input and per-frame streaming.
-pub(super) struct IpcStream<'a> {
-    fields: &'a [mapping::Named],
+#[derive(Default)]
+pub(super) struct IpcStream {
     stats: IpcStats,
     frames: usize,
 }
 
-impl<'a> IpcStream<'a> {
-    pub(super) fn new(fields: &'a [mapping::Named]) -> Self {
-        Self {
-            fields,
-            stats: IpcStats::default(),
-            frames: 0,
-        }
-    }
-
-    pub(super) fn frame(&mut self, metadata: &[u8]) -> Result<usize> {
+impl IpcStream {
+    pub(super) fn frame(&mut self, metadata: &[u8], fields: &[mapping::Named]) -> Result<usize> {
         if metadata.len() > META_BYTES || self.frames > MAX_BATCHES {
             return Err(Fault::resource("Arrow IPC message metadata limit exceeded"));
         }
@@ -66,7 +58,7 @@ impl<'a> IpcStream<'a> {
                 message
                     .header_as_schema()
                     .ok_or_else(|| invalid("missing Arrow IPC schema"))?,
-                self.fields,
+                fields,
             )?,
             (1.., MessageHeader::RecordBatch) => self.stats.batch(message, body_size)?,
             _ => {
@@ -88,7 +80,7 @@ impl<'a> IpcStream<'a> {
 }
 
 pub(super) fn validate_arrow_stream(mut wire: &[u8], fields: &[mapping::Named]) -> Result<usize> {
-    let mut stream = IpcStream::new(fields);
+    let mut stream = IpcStream::default();
     while !wire.is_empty() {
         let len = message_length(&mut wire)?;
         if len == 0 {
@@ -100,7 +92,7 @@ pub(super) fn validate_arrow_stream(mut wire: &[u8], fields: &[mapping::Named]) 
         if len > META_BYTES {
             return Err(Fault::resource("Arrow IPC message metadata limit exceeded"));
         }
-        let body_size = stream.frame(take(&mut wire, len)?)?;
+        let body_size = stream.frame(take(&mut wire, len)?, fields)?;
         take(&mut wire, body_size)?;
     }
     // A stream can end at a complete message boundary without an end marker.

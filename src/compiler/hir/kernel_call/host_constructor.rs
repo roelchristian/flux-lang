@@ -17,6 +17,7 @@ impl NativeKernelSite {
             .map(|id| &ir.program().node(*id).ty)
             .collect();
         if !super::super::executable::NativeCallableContract::host_constructor(
+            Some(ir.program()),
             call.operation(),
             &inputs,
             call.result(),
@@ -48,6 +49,11 @@ impl NativeKernelSite {
             _ => None,
         };
         match (row, call.schema()) {
+            (None, schema) if matches!(call.operation(), ArrowFold | ArrowFoldUntil) => {
+                if schema != ir.program().instance_schema(call.result()).as_ref() {
+                    return None;
+                }
+            }
             (Some((row, _)), Some(schema))
                 if tabular_transport::schema_matches_row(schema, row) => {}
             (Some((_, false)), None) | (None, None) => {}

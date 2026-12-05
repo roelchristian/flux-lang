@@ -134,6 +134,7 @@ fn deferred_construction(op: CoreOp, output: &Type) -> bool {
                     | QueryWindow
                     | QueryReshape
             )
+        || matches!(output, Type::Action(_)) && matches!(op, ArrowFold | ArrowFoldUntil)
 }
 
 impl CoreOp {

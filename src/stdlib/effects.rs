@@ -17,6 +17,9 @@ use std::{
     rc::Rc,
 };
 
+#[path = "effects/data_fold.rs"]
+pub(in crate::hir_eval) mod data_fold;
+
 fn string(s: impl AsRef<str>, span: Span) -> R<V> {
     Text::copy(s.as_ref())
         .map(V::String)
@@ -433,7 +436,7 @@ pub(super) fn csv_encode(program: &HirProgram, table: &V, span: Span) -> R<V> {
     )
 }
 
-fn data_outcome(
+pub(in crate::hir_eval) fn data_outcome(
     program: &HirProgram,
     result: Result<V, super::data_exchange::Fault>,
     span: Span,
@@ -514,85 +517,6 @@ fn write_data(
     host_io(|| fs::hard_link(&pending.0, destination)).map_err(io_error)
 }
 
-fn fold_data(spec: &super::value::DataFold, eval: &mut Eval<'_>, span: Span) -> R<V> {
-    use super::data_exchange::{fold_stream, Fault};
-    use std::ops::ControlFlow::{Break, Continue};
-    let opened = match host_io(|| eval.input.open(&spec.path)) {
-        Ok(input) => input,
-        Err(e) => {
-            return data_outcome(
-                eval.p,
-                Err(Fault::Io(IoFault::system(&spec.path, e, false))),
-                span,
-            )
-        }
-    };
-    let mut accumulator = spec.seed.clone();
-    let mut stop = None;
-    let callback_output = if spec.until {
-        Type::Tuple(vec![
-            spec.accumulator.clone(),
-            Type::Prim(crate::types::Prim::B),
-        ])
-    } else {
-        spec.accumulator.clone()
-    };
-    let callback_tail = Type::Fun(
-        Box::new(spec.batch.clone()),
-        Box::new(callback_output.clone()),
-    );
-    let result = fold_stream(opened, &spec.path, &spec.schema, |batch| {
-        let step = |eval: &mut Eval<'_>| {
-            if let V::Table(table) = &batch {
-                eval.charge_work(table.len(), span)?;
-            }
-            let partial = eval.apply_unary(
-                spec.callback.clone(),
-                accumulator.clone(),
-                spec.accumulator.clone(),
-                callback_tail.clone(),
-                span,
-            )?;
-            eval.apply_unary(
-                partial,
-                batch,
-                spec.batch.clone(),
-                callback_output.clone(),
-                span,
-            )
-        };
-        // The Boolean flag cannot retain an environment. Use the type of
-        // the accumulator for the same reclamation policy as a plain fold.
-        let value = match eval.stream_frame_scope(&spec.accumulator, step) {
-            Ok(value) => value,
-            Err(control) => {
-                stop = Some(control);
-                return Ok(Break(()));
-            }
-        };
-        if spec.until {
-            if let V::Tuple(items) = value {
-                if let [next, V::Bool(keep_going)] = &items[..] {
-                    accumulator = next.clone();
-                    return Ok(if *keep_going { Continue(()) } else { Break(()) });
-                }
-            }
-            stop = Some(invariant(
-                span,
-                "checked Arrow fold_until returned an invalid step",
-            ));
-            Ok(Break(()))
-        } else {
-            accumulator = value;
-            Ok(Continue(()))
-        }
-    });
-    if let Some(control) = stop {
-        return Err(control);
-    }
-    data_outcome(eval.p, result.map(|()| accumulator), span)
-}
-
 pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> Option<R<V>> {
     use super::data_exchange::Format;
     use CoreOp::*;
@@ -602,14 +526,7 @@ pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> 
         Action::CsvRead(path, _) => (CsvRead, &**path),
         Action::DataRead(Format::Arrow, path, _) => (ArrowRead, &**path),
         Action::DataRead(Format::Parquet, path, _) => (ParquetRead, &**path),
-        Action::DataFold(spec) => (
-            if spec.until {
-                ArrowFoldUntil
-            } else {
-                ArrowFold
-            },
-            &*spec.path,
-        ),
+        Action::DataFold(spec) => return Some(data_fold::run(spec, eval, span)),
         Action::IoWrite(path, _) => (IoWrite, &**path),
         Action::CsvWrite(path, _) => (CsvWrite, &**path),
         Action::DataWrite(Format::Arrow, path, _) => (ArrowWrite, &**path),
@@ -625,17 +542,13 @@ pub(super) fn apply_action(action: &Action, eval: &mut Eval<'_>, span: Span) -> 
             Action::CsvRead(..) | Action::CsvWrite(..) => {
                 on_csv(eval.p, Err(CsvFailure::Io(fault)), span)
             }
-            Action::DataRead(..) | Action::DataWrite(..) | Action::DataFold(_) => {
+            Action::DataRead(..) | Action::DataWrite(..) => {
                 data_outcome(eval.p, Err(super::data_exchange::Fault::Io(fault)), span)
             }
             _ => on_io(eval.p, Err(fault), span),
         });
     }
-    if let Action::DataFold(spec) = action {
-        Some(fold_data(spec, eval, span))
-    } else {
-        execute(action, eval.p, eval.input, eval.output, span)
-    }
+    execute(action, eval.p, eval.input, eval.output, span)
 }
 
 fn print_value(program: &HirProgram, output: &mut dyn Write, value: &V, span: Span) -> R<V> {

@@ -57,6 +57,10 @@ impl NativeCallableContract {
             .then_some(Self::InertContext);
         }
         let contract = spec.execution_contract(&inputs, output, None);
+        if contract.effect == Effect::ConstructAction {
+            return Self::host_constructor(program, operation, &inputs, output, template)
+                .then_some(Self::InertHostAction);
+        }
         if contract.callbacks != CallbackBehavior::NoCallbacks {
             return None;
         }
@@ -75,11 +79,7 @@ impl NativeCallableContract {
                 operation, &inputs, output, template,
             )
         };
-        if contract.effect == Effect::Pure && leaf {
-            return Some(Self::Leaf);
-        }
-        Self::host_constructor(operation, &inputs, output, template)
-            .then_some(Self::InertHostAction)
+        (contract.effect == Effect::Pure && leaf).then_some(Self::Leaf)
     }
 
     /// Retrieve an existing checked value without changing its nominal,

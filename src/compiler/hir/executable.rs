@@ -1928,7 +1928,13 @@ impl ExecutableModule {
                     .then(|| super::NativeKernelSite::admit_result_transport(ir, source))
                     .flatten()
             })
-            .or_else(|| super::NativeKernelSite::admit_host_constructor(ir, source))
+            .or_else(|| {
+                super::NativeKernelSite::admit_host_constructor(ir, source).filter(|site| {
+                    strict_lenses
+                        || self.complete_callables
+                        || !matches!(site.operation, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil)
+                })
+            })
             .or_else(|| super::NativeKernelSite::admit_tabular_transport(ir, source))
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
     }

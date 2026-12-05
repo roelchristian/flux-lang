@@ -1441,7 +1441,12 @@ impl<'a> Verify<'a> {
             ExprKind::Reference(
                 Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
             ) if self.image.generic_calls()
-                && map_site::leaf_reference(self.source, id, self.strict_action_claims) =>
+                && map_site::leaf_reference(
+                    self.source,
+                    id,
+                    self.strict_action_claims,
+                    self.strict_action_claims || self.image.complete_callables,
+                ) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
@@ -1877,6 +1882,7 @@ impl<'a> Verify<'a> {
                             frame.owner.origin,
                             id,
                             &self.image.startup_claim,
+                            self.image.complete_callables,
                         )
                     } else {
                         self.image
@@ -2293,6 +2299,7 @@ impl<'a> Verify<'a> {
                                     frame.owner.origin,
                                     id,
                                     &self.image.startup_claim,
+                                    self.image.complete_callables,
                                 )
                                 .or_else(|| {
                                     self.image

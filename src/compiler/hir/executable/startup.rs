@@ -6,7 +6,9 @@ use super::{
     ExecutableModule, ExecutionIr, ExprId, FunctionId, Origin, Span, Ty, MAX_NODES,
 };
 use crate::{
-    hir::{Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite, Target},
+    hir::{
+        CoreOp, Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite, Target,
+    },
     types::Type,
 };
 use std::{borrow::Cow, fmt::Write, rc::Rc};
@@ -120,7 +122,7 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
                     && super::NativeCallableContract::admit(operation, &node.ty, true).is_some()
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
-                map_site::leaf_reference(source, id, false)
+                map_site::leaf_reference(source, id, false, false)
             }
             _ => false,
         }
@@ -178,10 +180,14 @@ pub(super) fn initializer_kernel(
     owner: Origin,
     id: ExprId,
     claim: &StartupClaim,
+    complete_callables: bool,
 ) -> Option<NativeKernelSite> {
-    claim
-        .kernel(ir, owner, id)
-        .or_else(|| NativeKernelSite::admit_initializer(ir, id))
+    claim.kernel(ir, owner, id).or_else(|| {
+        NativeKernelSite::admit_initializer(ir, id).filter(|site| {
+            complete_callables
+                || !matches!(site.operation, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil)
+        })
+    })
 }
 
 pub(super) fn initializer_value(
