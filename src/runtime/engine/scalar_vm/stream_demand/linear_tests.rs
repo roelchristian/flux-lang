@@ -1,9 +1,11 @@
-//! General linear stage callbacks retain their native return custody.
+//! Stream graph and linear callbacks retain their native return custody.
+#[cfg(not(feature = "vm-only-qualification"))]
 use crate::{
     parser,
     semantic::{prepare, Mode},
-    ExecutionBackend, FsInput, RuntimeOptions,
+    FsInput,
 };
+use crate::{ExecutionBackend, RuntimeOptions};
 
 const COMPOSED: &str = include_str!("../../../../../benchmarks/workloads/composite/streaming.flx");
 const CALLBACKS: &str = r#"<< stream
