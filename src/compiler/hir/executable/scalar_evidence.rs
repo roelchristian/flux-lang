@@ -1,10 +1,12 @@
-//! Scalar operations authorized by a checked callable's value constraints.
+//! Lexical evidence for checked callable value constraints.
 use super::*;
 use crate::{core::operation::Operation, types::Class};
 
 fn constrained_variable(class: Class, ty: &Type) -> Option<u32> {
     match (class, ty) {
-        (Class::Num | Class::Exact | Class::Eq | Class::Ord, Type::Var(id)) => Some(*id),
+        (Class::Num | Class::Exact | Class::Eq | Class::Ord | Class::Hash, Type::Var(id)) => {
+            Some(*id)
+        }
         _ => None,
     }
 }
@@ -28,7 +30,11 @@ pub(super) fn definition(def: &Definition) -> bool {
             let Type::Fun(input, output) = signature else {
                 return false;
             };
-            if **input == Type::Var(id) {
+            if **input == Type::Var(id)
+                || constraint.class == Class::Hash
+                    && value_transport_type(input)
+                    && template_variables(input).contains(&id)
+            {
                 return true;
             }
             signature = output;

@@ -2020,7 +2020,8 @@ impl<'a> Verify<'a> {
                     }
                     (Target::Builtin(CoreOp::DistinctBy), Callee::DistinctBy(actual))
                         if self.strict_action_claims
-                            && DistinctBySite::admit(self.source, id) == Some(actual) =>
+                            && DistinctBySite::admit(self.source, id, Some(frame.owner.origin))
+                                == Some(actual) =>
                     {
                         false
                     }

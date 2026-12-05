@@ -374,7 +374,7 @@ and the checked input/output relationship. Table union retains the live
 left schema and the existing first-occurrence order even when named
 fields were authored in different orders. Keyed distinct uses the same
 ordered grouping cursor as HIR, suspends while the VM evaluates each
-key, keeps the first original row, and publishes only after completion.
+key, keeps the first original row, and publishes only after completion. Generic keyed callables retain lexical Hash evidence from their checked input type. The verifier rechecks Hash at authored references and direct calls.
 
 ## Constrained scalar arithmetic — D-B02
 

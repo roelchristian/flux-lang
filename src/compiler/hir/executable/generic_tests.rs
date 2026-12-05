@@ -877,6 +877,67 @@ fn generic_table_row_instances_require_structural_and_consistent_rows() {
 }
 
 #[test]
+fn distinct_by_accepts_lexically_constrained_generic_hash_keys() {
+    compare_instances(
+        r#"
+unique(rows:[.{id:~a,label:s}]):[.{id:~a,label:s}] | hash ~a := =.[.id] rows
+unique_table(rows:#.{id:~a,label:s}):#.{id:~a,label:s} | hash ~a := =.[.id] rows
+!^ =>
+    ! print (unique [.{id := 1z, label := "integer"} .{id := 1z, label := "ignored"}])
+    ! print (unique [.{id := "id", label := "string"} .{id := "id", label := "ignored"}])
+    ! print (@ &unique [.{id := (1z, "id"), label := "pair"} .{id := (1z, "id"), label := "ignored"}])
+    ! print (unique_table #[.{id := "x", label := "first"} .{id := "x", label := "ignored"}])
+"#,
+        b"[{id := 1; label := integer}]\n[{id := id; label := string}]\n[{id := (1, id); label := pair}]\n#[{id := x; label := first}]\n",
+    );
+}
+
+#[test]
+fn hash_callable_instances_reject_eq_only_keys() {
+    let parsed = parser::parse(
+        "unique(rows:[.{id:~a}]):[.{id:~a}] | hash ~a := =.[.id] rows\n!^ =>\n    ! print (unique [.{id := 1z}])",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let def = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| scalar_evidence::definition(def))
+        .unwrap();
+    let symbol = def.symbol;
+    let group = source
+        .groups
+        .iter()
+        .position(|group| group.iter().any(|def| def.symbol == symbol))
+        .unwrap();
+    let slot = source.groups[group]
+        .iter()
+        .position(|def| def.symbol == symbol)
+        .unwrap();
+    let owner = Origin::Named {
+        group: group as u32,
+        slot: slot as u32,
+    };
+    let body = def.body;
+    assert!(DistinctBySite::admit(&source, body, Some(owner)).is_some());
+    assert!(DistinctBySite::admit(&source, body, None).is_none());
+
+    let node = source
+        .arena
+        .iter_mut()
+        .find(|node| matches!(&node.kind, ExprKind::Call(Target::Symbol(id), _) if *id == symbol))
+        .unwrap();
+    let rows = Type::Seq(Box::new(Type::Record(crate::types::Row {
+        fields: vec![("id".into(), Type::Seq(Box::new(Type::Prim(Prim::Z))))],
+        tail: None,
+    })));
+    node.callee_type = Some(Type::Fun(Box::new(rows.clone()), Box::new(rows)));
+    assert!(super::super::validate::scalar_callable_instances(&source).is_err());
+}
+
+#[test]
 fn relational_sets_reject_forged_schema_and_non_eq_elements() {
     let parsed = parser::parse(
         "<< df\n!^ =>\n    ! print (df.union #[.{a := 1z}] #[.{a := 2z}])\n    ! print (=. [1z 2z])",
