@@ -14,7 +14,7 @@ from unittest.mock import patch
 from transitus import (
     MAX_AUDIT_BYTES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
     Case, Witness, compare, embedding_case, perf_report, read_audit, validate_reference_trace,
-    CENSUS, CORPUS, ORACLE, invocation, main,
+    CENSUS, CORPUS, ORACLE, invocation, main, packed_witness,
 )
 from harness.common import sha256
 
@@ -291,6 +291,31 @@ class GateTests(unittest.TestCase):
                             proof=proof, strict=strict)
                 self.assertEqual([env.get(REFERENCE_ENV) for env in observations],
                                  [None, None, "strict" if strict else None])
+
+    def test_packed_witnesses_require_vm_startup_and_policy_specific_commits(self):
+        for name, policy in product(("packed-expression", "fused-comparison"), (0, 1)):
+            with self.subTest(name=name, policy=policy):
+                witness = packed_witness(name, policy)
+                expected_commit = int(name == "fused-comparison" and policy == 1)
+                startup = {
+                    "initializers_entered": 2, "initializers_returned": 2,
+                    "initializers_published": 2, "numeric_calls": 5, "packed_range_forms": policy,
+                    "ready_compare_attempted": expected_commit,
+                    "ready_compare_committed": expected_commit, "ready_compare_replayed": 0,
+                }
+                row = valid()
+                row["paths"]["dense_vm_native_dispatch"] = 1
+                row["startup"] = startup
+                audit = self.check([row], required=(), witnesses=(witness,))
+                self.assertEqual(audit["witness_contracts"][0]["startup"], startup)
+                for field, bad in (("ready_compare_committed", 1 - expected_commit),
+                                   ("ready_compare_replayed", 1), ("numeric_calls", True)):
+                    with self.assertRaisesRegex(ValueError, f"startup.{field}"):
+                        forged = {**row, "startup": {**startup, field: bad}}
+                        self.check([forged], required=(), witnesses=(witness,))
+                without_startup = {key: value for key, value in row.items() if key != "startup"}
+                with self.assertRaisesRegex(ValueError, "missing strict startup witness"):
+                    self.check([without_startup], required=(), witnesses=(witness,))
 
     def test_packed_cli_and_phase_audits_are_strict_but_samples_are_not_instrumented(self):
         events = []

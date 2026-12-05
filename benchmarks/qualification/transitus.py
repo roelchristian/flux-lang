@@ -26,9 +26,9 @@ CLOSED_ROOT = BENCH / "transitus" / "closed-root.flx"
 ORACLE = "a507ce80dda58cb3b24b459bd1ca180fdb25e5f6"
 PHASES = ("parse_ns", "resolve_ns", "infer_ns", "elaborate_ns", "eval_ns")
 PACKED = {
-    "packed-expression": ("packed_kernel",),
-    "fused-comparison": ("packed_kernel", "fused_kernel"),
-    "packed-contraction": ("packed_kernel", "packed_matrix_completed"),
+    "packed-expression": ("dense_vm_native_dispatch",),
+    "fused-comparison": ("dense_vm_native_dispatch",),
+    "packed-contraction": ("dense_vm_native_dispatch",),
 }
 MAX_RATIO = 1.10
 COUNTS = ("image_entries", "vm_instructions", "hir_eval_entries", "hir_fallback_entries",
@@ -54,6 +54,24 @@ class Witness:
     name: str
     positive: tuple[str, ...] = ()
     exact: tuple[tuple[str, int], ...] = ()
+    startup: tuple[tuple[str, int], ...] = ()
+
+
+def packed_startup_witness(case, policy):
+    if case not in ("packed-expression", "fused-comparison"):
+        return {}
+    comparison = policy if case == "fused-comparison" else 0
+    return {"initializers_entered": 2, "initializers_returned": 2,
+            "initializers_published": 2, "numeric_calls": 5,
+            "packed_range_forms": policy, "ready_compare_attempted": comparison,
+            "ready_compare_committed": comparison, "ready_compare_replayed": 0}
+
+
+def packed_witness(name, policy):
+    paths = PACKED[name]
+    if name == "packed-contraction" and policy == 1:
+        paths += ("packed_matrix_completed",)
+    return Witness(name, paths, startup=tuple(packed_startup_witness(name, policy).items()))
 
 
 @dataclass(frozen=True)
@@ -264,8 +282,11 @@ def read_audit(file, route, paths, *, strict=True, witnesses=(), include_records
         if include_records or strict:
             records.append(row)
         if strict:
-            contracts.append({"scenario": witness.name, "positive": witness.positive,
-                              "exact": dict(witness.exact)})
+            contract = {"scenario": witness.name, "positive": witness.positive,
+                        "exact": dict(witness.exact)}
+            if witness.startup:
+                contract["startup"] = dict(witness.startup)
+            contracts.append(contract)
     result = {"executions": len(lines), "paths": total, "counts": counts, "backends": backends}
     if include_records or strict:
         result["records"] = records
@@ -317,7 +338,18 @@ def validate_audit_row(row, route, witness, strict):
             # An absent zero is unmeasured, not proof that the operation did not run.
             if events.get(name) != count:
                 raise ValueError(f"expected exactly {count} {name} witnesses")
+        validate_startup_witness(row, witness.startup)
     return events, backend
+
+
+def validate_startup_witness(row, expected):
+    if expected:
+        observed = row.get("startup")
+        if not isinstance(observed, dict):
+            raise ValueError("missing strict startup witness")
+        for key, count in expected:
+            if type(observed.get(key)) is not int or observed[key] != count:
+                raise ValueError(f"expected exactly {count} startup.{key} witnesses")
 
 
 def unsupported_breakdown(row, *, required=False):
@@ -457,6 +489,10 @@ def compare(case, reference, candidate, optimize, *, baseline, switches, proof=N
     audited = process(candidate, case.args, audit_settings(cand_env, proof, strict=strict), case.stdin)
     if fingerprint(audited) != fingerprint(cand):
         raise ValueError(f"{case.name} audit changed the observation")
+    name = case.name.removesuffix("-checked")
+    if name in PACKED:
+        return read_audit(proof, case.route, (), strict=strict,
+                          witnesses=(packed_witness(name, optimize),))
     return read_audit(proof, case.route, case.paths, strict=strict, witnesses=case.witnesses)
 
 
@@ -497,7 +533,7 @@ def perf_report(reference, candidate, root, runs, switches, baseline, *, strict)
             if fingerprint(run) != (0, b"", b""):
                 raise ValueError(f"{name} failed its independent numeric assertion: {fingerprint(run)!r}")
         if strict:
-            expected = PACKED[name]
+            expected = (packed_witness(name, 1),)
             proof = root / f"{name}.jsonl"
             phase_proof = root / f"{name}-phases.jsonl"
             if any(file.exists() or file.is_symlink() for file in (proof, phase_proof)):
@@ -505,9 +541,9 @@ def perf_report(reference, candidate, root, runs, switches, baseline, *, strict)
             audited = process(candidate, (path,), audit_settings(envs[1], proof, strict=True))
             if fingerprint(audited) != (0, b"", b""):
                 raise ValueError(f"{name} audit affected its numerical assertion")
-            read_audit(proof, "cli", expected)
+            read_audit(proof, "cli", (), witnesses=expected)
             measure(candidate, path, audit_settings(envs[1], phase_proof, strict=True), vm=True)
-            read_audit(phase_proof, "phases", expected)
+            read_audit(phase_proof, "phases", (), witnesses=expected)
         a, b = paired_samples(
             [lambda: measure(reference, path, envs[0]),
              lambda: measure(candidate, path, envs[1], vm=strict)],
@@ -664,9 +700,7 @@ def main(argv=None):
     with TemporaryDirectory(prefix="transitus-") as directory:
         work = Path(directory)
         native_paths = {
-            "packed-expression": ("packed_kernel",),
-            "fused-comparison": ("fused_kernel",),
-            "packed-contraction": ("dense_vm_native_dispatch",),
+            **PACKED,
             "deferred-order": ("query_vm_native_dispatch",),
             "stream-demand": ("stream_vm_native_dispatch",),
         }

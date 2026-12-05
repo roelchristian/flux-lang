@@ -24,7 +24,7 @@ from harness.protocol import (LIMITS, RESOURCE_KEYS, host_snapshot, profile_mism
 from numerical import workloads
 from transitus import (BENCH, PHASES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE,
                        REFERENCE_REFUSALS, Case, Witness, corpus_cases, golden, read_audit,
-                       validate_audit_row)
+                       packed_startup_witness, validate_audit_row, validate_startup_witness)
 from transitus_capture import (
     FERRUM_NOISE_BUDGET_PCT, MIN_QUALIFICATION_PAIRS, MIN_QUALIFICATION_SESSIONS, MIN_QUALIFICATION_WARMUPS,
     GNU_RSS, LINUX_RSS, aa_gate, cpu_affinity, linux_child_rss, median_ratio_gate, pair_columns, rss_provider,
@@ -276,13 +276,7 @@ def witness(case, policy):
 
 
 def startup_witness(case, policy):
-    if case != "fused-comparison":
-        return {}
-    # One authored source array producer and one comparison initializer.
-    return {"initializers_entered": 2, "initializers_returned": 2,
-            "initializers_published": 2, "numeric_calls": 5,
-            "packed_range_forms": policy, "ready_compare_attempted": policy,
-            "ready_compare_committed": policy, "ready_compare_replayed": 0}
+    return packed_startup_witness(case, policy) if case == "fused-comparison" else {}
 
 
 def witness_summary(contract, policy=0):
@@ -420,12 +414,7 @@ def ownership_record(row, route, backend, contract, *, startup=None):
                        ("image_entries", "vm_instructions", "hir_fallback_entries", "unsupported_entries"))):
             raise ValueError("explicit HIR has absent reference or mixed/refused evidence")
     elif startup:
-        observed = row.get("startup")
-        if not isinstance(observed, dict):
-            raise ValueError("missing strict startup witness")
-        for key, count in startup.items():
-            if type(observed.get(key)) is not int or observed[key] != count:
-                raise ValueError(f"expected exactly {count} startup.{key} witnesses")
+        validate_startup_witness(row, startup.items())
     return row
 
 
