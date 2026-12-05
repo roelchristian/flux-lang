@@ -1208,6 +1208,14 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_multi_input_preserves_broadcast_and_cartesian_order() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-multi-input.flx"),
+        b"array [2 2] [23 23 23 23]\narray [2 2] [231 231 231 231]\narray [2 1 2] [134 135 234 235]\narray [0] []\n",
+    );
+}
+
+#[test]
 fn dense_cell_maps_preserve_window_order_empty_frames_and_nested_cells() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-cell-map.flx"),

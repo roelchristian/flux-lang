@@ -1553,6 +1553,54 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn dense_multi_input_checks_frames_before_callbacks_and_discards_incomplete_output() {
+    for (expression, entered, returned) in [
+        (
+            "arr.rank2 [1n 1n] &fail (#* [2n 1n] [1z 2z]) (#* [3n 1n] [3z 4z 5z])",
+            0,
+            0,
+        ),
+        (
+            "@*:3 divide (#* [2n] [1z 2z]) (#* [1n] [3z]) (#* [3n] [2z 0z 1z])",
+            6,
+            5,
+        ),
+    ] {
+        let source = format!(
+            "<< arr\nfail(a:array[z],b:array[z]):n := // (# a) 0n\ndivide(a:z,b:z,c:z):z := // (+ a b) c\n!^ =>\n    ! print (arr.rank2 [1n 1n] &fail (#* [0n 1n] []) (#* [1n] [9z]))\n    ! print ({expression})\n"
+        );
+        let dir = TempDir::with_script("multi-input-audit", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert_eq!(result.stdout, b"array [0] []\n");
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"]["multi_input_callback_entered"], entered);
+            assert_eq!(v["paths"]["multi_input_callback_returned"], returned);
+            assert_eq!(v["paths"]["multi_input_published"], 1);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn dense_cell_maps_fail_before_publication_and_skip_callbacks_for_invalid_axes() {
     for (axes, callback_entries) in [("[1n]", 3), ("[2n]", 2)] {
         let source = format!(

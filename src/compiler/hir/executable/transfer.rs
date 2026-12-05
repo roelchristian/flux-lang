@@ -152,6 +152,7 @@ impl ExecutableModule {
             Callee::Sort(site) => (site.origin, 2),
             Callee::Pairwise(site) => (site.origin, 3),
             Callee::CellMap(site) => (site.origin, site.arity()),
+            Callee::MultiInput(site) => (site.origin, site.arity()),
             Callee::SeqBind(site) => (site.origin, 2),
             Callee::Join(site) => (site.origin, 4),
             Callee::Filter(site) => (site.origin, 2),

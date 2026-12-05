@@ -150,6 +150,7 @@ impl SeededGraph {
             | Callee::TableReshape(_)
             | Callee::Pairwise(_)
             | Callee::CellMap(_)
+            | Callee::MultiInput(_)
             | Callee::RecordUpdate(_) => {
                 self.seeded[owner] = true;
                 self.dynamic.push(owner);

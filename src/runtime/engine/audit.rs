@@ -446,6 +446,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_table_reshape_callback_entries,
                 metrics.vm_pairwise_callback_entries,
                 metrics.vm_cell_map_callback_entries,
+                metrics.vm_multi_input_callback_entries,
                 metrics.vm_distinct_by_callback_entries,
                 metrics.vm_seeded_prefix_entries,
                 metrics.vm_seeded_element_entries,
@@ -523,6 +524,15 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
             metrics.vm_cell_map_callback_returns,
         ),
         ("cell_map_published", metrics.vm_cell_map_publications),
+        (
+            "multi_input_callback_entered",
+            metrics.vm_multi_input_callback_entries,
+        ),
+        (
+            "multi_input_callback_returned",
+            metrics.vm_multi_input_callback_returns,
+        ),
+        ("multi_input_published", metrics.vm_multi_input_publications),
         ("table_reshape_owned", metrics.vm_table_reshape_owned),
         (
             "table_reshape_callback_entered",
