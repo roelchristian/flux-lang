@@ -368,7 +368,6 @@ fn action_functor_matches_reference_work_polls_and_effects() {
                                         max_work: work,
                                         ..Default::default()
                                     },
-                                    ..Default::default()
                                 },
                                 &token,
                             )
