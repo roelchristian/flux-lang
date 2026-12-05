@@ -112,6 +112,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "array [2 2] [?1 -20 ?1 -24 ?1 -41 ?1 -48]\narray [] [?1 -28]\narray [2 2] [?0 ?0 ?0 ?0]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/indexed-sequences.flx"),
+                0,
+                "[2 3 1 4]\n[2 4 3 1]\n[[3 2] [2 4] [4 1]]\n[]\n?1 [1 2 2]\n?0\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

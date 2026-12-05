@@ -451,7 +451,7 @@ impl NativeKernelSite {
         {
             return None;
         }
-        if operation.callback_free_tensor()
+        if (operation.callback_free_tensor() || operation.callback_free_indexed_sequence())
             && (call.lift().is_some()
                 || call.schema().is_some()
                 || !call.source_operation_matches(ir))
@@ -584,6 +584,11 @@ impl NativeKernelSite {
         }
         if operation.callback_free_tensor()
             && !super::validate::checked_tensor_signature(operation, inputs, output)
+        {
+            return false;
+        }
+        if operation.callback_free_indexed_sequence()
+            && !indexed_sequence_signature(operation, inputs, output)
         {
             return false;
         }
@@ -923,6 +928,23 @@ impl NativeKernelSite {
             operation,
             family,
         })
+    }
+}
+
+fn indexed_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    use super::executable::equivalent_type;
+
+    match (operation, inputs, output) {
+        (CoreOp::ArrayWindows, [Type::Prim(Prim::N), input @ Type::Seq(_)], Type::Seq(window)) => {
+            equivalent_type(input, window)
+        }
+        (CoreOp::ArraySelect, [Type::Seq(indices), input @ Type::Seq(_)], Type::Optional(out)) => {
+            **indices == Type::Prim(Prim::N) && equivalent_type(input, out)
+        }
+        (CoreOp::ArrayPermute, [Type::Seq(indices), input @ Type::Seq(_)], Type::Seq(_)) => {
+            **indices == Type::Prim(Prim::N) && equivalent_type(input, output)
+        }
+        _ => false,
     }
 }
 

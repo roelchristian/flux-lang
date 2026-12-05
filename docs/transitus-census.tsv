@@ -75,6 +75,7 @@ policy	action	unsupported	No general VM force owner for this whole action value 
 policy	noexec	unsupported	Non-executing preparation, inspection, formatting, configuration, documentation or migration API: no runtime owner is applicable.	src/cli/commands.rs	const COMMANDS:
 policy	startup-data	vm-owned	An exact eager owner constructs closed aggregate, callable or inert suspended values before publishing its checked global slot. Constructor kernels consume only already returned operands and do not own action force, latent callbacks or the root entry.	src/compiler/hir/kernel_call.rs	fn admit_initializer(
 policy	value-transport	native-owned	Source-checked passive Lookup, Unwrap and Result operations preserve checked carrier and payload relations, while separate schema-checked TableRows/Rows/ComprehensionRows sites transport already evaluated rows. Retained nominal, callable, action and query values confer no authority to execute their payloads or producers.	src/compiler/hir/kernel_call.rs	fn admit_value_transport(
+policy	grade-owned	mixed	Verified VM images stage grade keys in source order, release them before reserving the result, and share stable one-based permutation publication with HIR.	src/runtime/engine/scalar_vm/sort_demand.rs	struct GradePending
 policy	native-leaf	native-owned	An exact admitted source call with Pure and NoCallbacks contracts executes only after its independently verified operands return. No nominal/dynamic evidence or authored callback can pass this certificate; publication and call scheduling remain VM-owned.	src/compiler/hir/kernel_call.rs	fn admit_leaf(
 policy	deferred-construction	native-owned	Only source-bound inert stream/query construction and closed value transport. Retained callback values are not invoked or certified here; every later demand still requires separately verified VM scheduling and ownership.	src/compiler/hir/kernel_call.rs	fn admit_deferred_constructor(
 policy	startup-literal-rows	mixed	Strict VM startup proves an exact eagerly published literal row table with the authored ordered primitive-record schema; the shared constructor retains resource admission. Computed rows, row-generating callbacks, keyed joins, and Preview remain out of scope.	src/compiler/hir/executable/startup/table_rows.rs	fn literal_rows(
@@ -136,10 +137,8 @@ operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate
 operation.CoreOp	staged-tuple	ApplyTuple
 operation.CoreOp	core-gap	ArrayBindVector
-operation.CoreOp	core-gap	ArrayGet ArrayGrade
-operation.CoreOp	core-gap	ArrayPermute
-operation.CoreOp	core-gap	ArrayScan ArraySelect
-operation.CoreOp	core-gap	ArrayWindows
+operation.CoreOp	core-gap	ArrayGet
+operation.CoreOp	core-gap	ArrayScan
 operation.CoreOp	dense-derived-contraction-owned	ArrayDerivedContract
 operation.CoreOp	dense-axis-reduction-owned	ArrayReduceAxes ArrayFoldAxes ArrayReduce ArrayFold ArrayScanAxis ArrayInclusiveScanAxis
 operation.CoreOp	native-leaf	ArrayAt ArrayDiag ArrayReshape ArrayStack
@@ -206,6 +205,8 @@ operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
 operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	startup-numeric-data	Range
 operation.CoreOp	native-leaf	ArrayContract ArrayConvolve ArrayGather ArrayScatter ArrayWindow
+operation.CoreOp	native-leaf	ArrayWindows ArraySelect ArrayPermute
+operation.CoreOp	grade-owned	ArrayGrade
 operation.CoreOp	native-leaf	QueryExplain
 operation.CoreOp	query-owned	QueryProfile
 operation.CoreOp	stream-owned	StreamFold StreamFoldWith
@@ -335,8 +336,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction DerivedContraction
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

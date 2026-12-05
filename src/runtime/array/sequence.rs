@@ -282,22 +282,28 @@ fn grade(selector: &V, input: &V, types: &[Type], eval: &mut Eval<'_>, span: Spa
             "arr.grade is missing its checked selector type",
         ));
     };
-    // End the lifetime of the key payloads and their staging lease after
-    // the permutation's final cancellation checkpoint but before result
-    // admission. The one-based result needs only the owned permutation.
-    let permutation = {
-        let input = seq(input, span)?;
-        let keys = stage_grade_keys!(input, span, TrackedVec::try_with_capacity, |value| {
-            eval.apply_unary(
-                selector.clone(),
-                value.clone(),
-                (**item).clone(),
-                (**key).clone(),
-                span,
-            )
-        });
-        ordering::permutation(&keys, |key| key, false, eval, span)
-    }?;
+    let input = seq(input, span)?;
+    let keys = stage_grade_keys!(input, span, TrackedVec::try_with_capacity, |value| {
+        eval.apply_unary(
+            selector.clone(),
+            value.clone(),
+            (**item).clone(),
+            (**key).clone(),
+            span,
+        )
+    });
+    finish_grade(keys, eval, span)
+}
+
+pub(in crate::hir_eval) fn finish_grade(
+    keys: TrackedVec<V>,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let permutation = ordering::permutation(&keys, |key| key, false, eval, span)?;
+    // The result needs only the permutation. Release key storage before
+    // reserving the one-based index sequence.
+    drop(keys);
     SharedValues::try_collect(
         permutation.len(),
         span,
