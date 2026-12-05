@@ -1553,6 +1553,45 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn indexed_sequences_faults_preserve_diagnostics_and_discard_grade() {
+    for (expression, entered, returned) in [
+        ("arr.windows 0n [1z]", 0, 0),
+        ("arr.permute [1n 1n] [1z 2z]", 0, 0),
+        ("arr.grade &key [2z 0z 1z]", 2, 1),
+    ] {
+        let source = format!("<< arr\nkey(x:z):z := // 8z x\n!^ =>\n    ! print ({expression})\n");
+        let dir = TempDir::with_script("indexed-sequence-audit", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert!(result.stdout.is_empty());
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"]["grade_callback_entered"], entered);
+            assert_eq!(v["paths"]["grade_callback_returned"], returned);
+            assert_eq!(v["paths"]["grade_published"], 0);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn dense_derived_contraction_maps_before_folding_and_stops_on_fault() {
     for (right, entered, returned) in [
         ("form [2n 1n] [2z 3z]", 0, 0),

@@ -11,11 +11,12 @@ pub(crate) struct SortSite {
 
 impl SortSite {
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
-        let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
+        let ir = ExecutionIr::from_prepared(source);
+        let call = ir.kernel_call(origin)?;
         let [selector, collection] = call.operands() else {
             return None;
         };
-        let (Type::Fun(input, _), collection) =
+        let (Type::Fun(input, key), collection) =
             (&source.node(*selector).ty, &source.node(*collection).ty)
         else {
             return None;
@@ -24,11 +25,18 @@ impl SortSite {
             Type::Seq(item) | Type::Table(item) => item.as_ref(),
             _ => return None,
         };
-        (matches!(call.operation(), CoreOp::SortAsc | CoreOp::SortDesc)
-            && call.lift().is_none()
-            && equivalent_type(input, item)
-            && equivalent_type(collection, call.result()))
-        .then_some(Self {
+        let output_matches = match call.operation() {
+            CoreOp::SortAsc | CoreOp::SortDesc => equivalent_type(collection, call.result()),
+            CoreOp::ArrayGrade => {
+                matches!(collection, Type::Seq(_))
+                    && matches!(call.result(), Type::Seq(index) if **index == Type::Prim(Prim::N))
+                    && source.node(origin).callee_type.is_none()
+                    && call.source_operation_matches(ir)
+                    && scalar_evidence::structural_class(crate::types::Class::Ord, key, None)
+            }
+            _ => false,
+        };
+        (call.lift().is_none() && equivalent_type(input, item) && output_matches).then_some(Self {
             origin,
             operation: call.operation(),
         })

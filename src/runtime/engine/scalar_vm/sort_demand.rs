@@ -130,6 +130,44 @@ impl SortPending {
     }
 }
 
+pub(super) struct GradePending {
+    source: SharedValues<V>,
+    keys: TrackedVec<V>,
+    selector: V,
+    signature: Type,
+    signature_storage: Option<resources::MemoryReservation>,
+    span: Span,
+}
+
+impl GradePending {
+    fn step(mut self, eval: &mut Eval<'_>) -> R<NativeStep> {
+        let Some(value) = self.source.get(self.keys.len()) else {
+            return crate::hir_eval::array::sequence::finish_grade(self.keys, eval, self.span)
+                .map(NativeStep::Done);
+        };
+        if self.signature_storage.is_none() {
+            let failure = |why| error(self.span, why);
+            let bytes = super::super::type_heap_bytes(&self.signature).map_err(failure)?;
+            self.signature_storage = Some(resources::reserve(bytes).map_err(failure)?);
+        }
+        let request = NativeRequest::checked(
+            &self.selector,
+            &self.signature,
+            value.clone(),
+            self.span,
+            eval.backend,
+        )?;
+        Ok(NativeStep::Call(request, NativePending::Grade(self)))
+    }
+
+    pub(super) fn accept(mut self, eval: &mut Eval<'_>, key: V) -> R<NativeStep> {
+        self.keys
+            .try_push(key)
+            .map_err(|why| error(self.span, why))?;
+        self.step(eval)
+    }
+}
+
 impl Machine<'_> {
     pub(super) fn sort_operation(
         &mut self,
@@ -161,6 +199,23 @@ impl Machine<'_> {
         // reserving the canonical full row/key buffer. Empty input still
         // evaluates its selector expression, but never applies its value.
         eval.tick(span)?;
+        if site.operation == CoreOp::ArrayGrade {
+            let V::Sequence(source) = source else {
+                return Err(invariant(span, "verified grade lost its sequence"));
+            };
+            let keys =
+                TrackedVec::try_with_capacity(source.len()).map_err(|why| error(span, why))?;
+            let next = GradePending {
+                source,
+                keys,
+                selector: selector_value,
+                signature,
+                signature_storage: None,
+                span,
+            }
+            .step(eval)?;
+            return self.advance_native(eval, destination, NativeFamily::Grade, next, None, span);
+        }
         eval.record(Event::VmOwnedSort);
         let descending = site.operation == CoreOp::SortDesc;
         let next = sort_step(start_sort(

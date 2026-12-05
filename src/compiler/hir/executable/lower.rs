@@ -1234,7 +1234,7 @@ impl<'a> Lower<'a> {
                             self.strict_action_claims,
                         )?)
                     }
-                    Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc)
+                    Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade)
                         if self.image.generic_calls() =>
                     {
                         Callee::Sort(SortSite::admit(self.source, id)?)
