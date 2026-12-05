@@ -678,16 +678,27 @@ impl Machine<'_> {
                         } => {
                             let signature =
                                 Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
-                            // The final stage keeps the verified tuple application's
-                            // source, which the inert Action plan needs at force time.
-                            if mode == ApplicationMode::TupleFinal
-                                && captura::is_saturated_action_map(&callback)
-                            {
-                                let frame_free =
-                                    Eval::application_frame_free(&callback, 1, Some(&output));
+                            if captura::is_saturated_action_map(&callback) {
                                 let source = self.image.code.code
                                     [drive.destination.resume.0 as usize]
                                     .source;
+                                // Only a final tuple stage or an authored eager
+                                // map supplies a force-time origin for the plan.
+                                let owns_origin = mode == ApplicationMode::TupleFinal
+                                    || mode == ApplicationMode::Callback
+                                        && matches!(drive.family, NativeFamily::Map)
+                                        && drive.parents.is_none()
+                                        && crate::hir::executable::ContextSite::owns_map_callback(
+                                            eval.p, source,
+                                        );
+                                if !owns_origin {
+                                    return Err(invariant(
+                                        span,
+                                        "Action map callback has no verified construction origin",
+                                    ));
+                                }
+                                let frame_free =
+                                    Eval::application_frame_free(&callback, 1, Some(&output));
                                 let value = Self::prepare_action_map(
                                     eval,
                                     (callback, argument),

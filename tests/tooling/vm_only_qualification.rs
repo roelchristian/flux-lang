@@ -42,6 +42,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "constructed\nsource\n7\nsource\n7\nsource\n8\nsource\n9\n?1 4\n[5 7]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/native-action-map.flx"),
+                0,
+                "constructed\nsource\n7\nsource\n7\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

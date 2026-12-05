@@ -73,6 +73,12 @@ impl ContextSite {
         matches!(self.op, CoreOp::ActionMap | CoreOp::ActionBind) && self.callback.is_none()
     }
 
+    /// A direct eager map's independently checked callback may construct
+    /// an inert Action map. Its origin remains the outer authored call.
+    pub(crate) fn owns_map_callback(source: &HirProgram, origin: ExprId) -> bool {
+        MapSite::admit(source, origin).is_some()
+    }
+
     pub(crate) fn owns_dynamic_origin(self, source: &HirProgram) -> bool {
         let Some(node) = source.arena.get(self.origin.0) else {
             return false;
@@ -105,7 +111,10 @@ impl ContextSite {
                         && matches!(residual.as_ref(), Type::Fun(input, output)
                             if equivalent_type(input, second) && equivalent_type(output, &node.ty)))
             }
-            ExprKind::Call(Target::Builtin(operation), _) => self.op == *operation,
+            ExprKind::Call(Target::Builtin(operation), _) => {
+                self.op == *operation
+                    || self.op == CoreOp::ActionMap && Self::owns_map_callback(source, self.origin)
+            }
             ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
             _ => false,
         }
