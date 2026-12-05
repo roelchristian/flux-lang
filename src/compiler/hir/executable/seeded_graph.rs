@@ -150,7 +150,7 @@ impl SeededGraph {
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)
-            | Callee::InclusiveScan(_)
+            | Callee::SequenceReduction(_)
             | Callee::DistinctBy(_)
             | Callee::GroupSummary(_)
             | Callee::Group(_)

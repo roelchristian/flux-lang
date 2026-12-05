@@ -164,7 +164,7 @@ impl ExecutableModule {
             Callee::SeqBind(site) => (site.origin, 2),
             Callee::Join(site) => (site.origin, 4),
             Callee::Filter(site) => (site.origin, 2),
-            Callee::InclusiveScan(site) => (site.origin, 2),
+            Callee::SequenceReduction(site) => (site.origin, 2),
             Callee::DistinctBy(site) => (site.origin, 2),
             Callee::GroupSummary(site) => (site.origin, site.arity()),
             Callee::Group(site) => (site.origin, site.arity()),

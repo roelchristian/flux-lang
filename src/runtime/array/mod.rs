@@ -23,10 +23,9 @@ pub(in crate::hir_eval) use tensor::{
     window_cells, AxisLane, DerivedContraction, DerivedStep, MultiInput, ReductionLanes,
 };
 
-use algebra::last_axis;
 pub(in crate::hir_eval) use algebra::ordered_matrix_product;
 pub(in crate::hir_eval) use algebra::{
-    axis, prepare_single_axis, AxisPreparation, LaneOp, SingleAxisLanes,
+    axis, last_axis, prepare_single_axis, AxisPreparation, LaneOp, SingleAxisLanes,
 };
 pub(super) use storage::{checked_volume, Dense};
 use storage::{volume, Storage};

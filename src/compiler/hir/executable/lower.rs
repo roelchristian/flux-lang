@@ -1152,6 +1152,15 @@ impl<'a> Lower<'a> {
                         specialized
                             .or_else(|| self.image.generic_calls().then_some(Callee::Indirect))?
                     }
+                    Target::Builtin(op)
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && AxisReductionSite::supports(
+                                *op,
+                                args.last().map(|&arg| &self.source.node(arg).ty),
+                            ) =>
+                    {
+                        Callee::AxisReduction(AxisReductionSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::Fold | CoreOp::Scan) if self.image.islands => {
                         let site = super::super::SeededSite::admit(
                             ExecutionIr::from_prepared(self.source),
@@ -1327,16 +1336,6 @@ impl<'a> Lower<'a> {
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::MultiInput(MultiInputSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(
-                        CoreOp::ArrayReduceAxes
-                        | CoreOp::ArrayFoldAxes
-                        | CoreOp::ArrayReduce
-                        | CoreOp::ArrayFold
-                        | CoreOp::ArrayScanAxis
-                        | CoreOp::ArrayInclusiveScanAxis,
-                    ) if self.strict_action_claims || self.image.complete_callables => {
-                        Callee::AxisReduction(AxisReductionSite::admit(self.source, id)?)
-                    }
                     Target::Builtin(CoreOp::ArrayDerivedContract)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -1395,8 +1394,14 @@ impl<'a> Lower<'a> {
                     {
                         Callee::TableSelect(TableSelectSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(CoreOp::InclusiveScan) if self.image.generic_calls() => {
-                        Callee::InclusiveScan(InclusiveScanSite::admit(self.source, id)?)
+                    Target::Builtin(op)
+                        if self.image.generic_calls()
+                            && SequenceReductionSite::supports(
+                                *op,
+                                self.strict_action_claims || self.image.complete_callables,
+                            ) =>
+                    {
+                        Callee::SequenceReduction(SequenceReductionSite::admit(self.source, id)?)
                     }
                     Target::Builtin(op)
                         if self.image.generic_calls() && JoinSite::supports(*op) =>
@@ -2122,7 +2127,11 @@ impl<'a> Lower<'a> {
                     )
                     .is_some()
                 || self.image.generic_calls()
-                    && InclusiveScanSite::admit(self.source, body).is_some()
+                    && SequenceReductionSite::supports(
+                        op,
+                        self.strict_action_claims || self.image.complete_callables,
+                    )
+                    && SequenceReductionSite::admit(self.source, body).is_some()
                 || self.strict_action_claims
                     && RecordUpdateSite::admit(self.source, body).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)

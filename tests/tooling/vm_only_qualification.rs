@@ -9,7 +9,7 @@ const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNOWNED: &str = r#"!^ =>
     ! print "before"
-    ! print (# [(@/ &+ [1z]) (@/ &+ [-2z])])
+    ! print (# [(?? 0z (?1 1z)) (?? -2z (?0))])
 "#;
 
 #[test]
@@ -96,6 +96,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/dense-axis-reductions.flx"),
                 0,
                 "array [] [?1 1324]\narray [] [1234]\narray [2] [1b 1b]\narray [2] [?0 ?0]\narray [2] [7 7]\narray [0] []\narray [] [10]\narray [2] [4 6]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/reduction-overloads.flx"),
+                0,
+                include_str!("../fixtures/consummatio/reduction-overloads.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/dense-geometry.flx"),

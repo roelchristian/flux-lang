@@ -73,7 +73,7 @@ pub(super) fn section(starts: &[usize], counts: &[usize], input: &Dense, span: S
     input.view(shape, input.strides.clone(), offset, span)
 }
 
-pub(super) fn last_axis(input: &Dense, span: Span) -> R<usize> {
+pub(in crate::hir_eval) fn last_axis(input: &Dense, span: Span) -> R<usize> {
     input.shape.len().checked_sub(1).ok_or_else(|| {
         error(
             span,

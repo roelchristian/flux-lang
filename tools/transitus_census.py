@@ -28,7 +28,8 @@ ENUMS = {
     "kernel": ("src/compiler/hir/kernel_call.rs", "KernelFamily"),
     "native_callable": ("src/compiler/hir/executable/native_callable.rs", "NativeCallableContract"),
     "native_demand": ("src/runtime/engine/scalar_vm/native_demand.rs", "NativeFamily NativePending NativeStep NativeCallable"),
-    "inclusive_scan": ("src/runtime/engine/scalar_vm/inclusive_scan_demand.rs", "Stage"),
+    "sequence_reduction": ("src/runtime/engine/scalar_vm/sequence_reduction_demand.rs", "ReductionOutput"),
+    "dyadic_demand": ("src/runtime/engine/scalar_vm/dyadic_demand.rs", "DyadicStage DyadicReturn"),
     "tuple_call": ("src/compiler/hir/executable/tuple_call.rs", "TuplePlan"),
     "sort_demand": ("src/runtime/engine/scalar_vm/sort_demand.rs", "SortStep"),
     "query_demand": ("src/runtime/relational/query/demand.rs", "Protocol Visit Step"),
@@ -242,7 +243,7 @@ def require_route_selection(root):
     require("src/runtime/engine/scalar_vm.rs",
             "ExecutionBackend::during_registrum(enabled, run)",
             "if image.has_factory_forces() || image.has_dynamic_forces() || image.sites.iter()"
-            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::WindowMap(_) | Callee::PartialContext(_) | Callee::SequenceApplicative(_) | Callee::DictionaryComprehension(_) | Callee::SequenceTraversal(_) | Callee::Numerical(_) | Callee::Pairwise(_) | Callee::CellMap(_) | Callee::AxisReduction(_) | Callee::DerivedContraction(_) | Callee::MultiInput(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_) | Callee::InclusiveScan(_) | Callee::RecordUpdate(_) | Callee::TableSelect(_) | Callee::TableReshape(_) | Callee::DistinctBy(_) | Callee::GroupSummary(_) | Callee::Group(_) | Callee::WindowColumn(_)) "
+            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::WindowMap(_) | Callee::PartialContext(_) | Callee::SequenceApplicative(_) | Callee::DictionaryComprehension(_) | Callee::SequenceTraversal(_) | Callee::Numerical(_) | Callee::Pairwise(_) | Callee::CellMap(_) | Callee::AxisReduction(_) | Callee::DerivedContraction(_) | Callee::MultiInput(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_) | Callee::SequenceReduction(_) | Callee::RecordUpdate(_) | Callee::TableSelect(_) | Callee::TableReshape(_) | Callee::DistinctBy(_) | Callee::GroupSummary(_) | Callee::Group(_) | Callee::WindowColumn(_)) "
             "|| matches!(call.callee, Callee::Context(site) if site.is_dynamic_action()) "
             "|| matches!(call.callee, Callee::Stream(site) if site.generic) "
             "|| matches!(call.callee, Callee::Query(site) if site.generic) "
