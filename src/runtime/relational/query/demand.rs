@@ -3,7 +3,7 @@
 //! packet on its own return stack instead. Neither path replays a stage.
 pub(in crate::hir_eval) use super::barriers::Demand;
 use super::*;
-use crate::hir::executable::equivalent_type;
+use crate::{hir::executable::equivalent_type, types::Prim};
 use std::num::NonZeroUsize;
 
 use crate::hir::executable::QUERY_DEMAND_PLAN_LIMIT as OWNED_BARRIERS;
@@ -21,7 +21,6 @@ enum Protocol {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::hir_eval) enum UnsupportedQueryStage {
     Project,
-    Filter,
     Join,
     Aggregate,
 }
@@ -51,6 +50,7 @@ impl Ticket {
                 Plan::Source(_) => return None,
                 Plan::Limit(_, child)
                 | Plan::Distinct(child)
+                | Plan::Filter(_, child)
                 | Plan::Sort(_, _, child)
                 | Plan::Reshape(_, child)
                 | Plan::Window(_, child) => {
@@ -59,7 +59,6 @@ impl Ticket {
                     continue;
                 }
                 Plan::Project(..) => UnsupportedQueryStage::Project,
-                Plan::Filter(..) => UnsupportedQueryStage::Filter,
                 Plan::Join { .. } => UnsupportedQueryStage::Join,
                 Plan::Aggregate(..) => UnsupportedQueryStage::Aggregate,
             };
@@ -205,6 +204,7 @@ fn admit_generic(
                 child
             }
             Plan::Sort(mapper, _, child)
+            | Plan::Filter(mapper, child)
             | Plan::Reshape(mapper, child)
             | Plan::Window(mapper, child) => {
                 let Type::Fun(input, output) = &mapper.ty else {
@@ -218,6 +218,12 @@ fn admit_generic(
                 let valid = match &node.kind {
                     Plan::Sort(..) => {
                         equivalent_type(input, &child.row)
+                            && equivalent_type(&node.row, &child.row)
+                            && Rc::ptr_eq(node.schema(), child.schema())
+                    }
+                    Plan::Filter(..) => {
+                        equivalent_type(input, &child.row)
+                            && **output == Type::Prim(Prim::B)
                             && equivalent_type(&node.row, &child.row)
                             && Rc::ptr_eq(node.schema(), child.schema())
                     }
@@ -239,9 +245,7 @@ fn admit_generic(
                 count += 1;
                 child
             }
-            Plan::Project(..) | Plan::Filter(..) | Plan::Join { .. } | Plan::Aggregate(..) => {
-                return None
-            }
+            Plan::Project(..) | Plan::Join { .. } | Plan::Aggregate(..) => return None,
         };
         node = child;
     }
@@ -393,44 +397,52 @@ const _: () = assert!(std::mem::size_of::<Cursor>() == std::mem::size_of::<Origi
 pub(in crate::hir_eval) enum Step {
     Done(V),
     Call(Demand, Pending),
-    Ordering(OrderingStage),
+    Rows(RowStage),
 }
 
-/// One sort stage and its only native result destination travel together.
-pub(in crate::hir_eval) struct OrderingStage {
+pub(in crate::hir_eval) enum RowOperation {
+    Sort { descending: bool },
+    Filter,
+}
+
+/// A row callback stage and its native result destination travel together.
+pub(in crate::hir_eval) struct RowStage {
     owner: Child,
     input: V,
     cursor: Cursor,
 }
 
-pub(in crate::hir_eval) struct OrderingResume {
+pub(in crate::hir_eval) struct RowResume {
     owner: Child,
     cursor: Cursor,
     schema: Rc<TableSchema>,
 }
 
-impl OrderingStage {
-    pub(in crate::hir_eval) fn into_parts(self) -> (V, Type, V, bool, Span, OrderingResume) {
-        let Plan::Sort(mapper, descending, _) = &self.owner.kind else {
-            unreachable!("ordering stage owner");
+impl RowStage {
+    pub(in crate::hir_eval) fn into_parts(self) -> (V, Type, V, RowOperation, Span, RowResume) {
+        let (mapper, operation) = match &self.owner.kind {
+            Plan::Sort(mapper, descending, _) => (
+                mapper,
+                RowOperation::Sort {
+                    descending: *descending,
+                },
+            ),
+            Plan::Filter(mapper, _) => (mapper, RowOperation::Filter),
+            _ => unreachable!("checked query row stage owner"),
         };
-        let (callback, signature, descending, span) = (
-            mapper.callback.clone(),
-            mapper.ty.clone(),
-            *descending,
-            self.owner.span,
-        );
+        let (callback, signature, span) =
+            (mapper.callback.clone(), mapper.ty.clone(), self.owner.span);
         let V::Table(table) = &self.input else {
-            unreachable!("ordering input table");
+            unreachable!("checked query row stage input table");
         };
         let schema = table.schema().clone();
         (
             callback,
             signature,
             self.input,
-            descending,
+            operation,
             span,
-            OrderingResume {
+            RowResume {
                 owner: self.owner,
                 cursor: self.cursor,
                 schema,
@@ -439,7 +451,7 @@ impl OrderingStage {
     }
 }
 
-impl OrderingResume {
+impl RowResume {
     fn validate_output(&self, output: &V) -> R<()> {
         let span = self.owner.span;
         let matching_parent = match self.cursor.tasks.last() {
@@ -451,14 +463,14 @@ impl OrderingResume {
         };
         if !self.cursor.owned
             || self.cursor.protocol != Protocol::GenericUnary
-            || !matches!(self.owner.kind, Plan::Sort(..))
+            || !matches!(self.owner.kind, Plan::Sort(..) | Plan::Filter(..))
             || !self.cursor.values.is_empty()
             || !matching_parent
             || !matches!(output, V::Table(table) if table.schema().as_ref() == self.schema.as_ref())
         {
             return Err(invariant(
                 span,
-                "query ordering returns to a foreign cursor or schema",
+                "query row stage returns to a foreign cursor or schema",
             ));
         }
         Ok(())
@@ -558,18 +570,28 @@ impl Cursor {
                     let left = self.pop();
                     if self.owned
                         && self.protocol == Protocol::GenericUnary
-                        && matches!(node.kind, Plan::Sort(..))
+                        && matches!(node.kind, Plan::Sort(..) | Plan::Filter(..))
                     {
-                        let child = node.kind.children()[0].expect("sort input");
-                        if !matches!(&left, V::Table(table) if schema_matches_row(eval.p, &child.row, table.schema().as_ref()))
-                        {
+                        let child = node.kind.children()[0].expect("checked row stage input");
+                        let V::Table(table) = &left else {
+                            return Err(invariant(node.span, "query row stage lost its table"));
+                        };
+                        if !schema_matches_row(eval.p, &child.row, table.schema().as_ref()) {
                             return Err(invariant(
                                 node.span,
-                                "query ordering received a foreign input schema",
+                                "query row stage received a foreign input schema",
                             ));
                         }
+                        if let Plan::Filter(mapper, _) = &node.kind {
+                            if let Some(value) =
+                                column::filter(eval, &mapper.callback, table, node.span)
+                            {
+                                self.values.push(value?);
+                                continue;
+                            }
+                        }
                         eval.tick(node.span)?;
-                        return Ok(Step::Ordering(OrderingStage {
+                        return Ok(Step::Rows(RowStage {
                             owner: node,
                             input: left,
                             cursor: self,

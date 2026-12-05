@@ -23,10 +23,44 @@ pub(super) struct FilterPending {
     awaiting: Option<V>,
     span: Span,
 }
+pub(super) enum FilterStep {
+    Done(V),
+    Call(NativeRequest, FilterPending),
+}
+
+pub(super) fn start_filter(
+    eval: &mut Eval<'_>,
+    predicate: V,
+    signature: Type,
+    source: Collection,
+    span: Span,
+) -> R<FilterStep> {
+    FilterPending {
+        source,
+        output: TrackedVec::new(),
+        predicate,
+        signature,
+        signature_storage: None,
+        next: 0,
+        awaiting: None,
+        span,
+    }
+    .step(eval)
+}
+
+pub(super) fn filter_step(step: FilterStep) -> NativeStep {
+    match step {
+        FilterStep::Done(value) => NativeStep::Done(value),
+        FilterStep::Call(request, pending) => {
+            NativeStep::Call(request, NativePending::Filter(pending))
+        }
+    }
+}
+
 impl FilterPending {
-    fn step(mut self, eval: &mut Eval<'_>) -> R<NativeStep> {
+    fn step(mut self, eval: &mut Eval<'_>) -> R<FilterStep> {
         if self.next == self.source.len() {
-            return Ok(NativeStep::Done(wrap_shared(
+            return Ok(FilterStep::Done(wrap_shared(
                 SharedValues::from_tracked(self.output),
                 self.source.schema().cloned(),
             )));
@@ -52,9 +86,9 @@ impl FilterPending {
             eval.backend,
         )?;
         self.awaiting = Some(argument);
-        Ok(NativeStep::Call(request, NativePending::Filter(self)))
+        Ok(FilterStep::Call(request, self))
     }
-    pub(super) fn accept(mut self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+    pub(super) fn accept(mut self, eval: &mut Eval<'_>, value: V) -> R<FilterStep> {
         let row = self
             .awaiting
             .take()
@@ -135,17 +169,13 @@ impl Machine<'_> {
             return Ok(());
         }
         let signature = eval.type_at(&eval.p.node(*predicate).ty, self.active.env);
-        let next = FilterPending {
-            source,
-            output: TrackedVec::new(),
-            predicate: predicate_value,
+        let next = filter_step(start_filter(
+            eval,
+            predicate_value,
             signature,
-            signature_storage: None,
-            next: 0,
-            awaiting: None,
+            source,
             span,
-        }
-        .step(eval)?;
+        )?);
         self.advance_native(eval, destination, NativeFamily::Filter, next, None, span)
     }
 }

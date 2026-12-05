@@ -302,21 +302,40 @@ fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work(
         .is_none()
     );
 
-    for kind in [
+    let projected = node(
+        &row(),
+        input.schema.clone(),
         Plan::Project(mapper(row(), row()), input.clone()),
-        Plan::Filter(mapper(row(), Type::Prim(Prim::B)), input.clone()),
+        70,
+    );
+    let limit = node(
+        &row(),
+        input.schema.clone(),
+        Plan::Limit(exact_i128(0, Domain::Natural), projected),
+        80,
+    );
+    assert!(Ticket::unsupported_stage(&limit).is_some());
+    assert!(
+        Ticket::prepare_generic(&limit, &row(), program, &mut |_, _, _| panic!(
+            "no partial callback admission"
+        ))
+        .is_none()
+    );
+
+    for (domain, result) in [
+        (Type::Prim(Prim::Z), Type::Prim(Prim::B)),
+        (row(), Type::Prim(Prim::Z)),
     ] {
-        let unowned = node(&row(), input.schema.clone(), kind, 70);
-        let limit = node(
+        let forged = node(
             &row(),
             input.schema.clone(),
-            Plan::Limit(exact_i128(0, Domain::Natural), unowned),
-            80,
+            Plan::Filter(mapper(domain, result), input.clone()),
+            90,
         );
-        assert!(Ticket::unsupported_stage(&limit).is_some());
+        assert!(Ticket::unsupported_stage(&forged).is_none());
         assert!(
-            Ticket::prepare_generic(&limit, &row(), program, &mut |_, _, _| panic!(
-                "no partial callback admission"
+            Ticket::prepare_generic(&forged, &row(), program, &mut |_, _, _| panic!(
+                "no callback admission for a forged predicate signature"
             ))
             .is_none()
         );
@@ -382,7 +401,7 @@ fn generic_query_ordering_return_rejects_foreign_owner_schema_and_stack() {
             .unwrap();
         cursor.tasks.clear();
         cursor.tasks.push(Visit::Execute(parent.clone()));
-        OrderingResume {
+        RowResume {
             owner: owner.clone(),
             cursor,
             schema: input.schema.clone(),

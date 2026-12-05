@@ -1,42 +1,74 @@
 //! Adapt a source-owned whole-table query to the shared native demand
 //! protocol. A suspended barrier cannot re-enter the HIR evaluator.
 use super::super::call_args::CallArgs;
+use super::filter_demand::{start_filter, FilterPending, FilterStep};
 use super::native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep};
 use super::sort_demand::{start_sort, SortPending, SortStep};
 use super::*;
-use crate::hir_eval::{relational::query::demand::OrderingResume, resources};
+use crate::hir_eval::{relational::query::demand::RowResume, resources, value::collection};
 use crate::{
     hir::{
         executable::{query_window_signature, QuerySite},
         CoreOp,
     },
-    hir_eval::relational::query::demand::{Step, Ticket},
+    hir_eval::relational::query::demand::{RowOperation, Step, Ticket},
 };
 
-/// Keep ordering custody outside the unchanged historical query pending
-/// layout. The boxed cursor and its metadata have an explicit tracked lease.
-struct OrderingStorage {
-    resume: OrderingResume,
+/// Keep row-stage custody outside the historical query return layout.
+struct RowStorage {
+    resume: RowResume,
     _memory: resources::MemoryReservation,
 }
 
-pub(super) struct QueryOrderingPending {
-    sort: SortPending,
-    storage: Box<OrderingStorage>,
+enum RowPending {
+    Sort(SortPending),
+    Filter(FilterPending),
 }
 
-impl QueryOrderingPending {
-    pub(super) fn accept(self, eval: &mut Eval<'_>, key: V) -> R<NativeStep> {
-        match self.sort.accept(eval, key)? {
-            SortStep::Call(request, sort) => Ok(NativeStep::Call(
+enum RowStep {
+    Done(V),
+    Call(NativeRequest, RowPending),
+}
+
+impl From<SortStep> for RowStep {
+    fn from(step: SortStep) -> Self {
+        match step {
+            SortStep::Done(value) => Self::Done(value),
+            SortStep::Call(request, pending) => Self::Call(request, RowPending::Sort(pending)),
+        }
+    }
+}
+
+impl From<FilterStep> for RowStep {
+    fn from(step: FilterStep) -> Self {
+        match step {
+            FilterStep::Done(value) => Self::Done(value),
+            FilterStep::Call(request, pending) => Self::Call(request, RowPending::Filter(pending)),
+        }
+    }
+}
+
+pub(super) struct QueryRowPending {
+    row: RowPending,
+    storage: Box<RowStorage>,
+}
+
+impl QueryRowPending {
+    pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        let next = match self.row {
+            RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
+            RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
+        };
+        match next {
+            RowStep::Call(request, row) => Ok(NativeStep::Call(
                 request,
-                NativePending::QueryOrdering(Self {
-                    sort,
+                NativePending::QueryRows(Self {
+                    row,
                     storage: self.storage,
                 }),
             )),
-            SortStep::Done(value) => {
-                let OrderingStorage { resume, _memory } = *self.storage;
+            RowStep::Done(value) => {
+                let RowStorage { resume, _memory } = *self.storage;
                 drop(_memory);
                 query_step(resume.accept(eval, value)?, eval)
             }
@@ -180,20 +212,32 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                 )?;
                 return Ok(NativeStep::Call(request, NativePending::Query(pending)));
             }
-            Step::Ordering(stage) => {
-                let (callback, signature, source, descending, span, resume) = stage.into_parts();
-                match start_sort(eval, callback, signature, source, descending, span)? {
-                    SortStep::Done(value) => step = resume.accept(eval, value)?,
-                    SortStep::Call(request, sort) => {
-                        let memory = resources::reserve_for::<OrderingStorage>(1)
+            Step::Rows(stage) => {
+                let (callback, signature, source, operation, span, resume) = stage.into_parts();
+                let row = match operation {
+                    RowOperation::Sort { descending } => RowStep::from(start_sort(
+                        eval, callback, signature, source, descending, span,
+                    )?),
+                    RowOperation::Filter => RowStep::from(start_filter(
+                        eval,
+                        callback,
+                        signature,
+                        collection(source, span)?,
+                        span,
+                    )?),
+                };
+                match row {
+                    RowStep::Done(value) => step = resume.accept(eval, value)?,
+                    RowStep::Call(request, row) => {
+                        let memory = resources::reserve_for::<RowStorage>(1)
                             .map_err(|why| error(span, why))?;
-                        let storage = Box::new(OrderingStorage {
+                        let storage = Box::new(RowStorage {
                             resume,
                             _memory: memory,
                         });
                         return Ok(NativeStep::Call(
                             request,
-                            NativePending::QueryOrdering(QueryOrderingPending { sort, storage }),
+                            NativePending::QueryRows(QueryRowPending { row, storage }),
                         ));
                     }
                 }

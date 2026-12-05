@@ -44,7 +44,7 @@
           "reason": "The reported 1,025-record program now fits the verified whole-type index range. Broader aggregate source, code and image limits still need qualification."
         },
         {
-          "reproduction": "Inspect UnsupportedQueryStage in src/runtime/relational/query/demand.rs and its Project/Filter/Join/Aggregate frontier regressions; run the supported generic Sort/Limit/Distinct/Reshape/Window controls alongside them.",
+          "reproduction": "Inspect UnsupportedQueryStage in src/runtime/relational/query/demand.rs and its Project/Join/Aggregate frontier regressions; run the supported generic Sort/Filter/Limit/Distinct/Reshape/Window controls alongside them.",
           "reason": "These callback-taking query stages still lack generic VM-owned native demand. Authored nominal higher-kinded methods and wider tuple applications that transfer through multiple callable bodies also need coverage review."
         },
         {
@@ -88,8 +88,8 @@
           "reason": "A generic representation and captured head witness alone do not supply the Action or authored nominal method's continuation."
         },
         {
-          "reproduction": "Run query Project/Filter/Join/Aggregate frontier tests in src/runtime/relational/query/demand/tests.rs and strict native preflight.",
-          "reason": "A complete query constructor image does not establish ownership of later callback demand."
+          "reproduction": "Run query Project/Join/Aggregate frontier tests in src/runtime/relational/query/demand/tests.rs and strict native preflight.",
+          "reason": "Filter now uses the verified VM predicate continuation. Project, Join and Aggregate still require owned callback demand."
         },
         {
           "reproduction": "Run the mandatory fixed finalization.flx corpus case with strict audit at both policies.",
@@ -247,7 +247,7 @@
       ],
       "status": "open",
       "problem": "Live stream/query native protocol refusals after an owned VM prefix were absent from unsupported_entries, which counted only static ingress declines. Zero of that field could not establish that no runtime route was refused.",
-      "reproduction": "The immutable phase-2 engineering binary dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04 prints before, then refuses collecting a bounded stream.iterate plan with unsupported_entries=0. Reproduce with tests/tooling/consummatio_routes.rs under strict backend audit; query Project/Filter/Join/Aggregate frontier tests cover the same boundary.",
+      "reproduction": "The immutable phase-2 engineering binary dbacc6c92ac6278a34d0a444fdcc528478d8d96afa07923fcd7943200b936f04 prints before, then refuses collecting a bounded stream.iterate plan with unsupported_entries=0. Reproduce with tests/tooling/consummatio_routes.rs under strict backend audit; query Project/Join/Aggregate frontier tests cover the same boundary.",
       "closure_criterion": "Typed live protocol preflight emits a per-evaluator runtime decline event before allocation/pull or owned/publication receipts. Static/runtime integer counters exactly reconcile to the total; static decline forbids image execution, observation mode retains reliable runtime failures after a prefix, and strict qualification rejects any decline or missing/inconsistent breakdown. Resource, cancellation, semantic and forged-proof failures do not manufacture unsupported events.",
       "remediation": {
         "state": "implemented-pending-integrated-review",

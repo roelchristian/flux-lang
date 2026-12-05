@@ -74,6 +74,29 @@ plan := query.sort &key 0b (query.from rows)
     ! print (query.run (query.limit 0n plan))
 "#;
 
+const FILTER: &str = r#"<< query
+rows := #: .{key := [2z 0z 1z], slot := [1z 2z 3z]}
+id(value) := value
+keep(row:.{slot:z,key:z}):b := @ &id (> (.key row) 0z)
+fast(row:.{key:z,slot:z}):b := > (.key row) 0z
+source := query.from rows
+plan := query.filter &keep (query.sort .key 0b source)
+!^ =>
+    ! print (.slot (query.run plan))
+    ! print (.slot (query.run plan))
+    ! print (.slot (query.run (query.filter &fast source)))
+    ! print (.slot (query.run (query.filter &keep (query.limit 0n source))))
+"#;
+
+const FILTER_FAULT: &str = r#"<< query
+rows := #: .{key := [1z 0z 1z], slot := [1z 2z 3z]}
+keep(row:.{key:z,slot:z}):b := > (// 1z (.key row)) 0z
+plan := query.filter &keep (query.from rows)
+!^ =>
+    ! print "before"
+    ! print (query.run (query.limit 0n plan))
+"#;
+
 const SHAPE: &str = r#"<< arr
 << query
 erase(array:[|z]):[|z] := array
@@ -255,6 +278,8 @@ fn generic_query_ordering_preserves_every_work_and_cancellation_boundary() {
     ] {
         compare(source, true, None);
     }
+    compare(FILTER, true, Some(b"[3 1]\n[3 1]\n[1 3]\n[]\n"));
+    compare(FILTER_FAULT, true, Some(b"before\n"));
     compare(&mandatory(12), true, Some(b"[3 6 9]\n[3 6 9]\n"));
 }
 
@@ -272,6 +297,7 @@ fn vm_only_generic_query_ordering_runs_without_recursive_hir() {
         RECORD_ORDER.to_owned(),
         BARRIERS.to_owned(),
         NESTED.to_owned(),
+        FILTER.to_owned(),
         mandatory(6000),
     ] {
         for optimize in [false, true] {
@@ -299,7 +325,6 @@ fn generic_query_ordering_reports_only_explicit_unsupported_live_protocols() {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     for plan in [
         "query.select &same source",
-        "query.filter &keep source",
         "query.join &key_of &key_of source source",
         "query.aggregate &key_of &summarize source",
     ] {
@@ -307,7 +332,6 @@ fn generic_query_ordering_reports_only_explicit_unsupported_live_protocols() {
             r#"<< query
 rows := #: .{{key := [1z], slot := [1z]}}
 same(row:.{{key:z,slot:z}}):.{{key:z,slot:z}} := row
-keep(row:.{{key:z,slot:z}}):b := 1b
 key_of(row:.{{key:z,slot:z}}):z := .key row
 summarize(key:z,table:#.{{key:z,slot:z}}):.{{key:z,slot:z}} := .{{key := key, slot := 0z}}
 source := query.from rows
