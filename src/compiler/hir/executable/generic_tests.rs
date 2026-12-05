@@ -1208,6 +1208,45 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_native_kernels_preserve_geometry_payloads_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-native-kernels.flx"),
+        b"array [2 2] [1 2 2 3]\n?1 array [2] [2 1]\n?0\n?1 array [3] [2 1 3]\narray [] [14]\narray [2] [4 7]\n",
+    );
+}
+
+#[test]
+fn dense_native_kernels_reject_forged_axes_and_output_types() {
+    let syntax = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/dense-native-kernels.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    for (index, node) in source.arena.iter().enumerate() {
+        let ExprKind::Call(Target::Builtin(operation), operands) = &node.kind else {
+            continue;
+        };
+        if !operation.callback_free_tensor() {
+            continue;
+        }
+        let admit = |source| {
+            super::super::NativeKernelSite::admit_leaf(
+                ExecutionIr::from_prepared(source),
+                ExprId(index),
+            )
+        };
+        assert!(admit(source).is_some());
+        let mut forged = source.clone();
+        forged.arena[index].ty = Type::Prim(Prim::B);
+        assert!(admit(&forged).is_none());
+        let mut forged = source.clone();
+        forged.arena[operands[0].0].ty = Type::Prim(Prim::B);
+        assert!(admit(&forged).is_none());
+    }
+}
+
+#[test]
 fn aligned_multi_input_preserves_sequences_arrays_and_derived_pairs() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/aligned-multi-input.flx"),

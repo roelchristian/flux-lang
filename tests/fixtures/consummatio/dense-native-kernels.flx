@@ -1,0 +1,11 @@
+<< arr
+a := #* [3n] [1z 2z 3z]
+kernel := #* [2n] [1z 2z]
+w := arr.window [1n] [2n] a
+!^ =>
+    ! print w
+    ! print (arr.gather 1n [2n 1n] a)
+    ! print (arr.gather 1n [4n] a)
+    ! print (arr.scatter 1n [2n 1n] kernel a)
+    ! print (arr.contract [1n] [1n] a a)
+    ! print (arr.conv [1n] kernel a)
