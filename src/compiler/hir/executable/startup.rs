@@ -126,11 +126,12 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
                             operation,
                             &node.ty,
                             node.table_schema.as_deref(),
+                            None,
                         )
                         .is_some())
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
-                map_site::leaf_reference(source, id, false, false)
+                map_site::leaf_reference(source, id, false, false, None)
             }
             _ => false,
         }

@@ -1,6 +1,8 @@
 //! Run eager grouping selectors and samples through the checked VM return stack.
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{
+        retain_native_storage, NativeFamily, NativePending, NativeRequest, NativeStep,
+    },
     *,
 };
 use crate::hir::executable::GroupSummarySite;
@@ -17,7 +19,12 @@ pub(super) struct SummaryPending {
 }
 
 impl SummaryPending {
-    fn start(mut cursor: SummaryCursor, eval: &mut Eval<'_>, span: Span) -> R<NativeStep> {
+    fn start(
+        mut cursor: SummaryCursor,
+        eval: &mut Eval<'_>,
+        argument_storage: Option<resources::MemoryReservation>,
+        span: Span,
+    ) -> R<NativeStep> {
         let request = match cursor.step(eval)? {
             SummaryStep::Done(value) => return Ok(NativeStep::Done(value)),
             SummaryStep::Call(callback, signature, row) => {
@@ -32,7 +39,7 @@ impl SummaryPending {
                     .checked_add(bytes)
                     .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))
             })?;
-        let memory = resources::reserve(bytes).map_err(|why| error(span, why))?;
+        let memory = retain_native_storage(bytes, argument_storage, span)?;
         Ok(NativeStep::Call(
             request,
             NativePending::GroupSummary(Self {
@@ -77,20 +84,13 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified grouped reducer destination"))?;
 
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedGroupSummary);
         let output = eval.type_at(call.result(), self.active.env);
-        let schema = eval
-            .p
-            .instance_schema(&output)
-            .ok_or_else(|| invariant(span, "grouped reducer lost its checked output layout"))?;
         let types = CallArgs::from_exact(
             call.operands()
                 .iter()
                 .map(|&operand| eval.type_at(&eval.p.node(operand).ty, self.active.env)),
         );
-        let cursor = SummaryCursor::new(site.operation, &args, &types, schema, span)?;
-        let step = SummaryPending::start(cursor, eval, span)?;
+        let step = prepare_group_summary(eval, site.operation, &args, &types, &output, None, span)?;
         self.advance_native(
             eval,
             destination,
@@ -100,4 +100,23 @@ impl Machine<'_> {
             span,
         )
     }
+}
+
+pub(super) fn prepare_group_summary(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    args: &[V],
+    types: &[Type],
+    output: &Type,
+    argument_storage: Option<resources::MemoryReservation>,
+    span: Span,
+) -> R<NativeStep> {
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedGroupSummary);
+    let schema = eval
+        .p
+        .instance_schema(output)
+        .ok_or_else(|| invariant(span, "grouped reducer lost its checked output layout"))?;
+    let cursor = SummaryCursor::new(operation, args, types, schema, span)?;
+    SummaryPending::start(cursor, eval, argument_storage, span)
 }

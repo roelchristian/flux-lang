@@ -10,7 +10,7 @@ const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
 const REPL_UNOWNED_EAGER: &[u8] =
-    b"base := 20z\ncollection := # [(@@ &=: (&-:, [base])) (@@ &=: (&-:, [22z]))]\ncollection\n:quit\n";
+    b"base := 20z\ncollection := # [(@@ &@[] (1n, &+/, [base])) (@@ &@[] (1n, &+/, [22z]))]\ncollection\n:quit\n";
 const STREAM: &str = r#"<< stream
 drain(xs: stream[z]): [z] := stream.collect xs
 addone(x:z):z := + x 1z

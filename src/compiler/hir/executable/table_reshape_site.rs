@@ -22,98 +22,106 @@ impl TableReshapeSite {
         owner: Option<Origin>,
     ) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
-        if call.operation() == CoreOp::TablePivot {
-            return Self::admit_pivot(
-                source,
-                origin,
-                call,
-                owner.and_then(|owner| owner.definition(source)),
-            );
-        }
-        let [callback, table] = call.operands() else {
-            return None;
-        };
-        let node = source.node(origin);
-        let Type::Fun(input, output) = &source.node(*callback).ty else {
-            return None;
-        };
-        let Type::Seq(items) = output.as_ref() else {
-            return None;
-        };
-        let (Type::Table(row), Type::Table(result)) = (&source.node(*table).ty, call.result())
-        else {
-            return None;
-        };
-        let Type::Tuple(fields) = result.as_ref() else {
-            return None;
-        };
         let operation = call.operation();
-        let (name, fields_match) = match (operation, fields.as_slice()) {
-            (CoreOp::TableExplode, [original, value]) => (
-                "df.explode",
-                equivalent_type(row, original) && equivalent_type(items, value),
-            ),
-            (CoreOp::TableUnpivot, [original, Type::Prim(Prim::S), value]) => (
-                "df.unpivot",
-                equivalent_type(row, original)
-                    && matches!(items.as_ref(), Type::Tuple(pair)
-                        if matches!(pair.as_slice(), [Type::Prim(Prim::S), item]
-                            if equivalent_type(item, value))),
-            ),
+        let name = match operation {
+            CoreOp::TableExplode => "df.explode",
+            CoreOp::TableUnpivot => "df.unpivot",
+            CoreOp::TablePivot => "df.pivot",
             _ => return None,
         };
-        let layout = source.instance_schema(call.result())?;
-        (fields_match
-            && equivalent_type(input, row)
-            && call.lift().is_none()
-            && node.callee_type.is_none()
-            && matches!(&node.evidence, Some(crate::core::operation::Operation::Builtin(authored))
+        let node = source.node(origin);
+        if call.lift().is_some()
+            || node.callee_type.is_some()
+            || !matches!(&node.evidence, Some(crate::core::operation::Operation::Builtin(authored))
                 if authored == name)
-            && call.schema() == Some(&layout))
+            || call.schema() != Some(&source.instance_schema(call.result())?)
+        {
+            return None;
+        }
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        Self::checked_signature(
+            operation,
+            &inputs,
+            call.result(),
+            owner.and_then(|owner| owner.definition(source)),
+        )
         .then_some(Self { origin, operation })
     }
 
-    fn admit_pivot(
-        source: &HirProgram,
-        origin: ExprId,
-        call: super::super::KernelCallDescriptor<'_>,
+    pub(super) fn checked_signature(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
         owner: Option<&Definition>,
-    ) -> Option<Self> {
-        let [key, label, cell, table] = call.operands() else {
-            return None;
-        };
-        let (Type::Table(row), Type::Table(result)) = (&source.node(*table).ty, call.result())
+    ) -> bool {
+        let (Some((Type::Table(row), selectors)), Type::Table(result)) =
+            (inputs.split_last(), output)
         else {
-            return None;
+            return false;
         };
-        let Type::Record(result) = result.as_ref() else {
-            return None;
+        match (operation, selectors) {
+            (CoreOp::TableExplode | CoreOp::TableUnpivot, [Type::Fun(input, items)]) => {
+                let (Type::Seq(items), Type::Tuple(fields)) = (items.as_ref(), result.as_ref())
+                else {
+                    return false;
+                };
+                equivalent_type(input, row)
+                    && match (operation, fields.as_slice()) {
+                        (CoreOp::TableExplode, [original, value]) => {
+                            equivalent_type(row, original) && equivalent_type(items, value)
+                        }
+                        (CoreOp::TableUnpivot, [original, Type::Prim(Prim::S), value]) => {
+                            equivalent_type(row, original)
+                                && matches!(items.as_ref(), Type::Tuple(pair)
+                                    if matches!(pair.as_slice(), [Type::Prim(Prim::S), item]
+                                        if equivalent_type(item, value)))
+                        }
+                        _ => false,
+                    }
+            }
+            (CoreOp::TablePivot, [key, label, cell]) => {
+                Self::checked_pivot(row, result, (key, label, cell), owner)
+            }
+            _ => false,
+        }
+    }
+
+    fn checked_pivot(
+        row: &Type,
+        output: &Type,
+        (key, label, cell): (&Type, &Type, &Type),
+        owner: Option<&Definition>,
+    ) -> bool {
+        let Type::Record(result) = output else {
+            return false;
         };
-        let callback_result = |id| match &source.node(id).ty {
-            Type::Fun(input, output) if equivalent_type(input, row) => Some(output.as_ref()),
-            _ => None,
+        let (Type::Fun(key_input, key), Type::Fun(label_input, label), Type::Fun(cell_input, cell)) =
+            (key, label, cell)
+        else {
+            return false;
         };
-        let key = callback_result(*key)?;
-        let cell = callback_result(*cell)?;
-        let output_key = result.fields.iter().find(|(name, _)| name == "key")?;
-        let output_cells = result.fields.iter().find(|(name, _)| name == "cells")?;
-        let Type::Dict(label_type, cell_type) = &output_cells.1 else {
-            return None;
+        let Some((_, output_key)) = result.fields.iter().find(|(name, _)| name == "key") else {
+            return false;
         };
-        let layout = source.instance_schema(call.result())?;
-        (result.tail.is_none()
+        let Some((_, Type::Dict(label_type, cell_type))) =
+            result.fields.iter().find(|(name, _)| name == "cells")
+        else {
+            return false;
+        };
+        result.tail.is_none()
             && result.fields.len() == 2
-            && equivalent_type(key, &output_key.1)
+            && equivalent_type(key_input, row)
+            && equivalent_type(label_input, row)
+            && equivalent_type(cell_input, row)
+            && equivalent_type(key, output_key)
             && crate::types::admissible_owned_type(cell)
             && scalar_evidence::structural_class(crate::types::Class::Hash, key, owner)
             && equivalent_type(cell, cell_type)
             && **label_type == Type::Prim(Prim::S)
-            && callback_result(*label)? == label_type.as_ref()
-            && call.lift().is_none()
-            && source.node(origin).callee_type.is_none()
-            && matches!(&source.node(origin).evidence, Some(crate::core::operation::Operation::Builtin(name))
-                if name == "df.pivot")
-            && call.schema() == Some(&layout))
-        .then_some(Self { origin, operation: CoreOp::TablePivot })
+            && **label == Type::Prim(Prim::S)
     }
 }

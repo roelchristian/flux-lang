@@ -9,6 +9,9 @@ pub(crate) enum CollectionReference {
     Join(CoreOp),
     Filter(FilterMode),
     Sort(CoreOp),
+    Group(CoreOp),
+    GroupSummary(CoreOp),
+    TableReshape(CoreOp),
 }
 
 impl CollectionReference {
@@ -17,6 +20,7 @@ impl CollectionReference {
         operation: CoreOp,
         signature: &Type,
         schema: Option<&TableSchema>,
+        owner: Option<&Definition>,
     ) -> Option<Self> {
         if !SequenceReductionSite::supports(operation, true)
             && !matches!(
@@ -28,16 +32,31 @@ impl CollectionReference {
                     | CoreOp::SortAsc
                     | CoreOp::SortDesc
                     | CoreOp::ArrayGrade
+                    | CoreOp::TableExplode
+                    | CoreOp::TableUnpivot
+                    | CoreOp::TablePivot
             )
             && !AxisReductionSite::supports(operation, None)
             && !JoinSite::supports(operation, true)
+            && !GroupSite::supports(operation)
+            && !operation.grouped_summary()
         {
             return None;
         }
-        if schema
-            .is_some_and(|layout| program.instance_schema(signature).as_deref() != Some(layout))
-        {
-            return None;
+        let needs_layout = operation.grouped_summary()
+            || matches!(
+                operation,
+                CoreOp::Aggregate
+                    | CoreOp::GroupedReduce
+                    | CoreOp::TableExplode
+                    | CoreOp::TableUnpivot
+                    | CoreOp::TablePivot
+            );
+        if schema.is_some() || needs_layout {
+            let expected = program.instance_schema(signature)?;
+            if schema.is_some_and(|layout| layout != expected.as_ref()) {
+                return None;
+            }
         }
         let arity = crate::builtins::for_operation(operation)?.arity;
         let mut operands = [signature; 6];
@@ -58,6 +77,18 @@ impl CollectionReference {
             (CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade, [selector, source]) => {
                 SortSite::checked_signature(operation, selector, source, output)
                     .then_some(Self::Sort(operation))
+            }
+            (CoreOp::TableExplode | CoreOp::TableUnpivot | CoreOp::TablePivot, operands) => {
+                TableReshapeSite::checked_signature(operation, operands, output, owner)
+                    .then_some(Self::TableReshape(operation))
+            }
+            (_, operands) if GroupSite::supports(operation) => {
+                GroupSite::checked_signature(operation, operands, output, owner)
+                    .then_some(Self::Group(operation))
+            }
+            (_, operands) if operation.grouped_summary() => {
+                GroupSummarySite::checked_signature(operation, operands, output, owner)
+                    .then_some(Self::GroupSummary(operation))
             }
             (_, [reducer, source])
                 if SequenceReductionSite::checked_signature(operation, reducer, source, output) =>

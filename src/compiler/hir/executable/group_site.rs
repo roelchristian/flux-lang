@@ -43,51 +43,71 @@ impl GroupSite {
         {
             return None;
         }
-        let input = &source.node(*call.operands().last()?).ty;
-        let row = match input {
-            Type::Seq(row) if site.operation == CoreOp::Group => row,
-            Type::Table(row) => row,
-            _ => return None,
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        let schema = if site.operation == CoreOp::Group {
+            None
+        } else {
+            Some(source.instance_schema(call.result())?)
         };
-        let Type::Fun(key_input, key) = &source.node(call.operands()[0]).ty else {
-            return None;
+        (call.schema() == schema.as_ref()
+            && Self::checked_signature(
+                site.operation,
+                &inputs,
+                call.result(),
+                owner.and_then(|owner| owner.definition(source)),
+            ))
+        .then_some(site)
+    }
+
+    pub(super) fn checked_signature(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        owner: Option<&Definition>,
+    ) -> bool {
+        let Some((input, [Type::Fun(key_input, key), rest @ ..])) = inputs.split_last() else {
+            return false;
+        };
+        let row = match input {
+            Type::Seq(row) if operation == CoreOp::Group => row,
+            Type::Table(row) => row,
+            _ => return false,
         };
         if !equivalent_type(key_input, row)
-            || !scalar_evidence::structural_class(
-                Class::Hash,
-                key,
-                owner.and_then(|owner| owner.definition(source)),
-            )
+            || !scalar_evidence::structural_class(Class::Hash, key, owner)
         {
-            return None;
+            return false;
         }
-        if site.operation == CoreOp::Group {
-            return (matches!(call.result(), Type::Dict(result_key, result_rows)
-                if equivalent_type(result_key, key) && equivalent_type(result_rows, input))
-                && call.schema().is_none())
-            .then_some(site);
+        match (operation, rest, output) {
+            (CoreOp::Group, [], Type::Dict(result_key, result_rows)) => {
+                equivalent_type(result_key, key) && equivalent_type(result_rows, input)
+            }
+            (
+                CoreOp::Aggregate,
+                [Type::Fun(summary_input, summary_result)],
+                Type::Table(result),
+            ) => {
+                equivalent_type(summary_input, key)
+                    && matches!(summary_result.as_ref(), Type::Fun(rows, output)
+                        if equivalent_type(rows, input) && equivalent_type(output, result))
+            }
+            (
+                CoreOp::GroupedReduce,
+                [Type::Fun(summary_input, summary_result)],
+                Type::Table(result),
+            ) => {
+                equivalent_type(summary_input, input)
+                    && matches!(result.as_ref(), Type::Record(record) if record.tail.is_none()
+                        && matches!(record.fields.as_slice(), [(k, key_type), (s, summary_type)]
+                            if k == "key" && s == "summary" && equivalent_type(key_type, key)
+                                && equivalent_type(summary_type, summary_result)))
+            }
+            _ => false,
         }
-        let Type::Fun(summary_input, summary_result) = &source.node(call.operands()[1]).ty else {
-            return None;
-        };
-        let Type::Table(result_row) = call.result() else {
-            return None;
-        };
-        if call.schema() != Some(&source.instance_schema(call.result())?) {
-            return None;
-        }
-        let valid = if site.operation == CoreOp::Aggregate {
-            equivalent_type(summary_input, key)
-                && matches!(summary_result.as_ref(), Type::Fun(rows, output)
-                    if equivalent_type(rows, input) && equivalent_type(output, result_row))
-        } else {
-            equivalent_type(summary_input, input)
-                && matches!(result_row.as_ref(), Type::Record(record) if record.tail.is_none()
-                    && matches!(record.fields.as_slice(), [(k, key_type), (s, summary_type)]
-                        if k == "key" && s == "summary" && equivalent_type(key_type, key)
-                            && equivalent_type(summary_type, summary_result)))
-        };
-        valid.then_some(site)
     }
 }
 

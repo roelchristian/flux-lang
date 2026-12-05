@@ -1,6 +1,8 @@
 //! Drive the shared partition and aggregation buffers on the checked return stack.
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{
+        retain_native_storage, NativeFamily, NativePending, NativeRequest, NativeStep,
+    },
     *,
 };
 use crate::{
@@ -158,6 +160,7 @@ impl GroupPending {
         summary: Option<Summarizer>,
         source: Collection,
         eager: bool,
+        argument_storage: Option<resources::MemoryReservation>,
         span: Span,
     ) -> R<GroupStep> {
         let partition = PartitionKeys::start(eval, &key.0, &source, span)?;
@@ -177,8 +180,12 @@ impl GroupPending {
         match progress {
             Progress::Done(value) => Ok(GroupStep::Done(value)),
             Progress::Call(request) => {
-                let memory =
-                    resources::reserve(state.retained_bytes()?).map_err(|why| error(span, why))?;
+                let bytes = if argument_storage.is_some() {
+                    size_of::<State>()
+                } else {
+                    state.retained_bytes()?
+                };
+                let memory = retain_native_storage(bytes, argument_storage, span)?;
                 Ok(GroupStep::Call(
                     request,
                     Self {
@@ -218,34 +225,44 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::Group(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified grouping destination"))?;
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedGroup);
-        let ty = |id: ExprId| eval.type_at(&eval.p.node(id).ty, self.active.env);
-        let key = (args[0].clone(), ty(call.operands()[0]));
-        let source = collection(args.last().expect("verified group source").clone(), span)?;
-        let summary = if site.operation == CoreOp::Group {
-            None
-        } else {
-            Some(Summarizer {
-                callback: args[1].clone(),
-                signature: ty(call.operands()[1]),
-                target: eval
-                    .p
-                    .instance_schema(&eval.type_at(call.result(), self.active.env))
-                    .ok_or_else(|| {
-                        invariant(span, "grouped result lost its checked output layout")
-                    })?,
-                keyed: site.operation == CoreOp::GroupedReduce,
-            })
-        };
-        let step = GroupPending::start(eval, key, summary, source, true, span)?;
-        self.advance_native(
-            eval,
-            destination,
-            NativeFamily::Group,
-            step.into(),
-            None,
-            span,
-        )
+        let types = CallArgs::from_exact(
+            call.operands()
+                .iter()
+                .map(|&operand| eval.type_at(&eval.p.node(operand).ty, self.active.env)),
+        );
+        let output = eval.type_at(call.result(), self.active.env);
+        let step = prepare_group(eval, site.operation, args, types, &output, None, span)?;
+        self.advance_native(eval, destination, NativeFamily::Group, step, None, span)
     }
+}
+
+pub(super) fn prepare_group(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    args: CallArgs<V>,
+    types: CallArgs<Type>,
+    output: &Type,
+    argument_storage: Option<resources::MemoryReservation>,
+    span: Span,
+) -> R<NativeStep> {
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedGroup);
+    let source = collection(args.last().expect("verified group source").clone(), span)?;
+    let mut operands = args.into_iter().zip(types);
+    let key = operands.next().expect("verified group key");
+    let summary = if operation == CoreOp::Group {
+        None
+    } else {
+        let (callback, signature) = operands.next().expect("verified group summary");
+        Some(Summarizer {
+            callback,
+            signature,
+            target: eval
+                .p
+                .instance_schema(output)
+                .ok_or_else(|| invariant(span, "grouped result lost its checked output layout"))?,
+            keyed: operation == CoreOp::GroupedReduce,
+        })
+    };
+    GroupPending::start(eval, key, summary, source, true, argument_storage, span).map(Into::into)
 }

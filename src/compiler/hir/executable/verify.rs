@@ -564,7 +564,7 @@ impl<'a> Verify<'a> {
                 call_evidence::CallEvidence::admit(
                     source,
                     !image.action_imports.is_empty(),
-                    strict_action_claims,
+                    strict_action_claims || image.complete_callables,
                 )
                 .ok_or_else(|| invalid("unproved lexical callable evidence"))?
             } else {
@@ -597,7 +597,7 @@ impl<'a> Verify<'a> {
                         .as_ref()
                         .expect("complete scopes")
                         .parents,
-                    strict_action_claims,
+                    strict_action_claims || image.complete_callables,
                 )
                 .ok_or_else(|| invalid("unproved source constructor-evidence scopes"))?,
             );
@@ -863,7 +863,8 @@ impl<'a> Verify<'a> {
                         .any(|witness| witness.class != crate::types::Class::Applicative)
                         && !(self.image.generic_calls()
                             && constructor_evidence::definition(def).is_some())
-                        && !(self.strict_action_claims && scalar_evidence::definition(def))
+                        && !((self.strict_action_claims || self.image.complete_callables)
+                            && scalar_evidence::definition(def))
                         || !(def.scheme.row_lacks.is_empty()
                             || self.strict_action_claims && checked_row_contract(self.source, def))
                         || self.source.shape_contracts(def.symbol).is_some()
@@ -1446,6 +1447,7 @@ impl<'a> Verify<'a> {
                     id,
                     self.strict_action_claims,
                     self.strict_action_claims || self.image.complete_callables,
+                    Some(frame.owner.origin),
                 ) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
@@ -1916,7 +1918,8 @@ impl<'a> Verify<'a> {
                                 && args
                                     .iter()
                                     .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
-                                || self.strict_action_claims
+                                || (self.strict_action_claims
+                                    || self.image.complete_callables)
                                     && scalar_evidence::scalar_call(
                                         self.source,
                                         frame.owner.origin,

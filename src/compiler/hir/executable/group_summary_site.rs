@@ -20,7 +20,6 @@ impl GroupSummarySite {
         origin: ExprId,
         owner: Option<Origin>,
     ) -> Option<Self> {
-        use CoreOp::*;
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
         let site = Self {
@@ -32,51 +31,72 @@ impl GroupSummarySite {
             || source.node(origin).callee_type.is_some()
             || !call.source_operation_matches(ir)
             || call.operands().len() != site.arity()
-        {
-            return None;
-        }
-        let (table, selectors) = call.operands().split_last()?;
-        let (Type::Table(row), Type::Table(result)) = (&source.node(*table).ty, call.result())
-        else {
-            return None;
-        };
-        let Type::Record(result) = result.as_ref() else {
-            return None;
-        };
-        let [(key_label, key_type), (value_label, value_type)] = result.fields.as_slice() else {
-            return None;
-        };
-        if result.tail.is_some()
-            || key_label != "key"
-            || value_label != "value"
             || call.schema() != Some(&source.instance_schema(call.result())?)
         {
             return None;
         }
-        let owner = owner.and_then(|owner| owner.definition(source));
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        Self::checked_signature(
+            site.operation,
+            &inputs,
+            call.result(),
+            owner.and_then(|owner| owner.definition(source)),
+        )
+        .then_some(site)
+    }
+
+    pub(super) fn checked_signature(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        owner: Option<&Definition>,
+    ) -> bool {
+        use CoreOp::*;
+        let (Some((Type::Table(row), selectors)), Type::Table(result)) =
+            (inputs.split_last(), output)
+        else {
+            return false;
+        };
+        let Type::Record(result) = result.as_ref() else {
+            return false;
+        };
+        let [(key_label, key_type), (value_label, value_type)] = result.fields.as_slice() else {
+            return false;
+        };
+        if result.tail.is_some() || key_label != "key" || value_label != "value" {
+            return false;
+        }
         let proves = |class, ty| scalar_evidence::structural_class(class, ty, owner);
-        let callback_result = |id: ExprId| match &source.node(id).ty {
+        let callback_result = |index: usize| match *selectors.get(index)? {
             Type::Fun(input, output) if equivalent_type(input, row) => Some(output.as_ref()),
             _ => None,
         };
-        let key = usize::from(site.operation == GroupQuantile);
-        let selector = callback_result(selectors[key])?;
+        let key = usize::from(operation == GroupQuantile);
+        let Some(selector) = callback_result(key) else {
+            return false;
+        };
         if !equivalent_type(selector, key_type) || !proves(Class::Hash, selector) {
-            return None;
+            return false;
         }
         let natural = Type::Prim(Prim::N);
-        if site.operation == GroupCount {
-            return (*value_type == natural).then_some(site);
+        if operation == GroupCount {
+            return *value_type == natural;
         }
-        let sample = callback_result(selectors[key + 1])?;
+        let Some(sample) = callback_result(key + 1) else {
+            return false;
+        };
         if !crate::types::admissible_owned_type(sample) {
-            return None;
+            return false;
         }
         let bool_type = Type::Prim(Prim::B);
         let real = Type::Prim(Prim::R);
         let optional = |ty| Type::Optional(Box::new(ty));
         let numeric = || proves(Class::Num, sample) && proves(Class::Ord, sample);
-        let valid = match site.operation {
+        match operation {
             GroupDistinctCount => proves(Class::Hash, sample) && *value_type == natural,
             GroupFirst | GroupLast => equivalent_type(sample, value_type),
             GroupMin | GroupMax => {
@@ -86,12 +106,14 @@ impl GroupSummarySite {
             GroupSum | GroupProduct => numeric() && equivalent_type(sample, value_type),
             GroupMean | GroupMedian | GroupQuantile | GroupVariance | GroupCov | GroupSd
             | GroupCor => {
-                let paired = matches!(site.operation, GroupCov | GroupCor);
-                if !numeric() || paired && !equivalent_type(sample, callback_result(selectors[2])?)
+                let paired = matches!(operation, GroupCov | GroupCor);
+                if !numeric()
+                    || paired
+                        && !callback_result(2).is_some_and(|other| equivalent_type(sample, other))
                 {
-                    return None;
+                    return false;
                 }
-                if matches!(site.operation, GroupSd | GroupCor) {
+                if matches!(operation, GroupSd | GroupCor) {
                     *value_type == optional(real)
                 } else {
                     let quotient = if *sample == real {
@@ -99,15 +121,14 @@ impl GroupSummarySite {
                     } else if proves(Class::Exact, sample) {
                         Type::Prim(Prim::Q)
                     } else {
-                        return None;
+                        return false;
                     };
-                    (site.operation != GroupQuantile || source.node(selectors[0]).ty == quotient)
+                    (operation != GroupQuantile || *selectors[0] == quotient)
                         && *value_type == optional(quotient)
                 }
             }
             _ => false,
-        };
-        valid.then_some(site)
+        }
     }
 }
 

@@ -17,7 +17,7 @@ pub(in super::super) fn complete_startup(ir: ExecutionIr<'_>) -> Option<Executab
     }
     let mut lower = Lower::new(source, true);
     lower.image.complete_callables = true;
-    lower.call_evidence = call_evidence::CallEvidence::admit(source, false, false)?;
+    lower.call_evidence = call_evidence::CallEvidence::admit(source, false, true)?;
     for (group, definitions) in source.groups.iter().enumerate() {
         for (slot, definition) in definitions.iter().enumerate() {
             let (group, slot) = (group as u32, slot as u32);
@@ -27,9 +27,7 @@ pub(in super::super) fn complete_startup(ir: ExecutionIr<'_>) -> Option<Executab
                 let before = lower.decls.len();
                 lower.add_definition(Origin::Named { group, slot }, definition);
                 if lower.decls.len() != before + 1
-                    || !definition.scheme.constraints.is_empty()
-                        && !lower.call_evidence.has_named(definition.symbol)
-                        && constructor_evidence::definition(definition).is_none()
+                    || !lower.call_evidence.covers_contract(definition, true)
                 {
                     return None;
                 }
@@ -60,8 +58,7 @@ pub(in super::super) fn complete_startup(ir: ExecutionIr<'_>) -> Option<Executab
                         definition,
                     );
                     if lower.decls.len() != before + 1
-                        || !definition.scheme.constraints.is_empty()
-                            && constructor_evidence::definition(definition).is_none()
+                        || !lower.call_evidence.covers_contract(definition, true)
                     {
                         return None;
                     }

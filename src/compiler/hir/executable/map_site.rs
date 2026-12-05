@@ -279,6 +279,7 @@ pub(super) fn leaf_reference(
     origin: ExprId,
     open_rows: bool,
     complete_demand: bool,
+    owner: Option<Origin>,
 ) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
@@ -310,6 +311,7 @@ pub(super) fn leaf_reference(
                         op,
                         &node.ty,
                         node.table_schema.as_deref(),
+                        owner.and_then(|owner| owner.definition(source)),
                     )
                     .is_some()
         }
