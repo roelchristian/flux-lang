@@ -1208,6 +1208,14 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_cell_maps_preserve_window_order_empty_frames_and_nested_cells() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-cell-map.flx"),
+        b"array [2] [3 3]\narray [2 2] [array [2] [1 2] array [2] [2 3] array [2] [4 5] array [2] [5 6]]\narray [2] [array [3] [1 2 3] array [3] [4 5 6]]\narray [2] [0 0]\narray [2 0] []\n",
+    );
+}
+
+#[test]
 fn dense_pairwise_owns_broadcast_outer_empty_and_scalar_shapes() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-pairwise.flx"),
