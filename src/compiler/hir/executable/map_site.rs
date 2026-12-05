@@ -90,13 +90,18 @@ pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId) -> bool {
             && node.lift_mode.is_none()
             && node.callee_type.is_none();
     }
-    let ExprKind::Reference(Target::Builtin(op)) = node.kind else {
-        return false;
-    };
     if node.lift_mode.is_some() || node.callee_type.is_some() {
         return false;
     }
-    NativeCallableContract::admit(op, &node.ty, true).is_some()
+    match node.kind {
+        ExprKind::Reference(Target::Builtin(op)) => {
+            NativeCallableContract::admit(op, &node.ty, true).is_some()
+        }
+        ExprKind::Reference(Target::Constructor(ctor)) => {
+            constructor_reference_arity(source, ctor, &node.ty).is_some()
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

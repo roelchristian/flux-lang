@@ -56,3 +56,32 @@ fn result_error_map_runs_only_the_failure_callback() {
         }
     }
 }
+
+#[test]
+fn result_error_map_accepts_a_checked_nominal_constructor_callback() {
+    let directory = TempDir::with_script(
+        "consummatio-constructor-callback",
+        "main.flx",
+        "<< res\nfailure[~e] ::\n    | converted ~e\n\noriginal : z ^ s := ^0 \"problem\"\n!^ =>\n    ! print (res.maperr &converted original)\n",
+    );
+
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("constructor-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let output = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"err converted problem\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["hir_fallback_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+    }
+}

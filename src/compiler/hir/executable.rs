@@ -948,6 +948,32 @@ fn constructor_fields(source: &HirProgram, ctor: SymbolId, result: &Type) -> Opt
     Type::instantiate_templates(&def.payload, formals, actual)
 }
 
+pub(crate) fn constructor_reference_arity(
+    source: &HirProgram,
+    ctor: SymbolId,
+    signature: &Type,
+) -> Option<usize> {
+    let arity = source.constructors.get(&ctor)?.payload.len();
+    if arity == 0 {
+        return None;
+    }
+    let mut result = signature;
+    let mut inputs = Vec::with_capacity(arity);
+    for _ in 0..arity {
+        let Type::Fun(input, output) = result else {
+            return None;
+        };
+        inputs.push(input.as_ref());
+        result = output;
+    }
+    let fields = constructor_fields(source, ctor, result)?;
+    inputs
+        .into_iter()
+        .zip(fields)
+        .all(|(input, field)| equivalent_type(input, &field))
+        .then_some(arity)
+}
+
 /// Use the admitted field identity, not the shape of a sampled value. A
 /// record's declaration-derived index is only a hint for the shared runtime
 /// accessor: old clients can supply the same closed row in another order.

@@ -711,9 +711,9 @@ impl<'a> Lower<'a> {
             {
                 self.emit(id, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
-            ExprKind::Reference(Target::Builtin(_) | Target::Projection(_))
-                if self.image.generic_calls() && map_site::leaf_reference(self.source, id) =>
-            {
+            ExprKind::Reference(
+                Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
+            ) if self.image.generic_calls() && map_site::leaf_reference(self.source, id) => {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
             ExprKind::Reference(Target::Symbol(symbol)) if self.image.islands => {

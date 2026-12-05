@@ -308,6 +308,14 @@ impl Machine<'_> {
                     ExprKind::Reference(Target::Projection(field)) => {
                         Function::Projection(field.clone(), eval.p.record_slot(source))
                     }
+                    ExprKind::Reference(Target::Constructor(ctor)) => {
+                        let signature = eval.type_at(&node.ty, env);
+                        let arity = crate::hir::executable::constructor_reference_arity(
+                            eval.p, *ctor, &signature,
+                        )
+                        .ok_or_else(|| invariant(span, "invalid verified constructor reference"))?;
+                        Function::Constructor(*ctor, arity)
+                    }
                     _ => {
                         return Err(invariant(
                             span,
