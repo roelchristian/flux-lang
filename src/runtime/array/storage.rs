@@ -250,6 +250,15 @@ impl Dense {
             .map_err(|why| error(span, why))
     }
 
+    pub(in crate::hir_eval) fn pack_mapped_values(
+        &self,
+        cells: Vec<V>,
+        reservation: resources::MemoryReservation,
+        span: Span,
+    ) -> R<V> {
+        Self::pack_values_reserved(self.shape.clone(), cells, reservation, span)
+    }
+
     pub(in crate::hir_eval) fn pack_values_reserved(
         shape: Rc<[usize]>,
         cells: Vec<V>,

@@ -1,0 +1,8 @@
+<< arr
+inc(x:z):z := + x 1z
+map_array(f:z -> z, data:[|z]):[|z] := arr.map f data
+!^ =>
+    empty:[z] := []
+    ! print (@: &inc (form [0n] empty))
+    ! print (@: &inc [|1z 9z])
+    ! print (map_array &inc (|: (form [2n 3n] [1z 2z 3z 4z 5z 6z])))

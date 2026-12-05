@@ -16,6 +16,7 @@ use crate::{
 };
 
 enum MapSource {
+    Dense(Rc<crate::hir_eval::array::Dense>),
     Collection(Collection),
     Dictionary(SharedValues<(V, V)>),
 }
@@ -23,6 +24,7 @@ enum MapSource {
 impl MapSource {
     fn len(&self) -> usize {
         match self {
+            Self::Dense(source) => source.len(),
             Self::Collection(source) => source.len(),
             Self::Dictionary(source) => source.len(),
         }
@@ -30,6 +32,7 @@ impl MapSource {
 
     fn get_tracked(&self, index: usize, span: Span) -> R<Option<V>> {
         match self {
+            Self::Dense(source) => Ok(source.get(index)),
             Self::Collection(source) => source.get_tracked(index, span),
             Self::Dictionary(source) => Ok(source.get(index).map(|(_, value)| value.clone())),
         }
@@ -37,6 +40,7 @@ impl MapSource {
 }
 
 enum MapOutput {
+    Dense(Vec<V>, resources::MemoryReservation),
     Sequence(ValueBuilder<V>),
     Dictionary(ValueBuilder<(V, V)>),
 }
@@ -102,12 +106,21 @@ impl MapPending {
 impl CollectionMapPending {
     fn step(mut self, backend: ExecutionBackend) -> R<NativeStep> {
         if self.next == self.source.len() {
+            let finish = |why| error(self.span, why);
             return match self.output {
-                MapOutput::Sequence(output) => output.finish().map(V::Sequence),
-                MapOutput::Dictionary(output) => output.finish().map(V::Dict),
+                MapOutput::Sequence(output) => output.finish().map(V::Sequence).map_err(finish),
+                MapOutput::Dictionary(output) => output.finish().map(V::Dict).map_err(finish),
+                MapOutput::Dense(cells, reservation) => {
+                    let MapSource::Dense(source) = &self.source else {
+                        return Err(invariant(
+                            self.span,
+                            "dense map lost its checked source shape",
+                        ));
+                    };
+                    source.pack_mapped_values(cells, reservation, self.span)
+                }
             }
-            .map(NativeStep::Done)
-            .map_err(|why| error(self.span, why));
+            .map(NativeStep::Done);
         }
         let argument = self
             .source
@@ -138,6 +151,7 @@ impl CollectionMapPending {
 
     fn accept(mut self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match &mut self.output {
+            MapOutput::Dense(cells, _) => cells.push(value),
             MapOutput::Sequence(output) => output.push(Ok(value), |why| error(self.span, why))?,
             MapOutput::Dictionary(output) => {
                 let MapSource::Dictionary(source) = &self.source else {
@@ -153,6 +167,7 @@ impl CollectionMapPending {
 
 #[derive(Clone, Copy)]
 enum MapCarrier {
+    Dense,
     Sequence,
     Table,
     Dictionary,
@@ -255,6 +270,7 @@ impl Machine<'_> {
                 ExprKind::Call(
                     Target::Builtin(
                         operation @ (CoreOp::Map
+                        | CoreOp::ArrayMap
                         | CoreOp::OptMap
                         | CoreOp::ResMap
                         | CoreOp::ResMapErr),
@@ -367,8 +383,17 @@ impl Machine<'_> {
             (CoreOp::Map, Type::Result(..)) => CoreOp::ResMap,
             _ => selected,
         };
-        let (carrier, expected_input, expected_output) =
+        let (carrier, expected_input, expected_output): (MapCarrier, &Type, &Type) =
             match (operation, &input_type, &output_type) {
+                (CoreOp::Map | CoreOp::ArrayMap, input, output)
+                    if input.array_element().is_some() && output.array_element().is_some() =>
+                {
+                    (
+                        MapCarrier::Dense,
+                        input.array_element().unwrap(),
+                        output.array_element().unwrap(),
+                    )
+                }
                 (CoreOp::Map, Type::Seq(input), Type::Seq(output)) => {
                     (MapCarrier::Sequence, input, output)
                 }
@@ -400,10 +425,14 @@ impl Machine<'_> {
         if !equivalent_type(from, expected_input) || !equivalent_type(to, expected_output) {
             return Err(invalid());
         }
-        // Every native map form has one operation tick after its operands.
-        // Only collections reserve output slots. An empty partial context
+        // Enter the operation after its operands. The dense kernel also
+        // charges its own entry before allocation or the first callback.
+        // An empty partial context
         // preserves its exact original failure/absence without a callback.
         eval.tick(span)?;
+        if matches!(carrier, MapCarrier::Dense) {
+            eval.tick(span)?;
+        }
         eval.record(Event::VmOwnedMap);
         let (source, output) = match (carrier, source) {
             (MapCarrier::Partial(context), source) => {
@@ -446,6 +475,27 @@ impl Machine<'_> {
                     ),
                 };
                 return Ok(next);
+            }
+            (MapCarrier::Dense, array @ V::Dense(_)) => {
+                if let Some(packed) = crate::hir_eval::array::packed::mapped(
+                    &array,
+                    &callback_value,
+                    (from, &output_type),
+                    eval,
+                    span,
+                ) {
+                    return packed.map(NativeStep::Done);
+                }
+                let V::Dense(source) = array else {
+                    unreachable!()
+                };
+                let width = source.len();
+                let reservation =
+                    resources::reserve_for::<V>(width).map_err(|why| error(span, why))?;
+                (
+                    MapSource::Dense(source),
+                    MapOutput::Dense(Vec::with_capacity(width), reservation),
+                )
             }
             (MapCarrier::Dictionary, V::Dict(source)) => {
                 let output =

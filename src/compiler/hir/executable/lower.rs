@@ -1206,9 +1206,19 @@ impl<'a> Lower<'a> {
                         )?)
                     }
                     Target::Builtin(
-                        CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr,
-                    ) if self.image.generic_calls() => {
-                        Callee::Map(MapSite::admit(self.source, id)?)
+                        op @ (CoreOp::Map
+                        | CoreOp::ArrayMap
+                        | CoreOp::OptMap
+                        | CoreOp::ResMap
+                        | CoreOp::ResMapErr),
+                    ) if self.image.generic_calls()
+                        && (*op != CoreOp::ArrayMap || self.strict_action_claims) =>
+                    {
+                        Callee::Map(MapSite::admit_with_witness(
+                            self.source,
+                            id,
+                            self.strict_action_claims,
+                        )?)
                     }
                     Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc)
                         if self.image.generic_calls() =>
@@ -1918,7 +1928,9 @@ impl<'a> Lower<'a> {
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             let admitted = matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
                 || self.image.general_actions() && ContextSite::supports(op)
-                || self.image.generic_calls() && MapSite::admit(self.source, body).is_some()
+                || self.image.generic_calls()
+                    && MapSite::admit_with_witness(self.source, body, self.strict_action_claims)
+                        .is_some()
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()

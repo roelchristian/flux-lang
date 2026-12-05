@@ -68,7 +68,11 @@ impl MapSite {
         };
         let (operation, head) = match target {
             Target::Builtin(
-                operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr),
+                operation @ (CoreOp::Map
+                | CoreOp::ArrayMap
+                | CoreOp::OptMap
+                | CoreOp::ResMap
+                | CoreOp::ResMapErr),
             ) => (*operation, None),
             Target::Contextual(CoreOp::Map, head) => (CoreOp::Map, Some(*head)),
             _ => return None,
@@ -82,13 +86,15 @@ impl MapSite {
         let [callback, collection] = operands.as_slice() else {
             return None;
         };
-        map_types(
-            operation,
-            head,
-            &source.node(*callback).ty,
-            &source.node(*collection).ty,
-            &node.ty,
-        )
+        let callback = &source.node(*callback).ty;
+        let collection = &source.node(*collection).ty;
+        (map_types(operation, head, callback, collection, &node.ty)
+            || strict_action_claims
+                && head.is_none()
+                && matches!(operation, CoreOp::Map | CoreOp::ArrayMap)
+                && matches!((callback, collection.array_element(), node.ty.array_element()),
+                    (Type::Fun(from, to), Some(item), Some(mapped))
+                        if equivalent_type(from, item) && equivalent_type(to, mapped)))
         .then_some(Self {
             origin,
             head,
@@ -530,6 +536,32 @@ mod tests {
             .unwrap();
         *capture = u32::MAX;
         assert!(verify::module_with_local_streams(ir, &image).is_err());
+    }
+
+    #[test]
+    fn dense_map_requires_strict_admission_and_the_checked_element_types() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/dense-map.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let mut checked = 0;
+        for (index, node) in source.arena.iter().enumerate() {
+            let ExprKind::Call(Target::Builtin(CoreOp::Map | CoreOp::ArrayMap), _) = node.kind
+            else {
+                continue;
+            };
+            let origin = ExprId(index);
+            assert!(MapSite::admit(source, origin).is_none());
+            assert!(MapSite::admit_with_witness(source, origin, true).is_some());
+            let mut forged = source.clone();
+            let Type::Applied(_, arguments) = &mut forged.arena[index].ty else {
+                panic!("dense map output must be an applied type");
+            };
+            arguments[0] = Type::Prim(Prim::B);
+            assert!(MapSite::admit_with_witness(&forged, origin, true).is_none());
+            checked += 1;
+        }
+        assert_eq!(checked, 3);
     }
 
     #[test]

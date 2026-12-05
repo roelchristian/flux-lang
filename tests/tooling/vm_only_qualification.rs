@@ -52,6 +52,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "constructed\nouter\nsource\n7\nouter\nsource\n7\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/dense-map.flx"),
+                0,
+                "array [0] []\narray [2] [2 10]\narray [3 2] [2 5 3 6 4 7]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
