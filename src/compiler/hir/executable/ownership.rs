@@ -190,6 +190,7 @@ impl CallClaim {
             Callee::Traversal(site) => VerifiedDemand(Some(qualify(site.callback))),
             Callee::Map(_)
             | Callee::Sort(_)
+            | Callee::WindowMap(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)

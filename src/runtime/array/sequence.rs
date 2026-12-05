@@ -133,7 +133,7 @@ fn blocks(width: &V, input: &V, admit_work: impl FnOnce(usize) -> R<()>, span: S
 /// admitted. In particular, do not run arithmetic or reserve output before
 /// the original window, element, work and memory checks have all succeeded.
 #[inline(never)]
-fn try_map_staged(
+pub(in crate::hir_eval) fn try_map_staged(
     callback: &V,
     windows: &V,
     output: &Type,
@@ -328,14 +328,12 @@ pub(in crate::hir_eval) fn handles(op: CoreOp) -> bool {
     )
 }
 
-pub(in crate::hir_eval) fn apply(
+pub(in crate::hir_eval) fn stage_window_map(
     op: CoreOp,
     args: Vec<V>,
-    types: &[Type],
-    output: &Type,
     eval: &mut Eval<'_>,
     span: Span,
-) -> R<V> {
+) -> R<(V, V)> {
     use CoreOp::*;
     if op == SequenceWindowMap {
         let [width, callback, input]: [V; 3] = args
@@ -348,31 +346,44 @@ pub(in crate::hir_eval) fn apply(
         // Like a separate windows call, release the consumed values before
         // admitting the mapped result or entering callbacks.
         drop((width, input));
-        if let Some(mapped) = try_map_staged(&callback, &windows, output, eval, span) {
-            return mapped;
-        }
-        return eval.core(Map, vec![callback, windows], output, None, None, span);
+        return Ok((callback, windows));
     }
-    if matches!(op, PrefixWindowMap | SuffixWindowMap | SequenceBlockMap) {
-        // Admission charges the logical copied slots up front, after their
-        // collection-limit check and before any allocation or callback.
-        let admit_work = |slots| eval.charge_work(slots, span);
-        let (callback, windows) = if op == SequenceBlockMap {
-            let [width, callback, input]: [V; 3] = args
-                .try_into()
-                .map_err(|_| invariant(span, "invalid checked block-map arity"))?;
-            (callback, blocks(&width, &input, admit_work, span)?)
-        } else {
-            let [callback, input]: [V; 2] = args
-                .try_into()
-                .map_err(|_| invariant(span, "invalid checked edge window-map arity"))?;
-            (
-                callback,
-                edge_windows(&input, op == PrefixWindowMap, admit_work, span)?,
-            )
-        };
-        // All child slices are admitted and the consumed argument owners
-        // dropped before Map admits its result or calls any user code.
+    // Admission charges the logical copied slots up front, after their
+    // collection-limit check and before any allocation or callback.
+    let admit_work = |slots| eval.charge_work(slots, span);
+    let (callback, windows) = if op == SequenceBlockMap {
+        let [width, callback, input]: [V; 3] = args
+            .try_into()
+            .map_err(|_| invariant(span, "invalid checked block-map arity"))?;
+        (callback, blocks(&width, &input, admit_work, span)?)
+    } else {
+        let [callback, input]: [V; 2] = args
+            .try_into()
+            .map_err(|_| invariant(span, "invalid checked edge window-map arity"))?;
+        (
+            callback,
+            edge_windows(&input, op == PrefixWindowMap, admit_work, span)?,
+        )
+    };
+    // All child slices are admitted and the consumed argument owners
+    // dropped before Map admits its result or calls any user code.
+    Ok((callback, windows))
+}
+
+pub(in crate::hir_eval) fn apply(
+    op: CoreOp,
+    args: Vec<V>,
+    types: &[Type],
+    output: &Type,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    use CoreOp::*;
+    if matches!(
+        op,
+        SequenceWindowMap | PrefixWindowMap | SuffixWindowMap | SequenceBlockMap
+    ) {
+        let (callback, windows) = stage_window_map(op, args, eval, span)?;
         if let Some(mapped) = try_map_staged(&callback, &windows, output, eval, span) {
             return mapped;
         }

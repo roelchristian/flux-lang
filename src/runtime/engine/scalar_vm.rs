@@ -258,6 +258,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Indirect
                     | Callee::Map(_)
                     | Callee::Sort(_)
+                    | Callee::WindowMap(_)
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
                     | Callee::AxisReduction(_)
@@ -1738,6 +1739,7 @@ impl<'a> Machine<'a> {
                             Callee::Traversal(_) => "traversal_demand",
                             Callee::Map(_) => "sequence_map",
                             Callee::Sort(_) => "stable_sort",
+                            Callee::WindowMap(_) => "window_map",
                             Callee::Pairwise(_) => "array_pairwise",
                             Callee::CellMap(_) => "array_cell_map",
                             Callee::AxisReduction(_) => "array_axis_reduction",
@@ -2165,6 +2167,10 @@ impl<'a> Machine<'a> {
                         Callee::DerivedContraction(site) => {
                             scope.builtin = true;
                             self.derived_contraction_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::WindowMap(site) => {
+                            scope.builtin = true;
+                            self.window_map_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Sort(site) => {
                             scope.builtin = true;

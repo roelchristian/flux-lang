@@ -25,6 +25,7 @@ policy	multi-input-continuation	mixed	The same verified continuation handles den
 policy	aligned-multi-input-owned	mixed	Strict action and complete startup images verify counted aligned and derived paired-map signatures. The VM checks sequence lengths or dense broadcast geometry before any callback and visits elements lazily in curried argument order.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-multi-input-owned	mixed	Strict action and complete startup images check curried arguments for binary rank mapping, wider rank mapping, and counted Cartesian mapping. The VM shares frame and cell validation with HIR and schedules each callback stage through its native continuations.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-derived-contraction-owned	mixed	Strict images verify the paired mapper and reducer of dense derived contractions. The shared kernel checks paired dimensions and completes each cell mapping before entering its left fold.	src/runtime/engine/scalar_vm/derived_contraction_demand.rs	fn derived_contraction_operation(
+policy	staged-window-map-owned	mixed	Strict images verify the callback signature. All slices are staged before either the checked builtin fast path or ordinary VM map continuation runs.	src/runtime/engine/scalar_vm/map_demand.rs	fn window_map_operation(
 policy	dense-axis-reduction-owned	mixed	Verified startup and action images schedule checked seeded and unseeded dense axis reducers and scanners. The VM shares ordered views, lane charges, empty-lane results, and cancellation checkpoints with HIR.	src/runtime/engine/scalar_vm/axis_reduction_demand.rs	fn axis_reduction_operation(
 policy	dense-cell-map-owned	mixed	Strict action and complete startup images verify rank-map and window-map cell and result element types. The VM schedules callbacks over checked shared-storage views and publishes the original frame shape after all cells complete.	src/runtime/engine/scalar_vm/cell_map_demand.rs	fn cell_map_operation(
 policy	dense-pairwise-owned	mixed	Strict action and complete startup images verify dense argument and result cells for zip and outer application. The VM schedules curried applications in row-major order and shares shape checks and output packing with the HIR kernel.	src/runtime/engine/scalar_vm/pairwise_demand.rs	fn pairwise_operation(
@@ -128,6 +129,7 @@ hir.Literal	scalar-value	Bool Char Integer Numeric Unit
 operation.CoreOp	actio-context	ActionBind ActionBindOptional ActionBindResult ActionMap ActionMapOptional ActionMapResult ActionPure
 operation.CoreOp	actio-context-leaf	IoPrint IoRead
 operation.CoreOp	action-form	ArrayForm
+operation.CoreOp	staged-window-map-owned	PrefixWindowMap SequenceBlockMap SequenceWindowMap SuffixWindowMap
 operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
 operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
 operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActResRecover ActResTraverse ActResUnwrap ActResWrap
@@ -172,7 +174,7 @@ operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh
 operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptCollect OptFilter
 operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptOrElse OptResult OptZip
 operation.CoreOp	core-gap	Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
-operation.CoreOp	core-gap	PrefixWindowMap Quantize QueryAggregate QueryAnti
+operation.CoreOp	core-gap	Quantize QueryAggregate QueryAnti
 operation.CoreOp	core-gap	QueryJoin QueryLeft QuerySemi
 operation.CoreOp	core-gap	Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	record-replacement	RecDrop RecGet RecMerge RecPath RecPreview RecSet RecThen
@@ -180,8 +182,8 @@ operation.CoreOp	record-update-owned	RecOver RecOverSome
 operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2
 operation.CoreOp	core-gap	ResPartition ResultFailure RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
-operation.CoreOp	core-gap	SeqAp SeqCollect SeqJoin SeqLift2 SeqTraverse SequenceBlockMap
-operation.CoreOp	core-gap	SequenceCartesianProduct SequencePure SequenceWindowMap SequenceZipProduct
+operation.CoreOp	core-gap	SeqAp SeqCollect SeqJoin SeqLift2 SeqTraverse
+operation.CoreOp	core-gap	SequenceCartesianProduct SequencePure SequenceZipProduct
 operation.CoreOp	core-gap	StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
 operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
 operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
@@ -189,7 +191,7 @@ operation.CoreOp	core-gap	StatRollcor StatRollmax StatRollmean StatRollmin StatR
 operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars StatWmean StatWquantile StatWvar StdDev
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
 operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
-operation.CoreOp	core-gap	StreamZip StructuralRows SuffixWindowMap
+operation.CoreOp	core-gap	StreamZip StructuralRows
 operation.CoreOp	table-reshape-owned	TableExplode TablePivot TableUnpivot
 operation.CoreOp	optional-sequence-owned	Fill PresentOnly
 operation.CoreOp	table-describe-owned	TableDescribeInfo
@@ -287,6 +289,7 @@ image.Callee	query-owned	Query
 image.Callee	traversal-owned	Traversal
 image.Callee	map-owned	Map
 image.Callee	dense-derived-contraction-owned	DerivedContraction
+image.Callee	staged-window-map-owned	WindowMap
 image.Callee	dense-axis-reduction-owned	AxisReduction
 image.Callee	dense-cell-map-owned	CellMap
 image.Callee	multi-input-continuation	MultiInput

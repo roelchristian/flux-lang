@@ -6,8 +6,9 @@ use super::{
     *,
 };
 use crate::{
-    hir::executable::MapSite,
+    hir::executable::{MapSite, WindowMapSite},
     hir_eval::{
+        array::sequence,
         combinators::Partial,
         resources::{self, SharedValues, ValueBuilder},
         value::{collection, Collection},
@@ -359,6 +360,48 @@ impl Machine<'_> {
             selected,
             (callback_value, source),
             (signature, input_type, output_type),
+            None,
+            span,
+        )?;
+        self.advance_native(eval, destination, NativeFamily::Map, next, None, span)
+    }
+
+    pub(super) fn window_map_operation(
+        &mut self,
+        eval: &mut Eval<'_>,
+        at: Pc,
+        site: WindowMapSite,
+        args: CallArgs<V>,
+        dest: Reg,
+        span: Span,
+    ) -> R<()> {
+        let destination = self
+            .image
+            .code
+            .demand_return_site(self.active.function, at, Callee::WindowMap(site))
+            .filter(|site| site.resume == self.active.pc && site.dest == dest)
+            .ok_or_else(|| invariant(span, "missing verified window map destination"))?;
+        let node = eval.p.node(site.origin);
+        let ExprKind::Call(_, operands) = &node.kind else {
+            return Err(invariant(span, "invalid verified window map origin"));
+        };
+        let [.., callback, input] = operands.as_slice() else {
+            return Err(invariant(span, "invalid verified window map operands"));
+        };
+        let signature = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
+        let input_type = eval.type_at(&eval.p.node(*input).ty, self.active.env);
+        let output = eval.type_at(&node.ty, self.active.env);
+        eval.tick(span)?;
+        let (callback, windows) =
+            sequence::stage_window_map(site.operation, args.into_vec(), eval, span)?;
+        if let Some(mapped) = sequence::try_map_staged(&callback, &windows, &output, eval, span) {
+            return self.put(dest, mapped?, span);
+        }
+        let next = Self::prepare_eager_map(
+            eval,
+            CoreOp::Map,
+            (callback, windows),
+            (signature, Type::Seq(Box::new(input_type)), output),
             None,
             span,
         )?;
