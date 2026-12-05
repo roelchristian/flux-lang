@@ -359,6 +359,7 @@ fn module_with_policy(
                         | Callee::Map(_)
                         | Callee::Sort(_)
                         | Callee::WindowMap(_)
+                        | Callee::PartialContext(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
                         | Callee::Filter(_)
@@ -1991,6 +1992,21 @@ impl<'a> Verify<'a> {
                             id,
                             self.strict_action_claims,
                         ) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(
+                            CoreOp::OptOrElse
+                            | CoreOp::OptFilter
+                            | CoreOp::OptFold
+                            | CoreOp::OptBind
+                            | CoreOp::ResBind
+                            | CoreOp::ResBimap,
+                        ),
+                        Callee::PartialContext(actual),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && PartialContextSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

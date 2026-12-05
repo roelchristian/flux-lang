@@ -437,6 +437,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_map_callback_entries,
                 metrics.vm_sort_callback_entries,
                 metrics.vm_grade_callback_entries,
+                metrics.vm_partial_context_callback_entries,
                 metrics.vm_sequence_bind_callback_entries,
                 metrics.vm_join_callback_entries,
                 metrics.vm_filter_callback_entries,
@@ -532,6 +533,18 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         ("grade_callback_entered", metrics.vm_grade_callback_entries),
         ("grade_callback_returned", metrics.vm_grade_callback_returns),
         ("grade_published", metrics.vm_grade_publications),
+        (
+            "partial_context_callback_entered",
+            metrics.vm_partial_context_callback_entries,
+        ),
+        (
+            "partial_context_callback_returned",
+            metrics.vm_partial_context_callback_returns,
+        ),
+        (
+            "partial_context_published",
+            metrics.vm_partial_context_publications,
+        ),
         ("pairwise_published", metrics.vm_pairwise_publications),
         (
             "cell_map_callback_entered",

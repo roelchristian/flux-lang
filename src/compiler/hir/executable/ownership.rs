@@ -191,6 +191,7 @@ impl CallClaim {
             Callee::Map(_)
             | Callee::Sort(_)
             | Callee::WindowMap(_)
+            | Callee::PartialContext(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)
             | Callee::Filter(_)

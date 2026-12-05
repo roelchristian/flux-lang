@@ -147,6 +147,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(?1 4, ?1 (4, x))\n(?1 (), ?0)\n(err missing, ok 3)\n(?1 [1 2], ?0)\n(err inner, err first, ([2 4], [first second]))\n([[1 3] [1 4] [2 3] [2 4]], [1 2 3])\n([a b c], [one])\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/partial-contexts.flx"),
+                0,
+                "(?1 9, ?1 2)\n(?1 3, ?0, ?0)\n(0, 5)\n(?1 2, ?0)\n(ok 5, err failure)\n(ok 5, err marked failure)\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
