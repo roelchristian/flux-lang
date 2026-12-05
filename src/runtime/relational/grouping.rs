@@ -220,21 +220,26 @@ fn column_groups(key: &V, table: &Table, span: Span) -> Option<Groups> {
     .ok()
 }
 
-fn table_groups(
-    table: &Table,
-    span: Span,
-    planned: bool,
-    mut key: impl FnMut(usize) -> R<V>,
-) -> R<Groups> {
-    let mut membership = Tracked::exact(table.len(), span)?;
-    let mut groups = if planned {
-        Ordered::planned(table.len())
-    } else {
-        Ordered::new()
-    };
-    for row in 0..table.len() {
-        let index = groups.bucket(
-            key(row)?,
+struct TableGrouping {
+    groups: Ordered<Bounds>,
+    membership: Tracked<usize>,
+}
+
+impl TableGrouping {
+    fn new(rows: usize, planned: bool, span: Span) -> R<Self> {
+        let membership = Tracked::exact(rows, span)?;
+        let groups = if planned {
+            Ordered::planned(rows)
+        } else {
+            Ordered::new()
+        };
+        Ok(Self { groups, membership })
+    }
+
+    fn insert(&mut self, key: V, span: Span) -> R<()> {
+        let row = self.membership.items.len();
+        let index = self.groups.bucket(
+            key,
             || Bounds {
                 first: row,
                 last: row,
@@ -242,47 +247,78 @@ fn table_groups(
             },
             span,
         )?;
-        let bounds = &mut groups.entries.items[index].1;
+        let bounds = &mut self.groups.entries.items[index].1;
         bounds.last = row;
         bounds.len += 1;
-        membership.items.push(index);
+        self.membership.items.push(index);
+        Ok(())
     }
-    let pending_work = groups.pending_work.map(|(work, _)| work).unwrap_or(0);
-    let groups = groups.into_entries();
-    let mut selections = Tracked::exact(groups.items.len(), span)?;
-    for (_, bounds) in &groups.items {
-        let end = bounds.last + 1;
-        selections.items.push(if end - bounds.first == bounds.len {
-            Selection::Slice {
-                start: bounds.first,
-                end,
-            }
-        } else {
-            let memory =
-                resources::reserve_for::<usize>(bounds.len).map_err(|why| error(span, why))?;
-            let mut indices = Vec::new();
-            indices
-                .try_reserve_exact(bounds.len)
-                .map_err(|_| error(span, "grouping allocation exceeded host resources"))?;
-            Selection::Gather(indices, memory)
-        });
-    }
-    for (row, index) in membership.items.into_iter().enumerate() {
-        if let Selection::Gather(indices, _) = &mut selections.items[index] {
-            indices.push(row);
+
+    fn finish(self, table: &Table, span: Span) -> R<Groups> {
+        let Self { groups, membership } = self;
+        let pending_work = groups.pending_work.map(|(work, _)| work).unwrap_or(0);
+        let groups = groups.into_entries();
+        let mut selections = Tracked::exact(groups.items.len(), span)?;
+        for (_, bounds) in &groups.items {
+            let end = bounds.last + 1;
+            selections.items.push(if end - bounds.first == bounds.len {
+                Selection::Slice {
+                    start: bounds.first,
+                    end,
+                }
+            } else {
+                let memory =
+                    resources::reserve_for::<usize>(bounds.len).map_err(|why| error(span, why))?;
+                let mut indices = Vec::new();
+                indices
+                    .try_reserve_exact(bounds.len)
+                    .map_err(|_| error(span, "grouping allocation exceeded host resources"))?;
+                Selection::Gather(indices, memory)
+            });
         }
+        for (row, index) in membership.items.into_iter().enumerate() {
+            if let Selection::Gather(indices, _) = &mut selections.items[index] {
+                indices.push(row);
+            }
+        }
+        drop(membership.memory);
+        let mut results = Tracked::exact(groups.items.len(), span)?;
+        for ((key, _), selection) in groups.items.into_iter().zip(selections.items) {
+            let view = match selection {
+                Selection::Slice { start, end } => table.sliced(start, end),
+                Selection::Gather(indices, memory) => table.gather(indices, memory, span)?,
+            };
+            results.items.push((key, GroupRows::View(view)));
+        }
+        resources::charge_native_work(pending_work).map_err(|why| error(span, why))?;
+        Ok(results)
     }
-    drop(membership.memory);
-    let mut results = Tracked::exact(groups.items.len(), span)?;
-    for ((key, _), selection) in groups.items.into_iter().zip(selections.items) {
-        let view = match selection {
-            Selection::Slice { start, end } => table.sliced(start, end),
-            Selection::Gather(indices, memory) => table.gather(indices, memory, span)?,
+}
+
+fn table_groups(
+    table: &Table,
+    span: Span,
+    planned: bool,
+    mut key: impl FnMut(usize) -> R<V>,
+) -> R<Groups> {
+    let mut grouping = TableGrouping::new(table.len(), planned, span)?;
+    for row in 0..table.len() {
+        grouping.insert(key(row)?, span)?;
+    }
+    grouping.finish(table, span)
+}
+
+fn planned_table_groups(eval: &Eval<'_>, key: &V, table: &Table, span: Span) -> R<Option<Groups>> {
+    let planned =
+        if resources::optimized() && table.columnar() && table.len() <= eval.fuel.remaining() {
+            column_groups(key, table, span)
+        } else {
+            None
         };
-        results.items.push((key, GroupRows::View(view)));
-    }
-    resources::charge_native_work(pending_work).map_err(|why| error(span, why))?;
-    Ok(results)
+    // Speculative cancellation remains fatal if allocation prevents fallback
+    // from reaching its first callback.
+    cancellation::checkpoint(span)?;
+    Ok(planned)
 }
 
 fn admit_height(n: usize, span: Span) -> R<()> {
@@ -324,18 +360,12 @@ pub(in crate::hir_eval) fn apply(
     admit_height(rows.len(), span)?;
     let source_layout = rows.schema().cloned();
     let planned = match &rows {
-        Collection::Table(table)
-            if resources::optimized()
-                && table.columnar()
-                && table.len() <= eval.fuel.remaining() =>
-        {
-            column_groups(&key, table, span)
+        Collection::Table(table) => planned_table_groups(eval, &key, table, span)?,
+        Collection::Sequence(_) => {
+            cancellation::checkpoint(span)?;
+            None
         }
-        _ => None,
     };
-    // A speculative cancellation is fatal even when physical allocation
-    // would prevent the ordinary fallback from reaching its first callback.
-    cancellation::checkpoint(span)?;
     let groups = if let Some(groups) = planned {
         eval.charge_work(rows.len(), span)?;
         groups
