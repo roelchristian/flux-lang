@@ -728,7 +728,7 @@ fn table_describe_preserves_empty_columns_means_and_work() {
     compare_instances(
         r#"
 << df
-rows:#.{amount:?z,label:s} := #[.{label := "left", amount := ?1 2z} .{label := "right", amount := ?0} .{label := "last", amount := ?1 5z}]
+rows:#.{amount:?z,label:s} := #[.{amount := ?1 2z, label := "left"} .{amount := ?0, label := "right"} .{amount := ?1 5z, label := "last"}]
 empty:#.{amount:?z,label:s} := #[]
 pos:#(r,?s) := #[(1.0r, ?1 "a") (5.0r, ?0)]
 summary := df.describe rows
