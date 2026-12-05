@@ -121,6 +121,7 @@ fn canonical_finalization_uses_only_verified_vm_execution() {
         assert_eq!(row["reference_trace"]["complete"], true);
         assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
         assert!(row["paths"]["sequence_map_published"].as_u64().unwrap() > 0);
+        assert!(row["paths"]["suspend"].as_u64().unwrap() > 0);
 
         #[cfg(not(feature = "vm-only-qualification"))]
         {

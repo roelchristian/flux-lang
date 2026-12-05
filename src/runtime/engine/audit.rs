@@ -331,7 +331,13 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
     let total = |counts: &[usize]| counts.iter().copied().fold(0usize, usize::saturating_add);
     for (path, count) in [
         ("host_force", metrics.vm_host_leaf_entered),
-        ("suspend", metrics.vm_nested_action_constructed),
+        (
+            "suspend",
+            total(&[
+                metrics.vm_nested_action_constructed,
+                metrics.vm_inert_suspensions,
+            ]),
+        ),
         (
             "shape_guard",
             total(&[metrics.vm_shape_calls, metrics.vm_shape_returns]),
@@ -510,6 +516,7 @@ mod tests {
         counters.record(Event::VmMatchSelected);
         counters.record(Event::PrepareCall);
         counters.record(Event::VmOwnedJoin);
+        counters.record(Event::VmRootActionConstructed);
         let mut row = record("embedding", counters.snapshot(), false);
         extend_vm_feature_paths(&mut row, counters.snapshot());
         for name in [
@@ -541,8 +548,10 @@ mod tests {
             assert!(row["paths"][name].as_u64().unwrap() > 0, "{name}: {row}");
         }
         counters.record(Event::VmJoinPublication);
+        counters.record(Event::VmInertSuspension);
         extend_vm_feature_paths(&mut row, counters.snapshot());
         assert_eq!(row["paths"]["relational_kernel"], 2);
+        assert_eq!(row["paths"]["suspend"], 2);
         // No invented proxies for proof obligations without an event ABI.
         assert!(row["paths"].get("finalize").is_none());
         assert_eq!(row["paths"]["tail_transfer"], 0);

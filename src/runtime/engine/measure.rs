@@ -72,6 +72,7 @@ counters! {
     vm_root_action_forced: VmRootActionForced,
     vm_root_local_binds: VmRootLocalBind,
     vm_nested_action_constructed: VmNestedActionConstructed,
+    vm_inert_suspensions: VmInertSuspension,
     vm_nested_action_entered: VmNestedActionEntered,
     vm_nested_action_returned: VmNestedActionReturned,
     vm_context_action_constructed: VmContextActionConstructed,

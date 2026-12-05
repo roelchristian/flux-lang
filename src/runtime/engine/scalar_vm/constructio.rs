@@ -375,6 +375,7 @@ impl Machine<'_> {
                     V::Action(Rc::new(Action::Block { expr: owner, env })),
                     span,
                 )?;
+                eval.record(Event::VmInertSuspension);
             }
             Construct::Text(dest) => {
                 let node = eval.p.node(owner);
