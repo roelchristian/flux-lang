@@ -1,0 +1,7 @@
+#[({t := 2; left := x}, {right := b; t := 2}) ({t := 2; left := x}, {right := c; t := 2})]
+#[({t := 2; left := x}, ?1 {right := b; t := 2}) ({t := 2; left := x}, ?1 {right := c; t := 2}) ({t := 4; left := y}, ?0)]
+3
+4
+#[{t := 2; left := x}]
+#[{t := 4; left := y}]
+#[({t := 2; left := x}, ?1 {right := c; t := 2}) ({t := 4; left := y}, ?0)]

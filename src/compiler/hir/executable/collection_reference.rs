@@ -1,0 +1,74 @@
+//! Checked operand roles for first-class collection demands.
+use super::*;
+use crate::hir::TableSchema;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CollectionReference {
+    SequenceReduction(CoreOp),
+    AxisReduction(CoreOp),
+    Join(CoreOp),
+    Filter(FilterMode),
+    Sort(CoreOp),
+}
+
+impl CollectionReference {
+    pub(crate) fn admit(
+        program: &HirProgram,
+        operation: CoreOp,
+        signature: &Type,
+        schema: Option<&TableSchema>,
+    ) -> Option<Self> {
+        if !SequenceReductionSite::supports(operation, true)
+            && !matches!(
+                operation,
+                CoreOp::Fold
+                    | CoreOp::Scan
+                    | CoreOp::Filter
+                    | CoreOp::DropNa
+                    | CoreOp::SortAsc
+                    | CoreOp::SortDesc
+                    | CoreOp::ArrayGrade
+            )
+            && !AxisReductionSite::supports(operation, None)
+            && !JoinSite::supports(operation, true)
+        {
+            return None;
+        }
+        if schema
+            .is_some_and(|layout| program.instance_schema(signature).as_deref() != Some(layout))
+        {
+            return None;
+        }
+        let arity = crate::builtins::for_operation(operation)?.arity;
+        let mut operands = [signature; 6];
+        let operands = operands.get_mut(..arity)?;
+        let mut output = signature;
+        for operand in operands.iter_mut() {
+            let Type::Fun(input, residual) = output else {
+                return None;
+            };
+            *operand = input;
+            output = residual;
+        }
+        match (operation, operands) {
+            (CoreOp::Filter | CoreOp::DropNa, [predicate, source]) => {
+                FilterSite::checked_signature(operation, predicate, source, output)
+                    .map(Self::Filter)
+            }
+            (CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade, [selector, source]) => {
+                SortSite::checked_signature(operation, selector, source, output)
+                    .then_some(Self::Sort(operation))
+            }
+            (_, [reducer, source])
+                if SequenceReductionSite::checked_signature(operation, reducer, source, output) =>
+            {
+                Some(Self::SequenceReduction(operation))
+            }
+            (_, operands) if JoinSite::checked_signature(operation, operands, output) => {
+                Some(Self::Join(operation))
+            }
+            (_, operands) => AxisReductionSite::checked_signature(operation, operands, output)
+                .then_some(Self::AxisReduction(operation)),
+        }
+    }
+}

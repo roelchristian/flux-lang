@@ -1,0 +1,17 @@
+<< df
+<< arr
+keep(x:z):b := > x 0z
+parity(x:z):z := % x 2z
+items := [4z 1z -2z 3z 2z]
+filter : [z] -> [z] := @ &?: &keep
+rows := #: .{k := [2z 1z 2z], v := [?0 ?1 "a" ?1 "b"]}
+sort_rows : #.{k:z, v:?s} -> #.{k:z, v:?s} := @ &df.sort &.k
+!^ =>
+    ! print (@ filter items)
+    ! print (@: filter [[-1z 2z] [] [3z -4z]])
+    ! print (@@ &?: ([1b 0b 1b 0b 1b], items))
+    ! print (@@ &?: ([1b 0b 1b], rows))
+    ! print (@@ &df.dropna (&.v, rows))
+    ! print (@ sort_rows rows)
+    ! print (@@ &<: (&parity, items))
+    ! print (@@ &arr.grade (&parity, items))

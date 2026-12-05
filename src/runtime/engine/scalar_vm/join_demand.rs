@@ -75,9 +75,17 @@ impl JoinPending {
 
 fn reserve_cursor(
     bytes: crate::hir_eval::NumericResult<usize>,
+    argument_storage: Option<resources::MemoryReservation>,
     span: Span,
 ) -> R<resources::MemoryReservation> {
-    resources::reserve(bytes.map_err(|why| error(span, why))?).map_err(|why| error(span, why))
+    let fail = |why| error(span, why);
+    let bytes = bytes.map_err(fail)?;
+    if let Some(mut storage) = argument_storage {
+        storage.grow(bytes).map_err(fail)?;
+        Ok(storage)
+    } else {
+        resources::reserve(bytes).map_err(fail)
+    }
 }
 
 impl Machine<'_> {
@@ -112,6 +120,7 @@ impl Machine<'_> {
             args.into_vec(),
             &inputs,
             (&output, call.schema()),
+            None,
             span,
         )?;
         self.advance_native(eval, destination, NativeFamily::Join, next, None, span)
@@ -124,6 +133,7 @@ pub(super) fn prepare_join(
     args: Vec<V>,
     inputs: &[Type],
     (output, schema): (&Type, Option<&Rc<TableSchema>>),
+    argument_storage: Option<resources::MemoryReservation>,
     span: Span,
 ) -> R<NativeStep> {
     eval.tick(span)?;
@@ -134,7 +144,7 @@ pub(super) fn prepare_join(
         let schema = output_schema(eval, output, schema, span)?;
         let mut cursor = AsofCursor::open_after_tick(args, inputs, schema, eval, span)?;
         join_step(cursor.step(eval)?, eval.backend, || {
-            let storage = reserve_cursor(cursor.retained_bytes(), span)?;
+            let storage = reserve_cursor(cursor.retained_bytes(), argument_storage, span)?;
             Ok(JoinPending {
                 cursor: PendingCursor::Asof(Box::new(cursor)),
                 _storage: storage,
@@ -151,7 +161,7 @@ pub(super) fn prepare_join(
             false,
         )?;
         join_step(cursor.step(eval)?, eval.backend, || {
-            let storage = reserve_cursor(cursor.retained_bytes(), span)?;
+            let storage = reserve_cursor(cursor.retained_bytes(), argument_storage, span)?;
             Ok(JoinPending {
                 cursor: PendingCursor::Equality(Box::new(cursor)),
                 _storage: storage,

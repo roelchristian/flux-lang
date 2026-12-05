@@ -272,7 +272,7 @@ impl Machine<'_> {
                         ));
                     }
                     if let Some(demand) =
-                        self.checked_core_demand(&function, signature, child_span)?
+                        self.checked_core_demand(eval.p, &function, signature, child_span)?
                     {
                         let mark = eval.frames.len();
                         let frame_free = Eval::application_frame_free(&function, 1, Some(output));

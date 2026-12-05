@@ -1357,6 +1357,18 @@ pass(xs:[~item]): ?~item := @@ poly (&pick, xs)
 }
 
 #[test]
+fn relational_references_preserve_rows_order_and_work_across_application_stages() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/join-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/join-references.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/selection-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/selection-references.stdout"),
+    );
+}
+
+#[test]
 fn optional_defaults_and_counted_iteration_preserve_effect_order_and_work_cutoffs() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/eager-control.flx"),

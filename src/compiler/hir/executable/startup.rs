@@ -116,11 +116,18 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
             | ExprKind::Closure { .. }
             | ExprKind::Reference(Target::Symbol(_)) => true,
             ExprKind::Reference(Target::Builtin(operation)) => {
-                node.table_schema.is_none()
-                    && node.lift_mode.is_none()
+                node.lift_mode.is_none()
                     && node.callee_type.is_none()
-                    && (super::NativeCallableContract::admit(operation, &node.ty, true).is_some()
-                        || super::ReductionReference::admit(operation, &node.ty).is_some())
+                    && (node.table_schema.is_none()
+                        && super::NativeCallableContract::admit(operation, &node.ty, true)
+                            .is_some()
+                        || super::CollectionReference::admit(
+                            source,
+                            operation,
+                            &node.ty,
+                            node.table_schema.as_deref(),
+                        )
+                        .is_some())
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
                 map_site::leaf_reference(source, id, false, false)

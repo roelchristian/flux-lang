@@ -305,8 +305,13 @@ pub(super) fn leaf_reference(
                 && NativeCallableContract::admit_in(Some(source), op, &node.ty, true).is_some())
                 || StreamSite::fold_reference(op, &node.ty).is_some()
                 || complete_demand
-                    && node.table_schema.is_none()
-                    && ReductionReference::admit(op, &node.ty).is_some()
+                    && CollectionReference::admit(
+                        source,
+                        op,
+                        &node.ty,
+                        node.table_schema.as_deref(),
+                    )
+                    .is_some()
         }
         ExprKind::Reference(Target::Constructor(ctor)) => {
             constructor_reference_arity(source, ctor, &node.ty).is_some()
