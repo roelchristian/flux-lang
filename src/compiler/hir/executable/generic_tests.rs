@@ -660,6 +660,70 @@ empty:#.{x:?z,id:z} := #[]
 }
 
 #[test]
+fn optional_sequences_keep_order_payloads_and_work() {
+    compare_instances(
+        r#"
+<< df
+fill(default:~a,items:[?~a]):[~a] := df.fill default items
+present(items:[?~a]):[~a] := df.present items
+ready := df.fill 9z [?1 2z ?0 ?1 3z]
+empty:[?z] := []
+!^ =>
+    ! print ready
+    ! print (present [?0 ?1 "kept" ?0])
+    ! print (fill .{x := 9z, y := 8z} [?1 .{y := 2z, x := 1z} ?0])
+    ! print (df.fill 4z empty, df.present empty)
+"#,
+        b"[2 9 3]\n[kept]\n[{y := 2; x := 1} {x := 9; y := 8}]\n([], [])\n",
+    );
+}
+
+#[test]
+fn optional_sequence_leaf_rejects_mismatched_types_and_forged_operation() {
+    let syntax = parser::parse(
+        "<< df\n!^ =>\n    ! print (df.fill 9z [?1 2z ?0])\n    ! print (df.present [?1 2z ?0])",
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let admit = |source: &HirProgram, origin| {
+        super::super::NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), origin)
+    };
+    for operation in [CoreOp::Fill, CoreOp::PresentOnly] {
+        let (origin, args) = source
+            .arena
+            .iter()
+            .enumerate()
+            .find_map(|(index, node)| match &node.kind {
+                ExprKind::Call(Target::Builtin(op), args) if *op == operation => {
+                    Some((ExprId(index), args))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(admit(source, origin).is_some());
+
+        let mut forged = source.clone();
+        forged.arena[origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::S)));
+        assert!(admit(&forged, origin).is_none());
+
+        let mut forged = source.clone();
+        forged.arena[args.last().unwrap().0].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(admit(&forged, origin).is_none());
+
+        let mut forged = source.clone();
+        forged.arena[origin.0].evidence = None;
+        assert!(admit(&forged, origin).is_none());
+
+        if operation == CoreOp::Fill {
+            let mut forged = source.clone();
+            forged.arena[args[0].0].ty = Type::Prim(Prim::S);
+            assert!(admit(&forged, origin).is_none());
+        }
+    }
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

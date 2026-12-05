@@ -1592,3 +1592,43 @@ empty:#.{x:z} := #[]
         assert_eq!(v["paths"]["dropna_published"], 1);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_optional_sequence_leaves_preserve_authored_operand_fault_order() {
+    let source = r#"
+<< df
+replacement(d:z):z := // 8z d
+items(d:z):[?z] := [?1 (// 7z d)]
+!^ =>
+    ! print (df.fill (replacement 0z) (items 0z))
+"#;
+    let dir = TempDir::with_script("optional-sequence-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        let diagnostic = String::from_utf8_lossy(&vm.stderr);
+        assert!(diagnostic.contains("main.flx:3:"), "{diagnostic}");
+        assert!(diagnostic.contains("division by zero"), "{diagnostic}");
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+    }
+}

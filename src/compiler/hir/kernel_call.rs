@@ -403,23 +403,11 @@ impl NativeKernelSite {
         if operation == CoreOp::RecMerge {
             return Self::admit_record_merge(ir, origin, false);
         }
-        if operation == CoreOp::TableSchemaInfo {
-            let [table] = call.operands() else {
-                return None;
-            };
-            return (matches!(&ir.program().node(*table).ty, Type::Table(_))
-                && matches!(call.result(), Type::Seq(item)
-                    if matches!(item.as_ref(), Type::Tuple(fields)
-                        if fields == &[Type::Prim(Prim::S), Type::Prim(Prim::S)]))
-                && call.lift().is_none()
-                && call.source.callee_type.is_none()
-                && call.schema().is_none()
-                && call.source_operation_matches(ir))
-            .then_some(Self {
-                origin,
-                operation,
-                family: KernelFamily::Leaf,
-            });
+        if matches!(
+            operation,
+            CoreOp::TableSchemaInfo | CoreOp::Fill | CoreOp::PresentOnly
+        ) {
+            return Self::admit_relational_leaf(ir, origin, call);
         }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.
@@ -450,6 +438,51 @@ impl NativeKernelSite {
                 operation,
                 family: KernelFamily::Leaf,
             })
+    }
+
+    fn admit_relational_leaf(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        call: KernelCallDescriptor<'_>,
+    ) -> Option<Self> {
+        use super::executable::equivalent_type;
+
+        if call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || call.schema().is_some()
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let Type::Seq(result) = call.result() else {
+            return None;
+        };
+        let ty = |id| &ir.program().node(id).ty;
+        let optional_items = |source| match ty(source) {
+            Type::Seq(item) => match item.as_ref() {
+                Type::Optional(payload) => equivalent_type(payload, result),
+                _ => false,
+            },
+            _ => false,
+        };
+        let operation = call.operation();
+        let valid = match (operation, call.operands()) {
+            (CoreOp::TableSchemaInfo, [table]) => {
+                matches!(ty(*table), Type::Table(_))
+                    && matches!(result.as_ref(), Type::Tuple(fields)
+                        if fields == &[Type::Prim(Prim::S), Type::Prim(Prim::S)])
+            }
+            (CoreOp::Fill, [replacement, source]) => {
+                equivalent_type(ty(*replacement), result) && optional_items(*source)
+            }
+            (CoreOp::PresentOnly, [source]) => optional_items(*source),
+            _ => false,
+        };
+        valid.then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::Leaf,
+        })
     }
 
     pub(crate) fn leaf_signature_domain(

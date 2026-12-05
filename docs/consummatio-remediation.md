@@ -342,6 +342,12 @@ the original row, and an absent result skips it. Successful publication
 uses the live input layout, even after every row is removed. A callback
 fault leaves the result unpublished.
 
+Verified `df.fill` and `df.present` reuse the callback-free native
+sequence kernel. The verifier requires the optional input payload to
+match the result item type and, for `df.fill`, the replacement type.
+Both operations preserve authored operand evaluation, ordering, and
+payload representation in eager initializers and callable bodies.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,
