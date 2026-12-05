@@ -374,6 +374,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
             ]),
         ),
         ("pattern_match", metrics.vm_match_dispatched),
+        ("typed_raise", metrics.vm_raise),
         ("typed_propagation", metrics.vm_propagate),
         ("stream_pull", metrics.vm_stream_pulls),
         (
@@ -556,6 +557,7 @@ mod tests {
             "suspend",
             "shape_guard",
             "pattern_match",
+            "typed_raise",
             "typed_propagation",
             "stream_pull",
             "native_callback",
@@ -564,6 +566,10 @@ mod tests {
         ] {
             assert_eq!(row["paths"][name], 0, "{name}: {row}");
         }
+        counters.record(Event::VmRaise);
+        extend_vm_feature_paths(&mut row, counters.snapshot());
+        assert_eq!(row["paths"]["typed_raise"], 1);
+        assert_eq!(row["paths"]["typed_propagation"], 0);
         for (event, name) in [
             (Event::VmHostLeafEntered, "host_force"),
             (Event::VmFinalizationReturned, "finalize"),

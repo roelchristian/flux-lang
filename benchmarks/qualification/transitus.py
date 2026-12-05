@@ -70,9 +70,9 @@ class Case:
     witnesses: tuple[Witness, ...] = ()
 
 
-def script(name, stdout, *, case=None, errors=(), stdin=b"", env=None, paths=("scalar",)):
+def script(name, stdout, *, case=None, errors=(), stdin=b"", env=None, paths=("scalar",), witnesses=()):
     return Case(case or name, (str(CORPUS / (name + ".flx")),), stdout, errors, stdin,
-                env or {}, paths, status=int(bool(errors)))
+                env or {}, paths, status=int(bool(errors)), witnesses=witnesses)
 
 
 def corpus_cases():
@@ -92,7 +92,12 @@ def corpus_cases():
                  paths=("scalar", "direct_call", "tail_transfer"))
     yield script("controller", b"", case="fuel", env={"FLUX_MAX_WORK": "24"},
                  errors=(b"controller.flx:3:9:", b"execution limit exhausted"),
-                 paths=("scalar", "tail_transfer"))
+                 paths=(), witnesses=(Witness("fuel before tail transfer", ("scalar", "direct_call"),
+                                              (("tail_transfer", 0),)),))
+    yield script("controller", b"", case="fuel-after-transfer", env={"FLUX_MAX_WORK": "25"},
+                 errors=(b"controller.flx:1:23:", b"execution limit exhausted"),
+                 paths=(), witnesses=(Witness("fuel after one tail transfer", ("scalar", "direct_call"),
+                                              (("tail_transfer", 1),)),))
     yield script("controller", b"", case="output-budget", env={"FLUX_MAX_OUTPUT_BYTES": "5"},
                  errors=(b"controller.flx:6:5:", b"output byte limit exceeded"),
                  paths=("scalar", "host_force"))
@@ -111,12 +116,19 @@ def corpus_cases():
     yield script("ordered", b"(alpha, ?1 beta)\n(empty, exact, false prefix, two true, other)\n",
                  stdin=b"alpha\nbeta\n", paths=("pattern_match", "host_force"))
     yield script("boundaries", b"(ok 20, ok 11)\n",
-                 paths=("suspend", "typed_propagation", "selected_recovery_arm_body", "pattern_match"))
+                 paths=(), witnesses=(Witness("direct typed raise and recovery",
+                                              ("root_action_constructed", "typed_raise", "selected_recovery_arm_body"),
+                                              (("suspend", 0), ("typed_propagation", 0))),))
+    yield script("boundaries-owned", b"20\nok 10\n",
+                 paths=("suspend", "nested_action_entered", "nested_action_returned", "typed_raise",
+                        "typed_propagation", "selected_recovery_arm_body", "pattern_match"))
     yield Case("match-scalar", (str(ROOT / "tests/fixtures/effects/continuatio/match_scalar.flx"),), b"(7, 10, 18)\n",
                paths=("pattern_match", "selected_match_arm_body"))
     yield Case("recover-fatal", (str(ROOT / "tests/fixtures/effects/continuatio/recover_fatal.flx"),), b"before\n",
                diagnostics=(b"recover_fatal.flx:5:5:", b"division by zero"),
-               paths=("typed_propagation",), status=1)
+               paths=(), status=1, witnesses=(Witness("fatal fault bypasses typed recovery",
+                   ("direct_call", "host_force"),
+                   (("typed_raise", 0), ("typed_propagation", 0), ("selected_recovery_arm_body", 0))),))
     yield script("provenance", b"before\n",
                  errors=(b"provenance.flx:5:5:", b"R0101:", b"provenance.flx:8:5:",
                          b"provenance.flx:13:9:"),

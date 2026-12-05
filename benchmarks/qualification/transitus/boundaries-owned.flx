@@ -1,0 +1,20 @@
+error ::
+    | bad z
+
+origin(x:z):z ^ error := ^ =>
+    ? (= x 0z) (^: bad x) (* 2z x)
+
+through(x:z):z ^ error := ^ =>
+    ^? origin x
+
+!^ =>
+    pending := ! =>
+        recovered := ^= (through 0z) =>
+            bad _ : 19z
+        + recovered 1z
+    value := ! pending
+    selected := ?= [value] =>
+        [one] : one
+        _ : 0z
+    ! print selected
+    ! print (through 5z)
