@@ -140,7 +140,7 @@ operation.CoreOp	core-gap	ArrayPermute ArrayReduce
 operation.CoreOp	core-gap	ArrayScan ArrayScanAxis ArraySelect
 operation.CoreOp	core-gap	ArrayWindows
 operation.CoreOp	dense-axis-reduction-owned	ArrayReduceAxes ArrayFoldAxes
-operation.CoreOp	native-leaf	ArrayAt ArrayAxes ArrayDiag ArrayReshape ArrayStack
+operation.CoreOp	native-leaf	ArrayAt ArrayDiag ArrayReshape ArrayStack
 operation.CoreOp	native-leaf	ArraySumAxis ArraySumAxes
 operation.CoreOp	dense-cell-map-owned	ArrayRankMap ArrayWindowMap
 operation.CoreOp	aligned-multi-input-owned	AlignedMap SequencePairMap
@@ -208,7 +208,7 @@ operation.CoreOp	native-leaf	QueryExplain
 operation.CoreOp	query-owned	QueryProfile
 operation.CoreOp	stream-owned	StreamFold StreamFoldWith
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
-operation.CoreOp	native-site	ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
+operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake Transpose
 operation.CoreOp	action-dense-read	ArrayShape Flatten Sum
 operation.CoreOp	closed-optional	Absent Has Present Unwrap
