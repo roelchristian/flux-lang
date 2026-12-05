@@ -1583,7 +1583,10 @@ impl<'a> Machine<'a> {
                             && matches!(
                                 eval.contextual_method(CoreOp::Map, capture.head, env),
                                 Some(ContextualMethod::Native(
-                                    CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap
+                                    CoreOp::Map
+                                        | CoreOp::OptMap
+                                        | CoreOp::ResMap
+                                        | CoreOp::ActionMap
                                 ))
                             );
                     }

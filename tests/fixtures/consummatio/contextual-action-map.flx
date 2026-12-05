@@ -1,0 +1,12 @@
+map(f:~a -> ~b, x:~m[~a]):~m[~b] | functor ~m := @: f x
+add(delta:z, value:z):z := + delta value
+!^ =>
+    child := ! =>
+        printed := ! print "source"
+        3z
+    mapped := map (@ &add 4z) child
+    chained := map (@ &+ 3z) mapped
+    ! print "constructed"
+    ! print (! mapped)
+    ! print (! mapped)
+    ! print (! chained)

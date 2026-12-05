@@ -28,13 +28,9 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the compiler's shared type authority for width, depth and arity. Canonical reconciliation exercises VM-owned inclusive sequence Scan, closed record replacement and a tuple application that fully saturates one checked callable. Full HIR/native totality and aggregate image bounds remain open."
+        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the compiler's shared type authority for width, depth and arity. Canonical reconciliation exercises VM-owned inclusive sequence Scan, closed record replacement and a tuple application that fully saturates one checked callable. Full HIR/native totality and aggregate image bounds remain open. Lexically witnessed Action Map constructs and forces a VM-owned suspension."
       },
       "remaining_examples": [
-        {
-          "program": "map(f:~a -> ~b,x:~m[~a]):~m[~b] | functor ~m := @: f x\ninc(x:z):z := + x 1z\n!^ =>\n    ! print \"before\"\n    task := ! =>\n        1z\n    mapped := map &inc task\n    ! print (! mapped)\n",
-          "reason": "Action Functor method lacks the generic VM-owned contextual method route; HIR prints before then 2, while the reviewed VM artifact refuses entry admission."
-        },
         {
           "reproduction": "Run the strict dependent stream case in tests/tooling/consummatio_routes.rs and the work and cancellation sweep in stream_demand/linear_tests.rs.",
           "reason": "Bounded Iterate, Unfold, and FlatMap use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. Direct stream fold and foldwith terminals use the same verified reader. The complete native demand scheduler also owns saturated fold callbacks. Complete images own typed tuple applications through dynamically resolved verified producers. Controlled resource qualification remains open."
@@ -76,7 +72,7 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Verified native continuations also cover stream generators, merge and dependent FlatMap collection. Direct stream fold and foldwith terminals have verified continuations. The complete native scheduler also owns saturated fold callbacks. Complete images also own typed tuple applications through dynamically resolved verified producers. Action/nominal contextual methods remain open."
+        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Verified native continuations also cover stream generators, merge and dependent FlatMap collection. Direct stream fold and foldwith terminals have verified continuations. The complete native scheduler also owns saturated fold callbacks. Complete images also own typed tuple applications through dynamically resolved verified producers. Action Functor Map uses the verified force cursor. Other Action methods and authored nominal contextual methods remain open."
       },
       "remaining_examples": [
         {
@@ -84,8 +80,8 @@
           "reason": "FlatMap now verifies the retained callbacks in each dynamically returned child before opening it. Iterate, Unfold and static merge branches retain their existing VM coverage."
         },
         {
-          "reproduction": "Run the Action Functor source in D-B02 and inspect constructor_evidence.rs supported contextual method classification.",
-          "reason": "A generic representation and captured head witness alone do not supply the Action or authored nominal method's continuation."
+          "reproduction": "Run action_functor_matches_reference_work_polls_and_effects in src/runtime/engine/scalar_vm/context_action/tests.rs and inspect the callback check in context_action.rs.",
+          "reason": "Lexically witnessed Action Map owns authored and immediate native callbacks. A callback that begins a nested native terminal, such as a stream fold, still needs a force continuation that can accept that demand."
         },
         {
           "reproduction": "Run the query graph and aggregate preflight tests in src/runtime/relational/query/demand/tests.rs.",

@@ -17,6 +17,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
     for optimize in [false, true] {
         for (source, status, stdout) in [
             (include_str!("../fixtures/consummatio/preview-stream-demand.flx"), 0, ""),
+            (
+                include_str!("../fixtures/consummatio/contextual-action-map.flx"),
+                0,
+                "constructed\nsource\n7\nsource\n7\nsource\n10\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

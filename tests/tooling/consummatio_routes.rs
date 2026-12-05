@@ -667,3 +667,38 @@ pair(state:(n,n), step:n):n :=
         );
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn action_functor_map_constructs_inert_plans_and_replays_owned_forces() {
+    let source = include_str!("../fixtures/consummatio/contextual-action-map.flx");
+    let directory = TempDir::with_script("consummatio-action-functor", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("action-functor-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let vm = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(vm.status.success(), "{vm:?}");
+        assert_eq!(
+            vm.stdout,
+            b"constructed\nsource\n7\nsource\n7\nsource\n10\n"
+        );
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["context_forced"], 3);
+        assert_eq!(row["paths"]["context_returned"], 3);
+        assert_eq!(row["paths"]["context_callback_entered"], 4);
+        assert_eq!(row["paths"]["context_callback_returned"], 4);
+    }
+}

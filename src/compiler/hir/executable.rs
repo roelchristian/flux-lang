@@ -767,6 +767,7 @@ pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
                     R::Var(id) => H::Var(id),
                     R::Optional => H::Optional,
                     R::Seq => H::Seq,
+                    R::Action => H::Action,
                     R::Result(error) => H::Result(Box::new(error.clone())),
                     _ => return false,
                 };

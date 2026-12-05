@@ -189,7 +189,7 @@ impl Machine<'_> {
                 if *head == checked =>
             {
                 let Some(ContextualMethod::Native(
-                    operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap),
+                    operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ActionMap),
                 )) = eval.contextual_method(CoreOp::Map, checked, self.active.env)
                 else {
                     return Err(invalid());
@@ -216,6 +216,29 @@ impl Machine<'_> {
         let Type::Fun(from, to) = &signature else {
             return Err(invalid());
         };
+        if selected == CoreOp::ActionMap {
+            let (Type::Action(item), Type::Action(mapped)) = (&input_type, &output_type) else {
+                return Err(invalid());
+            };
+            if site.head.is_none() || !equivalent_type(from, item) || !equivalent_type(to, mapped) {
+                return Err(invalid());
+            }
+            eval.record(Event::VmContextualMapSelection);
+            let mut value = eval.suspend_context(
+                selected,
+                vec![callback_value, source],
+                &[signature, input_type],
+                &output_type,
+                span,
+            )?;
+            super::super::contexts::own_context(
+                &mut value,
+                crate::hir::executable::ContextSite::action_functor(site.origin),
+                span,
+            )?;
+            eval.record(Event::VmContextActionConstructed);
+            return self.put(destination.dest, value, span);
+        }
         let operation = match (selected, &input_type) {
             (CoreOp::Map, Type::Optional(_)) => CoreOp::OptMap,
             (CoreOp::Map, Type::Result(..)) => CoreOp::ResMap,

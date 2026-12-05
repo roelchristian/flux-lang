@@ -181,6 +181,13 @@ first application, and callback returns use the verified tuple destination.
 A terminal authored application transfers the current VM frame when the
 return proof permits it and retains ordinary guarded-return semantics.
 
+Lexically witnessed Action Functor mapping constructs an inert context
+plan with the verified map origin. Forcing it checks the retained callback
+against the active image, then uses the context cursor for the source
+action and the callback. The same suspension can be forced repeatedly.
+Other Action operations, authored nominal methods, and Action callbacks
+that start a nested native terminal still need separate coverage.
+
 Generic query materialization also covers Project, Filter, Join, and
 Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.
 The owned query path supports profiling, and verified plan descriptions

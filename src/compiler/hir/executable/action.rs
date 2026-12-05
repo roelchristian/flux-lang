@@ -58,6 +58,21 @@ pub(crate) struct ContextSite {
 }
 
 impl ContextSite {
+    /// A contextual Action map derives its construction authority from
+    /// the independently verified MapSite and live Functor witness. Its
+    /// callback is resolved against the image when the suspension is forced.
+    pub(crate) fn action_functor(origin: ExprId) -> Self {
+        Self {
+            origin,
+            op: CoreOp::ActionMap,
+            callback: None,
+        }
+    }
+
+    pub(crate) fn is_action_functor(self) -> bool {
+        self.op == CoreOp::ActionMap && self.callback.is_none()
+    }
+
     pub(crate) fn leaf(op: CoreOp) -> bool {
         matches!(op, CoreOp::IoRead | CoreOp::IoPrint)
     }

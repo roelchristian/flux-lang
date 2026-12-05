@@ -311,9 +311,13 @@ outer(seed:~m[z]):n | functor ~m := =>
             )
         ));
         let action = |ty| Type::Action(Box::new(ty));
-        assert!(!signature_instance(
+        assert!(signature_instance(
             &template,
             &signature(action(z.clone()), action(string.clone()))
+        ));
+        assert!(!signature_instance(
+            &template,
+            &signature(action(z.clone()), Type::Optional(Box::new(string.clone())))
         ));
         assert!(!signature_instance(
             &template,

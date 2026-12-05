@@ -138,7 +138,10 @@ impl Machine<'_> {
                     cursor = token.accept(Ok(value))?;
                 }
                 ContextStep::Request(demand, token) => {
-                    return self.enter_context_child(eval, force, demand, token)
+                    let Some(next) = self.enter_context_child(eval, force, demand, token)? else {
+                        return Ok(());
+                    };
+                    cursor = next;
                 }
             }
         }
@@ -150,10 +153,11 @@ impl Machine<'_> {
         force: ReturnSite,
         demand: Demand,
         token: PendingReturn,
-    ) -> R<()> {
+    ) -> R<Option<ContextCursor>> {
         let child_span = token.resume_at;
         let storage =
             resources::reserve_for::<ContextReturn>(1).map_err(|why| error(child_span, why))?;
+        let mut return_shape = None;
         let (function, env, child) = match demand {
             Demand::Force(V::Action(hold)) => {
                 let Action::Block { expr, env: parent } = hold.as_ref() else {
@@ -173,6 +177,15 @@ impl Machine<'_> {
                 // An implicit cursor edge has no authored Execute charge.
                 // The normal block lease performs the two original polls
                 // and checks the active effect depth on every actual force.
+                let inherited = parent.linked_frame().unwrap_or(0);
+                self.check_inherited_evidence(eval, target.function, inherited, child_span)?;
+                self.check_constructor_evidence(
+                    eval,
+                    target.function,
+                    inherited,
+                    false,
+                    child_span,
+                )?;
                 let (env, lease) = enter_block(eval, target, parent.clone(), token.at, false)?;
                 eval.record(Event::VmContextChildEntered);
                 (
@@ -203,35 +216,83 @@ impl Machine<'_> {
                         "invalid checked context callback signature",
                     ));
                 };
-                let target = site.callback.ok_or_else(|| {
-                    invariant(
-                        child_span,
-                        "context demand has no executable callback owner",
-                    )
-                })?;
-                self.check_context_callback(&function, target, signature, child_span)?;
+                let target = if site.is_action_functor() {
+                    if !self.image.code.generic_calls()
+                        || !eval.p.arena.get(site.origin.0).is_some_and(|node| {
+                            matches!(
+                                node.kind,
+                                ExprKind::Call(Target::Contextual(CoreOp::Map, _), _)
+                            )
+                        })
+                    {
+                        return Err(invariant(
+                            child_span,
+                            "Action Functor has no verified map origin",
+                        ));
+                    }
+                    if super::captura::checked_fold_callback(&function, signature, child_span)? {
+                        return Err(invariant(
+                            child_span,
+                            "Action Functor callback needs a nested native force continuation",
+                        ));
+                    }
+                    self.checked_native_callable(eval, &function, signature, child_span)?
+                } else {
+                    let target = site.callback.ok_or_else(|| {
+                        invariant(
+                            child_span,
+                            "context demand has no executable callback owner",
+                        )
+                    })?;
+                    self.check_context_callback(&function, target, signature, child_span)?;
+                    Some(target)
+                };
                 let mark = eval.frames.len();
                 let frame_free = Eval::application_frame_free(&function, 1, Some(output));
+                let arguments = if matches!(&function, V::Fun(fun) if matches!(fun.code, Function::Core(..)))
+                {
+                    eval.record(Event::UnaryValueBuffer);
+                    CallArgs::Owned(vec![argument])
+                } else {
+                    CallArgs::unary(argument)
+                };
                 let pending = eval.prepare_apply(
                     function,
-                    CallArgs::unary(argument),
+                    arguments,
                     Some(CallArgs::unary((**input).clone())),
                     Some((**output).clone()),
                     child_span,
                     None,
                 )?;
-                let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) = pending else {
-                    return Err(invariant(
-                        child_span,
-                        "verified context callback left its admitted call phase",
-                    ));
+                let (body, env) = match pending {
+                    Evaluation::Value(value) if site.is_action_functor() => {
+                        eval.finish_frame_scope(mark, &value, |_| frame_free);
+                        eval.finish_frame_scope(mark, &value, |_| frame_free);
+                        eval.record(Event::VmContextCallbackEntered);
+                        eval.record(Event::VmContextCallbackReturned);
+                        return token.accept(Ok(value)).map(Some);
+                    }
+                    Evaluation::Next(body, env) | Evaluation::Guarded(body, env) => (body, env),
+                    Evaluation::ShapeReturn(body, env, shape) if site.is_action_functor() => {
+                        return_shape = Some(shape);
+                        eval.record(Event::VmShapeCall);
+                        (body, env)
+                    }
+                    _ => {
+                        return Err(invariant(
+                            child_span,
+                            "verified context callback left its admitted call phase",
+                        ))
+                    }
                 };
-                if self.image.body(body) != Some(target) {
-                    return Err(invariant(
-                        child_span,
-                        "verified context callback resolved to another body",
-                    ));
-                }
+                let target = target
+                    .filter(|target| self.image.body(body) == Some(*target))
+                    .ok_or_else(|| {
+                        invariant(
+                            child_span,
+                            "verified context callback resolved to another body",
+                        )
+                    })?;
                 let application_frame_free =
                     frame_free || eval.frame_free_at(&eval.p.node(body).ty, env);
                 eval.record(Event::VmContextCallbackEntered);
@@ -264,7 +325,11 @@ impl Machine<'_> {
                 _storage: storage,
             }),
             child_span,
-        )
+        )?;
+        if let Some(shape) = return_shape {
+            self.hold_shape_return(self.returns.depth(), shape)?;
+        }
+        Ok(None)
     }
 
     pub(super) fn return_context(
