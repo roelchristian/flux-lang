@@ -187,6 +187,29 @@ plan := query.aggregate &key &summary (query.from rows)
     ! print (query.run (query.limit 0n plan))
 "#;
 
+const PROFILE: &str = r#"<< query
+rows := #: .{key := [2z 1z 2z], slot := [3z 4z 5z]}
+key(row:.{key:z,slot:z}):z := + (.key row) 0z
+same(table:#.{key:z,slot:z}):#.{key:z,slot:z} := table
+source := query.from rows
+ordered := query.sort &key 0b (query.reshape &same source)
+!^ =>
+    ! print (query.profile ordered)
+    ! print (query.profile source)
+    ! print (query.profile (query.limit 0n ordered))
+    ! print (query.profile ordered)
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const PROFILE_FAULT: &str = r#"<< query
+rows := #: .{key := [1z 0z]}
+key(row:.{key:z}):z := // 1z (.key row)
+plan := query.sort &key 0b (query.from rows)
+!^ =>
+    ! print "before"
+    ! print (query.profile plan)
+"#;
+
 const SHAPE: &str = r#"<< arr
 << query
 erase(array:[|z]):[|z] := array
@@ -376,6 +399,8 @@ fn generic_query_ordering_preserves_every_work_and_cancellation_boundary() {
     compare(JOIN_FAULT, true, Some(b"before\n"));
     compare(AGGREGATE, true, Some(b"[2 1 0]\n[8 4 6]\n[]\n[8 4 6]\n"));
     compare(AGGREGATE_FAULT, true, Some(b"before\n"));
+    compare(PROFILE, true, None);
+    compare(PROFILE_FAULT, true, Some(b"before\n"));
     let summary_fault = AGGREGATE_FAULT.replace("// 1z (.key row)", "+ (.key row) 0z");
     compare(&summary_fault, true, Some(b"before\n"));
     compare(&mandatory(12), true, Some(b"[3 6 9]\n[3 6 9]\n"));
@@ -399,6 +424,7 @@ fn vm_only_generic_query_ordering_runs_without_recursive_hir() {
         PROJECT.to_owned(),
         JOIN.to_owned(),
         AGGREGATE.to_owned(),
+        PROFILE.to_owned(),
         mandatory(6000),
     ] {
         for optimize in [false, true] {

@@ -25,8 +25,10 @@ struct RowStorage {
 }
 
 mod aggregate;
+pub(super) mod profile;
 mod projection;
 use aggregate::AggregatePending;
+use profile::Profile;
 use projection::ProjectPending;
 
 enum RowPending {
@@ -143,7 +145,7 @@ impl Machine<'_> {
                     eval.invoke_kernel_call(site.origin, &call, self.active.env, args.into_vec())?;
                 return self.put(dest, value, span);
             }
-            CoreOp::QueryMaterialize => {}
+            CoreOp::QueryMaterialize | CoreOp::QueryProfile => {}
             _ => return Err(invariant(span, "invalid verified query operation")),
         }
         let destination = self
@@ -165,13 +167,19 @@ impl Machine<'_> {
                     "generic query demand has no complete callable image",
                 ));
             }
-            let output = eval.type_at(call.result(), self.active.env);
-            let Type::Table(row) = output else {
-                return Err(invariant(
-                    span,
-                    "generic query terminal lost its row witness",
-                ));
-            };
+            let row = if site.operation == CoreOp::QueryProfile {
+                let [input] = call.operands() else {
+                    return Err(invariant(span, "generic query profile lost its operand"));
+                };
+                eval.type_at(&eval.p.node(*input).ty, self.active.env)
+                    .query_row()
+                    .cloned()
+            } else if let Type::Table(row) = eval.type_at(call.result(), self.active.env) {
+                Some(*row)
+            } else {
+                None
+            }
+            .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
             let mut check = |callback: &V, signature: &Type, at| {
                 self.checked_native_callable(eval, callback, signature, at)
                     .is_ok()
@@ -216,12 +224,18 @@ impl Machine<'_> {
         // Same terminal admission before stack reservation and first source.
         eval.tick(span)?;
         eval.record(Event::VmOwnedQueryMaterialize);
+        let profile = (site.operation == CoreOp::QueryProfile)
+            .then(|| Profile::new(plan, eval.fuel.remaining(), span));
         let cursor = if eval.backend == ExecutionBackend::Vm {
             ticket.open_compact_owned(span)?
         } else {
             ticket.open(span)?
         };
         let step = query_step(cursor.step(eval)?, eval)?;
+        let step = match profile {
+            Some(profile) => profile.start(step, eval)?,
+            None => step,
+        };
         self.advance_native(eval, destination, NativeFamily::Query, step, None, span)
     }
 }

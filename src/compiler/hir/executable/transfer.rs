@@ -94,7 +94,7 @@ impl ExecutableModule {
                 ..
             })
             | Callee::Query(QuerySite {
-                operation: CoreOp::QueryMaterialize,
+                operation: CoreOp::QueryMaterialize | CoreOp::QueryProfile,
                 origin,
                 ..
             }) => (origin, 1),

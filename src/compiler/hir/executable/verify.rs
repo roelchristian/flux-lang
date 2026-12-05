@@ -1935,8 +1935,10 @@ impl<'a> Verify<'a> {
                         if self.image.islands
                             && (actual.operation != CoreOp::StreamCollect
                                 || self.checked_stream_site(frame.owner, id).is_none())
-                            && (actual.operation != CoreOp::QueryMaterialize
-                                || self.query_site(id).is_none())
+                            && (!matches!(
+                                actual.operation,
+                                CoreOp::QueryMaterialize | CoreOp::QueryProfile
+                            ) || self.query_site(id).is_none())
                             && (if initializer {
                                 let ir = ExecutionIr::from_prepared(self.source);
                                 startup::initializer_kernel(

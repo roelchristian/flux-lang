@@ -134,7 +134,9 @@ impl CallClaim {
                 DeferredConstruction(None)
             }
             Callee::Native(site) => match site.operation {
-                CoreOp::StreamCollect | CoreOp::QueryMaterialize => LegacyDemand,
+                CoreOp::StreamCollect | CoreOp::QueryMaterialize | CoreOp::QueryProfile => {
+                    LegacyDemand
+                }
                 CoreOp::StreamRange
                 | CoreOp::StreamFrom
                 | CoreOp::StreamMap
@@ -171,7 +173,12 @@ impl CallClaim {
                 VerifiedDemand(site.callback.map(qualify))
             }
             Callee::Stream(site) => DeferredConstruction(site.callback.map(qualify)),
-            Callee::Query(site) if site.operation == CoreOp::QueryMaterialize => {
+            Callee::Query(site)
+                if matches!(
+                    site.operation,
+                    CoreOp::QueryMaterialize | CoreOp::QueryProfile
+                ) =>
+            {
                 VerifiedDemand(site.callback.map(qualify))
             }
             Callee::Query(site) => DeferredConstruction(site.callback.map(qualify)),

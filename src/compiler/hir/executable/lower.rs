@@ -1185,7 +1185,9 @@ impl<'a> Lower<'a> {
                         .or_else(|| StreamSite::admit_generic(self.source, id))?;
                         Callee::Stream(site)
                     }
-                    Target::Builtin(CoreOp::QueryMaterialize) if self.image.generic_calls() => {
+                    Target::Builtin(CoreOp::QueryMaterialize | CoreOp::QueryProfile)
+                        if self.image.generic_calls() =>
+                    {
                         let owner = |body| {
                             let function = *self.bodies.get(&body)?;
                             let decl = self.decls.get(function.0 as usize)?;

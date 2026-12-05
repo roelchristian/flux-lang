@@ -73,6 +73,7 @@ pub(super) enum NativePending {
     LinearStream(super::stream_demand::LinearStreamPending),
     Query(PendingQuery),
     QueryRows(super::query_demand::QueryRowPending),
+    QueryProfile(Box<super::query_demand::profile::ProfilePending>),
     Traversal(TraversalPending),
     Spectral(SpectralPending),
     Map(super::map_demand::MapPending),
@@ -92,6 +93,7 @@ impl NativePending {
                 super::query_demand::query_step(pending.accept(eval, value)?, eval)
             }
             Self::QueryRows(pending) => pending.accept(eval, value),
+            Self::QueryProfile(pending) => pending.accept(eval, value),
             Self::Traversal(pending) => pending.accept(eval, value),
             Self::Spectral(pending) => pending.accept(eval, value),
             Self::Map(pending) => pending.accept(eval, value),

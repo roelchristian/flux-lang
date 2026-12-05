@@ -220,6 +220,31 @@ impl Query {
         })))
     }
 
+    pub(in crate::hir_eval) fn profile_result(
+        &self,
+        eval: &Eval<'_>,
+        before: usize,
+        table: V,
+        span: Span,
+    ) -> R<V> {
+        let V::Table(rows) = &table else {
+            return Err(invariant(span, "query profile materialized no table"));
+        };
+        let count = |count: usize| exact_i128(count as i128, Domain::Natural);
+        Ok(V::named_record(SharedValues::from([
+            (
+                "plan".into(),
+                V::String(
+                    crate::hir_eval::value::Text::adopt(self.describe())
+                        .map_err(|why| error(span, why))?,
+                ),
+            ),
+            ("rows".into(), count(rows.len())),
+            ("work".into(), count(before - eval.fuel.remaining())),
+            ("table".into(), table),
+        ])))
+    }
+
     fn materialize(self: &Rc<Self>, eval: &mut Eval<'_>, span: Span) -> R<V> {
         let ticket = demand::Ticket::prepare(self, None).expect("unrestricted reference plan");
         let mut step = ticket.open(span)?.step(eval)?;
@@ -493,22 +518,7 @@ pub(in crate::hir_eval) fn apply(
         (QueryProfile, [V::Query(input)]) => {
             let before = eval.fuel.remaining();
             let table = input.materialize(eval, span)?;
-            let V::Table(rows) = &table else {
-                return Err(invariant(span, "query profile materialized no table"));
-            };
-            let count = |count: usize| exact_i128(count as i128, Domain::Natural);
-            Ok(V::named_record(SharedValues::from([
-                (
-                    "plan".into(),
-                    V::String(
-                        crate::hir_eval::value::Text::adopt(input.describe())
-                            .map_err(|why| error(span, why))?,
-                    ),
-                ),
-                ("rows".into(), count(rows.len())),
-                ("work".into(), count(before - eval.fuel.remaining())),
-                ("table".into(), table),
-            ])))
+            input.profile_result(eval, before, table, span)
         }
         _ => Err(invariant(span, "invalid checked query operands")),
     }
