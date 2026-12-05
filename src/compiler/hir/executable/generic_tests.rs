@@ -2088,3 +2088,20 @@ fn action_references_preserve_partial_application_and_force_order() {
         b"ready\n4\n5\n9\n2\n7\n9\n2\n7\n[3 1]\ntyped\nok 8\n?1 7\n",
     );
 }
+
+#[test]
+fn grouped_summaries_preserve_callback_order_and_work_at_every_cutoff() {
+    compare_instances(
+        r#"
+<< df
+t := #: .{k:=["b" "a" "b"], x:=[2z 8z 4z], y:=[3z 9z 7z]}
+counts(rows:#.{k:~a,x:z,y:z}):#.{key:~a,value:n} | hash ~a := df.countby &.k rows
+value(r:.{k:s,x:z,y:z}):z := + (.x r) 1z
+!^ =>
+    saved := counts t
+    ! print (.key saved, .value saved)
+    ! print (.value (df.covby &.k &value &.y t))
+"#,
+        b"([b a], [2 1])\n[?1 2 ?1 0]\n",
+    );
+}

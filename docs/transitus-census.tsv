@@ -58,6 +58,7 @@ policy	table-reshape-owned	mixed	Strict action and complete startup images verif
 policy	table-assembly-leaf	native-owned	Checked table construction, extension, collection concatenation, reversal, one-level sequence flattening, and nested-sequence transposition reuse native kernels after verifying column types, disjoint extension labels, and output schemas. Live schema, length, and rectangularity checks retain their authored fault order.	src/compiler/hir/kernel_call/tabular_transport.rs	fn admit_collection_transport(
 policy	relational-set-leaf	native-owned	Verified whole-value distinct and table union check structural Eq, compatible operand types, and exact output layout. The shared native kernels retain first occurrences.	src/compiler/hir/kernel_call.rs	fn admit_set_leaf(
 policy	distinct-by-owned	mixed	Strict keyed distinct verifies the callback and its Hash key, either closed or backed by a checked lexical constraint. The VM invokes the key through the shared native demand machinery and publishes first rows through the canonical grouping cursor.	src/runtime/engine/scalar_vm/distinct_by_demand.rs	fn distinct_by_operation(
+policy	group-summary-owned	mixed	Strict action and complete startup images check grouped reducer selector, capability, and output layout evidence. HIR and the VM share key partitioning, ordered samples, arithmetic and output publication. The VM schedules live callbacks on its checked return stack.	src/runtime/engine/scalar_vm/group_summary_demand.rs	fn group_summary_operation(
 policy	table-select-owned	mixed	Strict images verify eager table projection signatures and output layouts. The shared native row cursor drives callbacks through the VM and retains the schema for empty tables. The existing pure column projection remains available.	src/runtime/engine/scalar_vm/table_select_demand.rs	fn table_select_operation(
 policy	optional-sequence-owned	native-owned	Verified df.fill and df.present preserve the optional payload type and reuse the callback-free native sequence kernel in eager and callable execution.	src/compiler/hir/kernel_call.rs	fn admit_relational_leaf(
 policy	table-describe-owned	native-owned	Verified table descriptions use the existing callback-free inspection kernel, including its column ordering, missing counts, and numeric means. The result schema is independently checked.	src/compiler/hir/kernel_call.rs	(CoreOp::TableDescribeInfo, [table], result, Some(layout)) => {
@@ -175,9 +176,8 @@ operation.CoreOp	core-gap	ContextApply ContextBind ContextCollect ContextPure
 operation.CoreOp	core-gap	ContextTraverse
 operation.CoreOp	core-gap	Default
 operation.CoreOp	core-gap	Execute
-operation.CoreOp	core-gap	Group GroupAll GroupAny GroupCor
-operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
-operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce
+operation.CoreOp	core-gap	Group GroupedReduce
+operation.CoreOp	group-summary-owned	GroupAll GroupAny GroupCor GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin GroupProduct GroupQuantile GroupSd GroupSum GroupVariance
 operation.CoreOp	inclusive-scan-owned	InclusiveScan
 operation.CoreOp	core-gap	Iterate
 operation.CoreOp	spectral-demand	LinEigshApply
@@ -310,6 +310,7 @@ image.Callee	record-update-owned	RecordUpdate
 image.Callee	table-select-owned	TableSelect
 image.Callee	table-reshape-owned	TableReshape
 image.Callee	distinct-by-owned	DistinctBy
+image.Callee	group-summary-owned	GroupSummary
 image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
@@ -348,8 +349,8 @@ native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	action-applicatives-owned	InertContext
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy GroupSummary TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy GroupSummary TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

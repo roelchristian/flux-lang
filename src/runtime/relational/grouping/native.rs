@@ -1,37 +1,42 @@
 //! Native grouped reducers over checked callbacks and schema witnesses.
-use super::{admit_height, Ordered, Tracked};
+use super::{admit_height, MemoryReservation, Ordered, Tracked};
 use crate::hir_eval::resources::SharedValues;
 use crate::hir_eval::{
     as_bool, error, exact_i128, invariant, math::statistical, numeric_identity, order, resources,
     scalar_binary, wide, CoreOp, Domain, Eval, Rc, Span, Table, TableSchema, Type, R, V,
 };
 
-struct Access<'a> {
-    value: &'a V,
-    input: &'a Type,
-    output: &'a Type,
+struct Access {
+    value: V,
+    signature: Type,
     slot: Option<usize>,
 }
 
-impl<'a> Access<'a> {
-    fn new(value: &'a V, ty: &'a Type, table: &Table, span: Span) -> R<Self> {
-        let Type::Fun(input, output) = ty else {
+impl Access {
+    fn new(value: &V, ty: &Type, table: &Table, span: Span) -> R<Self> {
+        if !matches!(ty, Type::Fun(..)) {
             return Err(invariant(
                 span,
                 "grouped callback needs a checked unary type",
             ));
-        };
+        }
         let slot = if resources::optimized() && table.columnar() {
             table.projection_slot(value)
         } else {
             None
         };
         Ok(Self {
-            value,
-            input,
-            output,
+            value: value.clone(),
+            signature: ty.clone(),
             slot,
         })
+    }
+
+    fn output(&self) -> &Type {
+        let Type::Fun(_, output) = &self.signature else {
+            unreachable!("checked grouped callback")
+        };
+        output
     }
 
     fn select(&self, table: &Table, row: usize, span: Span) -> R<V> {
@@ -44,38 +49,20 @@ impl<'a> Access<'a> {
             .ok_or_else(|| invariant(span, "checked grouped column cell is absent"))
     }
 
-    fn evaluate(&self, table: &Table, row: usize, eval: &mut Eval<'_>, span: Span) -> R<V> {
-        if self.slot.is_some() {
-            // Match the strict ordinary projection application tick.
-            eval.tick(span)?;
-            return self.select(table, row, span);
-        }
-        let value = table
-            .get_tracked(row, span)?
-            .ok_or_else(|| invariant(span, "checked grouped table row is absent"))?;
-        self.apply(value, eval, span)
-    }
-
-    fn apply(&self, row: V, eval: &mut Eval<'_>, span: Span) -> R<V> {
-        eval.apply_unary(
-            self.value.clone(),
-            row,
-            self.input.clone(),
-            self.output.clone(),
-            span,
-        )
+    fn demand(&self, row: V) -> SummaryStep<'_> {
+        SummaryStep::Call(&self.value, &self.signature, row)
     }
 }
 
-struct Call<'a> {
-    table: &'a Table,
-    key: Access<'a>,
-    values: [Option<Access<'a>>; 2],
-    probability: Option<(&'a V, &'a Type)>,
+struct Call {
+    table: Rc<Table>,
+    key: Access,
+    values: [Option<Access>; 2],
+    probability: Option<(V, Type)>,
 }
 
-impl<'a> Call<'a> {
-    fn new(op: CoreOp, args: &'a [V], types: &'a [Type], span: Span) -> R<Self> {
+impl Call {
+    fn new(op: CoreOp, args: &[V], types: &[Type], span: Span) -> R<Self> {
         use CoreOp::*;
         let Some(V::Table(table)) = args.last() else {
             return Err(invariant(span, "grouped reducer requires a checked table"));
@@ -105,11 +92,17 @@ impl<'a> Call<'a> {
             None
         };
         Ok(Self {
-            table,
+            table: table.clone(),
             key,
             values: [first, second],
-            probability: has_p.then(|| (&args[0], &types[0])),
+            probability: has_p.then(|| (args[0].clone(), types[0].clone())),
         })
+    }
+
+    fn row(&self, row: usize, span: Span) -> R<V> {
+        self.table
+            .get_tracked(row, span)?
+            .ok_or_else(|| invariant(span, "checked grouped table row is absent"))
     }
 }
 
@@ -120,31 +113,41 @@ struct Bounds {
     next: usize,
 }
 
+struct Keys {
+    ordered: Ordered<Bounds>,
+    membership: Option<Tracked<usize>>,
+    next: usize,
+}
+
 struct Groups {
     keys: Tracked<(V, Bounds)>,
     rows: Option<Tracked<usize>>,
 }
 
-impl Groups {
-    fn build(call: &Call<'_>, need_rows: bool, eval: &mut Eval<'_>, span: Span) -> R<Self> {
-        let n = call.table.len();
+impl Keys {
+    fn new(n: usize, need_rows: bool, span: Span) -> R<Self> {
         admit_height(n, span)?;
-        let mut ordered = Ordered::new();
-        let mut membership = if need_rows {
-            Some(Tracked::exact(n, span)?)
-        } else {
-            None
-        };
-        for row in 0..n {
-            let key = call.key.evaluate(call.table, row, eval, span)?;
-            let group = ordered.bucket(key, Bounds::default, span)?;
-            ordered.entries.items[group].1.count += 1;
-            if let Some(membership) = &mut membership {
-                membership.items.push(group);
-            }
+        Ok(Self {
+            ordered: Ordered::new(),
+            membership: need_rows.then(|| Tracked::exact(n, span)).transpose()?,
+            next: 0,
+        })
+    }
+
+    fn accept(&mut self, key: V, span: Span) -> R<()> {
+        let group = self.ordered.bucket(key, Bounds::default, span)?;
+        self.ordered.entries.items[group].1.count += 1;
+        if let Some(membership) = &mut self.membership {
+            membership.items.push(group);
         }
-        let mut keys = ordered.into_entries();
-        let rows = if let Some(membership) = membership {
+        self.next += 1;
+        Ok(())
+    }
+
+    fn finish(self, eval: &mut Eval<'_>, span: Span) -> R<Groups> {
+        let mut keys = self.ordered.into_entries();
+        let rows = if let Some(membership) = self.membership {
+            let n = self.next;
             eval.charge_work(n, span)?;
             let mut start = 0;
             for (_, bounds) in &mut keys.items {
@@ -167,7 +170,7 @@ impl Groups {
         } else {
             None
         };
-        Ok(Self { keys, rows })
+        Ok(Groups { keys, rows })
     }
 }
 
@@ -254,50 +257,10 @@ struct Samples {
 }
 
 impl Samples {
-    fn collect(call: &Call<'_>, rows: &[usize], eval: &mut Eval<'_>, span: Span) -> R<Self> {
-        let [Some(first), second] = &call.values else {
-            return Err(invariant(span, "missing checked grouped callback"));
-        };
-        let mut result = Self {
-            first: Tracked::exact(rows.len(), span)?,
-            second: second
-                .as_ref()
-                .map(|_| Tracked::exact(rows.len(), span))
-                .transpose()?,
-        };
-        for &row in rows {
-            // Both callbacks, if present, consume the same logical row.
-            // Materialize once if an arbitrary callback needs it; a
-            // checked projection never forces a row record.
-            let mut materialized = None;
-            for (access, output) in std::iter::once((first, &mut result.first))
-                .chain(second.as_ref().zip(result.second.as_mut()))
-            {
-                let value = if access.slot.is_some() {
-                    access.evaluate(call.table, row, eval, span)?
-                } else {
-                    if materialized.is_none() {
-                        materialized =
-                            Some(call.table.get_tracked(row, span)?.ok_or_else(|| {
-                                invariant(span, "checked grouped table row is absent")
-                            })?);
-                    }
-                    access.apply(
-                        materialized.as_ref().expect("row cached").clone(),
-                        eval,
-                        span,
-                    )?
-                };
-                output.items.push(value);
-            }
-        }
-        Ok(result)
-    }
-
     fn statistics(
         self,
         stat: CoreOp,
-        call: &Call<'_>,
+        call: &Call,
         output_type: &Type,
         eval: &mut Eval<'_>,
         span: Span,
@@ -310,17 +273,17 @@ impl Samples {
         } = first;
         let mut args = Vec::new();
         let mut types = Vec::new();
-        if let Some((p, ty)) = call.probability {
+        if let Some((p, ty)) = &call.probability {
             args.push(p.clone());
             types.push(ty.clone());
         }
         args.push(V::Sequence(items.into()));
         let first = call.values[0].as_ref().expect("validated");
-        types.push(Type::Seq(Box::new(first.output.clone())));
+        types.push(Type::Seq(Box::new(first.output().clone())));
         let _second_lease = if let Some(Tracked { items, memory, .. }) = second {
             args.push(V::Sequence(items.into()));
             let second = call.values[1].as_ref().expect("validated second sample");
-            types.push(Type::Seq(Box::new(second.output.clone())));
+            types.push(Type::Seq(Box::new(second.output().clone())));
             Some(memory)
         } else {
             None
@@ -329,47 +292,166 @@ impl Samples {
     }
 }
 
-fn reduce(
-    op: CoreOp,
-    call: &Call<'_>,
-    rows: &[usize],
-    output_type: &Type,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<V> {
-    if let Some(stat) = stat_operation(op) {
-        return Samples::collect(call, rows, eval, span)?.statistics(
-            stat,
-            call,
-            output_type,
-            eval,
-            span,
-        );
+struct SampleGroup {
+    key: V,
+    next: usize,
+    end: usize,
+    selector: usize,
+    materialized: Option<V>,
+    samples: Samples,
+}
+
+impl SampleGroup {
+    fn new(key: V, bounds: Bounds, paired: bool, span: Span) -> R<Self> {
+        Ok(Self {
+            key,
+            next: bounds.start,
+            end: bounds.next,
+            selector: 0,
+            materialized: None,
+            samples: Samples {
+                first: Tracked::exact(bounds.count, span)?,
+                second: paired
+                    .then(|| Tracked::exact(bounds.count, span))
+                    .transpose()?,
+            },
+        })
     }
-    let accessor = call.values[0].as_ref().expect("checked unary reducer");
-    if accessor.slot.is_some() {
-        // Column selection on a checked table is total. Preserve the
-        // ordinary callback work before starting any checked arithmetic.
-        eval.charge_work(rows.len(), span)?;
-        eval.charge_work(rows.len(), span)?;
-        return stream(
-            op,
-            rows.iter()
-                .map(|row| accessor.select(call.table, *row, span)),
-            output_type,
-            span,
-        );
+
+    fn accept(&mut self, value: V) {
+        if self.selector == 0 {
+            self.samples.first.items.push(value);
+            if self.samples.second.is_some() {
+                self.selector = 1;
+                return;
+            }
+        } else {
+            self.samples
+                .second
+                .as_mut()
+                .expect("paired sample")
+                .items
+                .push(value);
+        }
+        self.next += 1;
+        self.selector = 0;
+        self.materialized = None;
     }
-    // A later user callback, including its admission failure, precedes
-    // earlier-sample arithmetic or ordering errors in this group's fold.
-    let sample = Samples::collect(call, rows, eval, span)?;
-    eval.charge_work(rows.len(), span)?;
-    stream(
-        op,
-        sample.first.items.into_iter().map(Ok),
-        output_type,
-        span,
-    )
+
+    fn next_callback<'a>(
+        &mut self,
+        call: &'a Call,
+        rows: &[usize],
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<Option<SummaryStep<'a>>> {
+        while self.next < self.end {
+            let row = rows[self.next];
+            let access = call.values[self.selector]
+                .as_ref()
+                .expect("checked sample selector");
+            if access.slot.is_some() {
+                eval.tick(span)?;
+                self.accept(access.select(&call.table, row, span)?);
+            } else {
+                // Pair selectors evaluate left to right on the same row.
+                let value = if let Some(value) = &self.materialized {
+                    value.clone()
+                } else {
+                    let value = call.row(row, span)?;
+                    self.materialized = Some(value.clone());
+                    value
+                };
+                return Ok(Some(access.demand(value)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn finish(
+        self,
+        op: CoreOp,
+        call: &Call,
+        output: &Type,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<(V, V)> {
+        let value = if let Some(stat) = stat_operation(op) {
+            self.samples.statistics(stat, call, output, eval, span)?
+        } else {
+            // Read all callbacks before any checked arithmetic or ordering.
+            eval.charge_work(self.samples.first.items.len(), span)?;
+            stream(
+                op,
+                self.samples.first.items.into_iter().map(Ok),
+                output,
+                span,
+            )?
+        };
+        Ok((self.key, value))
+    }
+}
+
+struct Summaries {
+    keys: std::vec::IntoIter<(V, Bounds)>,
+    key_memory: Vec<MemoryReservation>,
+    rows: Option<Tracked<usize>>,
+    results: Tracked<(V, V)>,
+    sample: Option<SampleGroup>,
+}
+
+impl Summaries {
+    fn next_callback<'a>(
+        &mut self,
+        op: CoreOp,
+        call: &'a Call,
+        output: &Type,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<Option<SummaryStep<'a>>> {
+        loop {
+            let rows = self.rows.as_ref().map(|rows| rows.items.as_slice());
+            if let Some(sample) = &mut self.sample {
+                if let Some(step) =
+                    sample.next_callback(call, rows.expect("sample group rows"), eval, span)?
+                {
+                    return Ok(Some(step));
+                }
+                self.results.items.push(
+                    self.sample
+                        .take()
+                        .expect("collected sample")
+                        .finish(op, call, output, eval, span)?,
+                );
+            }
+            let Some((key, bounds)) = self.keys.next() else {
+                return Ok(None);
+            };
+            let Some(rows) = rows else {
+                self.results.items.push((key, count(bounds.count, span)?));
+                continue;
+            };
+            let first = call.values[0].as_ref().expect("checked grouped selector");
+            if stat_operation(op).is_none() && first.slot.is_some() {
+                // Total column reads can stream after charging the callback and fold work.
+                eval.charge_work(bounds.count, span)?;
+                eval.charge_work(bounds.count, span)?;
+                let values = rows[bounds.start..bounds.next]
+                    .iter()
+                    .map(|row| first.select(&call.table, *row, span));
+                self.results
+                    .items
+                    .push((key, stream(op, values, output, span)?));
+            } else {
+                self.sample = Some(SampleGroup::new(
+                    key,
+                    bounds,
+                    call.values[1].is_some(),
+                    span,
+                )?);
+            }
+        }
+    }
 }
 
 fn finish(results: Tracked<(V, V)>, schema: Rc<TableSchema>, span: Span) -> R<V> {
@@ -400,6 +482,146 @@ fn finish(results: Tracked<(V, V)>, schema: Rc<TableSchema>, span: Span) -> R<V>
     Table::try_from_rows(rows, schema, span)
 }
 
+pub(in crate::hir_eval) enum SummaryStep<'a> {
+    Done(V),
+    Call(&'a V, &'a Type, V),
+}
+
+// The cursor is inline for eager execution and reserved as one block when parked.
+#[allow(clippy::large_enum_variant)]
+enum Pass {
+    Keys(Keys),
+    Summaries(Summaries),
+    Finished,
+}
+
+pub(in crate::hir_eval) struct SummaryCursor {
+    op: CoreOp,
+    call: Call,
+    schema: Rc<TableSchema>,
+    pass: Pass,
+    span: Span,
+}
+
+impl SummaryCursor {
+    pub(in crate::hir_eval) fn new(
+        op: CoreOp,
+        args: &[V],
+        inputs: &[Type],
+        schema: Rc<TableSchema>,
+        span: Span,
+    ) -> R<Self> {
+        if !matches!(schema.as_ref(), TableSchema::Named(fields)
+            if matches!(fields.as_slice(), [(key, _), (value, _)] if key == "key" && value == "value"))
+        {
+            return Err(invariant(span, "invalid checked grouped reducer schema"));
+        }
+        let call = Call::new(op, args, inputs, span)?;
+        let keys = Keys::new(call.table.len(), op != CoreOp::GroupCount, span)?;
+        Ok(Self {
+            op,
+            call,
+            schema,
+            pass: Pass::Keys(keys),
+            span,
+        })
+    }
+
+    pub(in crate::hir_eval) fn owned_types(&self) -> impl Iterator<Item = &Type> {
+        std::iter::once(&self.call.key.signature)
+            .chain(
+                self.call
+                    .values
+                    .iter()
+                    .flatten()
+                    .map(|value| &value.signature),
+            )
+            .chain(self.call.probability.iter().map(|(_, ty)| ty))
+    }
+
+    pub(in crate::hir_eval) fn accept(&mut self, value: V) -> R<()> {
+        match &mut self.pass {
+            Pass::Keys(keys) => keys.accept(value, self.span),
+            Pass::Summaries(summaries) => {
+                let sample = summaries.sample.as_mut().ok_or_else(|| {
+                    invariant(self.span, "grouped reduction is not waiting for a sample")
+                })?;
+                sample.accept(value);
+                Ok(())
+            }
+            Pass::Finished => Err(invariant(self.span, "grouped reduction has finished")),
+        }
+    }
+
+    pub(in crate::hir_eval) fn step(&mut self, eval: &mut Eval<'_>) -> R<SummaryStep<'_>> {
+        let span = self.span;
+        let TableSchema::Named(fields) = self.schema.as_ref() else {
+            unreachable!("checked grouped reducer")
+        };
+        let output = &fields[1].1;
+        if let Pass::Keys(keys) = &mut self.pass {
+            while keys.next < self.call.table.len() {
+                if self.call.key.slot.is_none() {
+                    return Ok(self.call.key.demand(self.call.row(keys.next, span)?));
+                }
+                eval.tick(span)?;
+                keys.accept(
+                    self.call.key.select(&self.call.table, keys.next, span)?,
+                    span,
+                )?;
+            }
+            let Pass::Keys(keys) = std::mem::replace(&mut self.pass, Pass::Finished) else {
+                unreachable!("checked grouped key pass")
+            };
+            let Groups { keys, rows } = keys.finish(eval, span)?;
+            if keys.items.is_empty() && self.op == CoreOp::GroupQuantile {
+                // An empty input still validates the quantile probability.
+                Samples {
+                    first: Tracked::new(),
+                    second: None,
+                }
+                .statistics(
+                    CoreOp::StatQuantile,
+                    &self.call,
+                    output,
+                    eval,
+                    span,
+                )?;
+            }
+            eval.charge_work(keys.items.len(), span)?;
+            self.pass = Pass::Summaries(Summaries {
+                results: Tracked::exact(keys.items.len(), span)?,
+                keys: keys.items.into_iter(),
+                key_memory: keys.memory,
+                rows,
+                sample: None,
+            });
+        }
+        let Pass::Summaries(summaries) = &mut self.pass else {
+            return Err(invariant(span, "grouped reduction has finished"));
+        };
+        if let Some(step) = summaries.next_callback(self.op, &self.call, output, eval, span)? {
+            return Ok(step);
+        }
+        let Pass::Summaries(Summaries {
+            results,
+            key_memory,
+            rows,
+            ..
+        }) = std::mem::replace(&mut self.pass, Pass::Finished)
+        else {
+            unreachable!("checked grouped summary pass")
+        };
+        drop(key_memory);
+        drop(rows);
+        Ok(SummaryStep::Done(finish(
+            results,
+            self.schema.clone(),
+            span,
+        )?))
+    }
+}
+
 pub(in crate::hir_eval) fn apply_native(
     op: CoreOp,
     args: &[V],
@@ -413,48 +635,23 @@ pub(in crate::hir_eval) fn apply_native(
         .cloned()
         .or_else(|| eval.p.instance_schema(output))
         .ok_or_else(|| invariant(span, "missing checked grouped reducer schema"))?;
-    let TableSchema::Named(fields) = schema.as_ref() else {
-        return Err(invariant(span, "native grouped reducers return named rows"));
-    };
-    let [(key_name, _), (value_name, value_type)] = fields.as_slice() else {
-        return Err(invariant(
-            span,
-            "native grouped reducer needs two named columns",
-        ));
-    };
-    if key_name != "key" || value_name != "value" {
-        return Err(invariant(span, "invalid checked grouped reducer labels"));
-    }
-    let call = Call::new(op, args, inputs, span)?;
-    let by_count = op == CoreOp::GroupCount;
-    let Groups { keys, rows } = Groups::build(&call, !by_count, eval, span)?;
-    if keys.items.is_empty() && op == CoreOp::GroupQuantile {
-        // Preserve the quantile probability contract on an empty table
-        // without fabricating a key or a representative group.
-        Samples {
-            first: Tracked::new(),
-            second: None,
+    let mut cursor = SummaryCursor::new(op, args, inputs, schema, span)?;
+    loop {
+        match cursor.step(eval)? {
+            SummaryStep::Done(result) => return Ok(result),
+            SummaryStep::Call(callback, Type::Fun(input, output), row) => {
+                let value = eval.apply_unary(
+                    callback.clone(),
+                    row,
+                    input.as_ref().clone(),
+                    output.as_ref().clone(),
+                    span,
+                )?;
+                cursor.accept(value)?;
+            }
+            SummaryStep::Call(..) => {
+                return Err(invariant(span, "invalid checked grouped callback"))
+            }
         }
-        .statistics(CoreOp::StatQuantile, &call, value_type, eval, span)?;
     }
-    eval.charge_work(keys.items.len(), span)?;
-    let mut results = Tracked::exact(keys.items.len(), span)?;
-    for (key, bounds) in keys.items {
-        let value = if let Some(rows) = &rows {
-            reduce(
-                op,
-                &call,
-                &rows.items[bounds.start..bounds.next],
-                value_type,
-                eval,
-                span,
-            )?
-        } else {
-            count(bounds.count, span)?
-        };
-        results.items.push((key, value));
-    }
-    drop(keys.memory);
-    drop(rows);
-    finish(results, schema, span)
 }

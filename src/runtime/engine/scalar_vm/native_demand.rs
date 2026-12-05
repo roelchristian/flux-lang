@@ -39,6 +39,7 @@ pub(super) enum NativeFamily {
     TableSelect,
     TableReshape,
     DistinctBy,
+    GroupSummary,
 }
 
 impl NativeFamily {
@@ -69,6 +70,7 @@ impl NativeFamily {
             Self::TableSelect => Event::VmTableSelectCallbackEnter,
             Self::TableReshape => Event::VmTableReshapeCallbackEnter,
             Self::DistinctBy => Event::VmDistinctByCallbackEnter,
+            Self::GroupSummary => Event::VmGroupSummaryCallbackEnter,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackEnter,
         }
     }
@@ -99,6 +101,7 @@ impl NativeFamily {
             Self::TableSelect => Event::VmTableSelectCallbackReturn,
             Self::TableReshape => Event::VmTableReshapeCallbackReturn,
             Self::DistinctBy => Event::VmDistinctByCallbackReturn,
+            Self::GroupSummary => Event::VmGroupSummaryCallbackReturn,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackReturn,
         }
     }
@@ -130,6 +133,7 @@ impl NativeFamily {
             Self::TableSelect => Event::VmTableSelectPublication,
             Self::TableReshape => Event::VmTableReshapePublication,
             Self::DistinctBy => Event::VmDistinctByPublication,
+            Self::GroupSummary => Event::VmGroupSummaryPublication,
             Self::RecordUpdate => Event::VmRecordUpdatePublication,
         }
     }
@@ -169,6 +173,7 @@ pub(super) enum NativePending {
     TableReshape(super::table_reshape_demand::ReshapePending),
     Pivot(Box<super::table_reshape_demand::PivotPending>),
     DistinctBy(Box<super::distinct_by_demand::DistinctByPending>),
+    GroupSummary(super::group_summary_demand::SummaryPending),
     RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
 }
 
@@ -210,6 +215,7 @@ impl NativePending {
             Self::TableReshape(pending) => pending.accept(eval, value),
             Self::Pivot(pending) => pending.accept(eval, value),
             Self::DistinctBy(pending) => pending.accept(eval, value),
+            Self::GroupSummary(pending) => pending.accept(eval, value),
             Self::RecordUpdate(update, span) => {
                 Ok(NativeStep::Done(update.finish(value, eval, span)?))
             }
@@ -469,6 +475,7 @@ impl NativeReturn {
             NativeFamily::TableSelect => "table_select",
             NativeFamily::TableReshape => "table_reshape",
             NativeFamily::DistinctBy => "distinct_by",
+            NativeFamily::GroupSummary => "group_summary",
         }
     }
 }

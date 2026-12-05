@@ -63,6 +63,7 @@ mod dictionary_demand;
 mod distinct_by_demand;
 mod dyadic_demand;
 mod filter_demand;
+mod group_summary_demand;
 mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
@@ -281,6 +282,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::TableSelect(_)
                     | Callee::TableReshape(_)
                     | Callee::DistinctBy(_)
+                    | Callee::GroupSummary(_)
             ) || matches!(call.callee, Callee::Context(site) if site.is_dynamic_action())
                 || matches!(call.callee, Callee::Stream(site) if site.generic)
                 || matches!(call.callee, Callee::Query(site) if site.generic)
@@ -1776,6 +1778,7 @@ impl<'a> Machine<'a> {
                             Callee::TableSelect(_) => "table_select",
                             Callee::TableReshape(_) => "table_reshape",
                             Callee::DistinctBy(_) => "distinct_by",
+                            Callee::GroupSummary(_) => "group_summary",
                             Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
@@ -2226,6 +2229,10 @@ impl<'a> Machine<'a> {
                         Callee::DistinctBy(site) => {
                             scope.builtin = true;
                             self.distinct_by_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::GroupSummary(site) => {
+                            scope.builtin = true;
+                            self.group_summary_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::TableReshape(site) => {
                             scope.builtin = true;
