@@ -444,6 +444,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_record_update_callback_entries,
                 metrics.vm_table_select_callback_entries,
                 metrics.vm_table_reshape_callback_entries,
+                metrics.vm_pairwise_callback_entries,
                 metrics.vm_distinct_by_callback_entries,
                 metrics.vm_seeded_prefix_entries,
                 metrics.vm_seeded_element_entries,
@@ -503,6 +504,15 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         ),
         ("distinct_by_published", metrics.vm_distinct_by_publications),
         ("table_select_owned", metrics.vm_table_select_owned),
+        (
+            "pairwise_callback_entered",
+            metrics.vm_pairwise_callback_entries,
+        ),
+        (
+            "pairwise_callback_returned",
+            metrics.vm_pairwise_callback_returns,
+        ),
+        ("pairwise_published", metrics.vm_pairwise_publications),
         ("table_reshape_owned", metrics.vm_table_reshape_owned),
         (
             "table_reshape_callback_entered",

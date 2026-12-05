@@ -67,6 +67,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "source\n[2 5]\nsource\n[]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/dense-pairwise.flx"),
+                0,
+                "array [2 3] [13 14 15 23 24 25]\narray [2 3] [13 14 15 23 24 25]\narray [0] []\narray [2] [71 72]\narray [2] [6 6]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

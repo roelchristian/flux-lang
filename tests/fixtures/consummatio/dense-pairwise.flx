@@ -1,0 +1,13 @@
+<< arr
+combine(x:z,y:z):z := + (* x 10z) y
+curried(x:z):z -> z := \y -> - x y
+zip(a:array[z],b:array[z]):array[z] := arr.zip &combine a b
+left := #* [2n 1n] [1z 2z]
+right := #* [1n 3n] [3z 4z 5z]
+zipped := zip left right
+!^ =>
+    ! print zipped
+    ! print (arr.outer &combine (#* [2n] [1z 2z]) (#* [3n] [3z 4z 5z]))
+    ! print (arr.zip &combine (#* [0n] []) (#* [1n] [9z]))
+    ! print (arr.outer &combine (#* [] [7z]) (#* [2n] [1z 2z]))
+    ! print (arr.zip &curried (#* [2n] [8z 9z]) (#* [2n] [2z 3z]))
