@@ -315,6 +315,13 @@ only after success. The VM tracks owned parent headers while paused,
 where the synchronous HIR evaluator borrows those headers. Physical
 memory qualification remains open.
 
+Strict images own `rec.merge` for disjoint closed rows and for an open
+row combined with a closed empty row. The shared record kernel retains
+the actual left-then-right layout and charges work before publishing the
+new record. Checked eager initializers use the same admission proof as
+action bodies. Adding a nonempty prefix to an open right row still needs
+proof that its residual fields exclude the prefix labels.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

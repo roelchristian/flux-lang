@@ -133,6 +133,54 @@ pub(crate) struct NativeKernelSite {
 }
 
 impl NativeKernelSite {
+    /// A checked merge uses one post-operand kernel for both layouts.
+    pub(crate) fn admit_record_merge(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        strict: bool,
+    ) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [left, right] = call.operands() else {
+            return None;
+        };
+        let program = ir.program();
+        let inputs = [&program.node(*left).ty, &program.node(*right).ty];
+        let [Type::Record(left), Type::Record(right)] = inputs else {
+            return None;
+        };
+        // A nonempty left prefix needs independent evidence that the
+        // unknown right fields cannot contain any of its labels.
+        if call.operation() != CoreOp::RecMerge
+            || call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || call.result() != &call.source.ty
+            || !call.source_operation_matches(ir)
+            || !strict && (left.tail.is_some() || right.tail.is_some())
+            || right.tail.is_some() && !left.fields.is_empty()
+            || !left
+                .fields
+                .iter()
+                .chain(&right.fields)
+                .all(|(_, field)| Self::leaf_type_domain(field, strict))
+        {
+            return None;
+        }
+        super::validate::records::signature(
+            program,
+            CoreOp::RecMerge,
+            &inputs,
+            call.result(),
+            Some(call.operands()),
+            call.span(),
+        )
+        .ok()?;
+        Some(Self {
+            origin,
+            operation: CoreOp::RecMerge,
+            family: KernelFamily::Leaf,
+        })
+    }
+
     /// Verified named lens operations and checked field removal.
     pub(crate) fn admit_record_lens(
         ir: ExecutionIr<'_>,
@@ -295,6 +343,9 @@ impl NativeKernelSite {
 
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
+        if operation == CoreOp::RecMerge {
+            return Self::admit_record_merge(ir, origin, false);
+        }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.
         // Callback freedom alone does not establish that boundary.

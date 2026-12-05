@@ -1726,6 +1726,11 @@ impl ExecutableModule {
                     super::NativeKernelSite::admit_composed_rows(ir, source)
                 }
             })
+            .or_else(|| {
+                strict_lenses
+                    .then(|| super::NativeKernelSite::admit_record_merge(ir, source, true))
+                    .flatten()
+            })
             .or_else(|| self.record_lens_site(ir, source, strict_lenses))
             .or_else(|| super::NativeKernelSite::admit_leaf(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))

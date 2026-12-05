@@ -530,6 +530,65 @@ fn open_row_removal_rejects_unwitnessed_exclusions_and_changed_residuals() {
 }
 
 #[test]
+fn record_merge_preserves_order_and_work() {
+    compare_instances(
+        r#"
+<< rec
+merged := rec.merge .{ x := 1z } .{ z := 3z, y := 2z }
+keep(row) := rec.merge row .{}
+keep_right(row) := rec.merge .{} row
+!^ =>
+    ! print merged
+    ! print (keep .{ b := 2z, a := 1z })
+    ! print (keep_right .{ y := "text", x := 1b })
+"#,
+        b"{x := 1; z := 3; y := 2}\n{b := 2; a := 1}\n{y := text; x := 1b}\n",
+    );
+}
+
+#[test]
+fn record_merge_requires_disjoint_fields_and_a_checked_residual() {
+    let parsed = parser::parse(
+        "<< rec\nmerge(row) := rec.merge row .{}\nprefix(row) := rec.merge .{ x := 1z } row",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let mut calls = source
+        .arena
+        .iter()
+        .enumerate()
+        .filter_map(|(position, node)| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::RecMerge), _)
+            )
+            .then_some(ExprId(position))
+        });
+    let keep = calls.next().unwrap();
+    let prefix = calls.next().unwrap();
+    assert!(calls.next().is_none());
+    let admit = |source: &HirProgram, id, strict| {
+        super::super::NativeKernelSite::admit_record_merge(
+            ExecutionIr::from_prepared(source),
+            id,
+            strict,
+        )
+        .is_some()
+    };
+    assert!(admit(source, keep, true));
+    assert!(!admit(source, keep, false));
+    assert!(!admit(source, prefix, true));
+
+    let mut forged = source.clone();
+    let Type::Record(row) = &mut forged.arena[keep.0].ty else {
+        unreachable!()
+    };
+    row.tail = Some(u32::MAX);
+    assert!(!admit(&forged, keep, true));
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"
