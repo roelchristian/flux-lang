@@ -1394,3 +1394,56 @@ fn reditus_witnesses_vm_calls_while_the_block_lease_is_pending() {
         }
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn audit_preserves_logical_charges_on_eager_and_root_faults() {
+    let dir = TempDir::new("fault-charge-audit");
+    dir.write("wire.txt", "abc");
+    dir.write("eager.flx", "broken := // 1z 0z\n! =>\n    ()\n");
+    dir.write(
+        "root.flx",
+        "<< io\n!^ =>\n    value := ^? ! io.read \"wire.txt\"\n    ! print value\n    ! print (// 1z 0z)\n",
+    );
+
+    for (source, expected_stdout, input_bytes) in [
+        ("eager.flx", b"".as_slice(), 0),
+        ("root.flx", b"abc\n".as_slice(), 3),
+    ] {
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{source}-{optimize}-{backend}.jsonl"));
+                let invoke = || {
+                    let mut cmd = flux();
+                    cmd.current_dir(dir.path())
+                        .args(["--backend", backend, "profile", source])
+                        .env("FLUX_OPTIMIZE", optimize);
+                    cmd
+                };
+                let ordinary = invoke().output().unwrap();
+                let audited = invoke()
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                assert_eq!(audited.status.code(), Some(1));
+                assert_eq!(audited.status, ordinary.status);
+                assert_eq!(audited.stdout, expected_stdout);
+                assert_eq!(audited.stdout, ordinary.stdout);
+                assert_eq!(audited.stderr, ordinary.stderr);
+                assert!(String::from_utf8_lossy(&audited.stderr).contains("division by zero"));
+                let rows = read(&proof);
+                let [row] = rows.as_slice() else {
+                    panic!("expected one audit observation: {rows:?}");
+                };
+                assert_eq!(row["backend"], backend);
+                let charges = &row["logical_charges"];
+                assert!(charges["work_units"].as_u64().unwrap() > 0);
+                assert_eq!(charges["input_bytes"], input_bytes);
+                assert_eq!(charges["output_bytes"], expected_stdout.len());
+                (audited.stderr, charges.clone())
+            };
+            assert_eq!(run("hir", "observe"), run("vm", "strict"));
+        }
+    }
+}

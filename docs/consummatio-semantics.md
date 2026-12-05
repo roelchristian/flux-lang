@@ -62,20 +62,22 @@ plus its independent backend audit. The comparator checks:
 - Exit status and complete source-attributed diagnostics, including ordered
   effect prefixes before a failure. Both arms use the same physical source
   file in the same working directory. No path or span is stripped.
-- Equal logical work, input bytes and output bytes from successful resource
-  profiles, and unchanged status/output between ordinary CLI and profile.
+- Equal logical work, input bytes and output bytes in the current HIR and
+  VM audit records, including faults. Successful profile counters must
+  match the audit, and the CLI and profile must agree on status, output
+  and charges.
 - Positive HIR-only execution with reference observation, and strict VM
   execution with zero HIR entries, fallbacks, unsupported routes or refused
   reference entries. The existing Transitus schema-2 validators also require
   a complete empty VM reference trace. Identical refusals, missing sidecars,
   malformed counters and timeouts cannot pass.
 
-Physical allocations and process RSS are not logical charges. Profile
-counters are available only after successful execution; budgeted failures
-compare exact diagnostics and ordered output, not an invented failed-run
-work counter. Cancellation, changing host grants, historical-oracle checks
-and exhaustive language coverage remain explicit unqualified dimensions in
-every current-only receipt and must be established by the other contract gates.
+Physical allocations and process RSS are measured separately. The audit
+snapshots the active resource ledgers when the evaluator finishes or
+unwinds. Failed runs keep the authored diagnostic and effect prefix on
+the ordinary profile route. The pinned historical CLI exposes logical
+counters only for successful profiles. Cancellation, changing host grants,
+and exhaustive language coverage still require separate evidence.
 
 The optional historical arm requires a binary distinct from the candidate
 and an actual `flux-ferrum-build-v1` receipt naming the pinned
@@ -142,7 +144,8 @@ only is `not-run`. Exit status is 0 for `pass`/`not-run` and 1 for
 
 Each executed row also reports `evidence_status` and
 `unqualified_evidence`. Equal outputs with absent, malformed or truncated
-audit evidence, or missing successful profile counters, are unqualified.
+audit evidence, missing charge counters, or missing successful profile
+counters are unqualified.
 Structurally validated positive forbidden counters establish failed
 ownership. An observed difference and a separate proof gap remain visible
 together: the row fails and its evidence is still explicitly unqualified.

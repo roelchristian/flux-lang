@@ -4,7 +4,10 @@ use super::{
     audit_trace as trace,
     measure::{Counters, ExecutionMetrics},
 };
-use crate::hir::{ExprId, ExprNode};
+use crate::{
+    hir::{ExprId, ExprNode},
+    hir_eval::{io_budget, resources::WorkBudget},
+};
 use serde_json::{json, Value};
 use std::{cell::Cell, fs::OpenOptions, io::Write, path::PathBuf};
 mod execution_evidence;
@@ -215,6 +218,7 @@ impl Request {
             image_declined,
             reference,
             evidence,
+            logical: Cell::new(None),
         }
     }
 }
@@ -225,6 +229,45 @@ pub(super) struct Observation<'a> {
     image_declined: bool,
     reference: Option<&'a ReferenceAudit>,
     evidence: Option<&'a ExecutionEvidence>,
+    logical: Cell<Option<LogicalCharges>>,
+}
+
+#[derive(Clone, Copy)]
+struct LogicalCharges {
+    work_units: usize,
+    io: io_budget::IoMetrics,
+}
+
+/// Snapshot while this evaluator's ledgers are active, including early
+/// returns from eager initialization, root execution, and cancellation.
+pub(super) struct LogicalChargeScope<'a> {
+    observation: &'a Cell<Option<LogicalCharges>>,
+    budget: WorkBudget,
+    limit: usize,
+}
+
+impl Drop for LogicalChargeScope<'_> {
+    fn drop(&mut self) {
+        self.observation.set(Some(LogicalCharges {
+            work_units: self.limit - self.budget.remaining(),
+            io: io_budget::metrics(),
+        }));
+    }
+}
+
+impl Observation<'_> {
+    pub(super) fn logical_scope(
+        &self,
+        budget: impl FnOnce() -> WorkBudget,
+        limit: usize,
+    ) -> Option<LogicalChargeScope<'_>> {
+        self.reference.as_ref()?;
+        Some(LogicalChargeScope {
+            observation: &self.logical,
+            budget: budget(),
+            limit,
+        })
+    }
 }
 
 impl Drop for Observation<'_> {
@@ -237,6 +280,13 @@ impl Drop for Observation<'_> {
         let mut witness = record(self.request.route, metrics, self.image_declined);
         if let Some(reference) = self.reference {
             reference.extend(&mut witness);
+            if let Some(logical) = self.logical.get() {
+                witness["logical_charges"] = json!({
+                    "work_units": logical.work_units,
+                    "input_bytes": logical.io.input_bytes,
+                    "output_bytes": logical.io.output_bytes,
+                });
+            }
             // These are actual transitions on the composed owner stack.
             // Keep the historic schema-2 preview inventory unchanged.
             for (path, count) in [
