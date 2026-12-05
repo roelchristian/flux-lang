@@ -40,8 +40,8 @@
           "reason": "Bounded Iterate and Unfold now use owned generator callbacks. Merge and flat-map remain obligations."
         },
         {
-          "reproduction": "Generate vN := .{fN := Nz} for N=0..1024 as distinct global initializers, then !^ => ! print (.f1024 v1024). Exact source and both-policy observations: /tmp/qualification-type-pool/summary.json.",
-          "reason": "The separate 1,024-entry whole-type pool bound refuses a valid checked program; the compiler's per-type budget remediation does not address aggregate image capacity."
+          "reproduction": "Run distinct_global_record_types_fit_the_verified_whole_type_pool in tests/tooling/consummatio_whole_types.rs under backend-audit and vm-only-qualification.",
+          "reason": "The reported 1,025-record program now fits the verified whole-type index range. Broader aggregate source, code and image limits still need qualification."
         },
         {
           "reproduction": "Inspect UnsupportedQueryStage in src/runtime/relational/query/demand.rs and its Project/Filter/Join/Aggregate frontier regressions; run the supported generic Sort/Limit/Distinct/Reshape/Window controls alongside them.",
