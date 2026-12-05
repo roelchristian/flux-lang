@@ -1208,6 +1208,47 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_geometry_preserves_strided_cells_and_empty_shapes() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-geometry.flx"),
+        b"array [2] [1 5]\n?1 2\n?0\n?0\n6\narray [3 2] [1 4 2 5 3 6]\narray [0 2] []\n",
+    );
+}
+
+#[test]
+fn dense_geometry_rejects_forged_element_types() {
+    let syntax = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/dense-geometry.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    for operation in [
+        CoreOp::ArrayAt,
+        CoreOp::ArrayAxes,
+        CoreOp::ArrayDiag,
+        CoreOp::ArrayReshape,
+        CoreOp::ArrayStack,
+    ] {
+        let origin = source.arena.iter().position(|node| {
+            matches!(node.kind, ExprKind::Call(Target::Builtin(actual), _) if actual == operation)
+        }).map(ExprId).unwrap();
+        let admit = |source| {
+            super::super::NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), origin)
+        };
+        assert!(admit(source).is_some());
+        let mut forged = source.clone();
+        let wrong = Type::Prim(Prim::B);
+        forged.arena[origin.0].ty = if operation == CoreOp::ArrayAt {
+            Type::Optional(Box::new(wrong))
+        } else {
+            Type::dense_array(wrong)
+        };
+        assert!(admit(&forged).is_none());
+    }
+}
+
+#[test]
 fn dense_axis_reductions_preserve_axis_order_empty_lanes_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-axis-reductions.flx"),

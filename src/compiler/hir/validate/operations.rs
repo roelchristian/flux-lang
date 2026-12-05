@@ -468,6 +468,8 @@ pub(super) fn is_new_dense_operation(op: CoreOp) -> bool {
                 | ArrayForm
                 | ArrayRavel
                 | ArrayGet
+                | ArrayAt
+                | ArrayReshape
                 | ArrayAxes
                 | ArraySection
                 | ArrayReduce
@@ -533,6 +535,17 @@ pub(super) fn dense_signature(
         (ArrayRavel, [input]) => input.array_element().is_some_and(
             |item| matches!(output, Type::Seq(actual) if relational_same(item, actual)),
         ),
+        (ArrayAt, [coords, input]) => {
+            dimensions(coords)
+                && matches!(output, Type::Optional(item)
+                    if input.array_element().is_some_and(|element| relational_same(element, item)))
+        }
+        (ArrayReshape, [shape, Type::Seq(items)]) => {
+            dimensions(shape)
+                && output
+                    .array_element()
+                    .is_some_and(|element| relational_same(items, element))
+        }
         (ArrayGet, [coords, input]) => {
             dimensions(coords)
                 && input
@@ -590,7 +603,10 @@ pub(super) fn dense_signature(
                     output.array_element().is_some_and(numeric)
                 }
         }
-        (ArrayDiag, [input]) => array(input) && array(output),
+        (ArrayDiag, [input]) => input
+            .array_element()
+            .zip(output.array_element())
+            .is_some_and(|(before, after)| relational_same(before, after)),
         _ => false,
     };
     if !checked {
