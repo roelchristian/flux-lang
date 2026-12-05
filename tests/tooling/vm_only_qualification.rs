@@ -177,6 +177,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "([4 2], [4 2])\n([4 5], [0 0], [])\narray [2 2] [0 4 3 5]\n(array [2 1] [4 5], array [1 2] [3 5])\n[6 24 120]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/algebra-kernels.flx"),
+                0,
+                "(ok 5, ok 5, ok 2)\n(ok array [2] [2 1], err singular)\n(array [2 2] [1 0 0 1], ok array [2 2] [2 0 0 3])\nok ok array [2] [2 3]\n(5, cx(2, -3))\n(ok cx(14, 0), ok array [1 1] [cx(-3, 4)], ok array [1 1] [cx(1, -2)])\nerr badshape\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

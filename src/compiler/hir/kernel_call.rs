@@ -573,7 +573,7 @@ impl NativeKernelSite {
         {
             return None;
         }
-        if spec.callback_free_math()
+        if (spec.callback_free_math() || spec.callback_free_algebra())
             && (call.schema().is_some() || !call.source_operation_matches(ir))
         {
             return None;
@@ -711,6 +711,15 @@ impl NativeKernelSite {
             return (scalar_inputs
                 || spec.polynomial() && inputs.iter().all(|ty| Self::leaf_type_domain(ty, false)))
                 && super::validate::mathesis_signature(spec, inputs, output, Span::default())
+                    .is_ok();
+        }
+        if let Some(spec) =
+            crate::builtins::for_operation(operation).filter(|spec| spec.callback_free_algebra())
+        {
+            // The registry verifies concrete carriers and the exact nominal
+            // error, including factor records and retained solver results.
+            return inputs.iter().all(|ty| Self::leaf_type_domain(ty, false))
+                && super::validate::algebra_signature(spec, inputs, output, Span::default())
                     .is_ok();
         }
         // Explain reads only the verified plan metadata. It never demands

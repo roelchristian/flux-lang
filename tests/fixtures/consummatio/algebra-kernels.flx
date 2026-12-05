@@ -1,0 +1,22 @@
+<< lin
+<< cx
+<< res
+
+matrix := form [2n 2n] [2z 1z 1z 3z]
+rhs := form [2n] [5z 5z]
+singular := form [2n 2n] [1z 2z 2z 4z]
+diagonal := form [2n 2n] [4r 0r 0r 9r]
+real_rhs := form [2n] [8r 27r]
+solver := lin.lu_solver diagonal
+run_solver(f:array[r] -> array[r]^linerr):array[r]^linerr := @ f real_rhs
+v := form [2n] [cx.make 1r 2r cx.make 3r 0r]
+cm := form [1n 1n] [cx.make 1r 2r]
+
+!^ =>
+    ! print (lin.det matrix, lin.trace matrix, lin.rank matrix)
+    ! print (lin.solve matrix rhs, lin.inv singular)
+    ! print (lin.eye 2n, lin.cholesky diagonal)
+    ! print (res.map &run_solver solver)
+    ! print (cx.abs (cx.make 3r 4r), cx.conj (cx.make 2r 3r))
+    ! print (cx.dot v v, cx.mul cm cm, cx.adjoint cm)
+    ! print (cx.adjoint v)

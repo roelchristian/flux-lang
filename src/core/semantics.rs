@@ -55,7 +55,11 @@ impl Builtin {
             {
                 CallbackBehavior::NoCallbacks
             }
-            Some(op) if callback_free(op) || self.callback_free_math() => {
+            Some(op)
+                if callback_free(op)
+                    || self.callback_free_math()
+                    || self.callback_free_algebra() =>
+            {
                 CallbackBehavior::NoCallbacks
             }
             _ => CallbackBehavior::Opaque,
