@@ -71,6 +71,7 @@ impl NativeFamily {
 pub(super) enum NativePending {
     Stream(super::stream_demand::StreamPending),
     LinearStream(super::stream_demand::LinearStreamPending),
+    GraphStream(Box<super::stream_demand::graph::GraphStreamPending>),
     Query(PendingQuery),
     QueryRows(super::query_demand::QueryRowPending),
     QueryProfile(Box<super::query_demand::profile::ProfilePending>),
@@ -89,6 +90,7 @@ impl NativePending {
         match self {
             Self::Stream(pending) => pending.accept(eval, value),
             Self::LinearStream(pending) => pending.accept(eval, value),
+            Self::GraphStream(pending) => pending.accept(eval, value),
             Self::Query(pending) => {
                 super::query_demand::query_step(pending.accept(eval, value)?, eval)
             }

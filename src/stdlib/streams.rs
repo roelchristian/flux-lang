@@ -14,6 +14,7 @@ use std::{cell::RefCell, mem, rc::Rc};
 
 #[path = "stream_composition.rs"]
 mod composition;
+pub(in crate::hir_eval) use composition::{GraphCollect, GraphCollectPending, GraphCollectStep};
 use composition::{Merge, MergePolicy, Reader};
 
 const STAGES: usize = 128;

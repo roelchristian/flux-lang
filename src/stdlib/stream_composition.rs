@@ -4,6 +4,10 @@ use super::{
     Span, StageDemand, StageReturn, TrackedVec, PLAN_NODES, R, STAGES, V,
 };
 
+use super::{push_collect, CollectArguments, Step};
+use crate::types::Type;
+use std::ops::ControlFlow;
+
 #[derive(Clone, Copy)]
 pub(super) enum MergePolicy {
     Zip,
@@ -490,5 +494,176 @@ impl Graph {
                 }
             }
         }
+    }
+}
+
+/// The authored plan shape bounds both depth and occurrences, even when the
+/// two sides share a node. Preflight walks metadata without opening cursors.
+fn walk_plan<B>(
+    plan: &Plan,
+    mut visit: impl FnMut(&super::Node) -> ControlFlow<B>,
+) -> ControlFlow<B> {
+    let mut pending = [None; STAGES + 1];
+    pending[0] = Some(plan);
+    let mut len = 1;
+    while len > 0 {
+        len -= 1;
+        let node = pending[len]
+            .take()
+            .expect("checked stream plan visit")
+            .node();
+        visit(node)?;
+        match &node.kind {
+            Kind::Merge(merge) => {
+                pending[len] = Some(&merge.children[1]);
+                pending[len + 1] = Some(&merge.children[0]);
+                len += 2;
+            }
+            Kind::Then { from, .. } | Kind::FlatMap { from, .. } => {
+                pending[len] = Some(from);
+                len += 1;
+            }
+            _ => {}
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+pub(in crate::hir_eval) struct GraphCollect {
+    graph: Graph,
+    values: TrackedVec<V>,
+    span: Span,
+}
+
+pub(in crate::hir_eval) enum GraphCollectStep {
+    Done(V),
+    Call {
+        arguments: CollectArguments,
+        pending: GraphCollectPending,
+    },
+}
+
+pub(in crate::hir_eval) struct GraphCollectPending {
+    collect: GraphCollect,
+    row: usize,
+    resume: StageReturn,
+}
+
+impl GraphCollect {
+    pub(in crate::hir_eval) fn unsupported(plan: &Plan) -> Option<Span> {
+        match walk_plan(plan, |node| match node.kind {
+            Kind::FlatMap { .. } => ControlFlow::Break(node.span),
+            _ => ControlFlow::Continue(()),
+        }) {
+            ControlFlow::Break(span) => Some(span),
+            ControlFlow::Continue(()) => None,
+        }
+    }
+
+    pub(in crate::hir_eval) fn open(
+        plan: &Rc<Plan>,
+        eval: &mut Eval<'_>,
+        span: Span,
+        mut check: impl FnMut(&V, &Type, Span, &Eval<'_>) -> R<()>,
+    ) -> R<Self> {
+        let proof = walk_plan(plan, |node| {
+            let result = match &node.kind {
+                Kind::Then { step, .. } => match step {
+                    Step::Map {
+                        callback,
+                        signature,
+                    }
+                    | Step::Filter {
+                        callback,
+                        signature,
+                    }
+                    | Step::TakeWhile {
+                        callback,
+                        signature,
+                    } => check(callback, signature, node.span, eval),
+                    Step::Scan(scan) => check(&scan.callback, &scan.signature, node.span, eval),
+                    _ => Ok(()),
+                },
+                Kind::Iterate {
+                    callback,
+                    signature,
+                    ..
+                }
+                | Kind::Unfold {
+                    callback,
+                    signature,
+                    ..
+                } => check(callback, signature, node.span, eval),
+                Kind::FlatMap { .. } => Err(invariant(
+                    node.span,
+                    "stream source continuation is not VM-owned",
+                )),
+                _ => Ok(()),
+            };
+            match result {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(error) => ControlFlow::Break(error),
+            }
+        });
+        if let ControlFlow::Break(error) = proof {
+            return Err(error);
+        }
+        let cursor = Cursor::open(plan, eval, span)?;
+        Ok(Self {
+            graph: Graph::open(cursor, span)?,
+            values: TrackedVec::new(),
+            span,
+        })
+    }
+
+    pub(in crate::hir_eval) fn step(mut self, eval: &mut Eval<'_>) -> R<GraphCollectStep> {
+        let step = self.graph.drive(0, Signal::delivered(None), eval)?;
+        self.advance(step, eval)
+    }
+
+    fn advance(mut self, mut step: GraphStep, eval: &mut Eval<'_>) -> R<GraphCollectStep> {
+        loop {
+            match step {
+                GraphStep::Done(Some(item)) => {
+                    eval.record_owned_stream_pull();
+                    push_collect(&mut self.values, item, self.span)?;
+                    step = self.graph.drive(0, Signal::delivered(None), eval)?;
+                }
+                GraphStep::Done(None) => {
+                    return Ok(GraphCollectStep::Done(V::Sequence(
+                        SharedValues::from_tracked(self.values),
+                    )));
+                }
+                GraphStep::Call { row, demand } => {
+                    return Ok(GraphCollectStep::Call {
+                        arguments: demand.arguments,
+                        pending: GraphCollectPending {
+                            collect: self,
+                            row,
+                            resume: demand.resume,
+                        },
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl GraphCollectPending {
+    pub(in crate::hir_eval) fn callback(&self) -> R<(&V, &Type, Span)> {
+        let (callback, signature) = self.resume.callback()?;
+        Ok((callback, signature, self.resume.owner.node().span))
+    }
+
+    pub(in crate::hir_eval) fn accept(
+        mut self,
+        eval: &mut Eval<'_>,
+        value: V,
+    ) -> R<GraphCollectStep> {
+        let step = self
+            .collect
+            .graph
+            .accept(self.row, self.resume, eval, value)?;
+        self.collect.advance(step, eval)
     }
 }

@@ -217,6 +217,26 @@ plan := stream.unfold 1z &next
     ! print (stream.collect ([: 1n plan))
 "#;
 
+const MERGE: &str = r#"<< stream
+inc(x:n):n := + x 1n
+prefix(acc:n):(n -> n) := \item -> + acc item
+bad(x:n):n := // x 0n
+lhs := stream.map &inc (stream.range 1n 3n)
+rhs := stream.from [8n 9n]
+concat := stream.concat lhs rhs
+mixed := stream.interleave lhs rhs
+paired := stream.zip lhs lhs
+fault := stream.map &bad rhs
+!^ =>
+    ! print (stream.collect concat)
+    ! print (stream.collect mixed)
+    ! print (stream.collect paired)
+    ! print (stream.collect (\: &prefix 0n concat))
+    ! print (stream.collect ([: 1n (stream.concat lhs fault)))
+    ! print (stream.collect ([: 0n (stream.interleave fault lhs)))
+    ! print (stream.collect concat)
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 #[test]
 fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
@@ -226,6 +246,10 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
     );
     compare_every_boundary(ITERATE, Some(b"[]\n[1 2 3 4]\n[1 2]\n"));
     compare_every_boundary(UNFOLD, Some(b"[]\n[1 2]\n[1]\n"));
+    compare_every_boundary(
+        MERGE,
+        Some(b"[2 3 4 8 9]\n[2 8 3 9 4]\n[(2, 2) (3, 3) (4, 4)]\n[0 2 5 9 17 26]\n[2]\n[]\n[2 3 4 8 9]\n"),
+    );
     let iterate_fault = ITERATE.replace("+ x 1z", "// 1z (- 1z x)");
     compare_every_boundary(&iterate_fault, Some(b"[]\n"));
     for source in [CALLBACKS, SCANS, NESTED, SHAPE, SUSPENSIONS] {
@@ -255,6 +279,7 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
         SUSPENSIONS,
         ITERATE,
         UNFOLD,
+        MERGE,
     ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm
@@ -280,7 +305,7 @@ fn generic_linear_collect_refuses_unowned_source_protocols_after_prior_effects()
     use crate::hir_eval::engine::audit::Request;
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let sources = [
-        "plan := stream.concat (stream.range 1n 2n) (stream.range 3n 2n)",
+        "inner := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]\nplan := stream.concat (stream.range 1n 2n) inner",
         "plan := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]",
     ];
     for plan in sources {

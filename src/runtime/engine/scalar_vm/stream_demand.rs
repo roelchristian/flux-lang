@@ -8,8 +8,44 @@ use super::{
 };
 use crate::{
     hir::{executable::StreamSite, CoreOp},
-    hir_eval::streams::{CollectArguments, CollectCursor, CollectStep, PendingCollect},
+    hir_eval::streams::{
+        CollectArguments, CollectCursor, CollectStep, GraphCollect, PendingCollect,
+        UnsupportedStreamSource,
+    },
 };
+
+pub(super) mod graph;
+
+fn scan_request(
+    callback: &V,
+    signature: &Type,
+    [accumulator, item]: [V; 2],
+    span: Span,
+    backend: ExecutionBackend,
+) -> R<(NativeRequest, Option<V>)> {
+    let Type::Fun(first, residual) = signature else {
+        return Err(invariant(span, "stream scan lacks its first argument"));
+    };
+    let Type::Fun(second, output) = residual.as_ref() else {
+        return Err(invariant(span, "stream scan lacks its second argument"));
+    };
+    if backend == ExecutionBackend::Vm
+        && super::super::application::scalar_dyadic_prefix(callback, first, second, output)
+    {
+        let request = NativeRequest::checked_scalar_dyadic(
+            callback,
+            signature,
+            || [accumulator, item],
+            span,
+            backend,
+        )?
+        .ok_or_else(|| invariant(span, "stream scan lost its checked scalar prefix"))?;
+        Ok((request, None))
+    } else {
+        let request = NativeRequest::checked(callback, signature, accumulator, span, backend)?;
+        Ok((request, Some(item)))
+    }
+}
 
 /// Keep the exact common two-stage cohort inline in the existing return
 /// envelope. Extra eligible stages retain the original checked request.
@@ -67,30 +103,12 @@ fn linear_stream_step(step: CollectStep, eval: &mut Eval<'_>) -> R<NativeStep> {
             mut pending,
         } => {
             let (callback, signature, span) = pending.callback()?;
-            let Type::Fun(first, residual) = signature else {
-                return Err(invariant(span, "stream scan lacks its first argument"));
-            };
-            let Type::Fun(second, output) = residual.as_ref() else {
-                return Err(invariant(span, "stream scan lacks its second argument"));
-            };
             let scan_mark = Some(eval.frames.len());
-            let request = if eval.backend == ExecutionBackend::Vm
-                && super::super::application::scalar_dyadic_prefix(callback, first, second, output)
-            {
-                NativeRequest::checked_scalar_dyadic(
-                    callback,
-                    signature,
-                    || [accumulator, item],
-                    span,
-                    eval.backend,
-                )?
-                .ok_or_else(|| invariant(span, "stream scan lost its checked scalar prefix"))?
-            } else {
-                let request =
-                    NativeRequest::checked(callback, signature, accumulator, span, eval.backend)?;
+            let (request, item) =
+                scan_request(callback, signature, [accumulator, item], span, eval.backend)?;
+            if let Some(item) = item {
                 pending.hold_scan_item(item)?;
-                request
-            };
+            }
             NativeStep::Call(
                 request,
                 NativePending::LinearStream(LinearStreamPending { pending, scan_mark }),
@@ -198,19 +216,40 @@ impl Machine<'_> {
         // The ordinary native invocation charges the terminal before opening
         // a cursor. The whole immutable plan is checked before the first pull.
         eval.tick(span)?;
-        if let Some((_, at)) = CollectCursor::unsupported_source(&plan, site.generic) {
-            eval.record(Event::VmUnsupportedRoute);
-            return Err(invariant(at, "stream source continuation is not VM-owned"));
-        }
-        let mut expected = site.stored.then_some(site.callback);
-        let mut tickets: Tickets = [None, None];
-        let explicit_vm = eval.backend == ExecutionBackend::Vm;
         if site.generic && !self.image.code.generic_calls() {
             return Err(invariant(
                 span,
                 "generic stream demand has no complete callable image",
             ));
         }
+        if let Some((source, at)) = CollectCursor::unsupported_source(&plan, site.generic) {
+            if site.generic && source == UnsupportedStreamSource::Merge {
+                if let Some(at) = GraphCollect::unsupported(&plan) {
+                    eval.record(Event::VmUnsupportedRoute);
+                    return Err(invariant(at, "stream source continuation is not VM-owned"));
+                }
+                let reader =
+                    GraphCollect::open(&plan, eval, span, |callback, signature, at, eval| {
+                        self.checked_native_callable(eval, callback, signature, at)
+                            .map(|_| ())
+                    })?;
+                eval.record(Event::VmOwnedStreamCollect);
+                let step = graph::GraphStreamPending::start(reader.step(eval)?, eval, span)?;
+                return self.advance_native(
+                    eval,
+                    destination,
+                    NativeFamily::Stream,
+                    step,
+                    None,
+                    span,
+                );
+            }
+            eval.record(Event::VmUnsupportedRoute);
+            return Err(invariant(at, "stream source continuation is not VM-owned"));
+        }
+        let mut expected = site.stored.then_some(site.callback);
+        let mut tickets: Tickets = [None, None];
+        let explicit_vm = eval.backend == ExecutionBackend::Vm;
         let reader = CollectCursor::open(&plan, eval, span, site.generic, |callback, eval| {
             if let Some((ordinal, f, ty, at)) = callback {
                 let owner = if site.generic {

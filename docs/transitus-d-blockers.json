@@ -37,7 +37,7 @@
         },
         {
           "reproduction": "Run the bounded graph source case in tests/tooling/consummatio_routes.rs.",
-          "reason": "Bounded Iterate and Unfold now use owned generator callbacks. Merge and flat-map remain obligations."
+          "reason": "Bounded Iterate and Unfold use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. FlatMap remains open."
         },
         {
           "reproduction": "Run distinct_global_record_types_fit_the_verified_whole_type_pool in tests/tooling/consummatio_whole_types.rs under backend-audit and vm-only-qualification.",
@@ -80,8 +80,8 @@
       },
       "remaining_examples": [
         {
-          "reproduction": "Run the bounded graph source in D-B02 and the Merge/FlatMap native frontier regressions.",
-          "reason": "Iterate and Unfold have owned generator continuations. Graph composition callbacks still need owned continuations."
+          "reproduction": "Run the bounded FlatMap source in D-B02 and the FlatMap-under-Merge refusal regression.",
+          "reason": "Iterate and Unfold have owned generator continuations, and Merge owns its static branches. FlatMap still needs to verify and resume each dynamically returned child."
         },
         {
           "reproduction": "Run the Action Functor source in D-B02 and inspect constructor_evidence.rs supported contextual method classification.",

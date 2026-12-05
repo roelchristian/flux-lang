@@ -7,7 +7,7 @@ use crate::support::{configure_execution, flux, TempDir};
 #[test]
 fn runtime_route_decline_records_its_typed_native_preflight_boundary() {
     let source = r#"<< stream
-plan := stream.concat (stream.from [1z]) (stream.from [2z 3z])
+plan := stream[x ; x: stream.range 1n 2n, y: stream.range x 2n]
 !^ =>
     ! print "before"
     ! print (stream.collect plan)
@@ -407,5 +407,45 @@ describe(input:query[.{key:~a}]):s := query.explain input
         assert_eq!(row["paths"]["query_owned"], 0);
         assert_eq!(row["paths"]["query_callback_entered"], 0);
         assert_eq!(row["paths"]["query_published"], 0);
+    }
+}
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn bounded_merge_parks_only_the_demanded_branch() {
+    let source = r#"<< stream
+inc(value:n):n := + value 1n
+bad(value:n):n := // value 0n
+lhs := stream.map &inc (stream.range 1n 2n)
+rhs := stream.map &bad (stream.range 7n 2n)
+plan := [: 2n (stream.concat lhs rhs)
+!^ =>
+    ! print (stream.collect plan)
+"#;
+    let directory = TempDir::with_script("consummatio-stream-merge", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("stream-merge-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let output = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"[2 3]\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["stream_published"], 1);
+        assert_eq!(row["paths"]["stream_pull"], 2);
+        assert_eq!(row["paths"]["stream_callback_entered"], 2);
+        assert_eq!(row["paths"]["stream_callback_returned"], 2);
     }
 }

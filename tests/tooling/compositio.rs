@@ -342,7 +342,7 @@ seed := 4n
 twice(x:n):n := * x 2n
 !^ =>
     ! print "before"
-    initial := stream.concat (stream.from [1n 2n]) (stream.from [3n 4n])
+    initial := stream[x ; x: stream.from [1n 2n 3n 4n], y: stream.from [x]]
     plan := [: seed (stream.map &twice initial)
     ! print (stream.collect plan)
 "#;
