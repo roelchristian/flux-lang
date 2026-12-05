@@ -1,0 +1,15 @@
+<< arr
+keep(cell:array[z]):array[z] := cell
+source := arr.reshape [2n 3n] [1z 2z 3z 4z 5z 6z]
+view := arr.axes [2n 1n] source
+diagonal := arr.diag view
+empty:[z] := []
+no_rows := arr.reshape [0n 2n] empty
+!^ =>
+    ! print diagonal
+    ! print (arr.at [2n 1n] view)
+    ! print (arr.at [0n 1n] view)
+    ! print (arr.at [1n] view)
+    ! print (arr.get [3n 2n] view)
+    ! print (arr.stack [2n] (arr.rankmap 1n &keep view))
+    ! print (arr.stack [2n] (arr.rankmap 1n &keep no_rows))

@@ -143,6 +143,11 @@ impl CoreOp {
                 | Self::ArrayWindow
                 | Self::ArraySumAxes
                 | Self::ArraySumAxis
+                | Self::ArrayAt
+                | Self::ArrayAxes
+                | Self::ArrayDiag
+                | Self::ArrayReshape
+                | Self::ArrayStack
         )
     }
 }

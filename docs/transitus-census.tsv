@@ -132,14 +132,15 @@ operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActRes
 operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult
 operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
-operation.CoreOp	core-gap	ActionTraverseResult Aggregate ArrayAt
+operation.CoreOp	core-gap	ActionTraverseResult Aggregate
 operation.CoreOp	staged-tuple	ApplyTuple
-operation.CoreOp	core-gap	ArrayBindVector ArrayDerivedContract ArrayDiag
+operation.CoreOp	core-gap	ArrayBindVector ArrayDerivedContract
 operation.CoreOp	core-gap	ArrayFold ArrayGet ArrayGrade ArrayInclusiveScanAxis
 operation.CoreOp	core-gap	ArrayPermute ArrayReduce
-operation.CoreOp	core-gap	ArrayReshape ArrayScan ArrayScanAxis ArraySelect
-operation.CoreOp	core-gap	ArrayStack ArrayWindows
+operation.CoreOp	core-gap	ArrayScan ArrayScanAxis ArraySelect
+operation.CoreOp	core-gap	ArrayWindows
 operation.CoreOp	dense-axis-reduction-owned	ArrayReduceAxes ArrayFoldAxes
+operation.CoreOp	native-leaf	ArrayAt ArrayAxes ArrayDiag ArrayReshape ArrayStack
 operation.CoreOp	native-leaf	ArraySumAxis ArraySumAxes
 operation.CoreOp	dense-cell-map-owned	ArrayRankMap ArrayWindowMap
 operation.CoreOp	aligned-multi-input-owned	AlignedMap SequencePairMap
@@ -207,7 +208,7 @@ operation.CoreOp	native-leaf	QueryExplain
 operation.CoreOp	query-owned	QueryProfile
 operation.CoreOp	stream-owned	StreamFold StreamFoldWith
 operation.CoreOp	native-site	LinEigh LinEighRange LinEigvalsh LinEigvalshRange
-operation.CoreOp	native-site	ArrayAxes ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
+operation.CoreOp	native-site	ArrayDot ArrayMatMul ArrayRavel ArraySection QueryFrom QueryLimit QueryMaterialize StreamCollect StreamRange StreamRepeat
 operation.CoreOp	native-site	StreamTake Transpose
 operation.CoreOp	action-dense-read	ArrayShape Flatten Sum
 operation.CoreOp	closed-optional	Absent Has Present Unwrap
