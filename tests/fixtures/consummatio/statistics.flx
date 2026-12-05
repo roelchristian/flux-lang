@@ -1,0 +1,14 @@
+<< stat
+
+xs := [1z 2z 3z 4z]
+dense := form [4n] xs
+average := stat.mean dense
+empty : [z] := []
+median(values:[z]):?q := stat.median values
+
+!^ =>
+    ! print (average, median xs, stat.mean empty)
+    ! print (stat.var xs, stat.cov xs [4z 3z 2z 1z])
+    ! print (stat.wmean dense [1z 1z 2z 2z], stat.quantile (/ 1z 2z) xs)
+    ! print (stat.cumsum dense, stat.rollsum 2n xs, stat.lag 2n xs)
+    ! print (stat.freq ["b" "a" "b" "a" "c"], stat.mode ["b" "a" "b" "a" "c"])

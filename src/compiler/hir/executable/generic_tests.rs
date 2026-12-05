@@ -1864,3 +1864,32 @@ fn algebra_kernels_reject_forged_numeric_carriers_and_error_types() {
         false,
     ));
 }
+
+#[test]
+fn statistics_preserve_exact_results_frequency_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/statistics.flx"),
+        b"(?1 5/2, ?1 5/2, ?0)\n(?1 5/4, ?1 -5/4)\n(?1 17/10, ?1 5/2)\n([1 3 6 10], [3 5 7], [?0 ?0 ?1 1 ?1 2])\n([(b, 2) (a, 2) (c, 1)], [b a])\n",
+    );
+}
+
+#[test]
+fn statistics_reject_callable_keys_and_forged_result_types() {
+    let integer = Type::Prim(Prim::Z);
+    let callable = Type::Fun(Box::new(integer.clone()), Box::new(integer.clone()));
+    let keys = Type::Seq(Box::new(callable));
+    let values = Type::Seq(Box::new(integer.clone()));
+    let wrong_mean = Type::Optional(Box::new(integer));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::StatMode,
+        &[&keys],
+        &keys,
+        false,
+    ));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::StatMean,
+        &[&values],
+        &wrong_mean,
+        false,
+    ));
+}

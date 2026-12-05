@@ -2,6 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	statistics-owned	mixed	Closed statistical signatures verify strict sequences and dense series and require structural equality for frequency keys. Shared kernels preserve rank checks, numeric failures, and work accounting.	src/compiler/hir/kernel_call.rs	fn leaf_signature_domain(
 policy	algebra-owned	mixed	Closed complex and linear-algebra calls without authored operators use the registry signature. Shared kernels retain checked shape failures, numeric guards and retained solver results.	src/core/registry/algebra.rs	fn callback_free_algebra(
 policy	mathesis-owned	mixed	Scalar elementary, transcendental and number-theory calls and polynomial kernels use checked catalog signatures. Elementwise math also verifies the exact sequence or dense lift while retaining shared shape, fault and resource checks.	src/core/registry/math.rs	fn callback_free_math(
 policy	sequence-traversal-owned	mixed	Strict and complete images schedule live callbacks over ordinary sequences. Optional and Result stop on the first typed failure. Sequence traversal stops at an empty choice and admits the product after all preceding choices.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn sequence_traversal_operation(
@@ -139,6 +140,7 @@ operation.CoreOp	actio-context-leaf	IoPrint IoRead
 operation.CoreOp	action-form	ArrayForm
 operation.CoreOp	staged-window-map-owned	PrefixWindowMap SequenceBlockMap SequenceWindowMap SuffixWindowMap
 operation.CoreOp	algebra-owned	CxAbs CxAdjoint CxArg CxConj CxDot CxExp CxIm CxLn CxMake CxMatMul CxPolar CxRe CxRoot CxSqrt LinCholesky LinCholeskySolver LinDet LinDiag LinEye LinFrob LinInv LinLstsq LinLu LinLuSolver LinNorm LinPow LinQr LinQrSolver LinRank LinSolve LinTrace
+operation.CoreOp	statistics-owned	StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank StatRollcor StatRollmax StatRollmean StatRollmin StatRollsum StatRollvar StatScale StatSd StatSds StatSkew StatSpearman StatStandardize StatVar StatVars StatWmean StatWquantile StatWvar
 operation.CoreOp	mathesis-owned	CheckedExp CheckedLn CheckedLog CheckedSqrt MathAcos MathAcosh MathAsin MathAsinh MathAtan MathAtan2 MathAtanh MathBeta MathCeil MathChoose MathCos MathCosh MathDeg MathDivisors MathE MathErf MathErfc MathExp MathExpm1 MathFact MathFactor MathFib MathFloor MathFrac MathGamma MathGcd MathHypot MathIsqrt MathLcm MathLgamma MathLn MathLog MathLog10 MathLog1p MathModPow MathPerm MathPi MathPow MathPrime MathRad MathRecip MathRoot MathRound MathSign MathSin MathSinh MathTan MathTanh MathTau MathTrunc PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
 operation.CoreOp	sequence-traversal-owned	OptTraverse ResTraverse SeqTraverse
 operation.CoreOp	sequence-applicative-owned	SeqAp SeqLift2
@@ -190,11 +192,7 @@ operation.CoreOp	record-update-owned	RecOver RecOverSome
 operation.CoreOp	core-gap	RenderFormat RenderScalar
 operation.CoreOp	core-gap	ResultFailure RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
-operation.CoreOp	core-gap	StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
-operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
-operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
-operation.CoreOp	core-gap	StatRollcor StatRollmax StatRollmean StatRollmin StatRollsum StatRollvar StatScale StatSd StatSds
-operation.CoreOp	core-gap	StatSkew StatSpearman StatStandardize StatVar StatVars StatWmean StatWquantile StatWvar StdDev
+operation.CoreOp	core-gap	StdDev
 operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
 operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
 operation.CoreOp	core-gap	StreamZip StructuralRows
