@@ -11,6 +11,7 @@ use crate::{
         combinators::Partial,
         resources::{self, SharedValues, ValueBuilder},
         value::{collection, Collection},
+        Failure,
     },
 };
 
@@ -54,6 +55,10 @@ pub(super) struct CollectionMapPending {
 
 pub(super) enum MapPending {
     Collection(CollectionMapPending),
+    ResultError {
+        failure: Rc<Failure>,
+        callback: V,
+    },
     Partial {
         context: Partial,
         source: V,
@@ -65,6 +70,15 @@ impl MapPending {
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match self {
             Self::Collection(pending) => pending.accept(eval, value),
+            Self::ResultError {
+                mut failure,
+                callback,
+            } => {
+                Rc::make_mut(&mut failure).payload = Rc::new(value);
+                drop(callback);
+                Ok(NativeStep::Done(V::Outcome(Err(failure))))
+            }
+
             Self::Partial {
                 context,
                 source,
@@ -138,6 +152,7 @@ enum MapCarrier {
     Table,
     Dictionary,
     Partial(Partial),
+    ResultError,
 }
 
 impl Machine<'_> {
@@ -160,7 +175,12 @@ impl Machine<'_> {
         let (operands, selected) = match (&node.kind, site.head) {
             (
                 ExprKind::Call(
-                    Target::Builtin(operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap)),
+                    Target::Builtin(
+                        operation @ (CoreOp::Map
+                        | CoreOp::OptMap
+                        | CoreOp::ResMap
+                        | CoreOp::ResMapErr),
+                    ),
                     operands,
                 ),
                 None,
@@ -224,6 +244,11 @@ impl Machine<'_> {
                 ) if equivalent_type(error, output_error) => {
                     (MapCarrier::Partial(Partial::Result), input, output)
                 }
+                (CoreOp::ResMapErr, Type::Result(ok, input), Type::Result(output_ok, output))
+                    if equivalent_type(ok, output_ok) =>
+                {
+                    (MapCarrier::ResultError, input, output)
+                }
                 _ => return Err(invalid()),
             };
         if !equivalent_type(from, expected_input) || !equivalent_type(to, expected_output) {
@@ -252,6 +277,25 @@ impl Machine<'_> {
                         NativePending::Map(MapPending::Partial {
                             context,
                             source: source.clone(),
+                            callback: callback_value,
+                        }),
+                    ),
+                };
+                return self.advance_native(eval, destination, NativeFamily::Map, next, None, span);
+            }
+            (MapCarrier::ResultError, V::Outcome(result)) => {
+                let next = match result {
+                    Ok(value) => NativeStep::Done(V::Outcome(Ok(value))),
+                    Err(failure) => NativeStep::Call(
+                        NativeRequest::checked(
+                            &callback_value,
+                            &signature,
+                            failure.payload.as_ref().clone(),
+                            span,
+                            eval.backend,
+                        )?,
+                        NativePending::Map(MapPending::ResultError {
+                            failure,
                             callback: callback_value,
                         }),
                     ),

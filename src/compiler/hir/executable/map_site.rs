@@ -15,9 +15,9 @@ impl MapSite {
             return None;
         };
         let (operation, head) = match target {
-            Target::Builtin(operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap)) => {
-                (*operation, None)
-            }
+            Target::Builtin(
+                operation @ (CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr),
+            ) => (*operation, None),
             Target::Contextual(CoreOp::Map, head) => (CoreOp::Map, Some(*head)),
             _ => return None,
         };
@@ -50,6 +50,13 @@ impl MapSite {
                 if head.is_none()
                     && matches!(operation, CoreOp::Map | CoreOp::ResMap)
                     && equivalent_type(error, output_error) =>
+            {
+                (item, mapped)
+            }
+            (Type::Result(ok, item), Type::Result(output_ok, mapped))
+                if head.is_none()
+                    && operation == CoreOp::ResMapErr
+                    && equivalent_type(ok, output_ok) =>
             {
                 (item, mapped)
             }

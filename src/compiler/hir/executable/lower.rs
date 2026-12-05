@@ -1140,9 +1140,9 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Map(MapSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap)
-                        if self.image.generic_calls() =>
-                    {
+                    Target::Builtin(
+                        CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr,
+                    ) if self.image.generic_calls() => {
                         Callee::Map(MapSite::admit(self.source, id)?)
                     }
                     Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc)

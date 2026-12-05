@@ -56,3 +56,6 @@ mod consummatio_filter;
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 mod consummatio_reconciliation;
+
+#[cfg(feature = "backend-audit")]
+mod consummatio_result_map_err;

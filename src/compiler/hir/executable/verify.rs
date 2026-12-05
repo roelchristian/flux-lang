@@ -1863,7 +1863,9 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (
-                        Target::Builtin(CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap),
+                        Target::Builtin(
+                            CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr,
+                        ),
                         Callee::Map(actual),
                     ) if self.image.generic_calls()
                         && MapSite::admit(self.source, id) == Some(actual) =>
