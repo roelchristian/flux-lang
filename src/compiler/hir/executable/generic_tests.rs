@@ -1049,6 +1049,24 @@ combine(a:#.{id:z,value:?s},b:#.{id:z,value:?s}) := df.concat a b
 }
 
 #[test]
+fn table_reshape_preserves_row_order_empty_schemas_and_work() {
+    compare_instances(
+        r#"
+<< df
+rows := #[("a",[1z 2z]) ("b",[])]
+empty := [: 0n rows
+pick(row:(s,[z])) := [("column", # .2 row)]
+!^ =>
+    ! print (df.explode &.2 rows)
+    ! print (df.unpivot &pick rows)
+    ! print (df.explode &.2 empty)
+    ! print (df.unpivot &pick empty)
+"#,
+        b"#[((a, [1 2]), 1) ((a, [1 2]), 2)]\n#[((a, [1 2]), column, 2) ((b, []), column, 0)]\n#[]\n#[]\n",
+    );
+}
+
+#[test]
 fn collection_windows_preserve_live_schemas_unicode_and_work() {
     compare_instances(
         r#"

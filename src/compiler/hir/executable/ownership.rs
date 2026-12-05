@@ -196,6 +196,7 @@ impl CallClaim {
             | Callee::InclusiveScan(_)
             | Callee::DistinctBy(_)
             | Callee::TableSelect(_)
+            | Callee::TableReshape(_)
             | Callee::RecordUpdate(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),
         }

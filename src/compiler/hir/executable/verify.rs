@@ -364,6 +364,7 @@ fn module_with_policy(
                         | Callee::InclusiveScan(_)
                         | Callee::DistinctBy(_)
                         | Callee::TableSelect(_)
+                        | Callee::TableReshape(_)
                         | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
@@ -2022,6 +2023,14 @@ impl<'a> Verify<'a> {
                         if self.strict_action_claims
                             && DistinctBySite::admit(self.source, id, Some(frame.owner.origin))
                                 == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(CoreOp::TableExplode | CoreOp::TableUnpivot),
+                        Callee::TableReshape(actual),
+                    ) if self.strict_action_claims
+                        && TableReshapeSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

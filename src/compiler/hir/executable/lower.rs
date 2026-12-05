@@ -1263,6 +1263,11 @@ impl<'a> Lower<'a> {
                             self.active_owner.as_ref().map(|(origin, _, _)| *origin),
                         )?)
                     }
+                    Target::Builtin(CoreOp::TableExplode | CoreOp::TableUnpivot)
+                        if self.strict_action_claims =>
+                    {
+                        Callee::TableReshape(TableReshapeSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::TableSelect) if self.strict_action_claims => {
                         Callee::TableSelect(TableSelectSite::admit(self.source, id)?)
                     }
@@ -1982,6 +1987,7 @@ impl<'a> Lower<'a> {
                 || self.strict_action_claims
                     && (RecordUpdateSite::admit(self.source, body).is_some()
                         || TableSelectSite::admit(self.source, body).is_some()
+                        || TableReshapeSite::admit(self.source, body).is_some()
                         || DistinctBySite::admit(self.source, body, Some(origin)).is_some())
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)

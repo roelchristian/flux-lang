@@ -44,6 +44,8 @@ mod filter_site;
 pub(crate) use filter_site::{FilterMode, FilterSite};
 mod distinct_by_site;
 pub(crate) use distinct_by_site::DistinctBySite;
+mod table_reshape_site;
+pub(crate) use table_reshape_site::TableReshapeSite;
 mod table_select_site;
 pub(crate) use table_select_site::TableSelectSite;
 mod record_update_site;
@@ -305,6 +307,7 @@ pub(crate) enum Callee {
     InclusiveScan(InclusiveScanSite),
     RecordUpdate(RecordUpdateSite),
     TableSelect(TableSelectSite),
+    TableReshape(TableReshapeSite),
     DistinctBy(DistinctBySite),
     Spectral(SpectralSite),
     Direct(FunctionId),

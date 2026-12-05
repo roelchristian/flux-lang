@@ -1553,6 +1553,49 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn strict_table_reshape_retains_empty_schema_and_stops_on_callback_fault() {
+    let source = r#"
+<< df
+divide(row:.{x:z}):[(s,z)] := [("result", // 8z (.x row))]
+values(row:.{x:z}):[z] := [.x row]
+empty:#.{x:z} := #[]
+!^ =>
+    ! print (df.explode &values empty)
+    ! print (df.unpivot &divide #[.{x := 2z} .{x := 0z} .{x := 1z}])
+"#;
+    let dir = TempDir::with_script("table-reshape-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(result.stdout, b"#[]\n");
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["table_reshape_owned"], 2);
+        assert_eq!(v["paths"]["table_reshape_callback_entered"], 2);
+        assert_eq!(v["paths"]["table_reshape_callback_returned"], 1);
+        assert_eq!(v["paths"]["table_reshape_published"], 1);
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn strict_table_dropna_keeps_empty_schema_and_never_publishes_after_callback_fault() {
     let source = r#"
 << df

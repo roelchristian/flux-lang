@@ -36,7 +36,11 @@ fn hash_memory<Entry>(len: usize, span: Span) -> R<Lease> {
     resources::reserve(bytes).map_err(|message| error(span, message))
 }
 
-fn table<'a>(value: &'a V, ty: &'a Type, span: Span) -> R<(&'a Table, &'a Type)> {
+pub(in crate::hir_eval) fn table<'a>(
+    value: &'a V,
+    ty: &'a Type,
+    span: Span,
+) -> R<(&'a Table, &'a Type)> {
     match (value, ty) {
         (V::Table(table), Type::Table(row)) => {
             if table.len() > resources::limits().max_elements {
@@ -456,13 +460,13 @@ impl Rolling<'_> {
     }
 }
 
-struct Rows {
+pub(in crate::hir_eval) struct Rows {
     values: Vec<V>,
     memory: Vec<Lease>,
 }
 
 impl Rows {
-    fn new() -> Self {
+    pub(in crate::hir_eval) fn new() -> Self {
         Self {
             values: Vec::new(),
             memory: Vec::new(),
@@ -494,30 +498,21 @@ impl Rows {
         Ok(())
     }
 
-    fn finish(self, schema: Rc<TableSchema>) -> V {
-        Table::from_rows_tracked(self.values, schema, self.memory)
-    }
-}
-
-fn expand(
-    unpivot: bool,
-    callback: Callback<'_>,
-    table: (&Table, &Type),
-    schema: Rc<TableSchema>,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<V> {
-    let mut out = Rows::new();
-    for row in table.0.iter_tracked(span) {
-        let row = row?;
-        let values = callback.run(eval, &row, table.1, span)?;
+    pub(in crate::hir_eval) fn append_expansion(
+        &mut self,
+        unpivot: bool,
+        row: &V,
+        values: V,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<()> {
         let V::Sequence(values) = values else {
             return Err(invariant(
                 span,
                 "checked reshape callback must return a sequence",
             ));
         };
-        out.grow(values.len(), eval, span)?;
+        self.grow(values.len(), eval, span)?;
         for value in values.iter() {
             let fields: SharedValues<V> = if unpivot {
                 let V::Tuple(fields) = value else {
@@ -540,8 +535,29 @@ fn expand(
             } else {
                 SharedValues::try_collect(2, span, [Ok(row.clone()), Ok(value.clone())])?
             };
-            out.values.push(V::Tuple(fields));
+            self.values.push(V::Tuple(fields));
         }
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn finish(self, schema: Rc<TableSchema>) -> V {
+        Table::from_rows_tracked(self.values, schema, self.memory)
+    }
+}
+
+fn expand(
+    unpivot: bool,
+    callback: Callback<'_>,
+    table: (&Table, &Type),
+    schema: Rc<TableSchema>,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let mut out = Rows::new();
+    for row in table.0.iter_tracked(span) {
+        let row = row?;
+        let values = callback.run(eval, &row, table.1, span)?;
+        out.append_expansion(unpivot, &row, values, eval, span)?;
     }
     Ok(out.finish(schema))
 }

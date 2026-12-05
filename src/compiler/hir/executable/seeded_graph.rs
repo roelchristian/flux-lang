@@ -147,6 +147,7 @@ impl SeededGraph {
             | Callee::InclusiveScan(_)
             | Callee::DistinctBy(_)
             | Callee::TableSelect(_)
+            | Callee::TableReshape(_)
             | Callee::RecordUpdate(_) => {
                 self.seeded[owner] = true;
                 self.dynamic.push(owner);

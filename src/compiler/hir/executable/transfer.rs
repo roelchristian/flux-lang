@@ -156,6 +156,7 @@ impl ExecutableModule {
             Callee::InclusiveScan(site) => (site.origin, 2),
             Callee::DistinctBy(site) => (site.origin, 2),
             Callee::TableSelect(site) => (site.origin, 2),
+            Callee::TableReshape(site) => (site.origin, 2),
             Callee::RecordUpdate(site) => (site.origin, 3),
             Callee::Spectral(site) => (site.origin, SpectralSite::WIDTH),
             _ => return None,
