@@ -81,10 +81,17 @@ pub(super) fn checked_fold_callback(callable: &V, signature: &Type, span: Span) 
     Ok(true)
 }
 
+pub(super) fn is_saturated_eager_map(callable: &V) -> bool {
+    matches!(callable, V::Fun(fun)
+        if fun.bound.is_some()
+            && matches!(&fun.code, Function::Core(operation, declared, None)
+                if crate::hir::executable::eager_map_reference(*operation, declared)))
+}
+
 fn checked_core_callable(
     callable: &V,
     signature: &Type,
-    fold_continuation: bool,
+    demand_continuation: bool,
     span: Span,
 ) -> R<bool> {
     use super::super::evidence::{fun_arg, result_type};
@@ -97,19 +104,23 @@ fn checked_core_callable(
     let V::Fun(fun) = callable else {
         return Err(invalid());
     };
-    let Function::Core(operation, declared, _) = &fun.code else {
+    let Function::Core(operation, declared, schema) = &fun.code else {
         return Err(invalid());
     };
     let spec = crate::builtins::for_operation(*operation).ok_or_else(invalid)?;
     let prefix = fun.bound.as_ref();
     let count = prefix.map_or(0, |bound| bound.values.len());
     let partial = count + 1 < spec.arity;
-    let verified_fold = (partial || fold_continuation)
+    let verified_fold = (partial || demand_continuation)
         && operation.stream_fold_seed().is_some()
         && declared.find_map(Type::variable_id).is_none()
         && crate::hir::executable::StreamSite::fold_reference(*operation, declared).is_some();
+    let verified_map = (partial || demand_continuation)
+        && schema.is_none()
+        && crate::hir::executable::eager_map_reference(*operation, declared);
     if count >= spec.arity
         || !verified_fold
+            && !verified_map
             && crate::hir::executable::NativeCallableContract::admit(*operation, declared, false)
                 .is_none()
         || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
@@ -226,6 +237,29 @@ impl Machine<'_> {
                     })?;
                 self.apply_saturated_fold(eval, owner, (callable, argument), &signature, None, span)
             }
+            Function::Core(..) if is_saturated_eager_map(&callable) => {
+                let owner = self
+                    .image
+                    .code
+                    .indirect_demand_return_site(self.active.function, at)
+                    .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
+                    .ok_or_else(|| invariant(span, "missing verified indirect map return owner"))?;
+                let step = Self::prepare_saturated_map(
+                    eval,
+                    (callable, argument),
+                    &signature,
+                    true,
+                    span,
+                )?;
+                self.advance_native(
+                    eval,
+                    owner,
+                    super::native_demand::NativeFamily::Map,
+                    step,
+                    None,
+                    span,
+                )
+            }
             // The checked Core contract distinguishes ordinary leaf values
             // from inert host-action construction. Both complete without an
             // authored callback; forcing the resulting action is separate.
@@ -262,6 +296,45 @@ impl Machine<'_> {
             }
             Function::OrderedCarrier(_) => Err(invalid()),
         }
+    }
+
+    pub(super) fn prepare_saturated_map(
+        eval: &mut Eval<'_>,
+        (callable, argument): (V, V),
+        signature: &Type,
+        tail_target: bool,
+        span: Span,
+    ) -> R<super::native_demand::NativeStep> {
+        let invalid = || invariant(span, "invalid verified map saturation");
+        if checked_core_callable(&callable, signature, true, span)? {
+            return Err(invalid());
+        }
+        let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
+            return Err(invalid());
+        };
+        let Function::Core(operation, declared, None) = &fun.code else {
+            return Err(invalid());
+        };
+        if !crate::hir::executable::eager_map_reference(*operation, declared) {
+            return Err(invalid());
+        }
+        let operation = *operation;
+        eval.record(Event::VmIndirectCall);
+        let crate::hir_eval::value::BoundArgs {
+            values,
+            types,
+            _memory,
+        } = eval.prepare_native_saturation(fun, argument, input, tail_target, span)?;
+        let [callback, source] = values.try_into().map_err(|_| invalid())?;
+        let [callback_type, input_type] = types.try_into().map_err(|_| invalid())?;
+        Self::prepare_eager_map(
+            eval,
+            operation,
+            (callback, source),
+            (callback_type, input_type, output.as_ref().clone()),
+            Some(_memory),
+            span,
+        )
     }
 
     pub(super) fn apply_saturated_fold(

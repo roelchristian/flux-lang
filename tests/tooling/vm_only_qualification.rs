@@ -32,6 +32,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "5\n3\n(key, 4, 5)\n10\n(value, 5, 6)\n5\n(key, 4, 5)\n?1 8\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/eager-map-reference.flx"),
+                0,
+                "[2 5]\n?1 4\n?0\nok 9\nerr err\n[[3] [5 7]]\n#{b : 3; a : 2}\n[2 1]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

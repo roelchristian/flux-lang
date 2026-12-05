@@ -596,6 +596,11 @@ impl Machine<'_> {
             match step {
                 NativeStep::Done(value) => {
                     if let Some(parent) = drive.pop_parent() {
+                        let value = if matches!(drive.family, NativeFamily::Map) {
+                            wide::guard_embedded(value).map_err(|why| error(drive.span, why))?
+                        } else {
+                            value
+                        };
                         eval.record(drive.family.publication());
                         eval.finish_frame_scope(parent.mark, &value, |_| parent.frame_free);
                         eval.record(parent.family.returned());
@@ -673,7 +678,8 @@ impl Machine<'_> {
                         } => {
                             let signature =
                                 Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
-                            if self.checked_fold_demand(&callback, &signature, span)? {
+                            let eager_map = captura::is_saturated_eager_map(&callback);
+                            if eager_map || self.checked_fold_demand(&callback, &signature, span)? {
                                 let frame_free =
                                     Eval::application_frame_free(&callback, 1, Some(&output));
                                 drive.push_parent(
@@ -687,15 +693,27 @@ impl Machine<'_> {
                                     span,
                                 )?;
                                 eval.record(drive.family.entered());
-                                step = self.prepare_saturated_fold(
-                                    eval,
-                                    (callback, argument),
-                                    &signature,
-                                    None,
-                                    mode == ApplicationMode::TupleFinal,
-                                    span,
-                                )?;
-                                drive.family = NativeFamily::StreamFold;
+                                let tail_target = mode == ApplicationMode::TupleFinal;
+                                if eager_map {
+                                    step = Self::prepare_saturated_map(
+                                        eval,
+                                        (callback, argument),
+                                        &signature,
+                                        tail_target,
+                                        span,
+                                    )?;
+                                    drive.family = NativeFamily::Map;
+                                } else {
+                                    step = self.prepare_saturated_fold(
+                                        eval,
+                                        (callback, argument),
+                                        &signature,
+                                        None,
+                                        tail_target,
+                                        span,
+                                    )?;
+                                    drive.family = NativeFamily::StreamFold;
+                                }
                                 drive.span = span;
                                 continue;
                             }

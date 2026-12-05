@@ -82,49 +82,14 @@ impl MapSite {
         let [callback, collection] = operands.as_slice() else {
             return None;
         };
-        let Type::Fun(input, output) = &source.node(*callback).ty else {
-            return None;
-        };
-        let (item, mapped) = match (&source.node(*collection).ty, &node.ty) {
-            (Type::ApplyCtor(input_head, item), Type::ApplyCtor(output_head, mapped))
-                if head == Some(*input_head) && input_head == output_head =>
-            {
-                (item, mapped)
-            }
-            (Type::Optional(item), Type::Optional(mapped))
-                if head.is_none() && matches!(operation, CoreOp::Map | CoreOp::OptMap) =>
-            {
-                (item, mapped)
-            }
-            (Type::Result(item, error), Type::Result(mapped, output_error))
-                if head.is_none()
-                    && matches!(operation, CoreOp::Map | CoreOp::ResMap)
-                    && equivalent_type(error, output_error) =>
-            {
-                (item, mapped)
-            }
-            (Type::Result(ok, item), Type::Result(output_ok, mapped))
-                if head.is_none()
-                    && operation == CoreOp::ResMapErr
-                    && equivalent_type(ok, output_ok) =>
-            {
-                (item, mapped)
-            }
-            (Type::Seq(item) | Type::Table(item), Type::Seq(mapped))
-                if head.is_none() && operation == CoreOp::Map =>
-            {
-                (item, mapped)
-            }
-            (Type::Dict(key, item), Type::Dict(mapped_key, mapped))
-                if head.is_none()
-                    && operation == CoreOp::Map
-                    && equivalent_type(key, mapped_key) =>
-            {
-                (item, mapped)
-            }
-            _ => return None,
-        };
-        (equivalent_type(input, item) && equivalent_type(output, mapped)).then_some(Self {
+        map_types(
+            operation,
+            head,
+            &source.node(*callback).ty,
+            &source.node(*collection).ty,
+            &node.ty,
+        )
+        .then_some(Self {
             origin,
             head,
             method: None,
@@ -136,6 +101,72 @@ impl MapSite {
                     .any(|(_, method)| *method == crate::core::operation::ContextMethod::Map),
         })
     }
+}
+
+fn map_types(
+    operation: CoreOp,
+    head: Option<u32>,
+    callback: &Type,
+    collection: &Type,
+    result: &Type,
+) -> bool {
+    let Type::Fun(input, output) = callback else {
+        return false;
+    };
+    let (item, mapped) = match (collection, result) {
+        (Type::ApplyCtor(input_head, item), Type::ApplyCtor(output_head, mapped))
+            if head == Some(*input_head) && input_head == output_head =>
+        {
+            (item, mapped)
+        }
+        (Type::Optional(item), Type::Optional(mapped))
+            if head.is_none() && matches!(operation, CoreOp::Map | CoreOp::OptMap) =>
+        {
+            (item, mapped)
+        }
+        (Type::Result(item, error), Type::Result(mapped, output_error))
+            if head.is_none()
+                && matches!(operation, CoreOp::Map | CoreOp::ResMap)
+                && equivalent_type(error, output_error) =>
+        {
+            (item, mapped)
+        }
+        (Type::Result(ok, item), Type::Result(output_ok, mapped))
+            if head.is_none()
+                && operation == CoreOp::ResMapErr
+                && equivalent_type(ok, output_ok) =>
+        {
+            (item, mapped)
+        }
+        (Type::Seq(item) | Type::Table(item), Type::Seq(mapped))
+            if head.is_none() && operation == CoreOp::Map =>
+        {
+            (item, mapped)
+        }
+        (Type::Dict(key, item), Type::Dict(mapped_key, mapped))
+            if head.is_none() && operation == CoreOp::Map && equivalent_type(key, mapped_key) =>
+        {
+            (item, mapped)
+        }
+        _ => return false,
+    };
+    equivalent_type(input, item) && equivalent_type(output, mapped)
+}
+
+pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
+    if !matches!(
+        operation,
+        CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ResMapErr
+    ) {
+        return false;
+    }
+    let Type::Fun(callback, tail) = signature else {
+        return false;
+    };
+    let Type::Fun(input, output) = tail.as_ref() else {
+        return false;
+    };
+    map_types(operation, None, callback, input, output)
 }
 
 pub(super) fn nominal_map_reference(

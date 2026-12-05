@@ -1,0 +1,13 @@
+inc(x:z):z := + x 1z
+make_seq(f:z -> z): [z] -> [z] := @ &@: f
+make_opt(f:z -> z): ?z -> ?z := @ &@: f
+make_res(f:z -> z): z^s -> z^s := @ &@: f
+!^ =>
+    ! print (@ (make_seq &inc) [1z 4z])
+    ! print (@ (make_opt &inc) (?1 3z))
+    ! print (@ (make_opt &inc) ?0)
+    ! print (@ (make_res &inc) (^1 8z))
+    ! print (@ (make_res &inc) (^0 "err"))
+    ! print (@: (make_seq &inc) [[2z] [4z 6z]])
+    ! print (@ (@ &@: &inc) #{"b" : 2z,"a" : 1z})
+    ! print (@ (@ &@: &.id) #[.{id := 2z} .{id := 1z}])

@@ -49,6 +49,7 @@ pub(super) struct CollectionMapPending {
     // The fixed return envelope covers the inline Type, not its owned tree.
     // Keep its backing charged until after the signature itself is dropped.
     signature_storage: Option<resources::MemoryReservation>,
+    _application: Option<resources::MemoryReservation>,
     next: usize,
     span: Span,
 }
@@ -58,11 +59,13 @@ pub(super) enum MapPending {
     ResultError {
         failure: Rc<Failure>,
         callback: V,
+        _application: Option<resources::MemoryReservation>,
     },
     Partial {
         context: Partial,
         source: V,
         callback: V,
+        _application: Option<resources::MemoryReservation>,
     },
 }
 
@@ -73,6 +76,7 @@ impl MapPending {
             Self::ResultError {
                 mut failure,
                 callback,
+                _application,
             } => {
                 Rc::make_mut(&mut failure).payload = Rc::new(value);
                 drop(callback);
@@ -83,6 +87,7 @@ impl MapPending {
                 context,
                 source,
                 callback,
+                _application,
             } => {
                 // Canonical partial mapping retains both original operands
                 // until callback cleanup and result wrapping have finished.
@@ -330,6 +335,33 @@ impl Machine<'_> {
             eval.record(Event::VmContextActionConstructed);
             return self.put(destination.dest, value, span);
         }
+        if site.head.is_some() {
+            eval.record(Event::VmContextualMapSelection);
+        }
+        let next = Self::prepare_eager_map(
+            eval,
+            selected,
+            (callback_value, source),
+            (signature, input_type, output_type),
+            None,
+            span,
+        )?;
+        self.advance_native(eval, destination, NativeFamily::Map, next, None, span)
+    }
+
+    pub(super) fn prepare_eager_map(
+        eval: &mut Eval<'_>,
+        selected: CoreOp,
+        (callback_value, source): (V, V),
+        (signature, input_type, output_type): (Type, Type, Type),
+        application: Option<resources::MemoryReservation>,
+        span: Span,
+    ) -> R<NativeStep> {
+        use crate::hir::executable::equivalent_type;
+        let invalid = || invariant(span, "invalid verified eager map signature");
+        let Type::Fun(from, to) = &signature else {
+            return Err(invalid());
+        };
         let operation = match (selected, &input_type) {
             (CoreOp::Map, Type::Optional(_)) => CoreOp::OptMap,
             (CoreOp::Map, Type::Result(..)) => CoreOp::ResMap,
@@ -368,9 +400,6 @@ impl Machine<'_> {
         if !equivalent_type(from, expected_input) || !equivalent_type(to, expected_output) {
             return Err(invalid());
         }
-        if site.head.is_some() {
-            eval.record(Event::VmContextualMapSelection);
-        }
         // Every native map form has one operation tick after its operands.
         // Only collections reserve output slots. An empty partial context
         // preserves its exact original failure/absence without a callback.
@@ -392,10 +421,11 @@ impl Machine<'_> {
                             context,
                             source: source.clone(),
                             callback: callback_value,
+                            _application: application,
                         }),
                     ),
                 };
-                return self.advance_native(eval, destination, NativeFamily::Map, next, None, span);
+                return Ok(next);
             }
             (MapCarrier::ResultError, V::Outcome(result)) => {
                 let next = match result {
@@ -411,10 +441,11 @@ impl Machine<'_> {
                         NativePending::Map(MapPending::ResultError {
                             failure,
                             callback: callback_value,
+                            _application: application,
                         }),
                     ),
                 };
-                return self.advance_native(eval, destination, NativeFamily::Map, next, None, span);
+                return Ok(next);
             }
             (MapCarrier::Dictionary, V::Dict(source)) => {
                 let output =
@@ -430,17 +461,17 @@ impl Machine<'_> {
             }
             _ => return Err(invalid()),
         };
-        let next = CollectionMapPending {
+        CollectionMapPending {
             source,
             output,
             callback: callback_value,
             signature,
             signature_storage: None,
+            _application: application,
             next: 0,
             span,
         }
-        .step(eval.backend)?;
-        self.advance_native(eval, destination, NativeFamily::Map, next, None, span)
+        .step(eval.backend)
     }
 }
 
@@ -511,6 +542,7 @@ pub(super) mod signature_storage_tests {
             callback: function(Function::Identity),
             signature,
             signature_storage: None,
+            _application: None,
             next: 0,
             span: SPAN,
         })
