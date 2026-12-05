@@ -246,39 +246,117 @@ struct Window<'a> {
 
 impl Window<'_> {
     fn apply(self, op: CoreOp, output: &Type, eval: &mut Eval<'_>, span: Span) -> R<V> {
-        use CoreOp::*;
-        let count = self.count.map(|count| offset(count, span)).transpose()?;
-        if op == WindowRollMean && count == Some(0) {
-            return Err(error(span, "rolling window must be positive"));
-        }
+        let count = window_count(op, self.count, span)?;
         let len = self.table.len();
         if len == 0 {
             return Ok(sequence(Vec::new()));
         }
-        let (mut rows, _row_memory) = buffer::<Indexed>(len, span)?;
-        let mut partitions = Partitions::new(len, span)?;
-        let mut comparison_work = 1;
+        let mut rows = WindowRows::new(len, span)?;
         // All callbacks are evaluated strictly, in original logical row
         // order. Sorting never invokes, substitutes or moves a callback.
-        for (original, row) in self.table.iter_tracked(span).enumerate() {
+        for row in self.table.iter_tracked(span) {
             let row = row?;
             let partition = self.partition.run(eval, &row, self.row_type, span)?;
-            let (partition, _) = partitions.key(&partition, span)?;
+            let partition = rows.partition(&partition)?;
             let key = self.order.run(eval, &row, self.row_type, span)?;
-            comparison_work = comparison_work.max(OrderKey::comparison_work(&key, span)?);
+            rows.admit_order(&key)?;
             let value = self
                 .value
                 .map(|op| op.run(eval, &row, self.row_type, span))
                 .transpose()?
                 .unwrap_or(V::Unit);
-            rows.push(Indexed {
-                partition,
-                key: OrderKey::Raw(key),
-                value,
-                original,
-            });
+            rows.push(partition, key, value);
         }
+        rows.finish(
+            op,
+            count,
+            self.order.result,
+            self.value.map(|value| value.result),
+            output,
+            eval,
+        )
+    }
+}
+
+pub(in crate::hir_eval) fn window_count(
+    op: CoreOp,
+    count: Option<&V>,
+    span: Span,
+) -> R<Option<(&V, usize)>> {
+    let result = count
+        .map(|value| offset(value, span).map(|count| (value, count)))
+        .transpose()?;
+    if op == CoreOp::WindowRollMean && result.is_some_and(|(_, count)| count == 0) {
+        return Err(error(span, "rolling window must be positive"));
+    }
+    Ok(result)
+}
+
+pub(in crate::hir_eval) struct WindowRows {
+    rows: Vec<Indexed>,
+    _row_memory: Lease,
+    partitions: Partitions,
+    comparison_work: usize,
+    span: Span,
+}
+
+impl WindowRows {
+    pub(in crate::hir_eval) fn new(len: usize, span: Span) -> R<Self> {
+        let (rows, row_memory) = buffer(len, span)?;
+        Ok(Self {
+            rows,
+            _row_memory: row_memory,
+            partitions: Partitions::new(len, span)?,
+            comparison_work: 1,
+            span,
+        })
+    }
+
+    pub(in crate::hir_eval) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub(in crate::hir_eval) fn partition(&mut self, value: &V) -> R<usize> {
+        self.partitions
+            .key(value, self.span)
+            .map(|(index, _)| index)
+    }
+
+    pub(in crate::hir_eval) fn admit_order(&mut self, key: &V) -> R<()> {
+        self.comparison_work = self
+            .comparison_work
+            .max(OrderKey::comparison_work(key, self.span)?);
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn push(&mut self, partition: usize, key: V, value: V) {
+        self.rows.push(Indexed {
+            partition,
+            key: OrderKey::Raw(key),
+            value,
+            original: self.rows.len(),
+        });
+    }
+
+    pub(in crate::hir_eval) fn finish(
+        self,
+        op: CoreOp,
+        count: Option<(&V, usize)>,
+        order: &Type,
+        item: Option<&Type>,
+        output: &Type,
+        eval: &mut Eval<'_>,
+    ) -> R<V> {
+        use CoreOp::*;
+        let Self {
+            mut rows,
+            _row_memory,
+            partitions,
+            comparison_work,
+            span,
+        } = self;
         drop(partitions);
+        let len = rows.len();
         let levels = (usize::BITS - len.leading_zeros()) as usize;
         let work = len
             .checked_mul(1 + levels)
@@ -294,7 +372,7 @@ impl Window<'_> {
             let OrderKey::Raw(key) = std::mem::replace(&mut row.key, OrderKey::Missing(0)) else {
                 unreachable!("window keys are normalized once")
             };
-            row.key = OrderKey::new(key, self.order.result, span)?;
+            row.key = OrderKey::new(key, order, span)?;
         }
         let cancellation = cancellation::Periodic::new();
         let mut failure = None;
@@ -321,7 +399,8 @@ impl Window<'_> {
             match op {
                 WindowRownum | WindowRank | WindowDenseRank => ranks(op, group, &mut result, span)?,
                 WindowLag | WindowLead => {
-                    let count = count.ok_or_else(|| invariant(span, "missing window offset"))?;
+                    let (_, count) =
+                        count.ok_or_else(|| invariant(span, "missing window offset"))?;
                     for (i, row) in group.iter().enumerate() {
                         let index = if op == WindowLag {
                             i.checked_sub(count)
@@ -333,10 +412,7 @@ impl Window<'_> {
                     }
                 }
                 WindowCumsum => {
-                    let ty = self
-                        .value
-                        .ok_or_else(|| invariant(span, "missing window value type"))?
-                        .result;
+                    let ty = item.ok_or_else(|| invariant(span, "missing window value type"))?;
                     let mut sum = numeric_identity(ty, false).map_err(|m| error(span, m))?;
                     for row in group {
                         sum = scalar_binary(Add, sum, row.value.clone(), ty)
@@ -345,20 +421,15 @@ impl Window<'_> {
                     }
                 }
                 WindowRollMean => {
-                    let count =
+                    let (arg, count) =
                         count.ok_or_else(|| invariant(span, "missing rolling window length"))?;
                     if count > group.len() {
                         for row in group {
                             result[row.original] = optional(None);
                         }
                     } else {
-                        let arg = self
-                            .count
-                            .ok_or_else(|| invariant(span, "missing rolling window operand"))?;
-                        let ty = self
-                            .value
-                            .ok_or_else(|| invariant(span, "missing rolling value type"))?
-                            .result;
+                        let ty =
+                            item.ok_or_else(|| invariant(span, "missing rolling value type"))?;
                         Rolling {
                             operand: arg,
                             length: count,

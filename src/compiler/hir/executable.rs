@@ -58,6 +58,8 @@ pub(crate) use sequence_applicative_site::SequenceApplicativeSite;
 pub(crate) use sequence_traversal_site::SequenceTraversalSite;
 pub(crate) use sort_site::SortSite;
 pub(crate) use window_map_site::WindowMapSite;
+mod window_column_site;
+pub(crate) use window_column_site::WindowColumnSite;
 mod seq_bind_site;
 pub(crate) use seq_bind_site::SeqBindSite;
 mod join_site;
@@ -348,6 +350,7 @@ pub(crate) enum Callee {
     DistinctBy(DistinctBySite),
     GroupSummary(GroupSummarySite),
     Group(GroupSite),
+    WindowColumn(WindowColumnSite),
     Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),

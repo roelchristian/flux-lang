@@ -253,6 +253,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 include_str!("../fixtures/consummatio/eager-grouping.stdout"),
             ),
+            (
+                include_str!("../fixtures/consummatio/table-windows.flx"),
+                0,
+                include_str!("../fixtures/consummatio/table-windows.stdout"),
+            ),
             (SUSPENSION, 42, ""),
             (
                 include_str!("../../benchmarks/workloads/composite/reconciliation.flx"),

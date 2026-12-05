@@ -203,6 +203,7 @@ impl CallClaim {
             | Callee::DistinctBy(_)
             | Callee::GroupSummary(_)
             | Callee::Group(_)
+            | Callee::WindowColumn(_)
             | Callee::TableSelect(_)
             | Callee::TableReshape(_)
             | Callee::Pairwise(_)

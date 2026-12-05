@@ -1,0 +1,21 @@
+<< df
+<< query
+rows := rev (#: .{
+    k := ["b" "a" "b" "b" "b"],
+    position := [?1 3z ?1 1z ?0 ?1 2z ?1 2z],
+    amount := [10.0d 7.0d 2.0d 4.0d 8.0d]
+})
+value(r:.{k:s,position:?z,amount:d}):d := + (.amount r) 0.0d
+numbers(t:#.{k:s,position:?z,amount:d}):[n] := df.rownum &.k &.position t
+plan := query.window &numbers (query.from rows)
+saved := numbers rows
+!^ =>
+    ! print saved
+    ! print (df.rank &.k &.position rows)
+    ! print (df.denserank &.k &.position rows)
+    ! print (df.lag 1n &.k &.position &value rows)
+    ! print (df.lead 1n &.k &.position &.amount rows)
+    ! print (df.cumsum &.k &.position &.amount rows)
+    ! print (df.rollmean 2n &.k &.position &.amount rows)
+    ! print (df.lag 1n &.k &.position &.amount ([: 0n rows))
+    ! print (.2 (query.run plan))

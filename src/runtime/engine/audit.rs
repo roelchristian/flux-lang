@@ -527,6 +527,19 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         ("group_callback_entered", metrics.vm_group_callback_entries),
         ("group_callback_returned", metrics.vm_group_callback_returns),
         ("group_published", metrics.vm_group_publications),
+        ("window_column_owned", metrics.vm_window_column_owned),
+        (
+            "window_column_callback_entered",
+            metrics.vm_window_column_callback_entries,
+        ),
+        (
+            "window_column_callback_returned",
+            metrics.vm_window_column_callback_returns,
+        ),
+        (
+            "window_column_published",
+            metrics.vm_window_column_publications,
+        ),
         ("table_select_owned", metrics.vm_table_select_owned),
         (
             "pairwise_callback_entered",

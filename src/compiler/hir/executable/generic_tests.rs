@@ -2113,3 +2113,63 @@ fn eager_groups_and_query_aggregate_share_order_and_work_at_every_cutoff() {
         include_bytes!("../../../../tests/fixtures/consummatio/eager-grouping.stdout"),
     );
 }
+
+#[test]
+fn table_window_columns_preserve_alignment_and_work_cutoffs() {
+    compare_instances(
+        r#"
+<< df
+rows := #: .{k:=["a" "a" "b"], position:=[?1 2z ?0 ?1 1z], amount:=[6z 2z 7z]}
+!^ =>
+    ! print (df.rank &.k &.position rows, df.lag 1n &.k &.position &.amount rows)
+    ! print (df.rollmean 2n &.k &.position &.amount rows)
+"#,
+        b"([2 1 1], [?1 2 ?0 ?0])\n[?1 4 ?0 ?0]\n",
+    );
+}
+
+#[test]
+fn table_window_columns_preserve_callback_and_initial_validation_faults() {
+    for (source, expected) in [
+        (
+            r#"
+<< df
+<< math
+rows := #: .{id:=[1z 2z]}
+partition(r:.{id:z}):r := (? =>
+    = .id r 2z : math.sqrt -1r
+    _ : 0r
+)
+value(r:.{id:z}):r := / 1r 0r
+!^ =>
+    ! print (df.lead 1n &partition &.id &value rows)
+"#,
+            "division by zero",
+        ),
+        (
+            r#"
+<< df
+rows:#.{id:z} := #[]
+!^ =>
+    ! print (df.rollmean 0n &.id &.id &.id rows)
+"#,
+            "rolling window must be positive",
+        ),
+    ] {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let fault = |backend: ExecutionBackend| {
+                let error = backend
+                    .during(|| crate::run_source_with_options(source, options))
+                    .unwrap_err();
+                (error.structured().unwrap().primary, error.message)
+            };
+            let hir = fault(ExecutionBackend::Hir);
+            assert!(hir.1.contains(expected), "{hir:?}");
+            assert_eq!(fault(ExecutionBackend::Vm), hir);
+        }
+    }
+}

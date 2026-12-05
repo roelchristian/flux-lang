@@ -371,6 +371,7 @@ fn module_with_policy(
                         | Callee::DistinctBy(_)
                         | Callee::GroupSummary(_)
                         | Callee::Group(_)
+                        | Callee::WindowColumn(_)
                         | Callee::TableSelect(_)
                         | Callee::TableReshape(_)
                         | Callee::Pairwise(_)
@@ -2134,6 +2135,17 @@ impl<'a> Verify<'a> {
                         Callee::DerivedContraction(site),
                     ) if (self.strict_action_claims || self.image.complete_callables)
                         && DerivedContractionSite::admit(self.source, id) == Some(site) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(op), Callee::WindowColumn(actual))
+                        if WindowColumnSite::supports(*op)
+                            && (self.strict_action_claims || self.image.complete_callables)
+                            && WindowColumnSite::admit(
+                                self.source,
+                                id,
+                                Some(frame.owner.origin),
+                            ) == Some(actual) =>
                     {
                         false
                     }
