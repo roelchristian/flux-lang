@@ -806,7 +806,7 @@ impl<'a> Verify<'a> {
                     || !function.variables.is_empty()
                     || !(def.scheme.vars.is_empty()
                         || self.image.complete_callables
-                            && startup::callable_template(self.source, def))
+                            && startup::initializer_template(self.source, def))
                     || !def.scheme.constraints.is_empty()
                     || !def.scheme.row_lacks.is_empty()
                     || def.scheme.ty != self.source.node(body).ty
@@ -944,7 +944,7 @@ impl<'a> Verify<'a> {
                         .iter()
                         .any(|capture| capture.variable == *id)
             })
-            && !startup::callable_template_register(self.source, frame.owner.origin, ty)
+            && !startup::initializer_template_register(self.source, frame.owner.origin, ty)
         {
             return None;
         }

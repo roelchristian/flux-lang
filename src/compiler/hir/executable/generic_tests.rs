@@ -1719,3 +1719,11 @@ fn polymorphic_startup_publishes_callables_once_for_distinct_instances() {
         b"[(1, a, 1b) (2, a, 1b)]\n[(a, 4, 0b)]\n[[1 2] [2 3]]\n[[a b]]\nok\n8\n",
     );
 }
+
+#[test]
+fn polymorphic_aggregates_preserve_startup_values_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/polymorphic-aggregates.flx"),
+        b"saved\n2\n(4, pair)\n(5, record)\n1\n1\n[[1 2] [2 3]]\n[[a b]]\n",
+    );
+}

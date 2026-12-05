@@ -137,6 +137,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[(1, a, 1b) (2, a, 1b)]\n[(a, 4, 0b)]\n[[1 2] [2 3]]\n[[a b]]\nok\n8\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/polymorphic-aggregates.flx"),
+                0,
+                "saved\n2\n(4, pair)\n(5, record)\n1\n1\n[[1 2] [2 3]]\n[[a b]]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

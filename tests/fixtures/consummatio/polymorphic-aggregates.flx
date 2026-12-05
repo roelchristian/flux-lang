@@ -1,0 +1,27 @@
+<< arr
+id(x:~a):~a := x
+saved := &id
+alias := saved
+pair := (&id, &id)
+record := .{left := &id, right := &id}
+sequence := [&id]
+dictionary := #{"id": &id}
+window := .{apply := &arr.windows}
+
+pairs(p:(z -> z,s -> s)):(z,s) := (@ (.1 p) 4z, @ (.2 p) "pair")
+records(r:.{left:z -> z,right:s -> s}):(z,s) := (@ (.left r) 5z, @ (.right r) "record")
+sequence_size(xs:[z -> z]):n := # xs
+dictionary_size(xs:{s:s -> s}):n := # xs
+
+int_windows(r:.{apply:n -> [z] -> [[z]]}):[[z]] := @@ (.apply r) (2n, [1z 2z 3z])
+text_windows(r:.{apply:n -> [s] -> [[s]]}):[[s]] := @@ (.apply r) (2n, ["a" "b"])
+
+!^ =>
+    ! print (@ alias "saved")
+    ! print (@ alias 2z)
+    ! print (pairs pair)
+    ! print (records record)
+    ! print (sequence_size sequence)
+    ! print (dictionary_size dictionary)
+    ! print (int_windows window)
+    ! print (text_windows window)

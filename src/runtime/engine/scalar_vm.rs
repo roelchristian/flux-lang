@@ -1226,6 +1226,14 @@ impl<'a> Machine<'a> {
         if scope.builtin {
             value = wide::guard_embedded(value).map_err(|why| error(span, why))?;
         }
+        value = captura::instantiate_native_reference(
+            value,
+            || {
+                let ty = self.image.code.register_type(self.active.function, reg)?;
+                Some(eval.type_at(&ty, self.active.env))
+            },
+            span,
+        )?;
         if self.image.code.functions[self.active.function.0 as usize].has_type_evidence() {
             let template = self
                 .image
@@ -1857,13 +1865,6 @@ impl<'a> Machine<'a> {
                         let (env, symbol) = self.binding(eval.p, binding, span)?;
                         eval.load_at(env, instruction.source, symbol, span)?
                     };
-                    let value = captura::instantiate_native_reference(
-                        eval,
-                        instruction.source,
-                        self.active.env,
-                        value,
-                        span,
-                    )?;
                     self.put(dest, value, span)?;
                 }
                 Instruction::Construct(op) => self.construct(eval, instruction.source, op, span)?,

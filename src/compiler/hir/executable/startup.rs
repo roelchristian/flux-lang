@@ -64,7 +64,7 @@ impl StartupClaim {
 
     pub(super) fn register_type(&self, ty: &Type) -> bool {
         value_type(ty)
-            || callable_template_type(ty)
+            || generic_value_template(ty)
             || matches!(self, Self::LiteralRows(proof) if proof.contains_result(ty))
     }
 
@@ -90,25 +90,29 @@ pub(super) fn value_type(ty: &Type) -> bool {
             .is_none()
 }
 
-fn callable_template_type(ty: &Type) -> bool {
-    matches!(ty, Type::Fun(..)) && generic_value_template(ty)
-}
-
-/// A generalized eager value can construct one inert callable without having
-/// an instance. Any body or native reference is verified by its ordinary owner.
-pub(super) fn callable_template(source: &HirProgram, def: &Definition) -> bool {
-    let node = source.node(def.body);
+/// Startup may publish a generalized syntactic value. Ordinary expression
+/// verification still checks each eager child and each latent callable owner.
+pub(super) fn initializer_template(source: &HirProgram, def: &Definition) -> bool {
     !def.scheme.vars.is_empty()
         && def.scheme.constraints.is_empty()
         && def.scheme.row_lacks.is_empty()
         && def.formals.is_empty()
-        && def.scheme.ty == node.ty
-        && callable_template_type(&node.ty)
-        && signature_variables(&node.ty)
-            .iter()
-            .all(|id| def.scheme.vars.contains(id))
+        && def.scheme.ty == source.node(def.body).ty
+        && initializer_template_expression(source, def, def.body)
+}
+
+fn initializer_template_expression(source: &HirProgram, def: &Definition, id: ExprId) -> bool {
+    let node = source.node(id);
+    (value_type(&node.ty) || initializer_template_type(def, &node.ty))
         && match node.kind {
-            ExprKind::Closure { .. } | ExprKind::Reference(Target::Symbol(_)) => true,
+            ExprKind::Literal(_)
+            | ExprKind::Load(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::Sequence(_)
+            | ExprKind::Record(_)
+            | ExprKind::Dictionary(_)
+            | ExprKind::Closure { .. }
+            | ExprKind::Reference(Target::Symbol(_)) => true,
             ExprKind::Reference(Target::Builtin(operation)) => {
                 node.table_schema.is_none()
                     && node.lift_mode.is_none()
@@ -116,17 +120,25 @@ pub(super) fn callable_template(source: &HirProgram, def: &Definition) -> bool {
                     && super::NativeCallableContract::admit(operation, &node.ty, true).is_some()
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
-                map_site::leaf_reference(source, def.body, false)
+                map_site::leaf_reference(source, id, false)
             }
             _ => false,
         }
 }
 
-pub(super) fn callable_template_register(source: &HirProgram, owner: Origin, ty: &Type) -> bool {
+fn initializer_template_type(def: &Definition, ty: &Type) -> bool {
+    !matches!(ty, Type::Var(_))
+        && generic_value_template(ty)
+        && signature_variables(ty)
+            .iter()
+            .all(|id| def.scheme.vars.contains(id))
+}
+
+pub(super) fn initializer_template_register(source: &HirProgram, owner: Origin, ty: &Type) -> bool {
     matches!(owner, Origin::Initializer { .. })
-        && owner
-            .definition(source)
-            .is_some_and(|def| &def.scheme.ty == ty && callable_template(source, def))
+        && owner.definition(source).is_some_and(|def| {
+            initializer_template(source, def) && initializer_template_type(def, ty)
+        })
 }
 
 /// Classify only the current expression. The iterative executable verifier
@@ -151,13 +163,14 @@ pub(super) fn may_evaluate(
     if claim.join_result(owner, id) || claim.join_key_reference(owner, id) {
         return true;
     }
+    if initializer_template(source, def) {
+        return initializer_template_expression(source, def, id);
+    }
     // Startup orders publication, not expression eligibility. The ordinary
     // executable verifier must prove the same instructions, child ordering,
     // lexical reads and call returns as for any other VM owner. A second
     // source-construct whitelist prevents otherwise valid compositions.
-    value_type(&source.node(id).ty)
-        || source.node(id).ty == Type::Never
-        || id == def.body && callable_template(source, def)
+    value_type(&source.node(id).ty) || source.node(id).ty == Type::Never
 }
 
 pub(super) fn initializer_kernel(
@@ -178,7 +191,7 @@ pub(super) fn initializer_value(
     claim: &StartupClaim,
 ) -> bool {
     value_type(&def.scheme.ty)
-        || callable_template(ir.program(), def)
+        || initializer_template(ir.program(), def)
         || claim.join_result(owner, def.body)
         || claim
             .stream()
