@@ -256,6 +256,15 @@ impl Drop for Observation<'_> {
                 ("query_callback_entered", metrics.vm_query_callback_entries),
                 ("query_callback_returned", metrics.vm_query_callback_returns),
                 ("query_published", metrics.vm_query_publications),
+                (
+                    "tuple_apply_stage_entered",
+                    metrics.vm_tuple_apply_stage_entries,
+                ),
+                (
+                    "tuple_apply_stage_returned",
+                    metrics.vm_tuple_apply_stage_returns,
+                ),
+                ("tuple_apply_published", metrics.vm_tuple_apply_publications),
                 ("stream_owned", metrics.vm_owned_stream_collects),
                 ("stream_fold_owned", metrics.vm_owned_stream_folds),
                 ("stream_fold_published", metrics.vm_stream_fold_publications),

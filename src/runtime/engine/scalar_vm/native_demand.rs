@@ -9,6 +9,7 @@ use crate::hir_eval::{
 
 #[derive(Clone, Copy)]
 pub(super) enum NativeFamily {
+    Tuple,
     Stream,
     StreamFold,
     Query,
@@ -25,6 +26,7 @@ pub(super) enum NativeFamily {
 impl NativeFamily {
     fn entered(self) -> Event {
         match self {
+            Self::Tuple => Event::VmTupleApplyStageEnter,
             Self::Stream | Self::StreamFold => Event::VmStreamCallbackEnter,
             Self::Query => Event::VmQueryCallbackEnter,
             Self::Traversal => Event::VmTraversalCallbackEnter,
@@ -39,6 +41,7 @@ impl NativeFamily {
     }
     fn returned(self) -> Event {
         match self {
+            Self::Tuple => Event::VmTupleApplyStageReturn,
             Self::Stream | Self::StreamFold => Event::VmStreamCallbackReturn,
             Self::Query => Event::VmQueryCallbackReturn,
             Self::Traversal => Event::VmTraversalCallbackReturn,
@@ -53,6 +56,7 @@ impl NativeFamily {
     }
     fn publication(self) -> Event {
         match self {
+            Self::Tuple => Event::VmTupleApplyPublication,
             Self::Stream => Event::VmStreamPublication,
             Self::StreamFold => Event::VmStreamFoldPublication,
             Self::Query => Event::VmQueryPublication,
@@ -71,6 +75,7 @@ impl NativeFamily {
 // Pending storage belongs to the already tracked return envelope.
 #[allow(clippy::large_enum_variant)]
 pub(super) enum NativePending {
+    Tuple(super::staged_tuple::DynamicTuplePending),
     Stream(super::stream_demand::StreamPending),
     LinearStream(super::stream_demand::LinearStreamPending),
     GraphStream(Box<super::stream_demand::graph::GraphStreamPending>),
@@ -90,6 +95,7 @@ pub(super) enum NativePending {
 impl NativePending {
     fn accept(self, machine: &Machine<'_>, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match self {
+            Self::Tuple(pending) => pending.next(value),
             Self::Stream(pending) => pending.accept(eval, value),
             Self::LinearStream(pending) => pending.accept(eval, value),
             Self::GraphStream(pending) => pending.accept(machine, eval, value),
@@ -145,10 +151,18 @@ pub(super) struct VerifiedStreamCallback {
     pub(super) ordinal: u8,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ApplicationMode {
+    Callback,
+    TupleIntermediate,
+    TupleFinal,
+}
+
 pub(super) struct NativeRequest {
     callable: NativeCallable,
     argument: V,
     span: Span,
+    mode: ApplicationMode,
 }
 
 impl NativeRequest {
@@ -159,6 +173,36 @@ impl NativeRequest {
         span: Span,
         backend: ExecutionBackend,
     ) -> R<Option<Self>> {
+        Self::scalar_dyadic(
+            callback,
+            signature,
+            arguments,
+            span,
+            backend == ExecutionBackend::Vm,
+        )
+    }
+
+    pub(super) fn tuple_dyadic(
+        callback: &V,
+        signature: &Type,
+        arguments: impl FnOnce() -> [V; 2],
+        span: Span,
+    ) -> R<Option<Self>> {
+        Ok(
+            Self::scalar_dyadic(callback, signature, arguments, span, true)?.map(|mut request| {
+                request.mode = ApplicationMode::TupleFinal;
+                request
+            }),
+        )
+    }
+
+    fn scalar_dyadic(
+        callback: &V,
+        signature: &Type,
+        arguments: impl FnOnce() -> [V; 2],
+        span: Span,
+        enabled: bool,
+    ) -> R<Option<Self>> {
         let Type::Fun(a, residual) = signature else {
             return Err(invariant(span, "dyadic native callback has no first arrow"));
         };
@@ -168,9 +212,7 @@ impl NativeRequest {
                 "dyadic native callback has no second arrow",
             ));
         };
-        if backend != ExecutionBackend::Vm
-            || !super::super::application::scalar_dyadic_prefix(callback, a, b, output)
-        {
+        if !enabled || !super::super::application::scalar_dyadic_prefix(callback, a, b, output) {
             return Ok(None);
         }
         let [first, second] = arguments();
@@ -183,6 +225,7 @@ impl NativeRequest {
             },
             argument: first,
             span,
+            mode: ApplicationMode::Callback,
         }))
     }
 
@@ -195,6 +238,7 @@ impl NativeRequest {
             callable: NativeCallable::StreamTicket(ticket.clone()),
             argument,
             span,
+            mode: ApplicationMode::Callback,
         }
     }
 
@@ -229,6 +273,47 @@ impl NativeRequest {
             callable,
             argument,
             span,
+            mode: ApplicationMode::Callback,
+        })
+    }
+
+    pub(super) fn tuple_stage(
+        callback: V,
+        signature: &Type,
+        argument: V,
+        actual: Type,
+        span: Span,
+        final_result: Option<&Type>,
+    ) -> R<Self> {
+        let Type::Fun(input, output) = signature else {
+            return Err(invariant(span, "tuple application lost its checked arrow"));
+        };
+        if !crate::hir::executable::equivalent_type(input, &actual) {
+            return Err(invariant(
+                span,
+                "tuple application lost its checked operand type",
+            ));
+        }
+        let result = final_result.unwrap_or(output);
+        if !crate::hir::executable::equivalent_type(output, result) {
+            return Err(invariant(
+                span,
+                "tuple application lost its checked result type",
+            ));
+        }
+        Ok(Self {
+            callable: NativeCallable::Generic {
+                callback,
+                input: actual,
+                output: result.clone(),
+            },
+            argument,
+            span,
+            mode: if final_result.is_some() {
+                ApplicationMode::TupleFinal
+            } else {
+                ApplicationMode::TupleIntermediate
+            },
         })
     }
 }
@@ -258,6 +343,7 @@ const _: () = assert!(std::mem::size_of::<NativeReturn>() <= NATIVE_RETURN_CHARG
 impl NativeReturn {
     pub(super) fn trace_family(&self) -> &'static str {
         match self.family {
+            NativeFamily::Tuple => "staged_tuple",
             NativeFamily::Stream | NativeFamily::StreamFold => "stream_demand",
             NativeFamily::Query => "query_demand",
             NativeFamily::Traversal => "sequence_traversal",
@@ -526,8 +612,16 @@ impl Machine<'_> {
                         callable,
                         argument,
                         span,
+                        mode,
                     } = request;
-                    let mark = eval.frames.len();
+                    let mut mark = if mode == ApplicationMode::TupleFinal {
+                        self.scopes
+                            .last_mut()
+                            .ok_or_else(|| invariant(span, "missing final tuple expression scope"))?
+                            .mark
+                    } else {
+                        eval.frames.len()
+                    };
                     let (target, body, env, frame_free, verify_body) = match callable {
                         NativeCallable::StreamTicket(ticket) => {
                             let body = ticket.callback.body();
@@ -597,7 +691,7 @@ impl Machine<'_> {
                                     (callback, argument),
                                     &signature,
                                     None,
-                                    false,
+                                    mode == ApplicationMode::TupleFinal,
                                     span,
                                 )?;
                                 drive.family = NativeFamily::StreamFold;
@@ -614,13 +708,21 @@ impl Machine<'_> {
                                 eval.record(Event::VmNativeHostConstructorCall);
                             }
                             eval.record(Event::VmIndirectCall);
+                            let args = if mode == ApplicationMode::TupleIntermediate
+                                && matches!(&callback, V::Fun(fun) if matches!(fun.code, Function::Core(..)))
+                            {
+                                eval.record(Event::UnaryValueBuffer);
+                                CallArgs::Owned(vec![argument])
+                            } else {
+                                CallArgs::unary(argument)
+                            };
                             let pending = eval.prepare_apply(
                                 callback,
-                                CallArgs::unary(argument),
+                                args,
                                 Some(CallArgs::unary(input)),
                                 Some(output),
                                 span,
-                                None,
+                                (mode == ApplicationMode::TupleFinal).then_some(&mut mark),
                             )?;
                             let (body, env) = match pending {
                                 Evaluation::Value(value) => {
@@ -695,14 +797,26 @@ impl Machine<'_> {
                             // here; the shared helper retains two logical calls.
                             self.preflight_inherited_callable(eval, target, &callback, span)?;
                             eval.record(Event::VmIndirectCall);
-                            let pending = eval.prepare_scalar_dyadic(
-                                &callback,
-                                (argument, &first),
-                                || Ok(second),
-                                &second_type,
-                                &output,
-                                span,
-                            )?;
+                            let pending = if mode == ApplicationMode::TupleFinal {
+                                eval.elide_scalar_prefix(span)?;
+                                eval.prepare_apply(
+                                    callback,
+                                    CallArgs::Binary([argument, second]),
+                                    Some(CallArgs::Binary([first, second_type])),
+                                    Some(output.clone()),
+                                    span,
+                                    Some(&mut mark),
+                                )?
+                            } else {
+                                eval.prepare_scalar_dyadic(
+                                    &callback,
+                                    (argument, &first),
+                                    || Ok(second),
+                                    &second_type,
+                                    &output,
+                                    span,
+                                )?
+                            };
                             let (Evaluation::Next(body, env) | Evaluation::Guarded(body, env)) =
                                 pending
                             else {

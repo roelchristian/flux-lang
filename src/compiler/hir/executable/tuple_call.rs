@@ -6,6 +6,10 @@ use super::*;
 /// one owner when all preceding operands only extend its bound prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TuplePlan {
+    Dynamic {
+        width: u16,
+    },
+
     StreamFold {
         operation: CoreOp,
         prefix: u8,
@@ -27,12 +31,13 @@ impl TuplePlan {
     pub(crate) fn width(self) -> usize {
         match self {
             Self::Staged { width, .. } | Self::StreamFold { width, .. } => usize::from(width),
-            Self::Saturating { width, .. } => usize::from(width),
+            Self::Saturating { width, .. } | Self::Dynamic { width } => usize::from(width),
         }
     }
 
-    pub(super) fn owns_fold_demand(self) -> bool {
-        matches!(self, Self::StreamFold { prefix, width, .. } if prefix.checked_add(width) == Some(3))
+    pub(super) fn owns_native_demand(self) -> bool {
+        matches!(self, Self::Dynamic { .. })
+            || matches!(self, Self::StreamFold { prefix, width, .. } if prefix.checked_add(width) == Some(3))
     }
 
     pub(super) fn owners(self) -> [Option<FunctionId>; 3] {
@@ -41,7 +46,7 @@ impl TuplePlan {
                 std::array::from_fn(|i| self.stage(i).map(|(target, _)| target.function))
             }
             Self::Saturating { target, .. } => [Some(target.function), None, None],
-            Self::StreamFold { .. } => [None; 3],
+            Self::StreamFold { .. } | Self::Dynamic { .. } => [None; 3],
         }
     }
 
@@ -62,7 +67,7 @@ impl TuplePlan {
                 },
                 saturated & (1 << index) != 0,
             )),
-            Self::StreamFold { .. } => None,
+            Self::StreamFold { .. } | Self::Dynamic { .. } => None,
             Self::Saturating { target, width } => Some((
                 CapturedTarget {
                     bound: target.bound.checked_add(index as u16)?,
@@ -79,6 +84,48 @@ impl TuplePlan {
     }
 
     pub(super) fn admit(
+        source: &HirProgram,
+        origin: ExprId,
+        bindings: &captura::CapturaBindings,
+        complete: bool,
+        body: impl FnMut(captura::CallableFlow) -> Option<FunctionId>,
+    ) -> Option<Self> {
+        Self::admit_specialized(source, origin, bindings, complete, body).or_else(|| {
+            complete
+                .then(|| Self::admit_dynamic(source, origin))
+                .flatten()
+        })
+    }
+
+    fn admit_dynamic(source: &HirProgram, origin: ExprId) -> Option<Self> {
+        let node = source.node(origin);
+        let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &node.kind else {
+            return None;
+        };
+        let [callee, bundle] = operands.as_slice() else {
+            return None;
+        };
+        let Type::Tuple(types) = &source.node(*bundle).ty else {
+            return None;
+        };
+        if node.lift_mode.is_some() || types.len() < 2 {
+            return None;
+        }
+        let width = u16::try_from(types.len()).ok()?;
+        let mut residual = &source.node(*callee).ty;
+        for item in types {
+            let Type::Fun(input, output) = residual else {
+                return None;
+            };
+            if !equivalent_type(input, item) {
+                return None;
+            }
+            residual = output;
+        }
+        equivalent_type(residual, &node.ty).then_some(Self::Dynamic { width })
+    }
+
+    fn admit_specialized(
         source: &HirProgram,
         origin: ExprId,
         bindings: &captura::CapturaBindings,
@@ -249,6 +296,36 @@ fn residual_type(mut declared: &Type, bound: u16) -> Option<&Type> {
 mod tests {
     use super::*;
     use crate::hir::NativeKernelSite;
+
+    #[test]
+    fn dynamic_tuple_verifies_bundle_width_and_result_type() {
+        let source = "pair(f:z -> z -> z, args:(z,z)):z := @@ f args\nadd(a:z,b:z):z := + a b\nresult := pair &add (1z, 2z)\n! =>\n    0n\n";
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        let index = image
+            .sites
+            .iter()
+            .position(|site| site.callee == Callee::StagedTuple(TuplePlan::Dynamic { width: 2 }))
+            .unwrap();
+        image.sites[index].callee = Callee::StagedTuple(TuplePlan::Dynamic { width: 3 });
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[index].callee = Callee::StagedTuple(TuplePlan::Dynamic { width: 2 });
+        let pc = image.code.iter().position(|instruction| {
+            matches!(instruction.op, Instruction::Call { site, .. } if site.0 as usize == index)
+        }).unwrap();
+        let origin = image.code[pc].source;
+        let mut forged = ir.program().clone();
+        forged.arena[origin.0].ty = Type::Prim(Prim::B);
+        let bindings = captura::CapturaBindings::new(&forged, true);
+        assert!(TuplePlan::admit(&forged, origin, &bindings, true, |_| None).is_none());
+        image.code[pc + 1].op = Instruction::Finish(Reg(u16::MAX));
+        assert!(verify::module(ir, &image).is_err());
+    }
 
     #[test]
     fn stream_fold_tuple_verifies_the_producer_prefix_and_return() {

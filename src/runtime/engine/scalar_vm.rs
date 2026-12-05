@@ -259,6 +259,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     Callee::StagedTuple(
                         crate::hir::executable::TuplePlan::Saturating { .. }
                             | crate::hir::executable::TuplePlan::StreamFold { .. }
+                            | crate::hir::executable::TuplePlan::Dynamic { .. }
                     )
                 )
         })

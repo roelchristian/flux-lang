@@ -1,7 +1,10 @@
 //! Authored tuple application on the existing machine. Keep the fully
 //! evaluated operand bundle and the intermediate return lease together.
 use super::super::{call_args::CallArgs, evidence::result_type};
-use super::*;
+use super::{
+    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    *,
+};
 use crate::{
     hir::executable::{equivalent_type, TuplePlan},
     hir_eval::resources,
@@ -34,6 +37,92 @@ pub(super) struct TupleReturn {
     bundle: Option<Bundle>,
     awaiting: Option<Awaiting>,
     _lease: resources::MemoryReservation,
+}
+
+pub(super) struct DynamicTuplePending {
+    bundle: Bundle,
+    types: std::vec::IntoIter<Type>,
+    residual: Type,
+    result: Type,
+    span: Span,
+}
+
+impl DynamicTuplePending {
+    pub(super) fn next(mut self, value: V) -> R<NativeStep> {
+        let Some(actual) = self.types.next() else {
+            return Ok(NativeStep::Done(value));
+        };
+        let argument = self.bundle.values[self.bundle.next].clone();
+        self.bundle.next += 1;
+        let request = NativeRequest::tuple_stage(
+            value,
+            &self.residual,
+            argument,
+            actual,
+            self.span,
+            (self.bundle.next == self.bundle.values.len()).then_some(&self.result),
+        )?;
+        let Type::Fun(_, output) = self.residual else {
+            return Err(invariant(
+                self.span,
+                "tuple application lost its checked result",
+            ));
+        };
+        self.residual = *output;
+        Ok(NativeStep::Call(request, NativePending::Tuple(self)))
+    }
+
+    fn start(
+        eval: &Eval<'_>,
+        env: usize,
+        site: Site,
+        values: resources::SharedValues<V>,
+        callable: V,
+    ) -> R<NativeStep> {
+        let invalid = || invariant(site.span, "invalid verified dynamic tuple operands");
+        let source = eval.p.node(site.source);
+        let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &source.kind else {
+            return Err(invalid());
+        };
+        let [callee, tuple] = operands.as_slice() else {
+            return Err(invalid());
+        };
+        let Type::Tuple(types) = eval.type_at(&eval.p.node(*tuple).ty, env) else {
+            return Err(invalid());
+        };
+        if types.len() != values.len() {
+            return Err(invalid());
+        }
+        let residual = eval.type_at(&eval.p.node(*callee).ty, env);
+        let output = eval.type_at(&source.ty, env);
+        let dyadic = match types.as_slice() {
+            [first, second]
+                if super::super::evidence::fun_arg(&residual, 0) == Some(first)
+                    && super::super::evidence::fun_arg(&residual, 1) == Some(second)
+                    && result_type(&residual, 2) == &output =>
+            {
+                NativeRequest::tuple_dyadic(
+                    &callable,
+                    &residual,
+                    || [values[0].clone(), values[1].clone()],
+                    site.span,
+                )?
+            }
+            _ => None,
+        };
+        let mut pending = Self {
+            bundle: Bundle { values, next: 0 },
+            types: types.into_iter(),
+            residual,
+            result: output,
+            span: site.span,
+        };
+        if let Some(request) = dyadic {
+            pending.types = Vec::new().into_iter();
+            return Ok(NativeStep::Call(request, NativePending::Tuple(pending)));
+        }
+        pending.next(callable)
+    }
 }
 
 impl Machine<'_> {
@@ -78,6 +167,10 @@ impl Machine<'_> {
         } = plan
         {
             return self.apply_fold_tuple(eval, site, values, callable, (operation, prefix));
+        }
+        if matches!(plan, TuplePlan::Dynamic { .. }) {
+            let step = DynamicTuplePending::start(eval, self.active.env, site, values, callable)?;
+            return self.advance_native(eval, owner, NativeFamily::Tuple, step, None, span);
         }
         self.advance_tuple_application(eval, site, Bundle { values, next: 0 }, callable, None)
     }

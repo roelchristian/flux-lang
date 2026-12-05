@@ -37,7 +37,7 @@
         },
         {
           "reproduction": "Run the strict dependent stream case in tests/tooling/consummatio_routes.rs and the work and cancellation sweep in stream_demand/linear_tests.rs.",
-          "reason": "Bounded Iterate, Unfold, and FlatMap use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. Direct stream fold and foldwith terminals use the same verified reader. The complete native demand scheduler also owns saturated fold callbacks. Tuple applications through unresolved producers and controlled resource qualification remain open."
+          "reason": "Bounded Iterate, Unfold, and FlatMap use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. Direct stream fold and foldwith terminals use the same verified reader. The complete native demand scheduler also owns saturated fold callbacks. Complete images own typed tuple applications through dynamically resolved verified producers. Controlled resource qualification remains open."
         },
         {
           "reproduction": "Run distinct_global_record_types_fit_the_verified_whole_type_pool in tests/tooling/consummatio_whole_types.rs under backend-audit and vm-only-qualification.",
@@ -76,7 +76,7 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Verified native continuations also cover stream generators, merge and dependent FlatMap collection. Direct stream fold and foldwith terminals have verified continuations. The complete native scheduler also owns saturated fold callbacks. Tuple applications through unresolved producers and Action/nominal contextual methods remain open."
+        "scope": "The two reproduced native stack failures are fixed without raising the 384 KiB guard. Complete-image calls, closures, inherited evidence and authored suspension forces use VM frames; Map, SeqBind, Sort, equijoins, linear streams and query ordering have owned native continuations. Verified native continuations also cover stream generators, merge and dependent FlatMap collection. Direct stream fold and foldwith terminals have verified continuations. The complete native scheduler also owns saturated fold callbacks. Complete images also own typed tuple applications through dynamically resolved verified producers. Action/nominal contextual methods remain open."
       },
       "remaining_examples": [
         {

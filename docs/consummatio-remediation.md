@@ -175,8 +175,9 @@ and the checked two-stage return, including when the prefix executes an
 authored body. First-class fold references can saturate through checked unary application.
 Tuple application of immutable fold references and their verified partials
 uses the same continuation after evaluating the operand tuple. The complete native scheduler also retains the outer demand and its result
-scope while a saturated fold reference executes as its callback. Tuple
-calls through unresolved producers remain open.
+scope while a saturated fold reference executes as its callback. A complete image can also resolve callable parameters and retained values
+at each tuple application stage. The whole tuple is evaluated before its
+first application, and callback returns use the verified tuple destination.
 
 Generic query materialization also covers Project, Filter, Join, and
 Aggregate alongside Source, Limit, Distinct, Sort, Reshape, and Window.

@@ -559,3 +559,57 @@ empty := stream.take 0n first
         );
     }
 }
+
+#[cfg(feature = "backend-audit")]
+#[test]
+fn dynamic_tuple_application_publishes_only_after_the_fold_returns() {
+    let source = r#"<< stream
+add(acc:n, item:n):n := + acc item
+bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+plan := stream.range 1n 2n
+run(f:(n -> n -> n) -> n -> stream[n] -> n, reducer:n -> n -> n):n :=
+    @@ f (reducer, 4n, plan)
+!^ =>
+    ! print (run fold &add)
+    ! print (run fold &bad)
+    ! print "after"
+"#;
+    let directory = TempDir::with_script("consummatio-dynamic-tuple", "main.flx", source);
+    for generic in [false, true] {
+        let sidecar = directory.join(format!("dynamic-tuple-{generic}.jsonl"));
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let vm = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .env("FLUX_BACKEND_AUDIT", &sidecar)
+            .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
+            .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "256")
+            .output()
+            .unwrap();
+        assert!(!vm.status.success());
+        assert_eq!(vm.stdout, b"7\n");
+        let row: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
+        assert_eq!(row["unsupported_entries"], 0);
+        assert_eq!(row["reference_eval_entries"], 0);
+        assert_eq!(row["reference_trace"]["complete"], true);
+        assert_eq!(row["reference_trace"]["entries"], serde_json::json!([]));
+        assert_eq!(row["paths"]["tuple_apply_stage_entered"], 6);
+        assert_eq!(row["paths"]["tuple_apply_stage_returned"], 5);
+        assert_eq!(row["paths"]["tuple_apply_published"], 1);
+        assert_eq!(row["paths"]["stream_fold_published"], 1);
+        let mut hir = flux();
+        configure_execution(&mut hir, generic, &[]);
+        let hir = hir
+            .current_dir(directory.path())
+            .args(["--backend", "hir", "main.flx"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            (vm.status, vm.stdout, vm.stderr),
+            (hir.status, hir.stdout, hir.stderr)
+        );
+    }
+}

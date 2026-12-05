@@ -108,7 +108,7 @@ impl SeededGraph {
             }
             Callee::StagedTuple(plan) => {
                 self.seeded[owner] = true;
-                if plan.owns_fold_demand() {
+                if plan.owns_native_demand() {
                     self.dynamic.push(owner);
                 }
                 for target in plan.owners().into_iter().flatten() {

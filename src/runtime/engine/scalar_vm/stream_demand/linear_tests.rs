@@ -121,7 +121,16 @@ fn compare_every_boundary(source: &str, expected_output: Option<&[u8]>) {
         assert_eq!(output, expected);
         if let (Ok((_, _, logical)), Ok((_, metrics, actual))) = (&reference, &candidate) {
             assert_eq!(actual.unwrap().work_units, logical.unwrap().work_units);
-            assert!(metrics.vm_owned_stream_collects + metrics.vm_owned_stream_folds > 0);
+            assert!(
+                metrics.vm_owned_stream_collects
+                    + metrics.vm_owned_stream_folds
+                    + metrics.vm_tuple_apply_publications
+                    > 0
+            );
+            assert_eq!(
+                metrics.vm_tuple_apply_stage_entries,
+                metrics.vm_tuple_apply_stage_returns
+            );
             assert_eq!(
                 metrics.vm_stream_fold_publications,
                 metrics.vm_owned_stream_folds
@@ -347,6 +356,38 @@ held := @ (@ fold &bad) 4n
     ! print "after"
 "#;
 
+const DYNAMIC_TUPLE: &str = r#"<< stream
+append(acc:n, item:n):n := + (* 10n acc) item
+curried(acc:n):(n -> n) := \item -> append acc item
+sum4(a:n,b:n,c:n,d:n):n := + (+ a b) (+ c d)
+fold : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold
+reverse : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+plan := stream.range 1n 3n
+run(f:n -> (n -> n -> n) -> stream[n] -> n, values:(n,n)) : n := @@ f (.1 values, &curried, stream.take (.2 values) plan)
+run_reverse(f:(n -> n -> n) -> n -> stream[n] -> n):n := @@ f (&append, 4n, plan)
+pair(f:n -> n -> n, operands:(n,n)):n := @@ f operands
+wide(f:n -> n -> n -> n -> n):n := @@ f (1n, 2n, 3n, 4n)
+startup := run fold (4n, 1n)
+!^ =>
+    ! print startup
+    ! print (run fold (4n, 3n))
+    ! print (run_reverse reverse)
+    ! print (pair &append (4n, 2n))
+    ! print (pair &curried (4n, 3n))
+    ! print (wide &sum4)
+"#;
+
+#[cfg(not(feature = "vm-only-qualification"))]
+const DYNAMIC_TUPLE_FAULT: &str = r#"<< stream
+fail(acc:n):(n -> n) := \item -> // acc (- 2n item)
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+run(f:(n -> n -> n) -> n -> stream[n] -> n):n := @@ f (&fail, 4n, stream.range 1n 2n)
+!^ =>
+    ! print "before"
+    ! print (run fold)
+    ! print "after"
+"#;
+
 #[cfg(not(feature = "vm-only-qualification"))]
 const FOLD_REFERENCE_FAULT: &str = r#"<< stream
 bad(acc:n):(n -> n) := \item -> // acc (- 2n item)
@@ -412,6 +453,8 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
     compare_every_boundary(FOLD_TUPLE_FAULT, Some(b"before\n"));
     compare_every_boundary(FOLD_CALLBACK, Some(b"[3 0 9]\n[3 9 0]\n[12 9]\n[3]\n"));
     compare_every_boundary(FOLD_CALLBACK_FAULT, Some(b"2\n"));
+    compare_every_boundary(DYNAMIC_TUPLE, Some(b"41\n4123\n4123\n42\n43\n10\n"));
+    compare_every_boundary(DYNAMIC_TUPLE_FAULT, Some(b"before\n"));
     let tuple_operand_fault =
         FOLD_TUPLE_FAULT.replace("stream.range 1n 2n", "stream.range 1n (// 1n 0n)");
     compare_every_boundary(&tuple_operand_fault, Some(b"before\n"));
@@ -450,6 +493,7 @@ fn vm_only_generic_linear_streams_run_without_recursive_hir() {
         FOLD_REFERENCE,
         FOLD_TUPLE,
         FOLD_CALLBACK,
+        DYNAMIC_TUPLE,
     ] {
         for optimize in [false, true] {
             let output = ExecutionBackend::Vm
