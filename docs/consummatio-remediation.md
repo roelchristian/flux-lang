@@ -368,6 +368,23 @@ record or tuple shape. Forwarded and indirect calls retain the caller's
 row evidence. This lets `df.schema` and `df.describe` inspect the live
 schema through a generic wrapper, including on empty tables.
 
+The VM owns stable whole-value sequence and table distinct, table
+union, and attached keyed distinct. Admission checks structural equality
+and the checked input/output relationship. Table union retains the live
+left schema and the existing first-occurrence order even when named
+fields were authored in different orders. Keyed distinct uses the same
+ordered grouping cursor as HIR, suspends while the VM evaluates each
+key, keeps the first original row, and publishes only after completion. Generic keyed callables retain lexical Hash evidence from their checked input type. The verifier rechecks Hash at authored references and direct calls.
+
+Verified table assembly also owns column-record construction with
+optional or structural cells, disjoint named extension, and collection
+concatenation. The site verifies each column-to-field type and the
+declared result schema. The existing kernels retain live schema order
+and report extension-length or concatenation-schema failures in the
+original operation. Reversal of checked sequences, strings, and tables
+uses the same native kernel in both backends. Table reversal preserves
+the live schema, including for empty tables.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

@@ -24,6 +24,8 @@ pub(super) enum NativeFamily {
     InclusiveScan,
     RecordUpdate,
     TableSelect,
+    TableReshape,
+    DistinctBy,
 }
 
 impl NativeFamily {
@@ -42,6 +44,8 @@ impl NativeFamily {
             Self::DropNa => Event::VmDropNaCallbackEnter,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackEnter,
             Self::TableSelect => Event::VmTableSelectCallbackEnter,
+            Self::TableReshape => Event::VmTableReshapeCallbackEnter,
+            Self::DistinctBy => Event::VmDistinctByCallbackEnter,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackEnter,
         }
     }
@@ -60,6 +64,8 @@ impl NativeFamily {
             Self::DropNa => Event::VmDropNaCallbackReturn,
             Self::InclusiveScan => Event::VmInclusiveScanCallbackReturn,
             Self::TableSelect => Event::VmTableSelectCallbackReturn,
+            Self::TableReshape => Event::VmTableReshapeCallbackReturn,
+            Self::DistinctBy => Event::VmDistinctByCallbackReturn,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackReturn,
         }
     }
@@ -79,6 +85,8 @@ impl NativeFamily {
             Self::DropNa => Event::VmDropNaPublication,
             Self::InclusiveScan => Event::VmInclusiveScanPublication,
             Self::TableSelect => Event::VmTableSelectPublication,
+            Self::TableReshape => Event::VmTableReshapePublication,
+            Self::DistinctBy => Event::VmDistinctByPublication,
             Self::RecordUpdate => Event::VmRecordUpdatePublication,
         }
     }
@@ -103,6 +111,9 @@ pub(super) enum NativePending {
     Filter(super::filter_demand::FilterPending),
     InclusiveScan(super::inclusive_scan_demand::ScanPending),
     TableSelect(super::table_select_demand::ProjectPending),
+    TableReshape(super::table_reshape_demand::ReshapePending),
+    Pivot(Box<super::table_reshape_demand::PivotPending>),
+    DistinctBy(Box<super::distinct_by_demand::DistinctByPending>),
     RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
 }
 
@@ -129,6 +140,9 @@ impl NativePending {
             )),
             Self::InclusiveScan(pending) => pending.accept(eval, value),
             Self::TableSelect(pending) => Ok(pending.accept(eval, value)?.into()),
+            Self::TableReshape(pending) => pending.accept(eval, value),
+            Self::Pivot(pending) => pending.accept(eval, value),
+            Self::DistinctBy(pending) => pending.accept(eval, value),
             Self::RecordUpdate(update, span) => {
                 Ok(NativeStep::Done(update.finish(value, eval, span)?))
             }
@@ -375,6 +389,8 @@ impl NativeReturn {
             NativeFamily::InclusiveScan => "inclusive_scan",
             NativeFamily::RecordUpdate => "record_update",
             NativeFamily::TableSelect => "table_select",
+            NativeFamily::TableReshape => "table_reshape",
+            NativeFamily::DistinctBy => "distinct_by",
         }
     }
 }

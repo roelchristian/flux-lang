@@ -362,7 +362,9 @@ fn module_with_policy(
                         | Callee::Join(_)
                         | Callee::Filter(_)
                         | Callee::InclusiveScan(_)
+                        | Callee::DistinctBy(_)
                         | Callee::TableSelect(_)
+                        | Callee::TableReshape(_)
                         | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
@@ -2014,6 +2016,24 @@ impl<'a> Verify<'a> {
                         Callee::RecordUpdate(actual),
                     ) if self.strict_action_claims
                         && RecordUpdateSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(CoreOp::DistinctBy), Callee::DistinctBy(actual))
+                        if self.strict_action_claims
+                            && DistinctBySite::admit(self.source, id, Some(frame.owner.origin))
+                                == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(
+                            CoreOp::TableExplode | CoreOp::TableUnpivot | CoreOp::TablePivot,
+                        ),
+                        Callee::TableReshape(actual),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && TableReshapeSite::admit(self.source, id, Some(frame.owner.origin))
+                            == Some(actual) =>
                     {
                         false
                     }

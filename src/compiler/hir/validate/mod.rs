@@ -540,7 +540,7 @@ fn sequence_pattern_types(
     Ok(())
 }
 
-/// Strict executable images independently check numeric and ordering constraints on user
+/// Strict executable images independently check value constraints on user
 /// references and calls before using the resulting types for inline dispatch.
 pub(super) fn scalar_callable_instances(p: &HirProgram) -> Result<(), Error> {
     let capabilities = capabilities::CheckedCapabilities::new(p);
@@ -548,7 +548,7 @@ pub(super) fn scalar_callable_instances(p: &HirProgram) -> Result<(), Error> {
         def.scheme.constraints.iter().any(|constraint| {
             matches!(
                 constraint.class,
-                crate::types::Class::Num | crate::types::Class::Ord
+                crate::types::Class::Num | crate::types::Class::Ord | crate::types::Class::Hash
             )
         })
     }) {

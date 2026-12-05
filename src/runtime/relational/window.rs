@@ -36,7 +36,11 @@ fn hash_memory<Entry>(len: usize, span: Span) -> R<Lease> {
     resources::reserve(bytes).map_err(|message| error(span, message))
 }
 
-fn table<'a>(value: &'a V, ty: &'a Type, span: Span) -> R<(&'a Table, &'a Type)> {
+pub(in crate::hir_eval) fn table<'a>(
+    value: &'a V,
+    ty: &'a Type,
+    span: Span,
+) -> R<(&'a Table, &'a Type)> {
     match (value, ty) {
         (V::Table(table), Type::Table(row)) => {
             if table.len() > resources::limits().max_elements {
@@ -456,13 +460,13 @@ impl Rolling<'_> {
     }
 }
 
-struct Rows {
+pub(in crate::hir_eval) struct Rows {
     values: Vec<V>,
     memory: Vec<Lease>,
 }
 
 impl Rows {
-    fn new() -> Self {
+    pub(in crate::hir_eval) fn new() -> Self {
         Self {
             values: Vec::new(),
             memory: Vec::new(),
@@ -494,30 +498,21 @@ impl Rows {
         Ok(())
     }
 
-    fn finish(self, schema: Rc<TableSchema>) -> V {
-        Table::from_rows_tracked(self.values, schema, self.memory)
-    }
-}
-
-fn expand(
-    unpivot: bool,
-    callback: Callback<'_>,
-    table: (&Table, &Type),
-    schema: Rc<TableSchema>,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<V> {
-    let mut out = Rows::new();
-    for row in table.0.iter_tracked(span) {
-        let row = row?;
-        let values = callback.run(eval, &row, table.1, span)?;
+    pub(in crate::hir_eval) fn append_expansion(
+        &mut self,
+        unpivot: bool,
+        row: &V,
+        values: V,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<()> {
         let V::Sequence(values) = values else {
             return Err(invariant(
                 span,
                 "checked reshape callback must return a sequence",
             ));
         };
-        out.grow(values.len(), eval, span)?;
+        self.grow(values.len(), eval, span)?;
         for value in values.iter() {
             let fields: SharedValues<V> = if unpivot {
                 let V::Tuple(fields) = value else {
@@ -540,10 +535,124 @@ fn expand(
             } else {
                 SharedValues::try_collect(2, span, [Ok(row.clone()), Ok(value.clone())])?
             };
-            out.values.push(V::Tuple(fields));
+            self.values.push(V::Tuple(fields));
         }
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn finish(self, schema: Rc<TableSchema>) -> V {
+        Table::from_rows_tracked(self.values, schema, self.memory)
+    }
+}
+
+fn expand(
+    unpivot: bool,
+    callback: Callback<'_>,
+    table: (&Table, &Type),
+    schema: Rc<TableSchema>,
+    eval: &mut Eval<'_>,
+    span: Span,
+) -> R<V> {
+    let mut out = Rows::new();
+    for row in table.0.iter_tracked(span) {
+        let row = row?;
+        let values = callback.run(eval, &row, table.1, span)?;
+        out.append_expansion(unpivot, &row, values, eval, span)?;
     }
     Ok(out.finish(schema))
+}
+
+pub(in crate::hir_eval) struct PivotRows {
+    partitions: Partitions,
+    seen: HashSet<(usize, crate::hir_eval::value::Text)>,
+    seen_memory: Lease,
+    _cell_builders: Lease,
+    groups: Vec<(V, Vec<(V, V)>)>,
+    _groups: Lease,
+    label_budget: usize,
+}
+
+impl PivotRows {
+    pub(in crate::hir_eval) fn new(len: usize, span: Span) -> R<Self> {
+        let partitions = Partitions::new(len, span)?;
+        // Text keys hash immutable bytes; leases are not key data.
+        #[allow(clippy::mutable_key_type)]
+        let mut seen = HashSet::new();
+        let seen_memory = hash_memory::<(usize, crate::hir_eval::value::Text)>(len, span)?;
+        seen.try_reserve(len).map_err(|_| alloc(span))?;
+        let cell_builders = reserve::<(V, V)>(len.saturating_mul(4), span)?;
+        let (groups, groups_memory) = buffer::<(V, Vec<(V, V)>)>(len, span)?;
+        Ok(Self {
+            partitions,
+            seen,
+            seen_memory,
+            _cell_builders: cell_builders,
+            groups,
+            _groups: groups_memory,
+            label_budget: KEY_WORK_LIMIT,
+        })
+    }
+
+    pub(in crate::hir_eval) fn key(&mut self, key: &V, span: Span) -> R<(usize, bool)> {
+        self.partitions.key(key, span)
+    }
+
+    pub(in crate::hir_eval) fn append(
+        &mut self,
+        group: (usize, bool),
+        key: V,
+        column: V,
+        cell: V,
+        span: Span,
+    ) -> R<()> {
+        let (partition, fresh) = group;
+        let V::String(label) = &column else {
+            return Err(invariant(span, "checked pivot needs a string column label"));
+        };
+        self.label_budget = self
+            .label_budget
+            .checked_sub(label.len().saturating_add(1))
+            .ok_or_else(|| error(span, "pivot labels exceed the hash work limit"))?;
+        if !self.seen.insert((partition, label.clone())) {
+            return Err(error(
+                span,
+                "df.pivot encountered a duplicate row/column key",
+            ));
+        }
+        if fresh {
+            self.groups.push((key, Vec::new()));
+        }
+        let cells = &mut self.groups[partition].1;
+        cells.try_reserve(1).map_err(|_| alloc(span))?;
+        cells.push((column, cell));
+        Ok(())
+    }
+
+    pub(in crate::hir_eval) fn finish(
+        self,
+        schema: Rc<TableSchema>,
+        eval: &mut Eval<'_>,
+        span: Span,
+    ) -> R<V> {
+        drop(self.seen);
+        drop(self.seen_memory);
+        drop(self.partitions);
+        let mut out = Rows::new();
+        out.grow(self.groups.len(), eval, span)?;
+        for (key, cells) in self.groups {
+            let cells = SharedValues::try_collect(cells.len(), span, cells.into_iter().map(Ok))?;
+            out.values.push(V::named_record(SharedValues::try_named(
+                2,
+                ["key".len(), "cells".len()].into_iter(),
+                span,
+                [
+                    Ok(("key".into(), key)),
+                    Ok(("cells".into(), V::Dict(cells))),
+                ],
+            )?));
+        }
+        Ok(out.finish(schema))
+    }
 }
 
 fn pivot(
@@ -554,59 +663,16 @@ fn pivot(
     span: Span,
 ) -> R<V> {
     let [row_key, label, value] = callbacks;
-    let len = table.0.len();
-    let mut partitions = Partitions::new(len, span)?;
-    // Text keys hash immutable bytes; their allocation leases are not key data.
-    #[allow(clippy::mutable_key_type)]
-    let mut seen = HashSet::new();
-    let seen_memory = hash_memory::<(usize, crate::hir_eval::value::Text)>(len, span)?;
-    seen.try_reserve(len).map_err(|_| alloc(span))?;
-    let _cell_builders = reserve::<(V, V)>(len.saturating_mul(4), span)?;
-    let (mut groups, _groups) = buffer::<(V, Vec<(V, V)>)>(len, span)?;
-    let mut label_budget = KEY_WORK_LIMIT;
+    let mut groups = PivotRows::new(table.0.len(), span)?;
     for row in table.0.iter_tracked(span) {
         let row = row?;
         let key = row_key.run(eval, &row, table.1, span)?;
-        let (partition, fresh) = partitions.key(&key, span)?;
+        let partition = groups.key(&key, span)?;
         let column = label.run(eval, &row, table.1, span)?;
         let cell = value.run(eval, &row, table.1, span)?;
-        let V::String(label) = &column else {
-            return Err(invariant(span, "checked pivot needs a string column label"));
-        };
-        label_budget = label_budget
-            .checked_sub(label.len().saturating_add(1))
-            .ok_or_else(|| error(span, "pivot labels exceed the hash work limit"))?;
-        if !seen.insert((partition, label.clone())) {
-            return Err(error(
-                span,
-                "df.pivot encountered a duplicate row/column key",
-            ));
-        }
-        if fresh {
-            groups.push((key, Vec::new()));
-        }
-        let cells = &mut groups[partition].1;
-        cells.try_reserve(1).map_err(|_| alloc(span))?;
-        cells.push((column, cell));
+        groups.append(partition, key, column, cell, span)?;
     }
-    drop(seen);
-    drop(seen_memory);
-    drop(partitions);
-    let mut out = Rows::new();
-    out.grow(groups.len(), eval, span)?;
-    for (key, cells) in groups {
-        let cells = SharedValues::try_collect(cells.len(), span, cells.into_iter().map(Ok))?;
-        out.values.push(V::named_record(SharedValues::try_named(
-            2,
-            ["key".len(), "cells".len()].into_iter(),
-            span,
-            [
-                Ok(("key".into(), key)),
-                Ok(("cells".into(), V::Dict(cells))),
-            ],
-        )?));
-    }
-    Ok(out.finish(schema))
+    groups.finish(schema, eval, span)
 }
 
 pub(in crate::hir_eval) fn apply(

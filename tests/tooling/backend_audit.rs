@@ -1553,6 +1553,50 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn strict_table_reshape_retains_empty_schema_and_stops_on_callback_fault() {
+    let source = r#"
+<< df
+divide(row:.{x:z}):[(s,z)] := [("result", // 8z (.x row))]
+values(row:.{x:z}):[z] := [.x row]
+empty:#.{x:z} := #[]
+expanded := df.explode &values empty
+!^ =>
+    ! print expanded
+    ! print (df.unpivot &divide #[.{x := 2z} .{x := 0z} .{x := 1z}])
+"#;
+    let dir = TempDir::with_script("table-reshape-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(result.stdout, b"#[]\n");
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["table_reshape_owned"], 2);
+        assert_eq!(v["paths"]["table_reshape_callback_entered"], 2);
+        assert_eq!(v["paths"]["table_reshape_callback_returned"], 1);
+        assert_eq!(v["paths"]["table_reshape_published"], 1);
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn strict_table_dropna_keeps_empty_schema_and_never_publishes_after_callback_fault() {
     let source = r#"
 << df
@@ -1630,5 +1674,100 @@ items(d:z):[?z] := [?1 (// 7z d)]
         assert_eq!(h["logical_charges"], v["logical_charges"]);
         assert_eq!(v["backend"], "vm");
         assert_eq!(v["reference_eval_entries"], 0);
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_distinct_by_audits_only_live_key_requests() {
+    let source = r#"
+<< df
+empty:#.{id:z,label:s} := #[]
+!^ =>
+    ! print (df.schema (=.[.id] empty))
+    ! print (=.[.id .label] [.{id := 1z, label := "a"} .{id := 1z, label := "a"} .{id := 2z, label := "b"}])
+"#;
+    let dir = TempDir::with_script("distinct-by-audit", "main.flx", source);
+    for optimize in ["0", "1"] {
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_OPTIMIZE", optimize)
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            let rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(result.status.code(), Some(0), "{:?}", result);
+            (result, rows.into_iter().next().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stdout, vm.stdout);
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["backend"], "vm");
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["distinct_by_owned"], 2);
+        assert_eq!(v["paths"]["distinct_by_callback_entered"], 3);
+        assert_eq!(v["paths"]["distinct_by_callback_returned"], 3);
+        assert_eq!(v["paths"]["distinct_by_published"], 2);
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn strict_collection_transport_preserves_kernel_faults() {
+    for (source, diagnostic) in [
+        (
+            "<< df\nrows:#.{id:z} := #[.{id := 1z}]\n!^ =>\n    ! print (df.extend .{flag := [1b 0b]} rows)\n",
+            "extension column length does not match table height",
+        ),
+        (
+            "<< df\nleft:#.{id:z,label:s} := #[.{id := 1z, label := \"a\"}]\nright:#.{label:s,id:z} := #[.{label := \"b\", id := 2z}]\n!^ =>\n    ! print (df.concat left right)\n",
+            "concatenation requires matching collection kinds and table schemas",
+        ),
+        (
+            "!^ =>\n    ! print (|: [[1z 2z] [3z]])\n",
+            "transpose requires a rectangular sequence",
+        ),
+        (
+            "<< df\nkey(row:(z,s,z)):z := .1 row\nlabel(row:(z,s,z)):s := .2 row\nvalue(row:(z,s,z)):z := .3 row\n!^ =>\n    ! print (df.pivot &key &label &value #[(1z, \"a\", 2z) (1z, \"a\", 3z)])\n",
+            "df.pivot encountered a duplicate row/column key",
+        ),
+        (
+            "<< df\nkey(row:(z,s,z)):z := .1 row\nlabel(row:(z,s,z)):s := .2 row\nvalue(row:(z,s,z)):z := // 8z (.3 row)\n!^ =>\n    ! print (df.pivot &key &label &value #[(1z, \"a\", 2z) (1z, \"a\", 0z)])\n",
+            "division by zero",
+        ),
+    ] {
+        let dir = TempDir::with_script("collection-transport-audit", "main.flx", source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert!(result.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic), "{result:?}");
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["backend"], "vm");
+            assert_eq!(v["reference_eval_entries"], 0);
+        }
     }
 }

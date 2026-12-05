@@ -242,7 +242,7 @@ def require_route_selection(root):
     require("src/runtime/engine/scalar_vm.rs",
             "ExecutionBackend::during_registrum(enabled, run)",
             "if image.has_factory_forces() || image.has_dynamic_forces() || image.sites.iter()"
-            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_) | Callee::InclusiveScan(_) | Callee::RecordUpdate(_) | Callee::TableSelect(_)) "
+            ".any(|call| { matches!(call.callee, Callee::WithEvidence(_) | Callee::Indirect | Callee::Map(_) | Callee::Sort(_) | Callee::SeqBind(_) | Callee::Join(_) | Callee::Filter(_) | Callee::InclusiveScan(_) | Callee::RecordUpdate(_) | Callee::TableSelect(_) | Callee::TableReshape(_) | Callee::DistinctBy(_)) "
             "|| matches!(call.callee, Callee::Context(site) if site.is_dynamic_action()) "
             "|| matches!(call.callee, Callee::Stream(site) if site.generic) "
             "|| matches!(call.callee, Callee::Query(site) if site.generic) "

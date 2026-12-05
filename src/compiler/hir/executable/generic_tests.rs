@@ -877,6 +877,277 @@ fn generic_table_row_instances_require_structural_and_consistent_rows() {
 }
 
 #[test]
+fn distinct_by_accepts_lexically_constrained_generic_hash_keys() {
+    compare_instances(
+        r#"
+unique(rows:[.{id:~a,label:s}]):[.{id:~a,label:s}] | hash ~a := =.[.id] rows
+unique_table(rows:#.{id:~a,label:s}):#.{id:~a,label:s} | hash ~a := =.[.id] rows
+!^ =>
+    ! print (unique [.{id := 1z, label := "integer"} .{id := 1z, label := "ignored"}])
+    ! print (unique [.{id := "id", label := "string"} .{id := "id", label := "ignored"}])
+    ! print (@ &unique [.{id := (1z, "id"), label := "pair"} .{id := (1z, "id"), label := "ignored"}])
+    ! print (unique_table #[.{id := "x", label := "first"} .{id := "x", label := "ignored"}])
+"#,
+        b"[{id := 1; label := integer}]\n[{id := id; label := string}]\n[{id := (1, id); label := pair}]\n#[{id := x; label := first}]\n",
+    );
+}
+
+#[test]
+fn hash_callable_instances_reject_eq_only_keys() {
+    let parsed = parser::parse(
+        "unique(rows:[.{id:~a}]):[.{id:~a}] | hash ~a := =.[.id] rows\n!^ =>\n    ! print (unique [.{id := 1z}])",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let mut source = prepared.hir().clone();
+    let def = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| scalar_evidence::definition(def))
+        .unwrap();
+    let symbol = def.symbol;
+    let group = source
+        .groups
+        .iter()
+        .position(|group| group.iter().any(|def| def.symbol == symbol))
+        .unwrap();
+    let slot = source.groups[group]
+        .iter()
+        .position(|def| def.symbol == symbol)
+        .unwrap();
+    let owner = Origin::Named {
+        group: group as u32,
+        slot: slot as u32,
+    };
+    let body = def.body;
+    assert!(DistinctBySite::admit(&source, body, Some(owner)).is_some());
+    assert!(DistinctBySite::admit(&source, body, None).is_none());
+
+    let node = source
+        .arena
+        .iter_mut()
+        .find(|node| matches!(&node.kind, ExprKind::Call(Target::Symbol(id), _) if *id == symbol))
+        .unwrap();
+    let rows = Type::Seq(Box::new(Type::Record(crate::types::Row {
+        fields: vec![("id".into(), Type::Seq(Box::new(Type::Prim(Prim::Z))))],
+        tail: None,
+    })));
+    node.callee_type = Some(Type::Fun(Box::new(rows.clone()), Box::new(rows)));
+    assert!(super::super::validate::scalar_callable_instances(&source).is_err());
+}
+
+#[test]
+fn relational_sets_reject_forged_schema_and_non_eq_elements() {
+    let parsed = parser::parse(
+        "<< df\n!^ =>\n    ! print (df.union #[.{a := 1z}] #[.{a := 2z}])\n    ! print (=. [1z 2z])",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let admit = |source: &HirProgram, id| {
+        super::super::NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(source), id)
+    };
+    for (index, node) in source.arena.iter().enumerate() {
+        let ExprKind::Call(Target::Builtin(operation), operands) = &node.kind else {
+            continue;
+        };
+        let origin = ExprId(index);
+        match operation {
+            CoreOp::TableUnion => {
+                assert!(admit(source, origin).is_some());
+                let mut forged = source.clone();
+                forged.arena[origin.0].table_schema = None;
+                assert!(admit(&forged, origin).is_none());
+                let mut forged = source.clone();
+                forged.arena[operands[1].0].ty = Type::Table(Box::new(Type::Tuple(vec![])));
+                assert!(admit(&forged, origin).is_none());
+            }
+            CoreOp::Distinct => {
+                assert!(admit(source, origin).is_some());
+                let mut forged = source.clone();
+                let non_eq = Type::Seq(Box::new(Type::Action(Box::new(Type::Prim(Prim::Unit)))));
+                forged.arena[operands[0].0].ty = non_eq.clone();
+                forged.arena[origin.0].ty = non_eq;
+                assert!(admit(&forged, origin).is_none());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn distinct_by_preserves_stable_rows_and_callback_work() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{id:z,label:s} := #[.{id := 1z, label := "first"} .{label := "second", id := 1z} .{id := 2z, label := "third"} .{id := 1z, label := "first"}]
+empty:#.{id:z,label:s} := #[]
+unique : [.{id:z,label:s}] -> [.{id:z,label:s}] => =.[.id]
+!^ =>
+    ! print (=.[.id] rows)
+    ! print (=.[.id .label] (:# rows))
+    ! print (unique (:# rows))
+    ! print (df.schema (=.[.id] empty))
+"#,
+        b"#[{id := 1; label := first} {id := 2; label := third}]\n\
+[{id := 1; label := first} {label := second; id := 1} {id := 2; label := third}]\n\
+[{id := 1; label := first} {id := 2; label := third}]\n\
+[(id, z) (label, s)]\n",
+    );
+}
+
+#[test]
+fn relational_sets_preserve_first_occurrences_and_left_schema() {
+    compare_instances(
+        r#"
+<< df
+left:#.{id:z,label:s} := #[.{id := 1z, label := "a"} .{label := "a", id := 1z} .{id := 2z, label := "b"}]
+right:#.{label:s,id:z} := #[.{label := "b", id := 2z} .{label := "c", id := 3z}]
+empty:#.{label:s,id:z} := #[]
+unique := df.distinct left
+combine(a:#.{id:z,label:s},b:#.{label:s,id:z}) := df.union a b
+!^ =>
+    ! print unique
+    ! print (combine left right)
+    ! print (df.schema (df.union empty left))
+    ! print (=. [.{a := 1z, b := 2z} .{b := 2z, a := 1z} .{a := 3z, b := 4z}])
+    ! print (df.distinct #[(1z,?1 "a") (1z,?1 "a") (2z,?0)])
+"#,
+        b"#[{id := 1; label := a} {id := 2; label := b}]\n\
+#[{id := 1; label := a} {id := 2; label := b} {id := 3; label := c}]\n\
+[(label, s) (id, z)]\n\
+[{a := 1; b := 2} {a := 3; b := 4}]\n\
+#[(1, ?1 a) (2, ?0)]\n",
+    );
+}
+
+#[test]
+fn table_assembly_preserves_columns_rows_and_work() {
+    compare_instances(
+        r#"
+<< df
+left := #: .{id := [1z 2z], value := [?1 "a" ?0]}
+right:#.{id:z,value:?s} := #[.{id := 3z, value := ?1 "c"}]
+extended := df.extend .{flag := [1b 0b]} left
+no_rows:#.{id:z} := #[]
+no_notes:[s] := []
+combine(a:#.{id:z,value:?s},b:#.{id:z,value:?s}) := df.concat a b
+!^ =>
+    ! print left
+    ! print extended
+    ! print (combine left right)
+    ! print (df.schema (df.extend .{note := no_notes} no_rows))
+    ! print (+: [1z] [2z 3z])
+"#,
+        b"#[{id := 1; value := ?1 a} {id := 2; value := ?0}]\n\
+#[{id := 1; value := ?1 a; flag := 1b} {id := 2; value := ?0; flag := 0b}]\n\
+#[{id := 1; value := ?1 a} {id := 2; value := ?0} {id := 3; value := ?1 c}]\n\
+[(id, z) (note, s)]\n\
+[1 2 3]\n",
+    );
+}
+
+#[test]
+fn table_pivot_uses_lexically_constrained_hash_keys() {
+    let script = r#"
+<< df
+pivot(rows:#(~a,s,z)):#.{key:~a,cells:{s:z}} | hash ~a :=
+    df.pivot &.1 &.2 &.3 rows
+!^ =>
+    ! print (pivot #[(2z,"left",1z) (2z,"right",3z)])
+    ! print (pivot #[("key","field",5z)])
+"#;
+    let parsed = parser::parse(script).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let (group, slot, body) = source
+        .groups
+        .iter()
+        .enumerate()
+        .find_map(|(group, definitions)| {
+            definitions.iter().enumerate().find_map(|(slot, def)| {
+                matches!(
+                    &source.node(def.body).kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::TablePivot), _)
+                )
+                .then_some((group, slot, def.body))
+            })
+        })
+        .unwrap();
+    let owner = Origin::Named {
+        group: group as u32,
+        slot: slot as u32,
+    };
+    assert!(TableReshapeSite::admit(source, body, None).is_none());
+    assert!(TableReshapeSite::admit(source, body, Some(owner)).is_some());
+
+    compare_instances(
+        script,
+        b"#[{key := 2; cells := #{left : 1; right : 3}}]\n#[{key := key; cells := #{field : 5}}]\n",
+    );
+}
+
+#[test]
+fn table_pivot_preserves_first_keys_labels_and_work() {
+    compare_instances(
+        r#"
+<< df
+t := #[ (2.00d,"right",7z) (1.200d,"third",4z) (2.0d,"left",13z) (1.2d,"right",9z) ]
+key(row:(d,s,z)):d := .1 row
+label(row:(d,s,z)):s := .2 row
+value(row:(d,s,z)):z := .3 row
+p := df.pivot &key &label &value t
+!^ =>
+    ! print p
+    ! print (df.pivot &key &label &value ([: 0n t))
+"#,
+        b"#[{key := 2.00; cells := #{right : 7; left : 13}} {key := 1.200; cells := #{third : 4; right : 9}}]\n#[]\n",
+    );
+}
+
+#[test]
+fn table_reshape_preserves_row_order_empty_schemas_and_work() {
+    compare_instances(
+        r#"
+<< df
+rows := #[("a",[1z 2z]) ("b",[])]
+empty := [: 0n rows
+values(row:(s,[z])):[z] := .2 row
+pick(row:(s,[z])) := [("column", # .2 row)]
+exploded := df.explode &values rows
+unpivoted := df.unpivot &pick rows
+!^ =>
+    ! print exploded
+    ! print unpivoted
+    ! print (df.explode &.2 empty)
+    ! print (df.unpivot &pick empty)
+"#,
+        b"#[((a, [1 2]), 1) ((a, [1 2]), 2)]\n#[((a, [1 2]), column, 2) ((b, []), column, 0)]\n#[]\n#[]\n",
+    );
+}
+
+#[test]
+fn collection_windows_preserve_live_schemas_unicode_and_work() {
+    compare_instances(
+        r#"
+<< df
+rows:#.{label:s,id:z} := #[.{label := "a", id := 1z} .{label := "b", id := 2z}]
+last := df.drop 1n (rev rows)
+!^ =>
+    ! print last
+    ! print (df.schema (df.take 0n last))
+    ! print (sect 2n 5n [1z 2z 3z])
+    ! print (rev ([: 2n "éλx"))
+    ! print (,. [[1z 2z] [] [3z]])
+    ! print (|: [[1z 2z 3z] [4z 5z 6z]])
+"#,
+        "#[{label := a; id := 1}]\n[(label, s) (id, z)]\n[2 3]\nλé\n[1 2 3]\n[[1 4] [2 5] [3 6]]\n"
+            .as_bytes(),
+    );
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

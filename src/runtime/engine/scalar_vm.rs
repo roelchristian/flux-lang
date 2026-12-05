@@ -56,6 +56,7 @@ mod ready_entries;
 use ready_entries::{OwnedReadyEntry, ReadyEntries, ReadyEntry};
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod consummatio_sort_tests;
+mod distinct_by_demand;
 mod filter_demand;
 mod inclusive_scan_demand;
 mod join_demand;
@@ -69,6 +70,7 @@ mod staged_packed;
 mod staged_tuple;
 mod startup_range_form;
 mod stream_demand;
+mod table_reshape_demand;
 mod table_select_demand;
 mod traversal_demand;
 
@@ -256,6 +258,8 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::InclusiveScan(_)
                     | Callee::RecordUpdate(_)
                     | Callee::TableSelect(_)
+                    | Callee::TableReshape(_)
+                    | Callee::DistinctBy(_)
             ) || matches!(call.callee, Callee::Context(site) if site.is_dynamic_action())
                 || matches!(call.callee, Callee::Stream(site) if site.generic)
                 || matches!(call.callee, Callee::Query(site) if site.generic)
@@ -1729,6 +1733,8 @@ impl<'a> Machine<'a> {
                             Callee::InclusiveScan(_) => "inclusive_scan",
                             Callee::RecordUpdate(_) => "record_update",
                             Callee::TableSelect(_) => "table_select",
+                            Callee::TableReshape(_) => "table_reshape",
+                            Callee::DistinctBy(_) => "distinct_by",
                             Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
@@ -2139,6 +2145,14 @@ impl<'a> Machine<'a> {
                         Callee::Filter(site) => {
                             scope.builtin = true;
                             self.filter_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::DistinctBy(site) => {
+                            scope.builtin = true;
+                            self.distinct_by_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::TableReshape(site) => {
+                            scope.builtin = true;
+                            self.table_reshape_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::TableSelect(site) => {
                             scope.builtin = true;
