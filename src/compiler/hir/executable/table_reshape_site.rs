@@ -105,7 +105,7 @@ impl TableReshapeSite {
             && result.fields.len() == 2
             && equivalent_type(key, &output_key.1)
             && crate::types::admissible_owned_type(cell)
-            && super::distinct_by_site::checked_hash_key(key, owner)
+            && scalar_evidence::structural_class(crate::types::Class::Hash, key, owner)
             && equivalent_type(cell, cell_type)
             && **label_type == Type::Prim(Prim::S)
             && callback_result(*label)? == label_type.as_ref()

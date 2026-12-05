@@ -393,6 +393,14 @@ impl NativeKernelSite {
     /// construct. Purity alone does not authorize native execution: the
     /// operation must also prove it cannot invoke authored computations.
     pub(crate) fn admit_leaf(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        Self::admit_leaf_with_equality(ir, origin, closed_structural_equality)
+    }
+
+    pub(super) fn admit_leaf_with_equality(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        checked_equality: impl FnOnce(&Type) -> bool,
+    ) -> Option<Self> {
         use crate::{
             builtins::{Availability, Effect},
             core::semantics::CallbackBehavior,
@@ -416,7 +424,7 @@ impl NativeKernelSite {
             operation,
             CoreOp::TableUnion | CoreOp::TableDistinct | CoreOp::Distinct
         ) {
-            return Self::admit_set_leaf(ir, origin, call);
+            return Self::admit_set_leaf(ir, origin, call, checked_equality);
         }
         if matches!(
             operation,
@@ -512,6 +520,7 @@ impl NativeKernelSite {
         ir: ExecutionIr<'_>,
         origin: ExprId,
         call: KernelCallDescriptor<'_>,
+        checked_equality: impl FnOnce(&Type) -> bool,
     ) -> Option<Self> {
         use super::executable::equivalent_type;
         let program = ir.program();
@@ -547,7 +556,7 @@ impl NativeKernelSite {
         {
             return None;
         }
-        closed_structural_equality(item).then_some(Self {
+        checked_equality(item).then_some(Self {
             origin,
             operation,
             family: KernelFamily::Leaf,
@@ -1053,7 +1062,7 @@ fn native_register_type(ty: &Type) -> bool {
 
 /// Native structural set operations have no generic or nominal equality
 /// dictionary. Their checked element/key type must discharge Eq directly.
-pub(super) fn closed_structural_equality(ty: &Type) -> bool {
+fn closed_structural_equality(ty: &Type) -> bool {
     if !crate::types::admissible_owned_type(ty) {
         return false;
     }

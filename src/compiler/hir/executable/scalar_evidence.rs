@@ -1,6 +1,9 @@
 //! Lexical evidence for checked callable value constraints.
 use super::*;
-use crate::{core::operation::Operation, types::Class};
+use crate::{
+    core::operation::Operation,
+    types::{Capabilities, Class},
+};
 
 fn constrained_variable(class: Class, ty: &Type) -> Option<u32> {
     match (class, ty) {
@@ -31,7 +34,7 @@ pub(super) fn definition(def: &Definition) -> bool {
                 return false;
             };
             if **input == Type::Var(id)
-                || constraint.class == Class::Hash
+                || matches!(constraint.class, Class::Eq | Class::Hash)
                     && value_transport_type(input)
                     && template_variables(input).contains(&id)
             {
@@ -41,6 +44,27 @@ pub(super) fn definition(def: &Definition) -> bool {
         }
         false
     })
+}
+
+pub(super) fn structural_class(class: Class, ty: &Type, owner: Option<&Definition>) -> bool {
+    if !crate::types::admissible_owned_type(ty) {
+        return false;
+    }
+    let mut requirements = Vec::new();
+    if Capabilities::default()
+        .obligations(class, ty, &mut requirements)
+        .is_err()
+    {
+        return false;
+    }
+    requirements.is_empty()
+        || owner.filter(|def| definition(def)).is_some_and(|def| {
+            requirements.iter().all(|required| {
+                def.scheme.constraints.iter().any(|constraint| {
+                    constraint.ty == required.ty && constraint.class.entails(required.class)
+                })
+            })
+        })
 }
 
 pub(super) fn scalar_call(
