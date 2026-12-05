@@ -511,6 +511,44 @@ impl Machine<'_> {
                         )?;
                         Ok((NativeFamily::TableReshape, step))
                     }
+                    CollectionReference::WindowMap(operation) => {
+                        let input = types.pop().ok_or_else(invalid)?;
+                        let signature = types.pop().ok_or_else(invalid)?;
+                        let step = match Self::stage_windows(eval, operation, values, output, span)?
+                        {
+                            super::map_demand::WindowInput::Builtin(value) => {
+                                eval.record(Event::VmOwnedMap);
+                                NativeStep::Done(value)
+                            }
+                            super::map_demand::WindowInput::Slices(callback, windows) => {
+                                Self::prepare_eager_map(
+                                    eval,
+                                    CoreOp::Map,
+                                    (callback, windows),
+                                    (
+                                        signature,
+                                        Type::Seq(Box::new(input)),
+                                        output.as_ref().clone(),
+                                    ),
+                                    Some(_memory),
+                                    span,
+                                )?
+                            }
+                        };
+                        Ok((NativeFamily::Map, step))
+                    }
+                    CollectionReference::WindowColumn(operation) => {
+                        let step = super::window_column_demand::prepare_window_column(
+                            eval,
+                            operation,
+                            CallArgs::Owned(values),
+                            CallArgs::Owned(types),
+                            output.as_ref().clone(),
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::WindowColumn, step))
+                    }
                 }
             }
         }

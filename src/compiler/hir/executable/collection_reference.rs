@@ -15,6 +15,8 @@ pub(crate) enum CollectionReference {
     Group(CoreOp),
     GroupSummary(CoreOp),
     TableReshape(CoreOp),
+    WindowMap(CoreOp),
+    WindowColumn(CoreOp),
 }
 
 impl CollectionReference {
@@ -48,6 +50,8 @@ impl CollectionReference {
             && !JoinSite::supports(operation, true)
             && !GroupSite::supports(operation)
             && !operation.grouped_summary()
+            && !WindowMapSite::supports(operation)
+            && !WindowColumnSite::supports(operation)
         {
             return None;
         }
@@ -78,6 +82,14 @@ impl CollectionReference {
             output = residual;
         }
         match (operation, operands) {
+            (_, operands) if WindowMapSite::supports(operation) => {
+                WindowMapSite::checked_signature(operation, operands, output)
+                    .then_some(Self::WindowMap(operation))
+            }
+            (_, operands) if WindowColumnSite::supports(operation) => {
+                WindowColumnSite::checked_signature(operation, operands, output, owner)?;
+                Some(Self::WindowColumn(operation))
+            }
             (CoreOp::ArrayZip | CoreOp::ArrayOuter, [callback, left, right]) => {
                 PairwiseSite::checked_signature(callback, (left, right), output)?;
                 Some(Self::Pairwise(operation))

@@ -1,0 +1,19 @@
+<< df
+score(xs:[z]):z := +/ xs
+width_two : [z] -> [z] := @ (@ &@[] 2n) &score
+rows := #: .{k := ["a" "a" "b"], position := [?1 2z ?0 ?1 1z], amount := [6z 2z 7z]}
+key(row:.{k:s,position:?z,amount:z}):s := .k row
+order(row:.{k:s,position:?z,amount:z}):?z := .position row
+amount(row:.{k:s,position:?z,amount:z}):z := .amount row
+rank_rows : #.{k:s,position:?z,amount:z} -> [n] := @ (@ &df.rank &key) &order
+!^ =>
+    ! print (@ width_two [1z 2z 3z 4z])
+    ! print (@@ &@][ (2n, &score, [1z 2z 3z 4z 5z]))
+    ! print (@@ &@[ (&score, [1z 2z 3z]))
+    ! print (@@ &@] (&score, [1z 2z 3z]))
+    ! print (@: width_two [[1z 2z 3z] [] [5z]])
+    ! print (@ rank_rows rows)
+    ! print (@@ &df.lead (1n, &key, &order, &amount, rows))
+    ! print (@@ &df.rollmean (2n, &key, &order, &amount, rows))
+    ! print (@ rank_rows ([: 0n rows))
+    ! print (@@ &@[] (2n, &+/, [1z 2z 3z]))

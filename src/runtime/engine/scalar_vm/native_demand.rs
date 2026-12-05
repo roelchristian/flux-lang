@@ -832,6 +832,7 @@ impl Machine<'_> {
                                 | NativeFamily::Pairwise
                                 | NativeFamily::CellMap
                                 | NativeFamily::MultiInput
+                                | NativeFamily::WindowColumn
                         ) {
                             wide::guard_embedded(value).map_err(|why| error(drive.span, why))?
                         } else {

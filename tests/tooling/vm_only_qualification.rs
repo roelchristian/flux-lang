@@ -7,9 +7,10 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = r#"!^ =>
+const UNOWNED: &str = r#"<< stream
+!^ =>
     ! print "before"
-    ! print (# [(@@ &@[] (1n, &+/, [1z])) (@@ &@[] (1n, &+/, [-2z]))])
+    ! print (# [(@ &stream.collect (stream.from [1z])) (@ &stream.collect (stream.from [-2z]))])
 "#;
 
 #[test]
@@ -166,6 +167,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/staged-window-mapping.flx"),
                 0,
                 "[3 5 7 9]\n[3 7 5]\n[1 3 6]\n[6 5 3]\n[]\n[3 3]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/window-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/window-references.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/sequence-products.flx"),
