@@ -5,7 +5,7 @@ use super::super::{
     call_args::CallArgs,
     contexts::{self, ContextCursor, ContextStep, Demand, PendingReturn},
 };
-use super::*;
+use super::{native_demand::NativeFamily, *};
 use crate::{hir::executable::ContextSite, hir_eval::resources};
 
 pub(super) struct ContextReturn {
@@ -17,6 +17,15 @@ pub(super) struct ContextReturn {
     child: Child,
     _storage: resources::MemoryReservation,
 }
+
+pub(super) struct ContextNativeReturn {
+    token: PendingReturn,
+    mark: usize,
+    frame_free: bool,
+    _storage: resources::MemoryReservation,
+}
+
+const _: () = assert!(size_of::<ContextNativeReturn>() <= size_of::<ContextReturn>());
 
 enum Child {
     Block {
@@ -108,7 +117,7 @@ impl Machine<'_> {
         self.advance_context(eval, force, ContextCursor::new(action, span, true), span)
     }
 
-    fn advance_context(
+    pub(super) fn advance_context(
         &mut self,
         eval: &mut Eval<'_>,
         force: ReturnSite,
@@ -225,11 +234,50 @@ impl Machine<'_> {
                             "dynamic Action has no verified constructor origin",
                         ));
                     }
-                    if super::captura::checked_fold_callback(&function, signature, child_span)? {
-                        return Err(invariant(
+                    let eager_map = super::captura::is_saturated_eager_map(&function);
+                    if eager_map
+                        || super::captura::checked_fold_callback(&function, signature, child_span)?
+                    {
+                        let mark = eval.frames.len();
+                        let frame_free = Eval::application_frame_free(&function, 1, Some(output));
+                        eval.record(Event::VmContextCallbackEntered);
+                        let (family, step) = if eager_map {
+                            (
+                                NativeFamily::Map,
+                                Self::prepare_saturated_map(
+                                    eval,
+                                    (function, argument),
+                                    signature,
+                                    false,
+                                    child_span,
+                                )?,
+                            )
+                        } else {
+                            (
+                                NativeFamily::StreamFold,
+                                self.prepare_saturated_fold(
+                                    eval,
+                                    (function, argument),
+                                    signature,
+                                    None,
+                                    false,
+                                    child_span,
+                                )?,
+                            )
+                        };
+                        return self.advance_context_native(
+                            eval,
+                            force,
+                            family,
+                            step,
+                            Box::new(ContextNativeReturn {
+                                token,
+                                mark,
+                                frame_free,
+                                _storage: storage,
+                            }),
                             child_span,
-                            "dynamic Action callback needs a nested native force continuation",
-                        ));
+                        );
                     }
                     if action_map {
                         None
@@ -358,16 +406,7 @@ impl Machine<'_> {
             child,
             _storage: storage,
         } = packet;
-        let authored_force = force.resume.0.checked_sub(1).map(Pc).and_then(|at| {
-            self.image
-                .code
-                .context_force_site(caller.function, at)
-                .zip(self.image.code.code.get(at.0 as usize))
-        });
-        if !authored_force
-            .is_some_and(|(site, op)| site == force && self.image.code.span(op.source) == token.at)
-            || caller.function != force.caller
-            || caller.pc != force.resume
+        if !self.at_context_force(&caller, force, token.at)
             || self.active.base != expected_base
             || self.active.scopes_base != expected_scopes
         {
@@ -418,6 +457,49 @@ impl Machine<'_> {
         let cursor = token.accept(Ok(value))?;
         drop(storage);
         self.advance_context(eval, force, cursor, at)
+    }
+
+    pub(super) fn complete_context_native(
+        &mut self,
+        eval: &mut Eval<'_>,
+        force: ReturnSite,
+        packet: ContextNativeReturn,
+        value: V,
+    ) -> R<(ContextCursor, Span)> {
+        let ContextNativeReturn {
+            token,
+            mark,
+            frame_free,
+            _storage: storage,
+        } = packet;
+        if !self.at_context_force(&self.active, force, token.at) {
+            return Err(invariant(
+                token.at,
+                "native context callback returned to a foreign force",
+            ));
+        }
+        let at = token.at;
+        eval.finish_frame_scope(mark, &value, |_| frame_free);
+        eval.finish_frame_scope(mark, &value, |_| frame_free);
+        eval.record(Event::VmContextCallbackReturned);
+        let cursor = token.accept(Ok(value))?;
+        drop(storage);
+        Ok((cursor, at))
+    }
+
+    fn at_context_force(&self, caller: &Activation, force: ReturnSite, span: Span) -> bool {
+        let Some(at) = force.resume.0.checked_sub(1).map(Pc) else {
+            return false;
+        };
+        caller.function == force.caller
+            && caller.pc == force.resume
+            && self.image.code.context_force_site(caller.function, at) == Some(force)
+            && self
+                .image
+                .code
+                .code
+                .get(at.0 as usize)
+                .is_some_and(|op| self.image.code.span(op.source) == span)
     }
 
     fn check_context_callback(
