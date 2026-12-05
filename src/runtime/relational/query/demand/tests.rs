@@ -302,22 +302,16 @@ fn generic_query_ticket_checks_all_retained_callbacks_schemas_and_unhidden_work(
         .is_none()
     );
 
-    let projected = node(
+    let wrong_projection = node(
         &row(),
         input.schema.clone(),
-        Plan::Project(mapper(row(), row()), input.clone()),
+        Plan::Project(mapper(row(), Type::Prim(Prim::Z)), input.clone()),
         70,
     );
-    let limit = node(
-        &row(),
-        input.schema.clone(),
-        Plan::Limit(exact_i128(0, Domain::Natural), projected),
-        80,
-    );
-    assert!(Ticket::unsupported_stage(&limit).is_some());
+    assert!(Ticket::unsupported_stage(&wrong_projection).is_none());
     assert!(
-        Ticket::prepare_generic(&limit, &row(), program, &mut |_, _, _| panic!(
-            "no partial callback admission"
+        Ticket::prepare_generic(&wrong_projection, &row(), program, &mut |_, _, _| panic!(
+            "projection output must match the checked row"
         ))
         .is_none()
     );

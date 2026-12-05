@@ -20,7 +20,6 @@ enum Protocol {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::hir_eval) enum UnsupportedQueryStage {
-    Project,
     Join,
     Aggregate,
 }
@@ -50,6 +49,7 @@ impl Ticket {
                 Plan::Source(_) => return None,
                 Plan::Limit(_, child)
                 | Plan::Distinct(child)
+                | Plan::Project(_, child)
                 | Plan::Filter(_, child)
                 | Plan::Sort(_, _, child)
                 | Plan::Reshape(_, child)
@@ -58,7 +58,6 @@ impl Ticket {
                     remaining -= 1;
                     continue;
                 }
-                Plan::Project(..) => UnsupportedQueryStage::Project,
                 Plan::Join { .. } => UnsupportedQueryStage::Join,
                 Plan::Aggregate(..) => UnsupportedQueryStage::Aggregate,
             };
@@ -204,6 +203,7 @@ fn admit_generic(
                 child
             }
             Plan::Sort(mapper, _, child)
+            | Plan::Project(mapper, child)
             | Plan::Filter(mapper, child)
             | Plan::Reshape(mapper, child)
             | Plan::Window(mapper, child) => {
@@ -220,6 +220,9 @@ fn admit_generic(
                         equivalent_type(input, &child.row)
                             && equivalent_type(&node.row, &child.row)
                             && Rc::ptr_eq(node.schema(), child.schema())
+                    }
+                    Plan::Project(..) => {
+                        equivalent_type(input, &child.row) && equivalent_type(output, &node.row)
                     }
                     Plan::Filter(..) => {
                         equivalent_type(input, &child.row)
@@ -245,7 +248,7 @@ fn admit_generic(
                 count += 1;
                 child
             }
-            Plan::Project(..) | Plan::Join { .. } | Plan::Aggregate(..) => return None,
+            Plan::Join { .. } | Plan::Aggregate(..) => return None,
         };
         node = child;
     }
@@ -403,6 +406,7 @@ pub(in crate::hir_eval) enum Step {
 pub(in crate::hir_eval) enum RowOperation {
     Sort { descending: bool },
     Filter,
+    Project(Rc<TableSchema>),
 }
 
 /// A row callback stage and its native result destination travel together.
@@ -428,6 +432,7 @@ impl RowStage {
                 },
             ),
             Plan::Filter(mapper, _) => (mapper, RowOperation::Filter),
+            Plan::Project(mapper, _) => (mapper, RowOperation::Project(self.owner.schema.clone())),
             _ => unreachable!("checked query row stage owner"),
         };
         let (callback, signature, span) =
@@ -435,7 +440,10 @@ impl RowStage {
         let V::Table(table) = &self.input else {
             unreachable!("checked query row stage input table");
         };
-        let schema = table.schema().clone();
+        let schema = match &operation {
+            RowOperation::Project(target) => target.clone(),
+            _ => table.schema().clone(),
+        };
         (
             callback,
             signature,
@@ -463,7 +471,10 @@ impl RowResume {
         };
         if !self.cursor.owned
             || self.cursor.protocol != Protocol::GenericUnary
-            || !matches!(self.owner.kind, Plan::Sort(..) | Plan::Filter(..))
+            || !matches!(
+                self.owner.kind,
+                Plan::Sort(..) | Plan::Filter(..) | Plan::Project(..)
+            )
             || !self.cursor.values.is_empty()
             || !matching_parent
             || !matches!(output, V::Table(table) if table.schema().as_ref() == self.schema.as_ref())
@@ -511,7 +522,9 @@ impl Cursor {
         while let Some(visit) = self.tasks.pop() {
             match visit {
                 Visit::Enter(node) => {
-                    if !self.owned && resources::optimized() {
+                    if (!self.owned || self.protocol == Protocol::GenericUnary)
+                        && resources::optimized()
+                    {
                         if let Plan::Filter(_, project) = &node.kind {
                             if let Plan::Project(_, source) = &project.kind {
                                 self.tasks.push(Visit::FilterProject {
@@ -560,7 +573,13 @@ impl Cursor {
                             continue;
                         }
                     }
-                    // The leaf was already evaluated; no rollback/replay.
+                    // Resume ordinary stages without repeating the child.
+                    if self.owned {
+                        self.values.push(value);
+                        self.tasks.push(Visit::Execute(filter));
+                        self.tasks.push(Visit::Execute(project));
+                        continue;
+                    }
                     let projected = project.evaluate_stage(eval, value, None)?;
                     self.values
                         .push(filter.evaluate_stage(eval, projected, None)?);
@@ -570,7 +589,10 @@ impl Cursor {
                     let left = self.pop();
                     if self.owned
                         && self.protocol == Protocol::GenericUnary
-                        && matches!(node.kind, Plan::Sort(..) | Plan::Filter(..))
+                        && matches!(
+                            node.kind,
+                            Plan::Sort(..) | Plan::Filter(..) | Plan::Project(..)
+                        )
                     {
                         let child = node.kind.children()[0].expect("checked row stage input");
                         let V::Table(table) = &left else {
@@ -591,6 +613,18 @@ impl Cursor {
                             }
                         }
                         eval.tick(node.span)?;
+                        if let Plan::Project(mapper, _) = &node.kind {
+                            if let Some(value) = super::super::project(
+                                eval,
+                                &mapper.callback,
+                                table,
+                                node.schema(),
+                                node.span,
+                            ) {
+                                self.values.push(value?);
+                                continue;
+                            }
+                        }
                         return Ok(Step::Rows(RowStage {
                             owner: node,
                             input: left,

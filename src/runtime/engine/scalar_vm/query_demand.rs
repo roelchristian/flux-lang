@@ -20,9 +20,13 @@ struct RowStorage {
     _memory: resources::MemoryReservation,
 }
 
+mod projection;
+use projection::ProjectPending;
+
 enum RowPending {
     Sort(SortPending),
     Filter(FilterPending),
+    Project(ProjectPending),
 }
 
 enum RowStep {
@@ -58,6 +62,7 @@ impl QueryRowPending {
         let next = match self.row {
             RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
             RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
+            RowPending::Project(project) => project.accept(eval, value)?,
         };
         match next {
             RowStep::Call(request, row) => Ok(NativeStep::Call(
@@ -225,6 +230,9 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                         collection(source, span)?,
                         span,
                     )?),
+                    RowOperation::Project(target) => {
+                        ProjectPending::start(eval, callback, signature, source, target, span)?
+                    }
                 };
                 match row {
                     RowStep::Done(value) => step = resume.accept(eval, value)?,

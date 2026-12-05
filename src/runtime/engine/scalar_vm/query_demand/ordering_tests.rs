@@ -97,6 +97,30 @@ plan := query.filter &keep (query.from rows)
     ! print (query.run (query.limit 0n plan))
 "#;
 
+const PROJECT: &str = r#"<< query
+rows := #: .{key := [2z 0z 1z], slot := [1z 2z 3z]}
+project(row:.{slot:z,key:z}):.{score:z,code:z} := .{score := + (.key row) 1z, code := .slot row}
+alias(row:.{key:z,slot:z}):.{code:z,score:z} := .{code := .slot row, score := .key row}
+keep(row:.{code:z,score:z}):b := > (.score row) 0z
+source := query.from rows
+computed := query.filter &keep (query.select &project source)
+copied := query.filter &keep (query.select &alias source)
+!^ =>
+    ! print (query.run computed)
+    ! print (.code (query.run copied))
+    ! print (.code (query.run (query.select &project (query.limit 0n source))))
+    ! print (query.run computed)
+"#;
+
+const PROJECT_FAULT: &str = r#"<< query
+rows := #: .{key := [1z 0z 2z]}
+project(row:.{key:z}):.{value:z} := .{value := // 1z (.key row)}
+plan := query.select &project (query.from rows)
+!^ =>
+    ! print "before"
+    ! print (query.run (query.limit 0n plan))
+"#;
+
 const SHAPE: &str = r#"<< arr
 << query
 erase(array:[|z]):[|z] := array
@@ -280,6 +304,8 @@ fn generic_query_ordering_preserves_every_work_and_cancellation_boundary() {
     }
     compare(FILTER, true, Some(b"[3 1]\n[3 1]\n[1 3]\n[]\n"));
     compare(FILTER_FAULT, true, Some(b"before\n"));
+    compare(PROJECT, true, None);
+    compare(PROJECT_FAULT, true, Some(b"before\n"));
     compare(&mandatory(12), true, Some(b"[3 6 9]\n[3 6 9]\n"));
 }
 
@@ -298,6 +324,7 @@ fn vm_only_generic_query_ordering_runs_without_recursive_hir() {
         BARRIERS.to_owned(),
         NESTED.to_owned(),
         FILTER.to_owned(),
+        PROJECT.to_owned(),
         mandatory(6000),
     ] {
         for optimize in [false, true] {
@@ -324,14 +351,12 @@ fn generic_query_ordering_reports_only_explicit_unsupported_live_protocols() {
     use crate::hir_eval::engine::audit::Request;
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     for plan in [
-        "query.select &same source",
         "query.join &key_of &key_of source source",
         "query.aggregate &key_of &summarize source",
     ] {
         let source = format!(
             r#"<< query
 rows := #: .{{key := [1z], slot := [1z]}}
-same(row:.{{key:z,slot:z}}):.{{key:z,slot:z}} := row
 key_of(row:.{{key:z,slot:z}}):z := .key row
 summarize(key:z,table:#.{{key:z,slot:z}}):.{{key:z,slot:z}} := .{{key := key, slot := 0z}}
 source := query.from rows

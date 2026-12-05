@@ -141,7 +141,7 @@ fn checked_callback(types: &[Type], span: Span) -> R<(&Type, &Type)> {
     }
 }
 
-fn fits(row: &V, schema: &TableSchema) -> bool {
+pub(in crate::hir_eval) fn fits(row: &V, schema: &TableSchema) -> bool {
     match (row, schema) {
         (V::Record(fields), TableSchema::Named(names)) => {
             fields.len() == names.len()
