@@ -2,7 +2,10 @@
 //! evaluated operand bundle and the intermediate return lease together.
 use super::super::{call_args::CallArgs, evidence::result_type};
 use super::*;
-use crate::{hir::executable::TuplePlan, hir_eval::resources};
+use crate::{
+    hir::executable::{equivalent_type, TuplePlan},
+    hir_eval::resources,
+};
 
 #[derive(Clone, Copy)]
 struct Site {
@@ -99,6 +102,12 @@ impl Machine<'_> {
             return Err(invariant(span, "missing checked tuple operand types"));
         };
         let signature = &eval.p.node(function).ty;
+        let compatible = if matches!(site.plan, TuplePlan::Saturating { .. }) {
+            equivalent_type
+        } else {
+            Type::eq
+        };
+        let mut residual = result_type(signature, bundle.next);
         loop {
             let i = bundle.next;
             let (target, saturated) = site
@@ -106,10 +115,12 @@ impl Machine<'_> {
                 .stage(i)
                 .ok_or_else(|| invariant(span, "missing tuple application stage"))?;
             let final_stage = i + 1 == site.plan.width();
-            let residual = result_type(signature, i);
             let Type::Fun(input, output) = residual else {
                 return Err(invariant(span, "missing checked tuple residual signature"));
             };
+            let actual_input = types
+                .get(i)
+                .ok_or_else(|| invariant(span, "missing checked tuple operand type"))?;
             let V::Fun(f) = &callable else {
                 return Err(invariant(span, "tuple stage residual is not callable"));
             };
@@ -120,10 +131,12 @@ impl Machine<'_> {
             if self.image.body(descriptor.body) != Some(target.function)
                 || checked.is_none_or(|checked| !Rc::ptr_eq(&checked, descriptor))
                 || usize::from(target.bound) != f.bound.as_ref().map_or(0, |args| args.values.len())
-                || f.instance.as_ref().is_some_and(|ty| ty != residual)
+                || f.instance
+                    .as_ref()
+                    .is_some_and(|ty| !compatible(ty, residual))
                 || usize::from(target.bound) + 1 > descriptor.formals.len()
                 || saturated != (usize::from(target.bound) + 1 == descriptor.formals.len())
-                || types.get(i) != Some(input.as_ref())
+                || !compatible(actual_input, input)
             {
                 return Err(invariant(
                     span,
@@ -166,8 +179,12 @@ impl Machine<'_> {
             let transfer = eval.prepare_apply(
                 callable,
                 CallArgs::unary(arg),
-                Some(CallArgs::unary(input.as_ref().clone())),
-                Some(output.as_ref().clone()),
+                Some(CallArgs::unary(actual_input.clone())),
+                Some(if final_stage {
+                    source.ty.clone()
+                } else {
+                    output.as_ref().clone()
+                }),
                 span,
                 final_stage.then_some(&mut mark),
             )?;
@@ -178,6 +195,7 @@ impl Machine<'_> {
                         return self.put(site.owner.dest, value, span);
                     }
                     callable = value;
+                    residual = output;
                     continue;
                 }
                 Evaluation::Next(body, env) | Evaluation::Guarded(body, env)

@@ -57,6 +57,7 @@ use ready_entries::{OwnedReadyEntry, ReadyEntries, ReadyEntry};
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod consummatio_sort_tests;
 mod filter_demand;
+mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
 mod seeded;
@@ -250,8 +251,13 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::SeqBind(_)
                     | Callee::Join(_)
                     | Callee::Filter(_)
+                    | Callee::InclusiveScan(_)
             ) || matches!(call.callee, Callee::Stream(site) if site.generic)
                 || matches!(call.callee, Callee::Query(site) if site.generic)
+                || matches!(
+                    call.callee,
+                    Callee::StagedTuple(crate::hir::executable::TuplePlan::Saturating { .. })
+                )
         })
     {
         return false;
@@ -261,7 +267,8 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
     if image.sites.iter().any(|call| {
         matches!(call.callee, Callee::Native(site)
             if (site.operation == CoreOp::ArrayForm && site.family == KernelFamily::Dense)
-                || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead | KernelFamily::HostConstructor))
+                || matches!(site.family, KernelFamily::OrdinaryDenseUnary | KernelFamily::ExactRootRead | KernelFamily::HostConstructor)
+                || matches!(site.operation, CoreOp::RecPath | CoreOp::RecSet))
     }) {
         return false;
     }
@@ -1692,6 +1699,7 @@ impl<'a> Machine<'a> {
                             Callee::SeqBind(_) => "sequence_bind",
                             Callee::Join(_) => "join_keys",
                             Callee::Filter(_) => "filter_rows",
+                            Callee::InclusiveScan(_) => "inclusive_scan",
                             Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
@@ -2087,6 +2095,10 @@ impl<'a> Machine<'a> {
                         Callee::Filter(site) => {
                             scope.builtin = true;
                             self.filter_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::InclusiveScan(site) => {
+                            scope.builtin = true;
+                            self.inclusive_scan_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Traversal(site) => {
                             scope.builtin = true;

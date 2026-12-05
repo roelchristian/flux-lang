@@ -25,6 +25,8 @@ policy	map-owned	mixed	In an independently verified complete callable image, eag
 policy	sort-owned	mixed	In an independently verified complete callable image, stable Seq/Table Sort evaluates selector expressions and keys in authored order, retains the canonical row/key reservation, and publishes through the shared VM callback scheduler and stable permutation. Runtime callable identity, guards and resource checks remain mandatory; a partial image confers no callback authority.	src/runtime/engine/scalar_vm/sort_demand.rs	fn sort_operation(
 policy	sequence-bind-owned	mixed	Complete callable images schedule each strict sequence Bind callback through the shared VM return stack, then append its returned sequence using the same canonical output buffer, per-input tick and append work/limits as HIR. Callback guards, source operation/window/result and live epoch remain independently checked. This grants no deferred or arbitrary constructor-method ownership.	src/runtime/engine/scalar_vm/seq_bind_demand.rs	fn seq_bind_operation(
 policy	filter-owned	mixed	Complete callable images consume strict Seq/Table Filter predicates through checked VM callbacks, then admit each selected row in canonical order. Exact boolean masks retain their separate callback-free gather path. Source predicate or mask type, result carrier, schema, callback guards and cursor destination are verified; purity alone never admits a predicate callback.	src/runtime/engine/scalar_vm/filter_demand.rs	fn filter_operation(
+policy	inclusive-scan-owned	mixed	Complete callable images verify a homogeneous eager sequence reducer and its return destination. The VM schedules ordered reducer applications and publishes the tracked prefix only after success.	src/runtime/engine/scalar_vm/inclusive_scan_demand.rs	fn inclusive_scan_operation(
+policy	record-replacement	native-owned	Complete callable images admit named field lenses and checked same-type replacement on closed structural records. The record kernel owns path lookup and immutable replacement.	src/compiler/hir/kernel_call.rs	fn admit_record_replacement(
 policy	join-owned	mixed	Complete callable images own the six equijoin key protocols through checked VM callbacks and the shared native index/pair cursor. RHS-first key evaluation, operation-specific per-left output admission, stable multiplicity, exact schemas and physical key budgets retain their canonical order. Cross and as-of joins are separate protocols; accepting table values never grants join callback authority.	src/runtime/engine/scalar_vm/join_demand.rs	fn join_operation(
 policy	native-reference	vm-owned	Construct only a source-bound checked structural projection or builtin function value with an independently checked immediate native value contract. This constructs neither an action nor a host grant and does not own callback-taking native execution.	src/compiler/hir/executable/map_site.rs	fn leaf_reference(
 policy	native-callable	mixed	Immediate native invocation requires the unchanged closed numeric leaf domain, a separately checked inert native host constructor with exact arity/standard error/result/schema identity, or passive Lookup/Unwrap/ResOptional with exact checked carrier/key/payload identity. Transported nominal/callable/action/query values never authorize method dispatch or force; authored callbacks and host grants retain separate obligations.	src/compiler/hir/executable/native_callable.rs	pub(crate) fn admit(
@@ -34,7 +36,7 @@ policy	query-owned	mixed	Complete callable images can materialize the listed una
 policy	traversal-owned	mixed	Closed Optional and Result traversal over strict primitive sequences owns its exact source-identified unary callback and publication; abstract, opaque, dense, nominal and action traversal retain reference ownership.	src/runtime/engine/scalar_vm/traversal_demand.rs	fn traverse_operation(
 policy	spectral-demand	mixed	Only source-proved unbound, monomorphic real-vector callbacks with an executable body on the same VM are admitted. The shared checked spectral cursor requests each callback and owns numerical work; opaque or unsupported callbacks stay with the ordinary reference route. This is not a whole-program claim.	src/runtime/engine/scalar_vm/spectral_demand.rs	fn spectral_operation(
 policy	stream-owned	mixed	Complete callable images can collect general linear plans after independently preflighting every live native node and callback. Sequence/Range/Repeat sources and Map/Filter/TakeWhile/Take/Drop/Batch/Window/Scan stages use VM-owned return tokens, including both curried scan applications. Existing static source certificates and closed callback tickets remain optimizations. Graph/Merge/FlatMap/Unfold/Iterate source continuations remain unsupported and explicitly refuse before cursor allocation or pulls, potentially after earlier authored effects; no owned-terminal receipt is emitted on refusal.	src/runtime/engine/scalar_vm/stream_demand.rs	fn stream_operation(
-policy	staged-tuple	mixed	A two- or three-member authored tuple uses a closed verified user-body chain. The full bundle is evaluated before any stage; the tracked VM continuation and shared application retain ordered shapes, work and cleanup. Higher widths, ambiguous residuals and opaque evidence decline.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn start_tuple_application(
+policy	staged-tuple	mixed	A two- or three-member authored tuple uses a closed verified user-body chain. Complete callable images can also apply a wider bundle that fills one callable's remaining formals exactly. The full bundle is evaluated before the first application, and the shared VM machinery retains ordered work, guards and returns.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn start_tuple_application(
 policy	staged-tuple-edge	vm-owned	Only the ordered retained return edge for a checked intermediate tuple application before its next unary stage. Shared application semantics and all reachability limits still apply.	src/runtime/engine/scalar_vm/staged_tuple.rs	fn return_tuple_application(
 policy	lexical-call-evidence	mixed	For a saturated checked named call with a closed result and one Applicative constructor slot, the action image independently proves Optional, Sequence or an exact inherited slot reaching those families. Shared lexical specialization and the frame leases remain authoritative. Other contexts and imported evidence are not established here.	src/runtime/engine/scalar_vm/captura.rs	fn evidence_call(
 policy	polymorphic-instance	mixed	Images with independently verified complete callable coverage admit source-quantified ordinary type variables in nested closed carriers and callables. Separately checked inherited entries name exact enclosing source binders; only the actual retained parent chain may supply them, and prepared instances must agree with captured witnesses. Caller/result templates resolve in their own lexical frames and repeated variables retain one substitution. Earlier body islands retain compact primitive evidence; open rows, arbitrary constructor heads, nominal/contextual callback bridges and unsupported operations are not enrolled by this representation.	src/runtime/engine/scalar_vm.rs	fn prepare_return_instance(
@@ -112,7 +114,8 @@ operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActRes
 operation.CoreOp	core-gap	ActionAp ActionApOptional ActionApResult
 operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResult ActionJoin ActionLift2
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
-operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap ApplyTuple ArrayAt
+operation.CoreOp	core-gap	ActionTraverseResult Aggregate AlignedMap ArrayAt
+operation.CoreOp	staged-tuple	ApplyTuple
 operation.CoreOp	core-gap	ArrayBindVector ArrayCartesianMany ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
 operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis ArrayMap
 operation.CoreOp	core-gap	ArrayOuter ArrayPermute ArrayRankMany ArrayRankMap ArrayRankPair ArrayReduce
@@ -128,7 +131,8 @@ operation.CoreOp	core-gap	DistDuniform DistExponential DistF DistGamma DistGeome
 operation.CoreOp	core-gap	DistQuantile DistSf DistT DistUniform DistVar Distinct DistinctBy DropNa DtDate DtDays Execute
 operation.CoreOp	core-gap	Extend Fill FsBase FsJoin Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
-operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce InclusiveScan
+operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce
+operation.CoreOp	inclusive-scan-owned	InclusiveScan
 operation.CoreOp	core-gap	InferBootstrap InferChisq InferCorr InferMeanci InferMeanciWith InferPaired InferTtest InferWelch
 operation.CoreOp	core-gap	Iterate JsonDecode JsonEncode LinCholesky LinCholeskySolver LinDet
 operation.CoreOp	spectral-demand	LinEigshApply
@@ -145,7 +149,8 @@ operation.CoreOp	core-gap	Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyI
 operation.CoreOp	core-gap	PrefixWindowMap PresentOnly Quantize QueryAggregate QueryAnti
 operation.CoreOp	core-gap	QueryExplain QueryJoin QueryLeft QueryProfile QuerySemi
 operation.CoreOp	core-gap	RecDrop RecGet RecMerge RecOver
-operation.CoreOp	core-gap	RecOverSome RecPath RecPreview RecSet RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
+operation.CoreOp	core-gap	RecOverSome RecPreview RecThen Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
+operation.CoreOp	record-replacement	RecPath RecSet
 operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2 ResMapErr ResOk
 operation.CoreOp	core-gap	ResPartition ResultFailure ResultSuccess Reverse RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
@@ -246,6 +251,7 @@ image.Callee	map-owned	Map
 image.Callee	sort-owned	Sort
 image.Callee	sequence-bind-owned	SeqBind
 image.Callee	filter-owned	Filter
+image.Callee	inclusive-scan-owned	InclusiveScan
 image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
@@ -253,6 +259,7 @@ image.Callee	scalar-payload	Scalar
 image.Callee	vm-calls	Direct Indirect
 image.Callee	captura-flow	CapturedIndirect CapturedChoice
 image.Callee	staged-tuple	StagedTuple
+tuple_call.TuplePlan	staged-tuple	Staged Saturating
 image.Callee	lexical-call-evidence	WithEvidence
 image.Callee	shape-return	Shaped
 
@@ -282,8 +289,9 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Stream Query Traversal Spectral Map Sort SeqBind Join Filter
-native_demand.NativePending	native-demand-edge	Stream LinearStream Query QueryOrdering Traversal Spectral Map Sort SeqBind Join Filter
+native_demand.NativeFamily	native-demand-edge	Stream Query Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan
+native_demand.NativePending	native-demand-edge	Stream LinearStream Query QueryOrdering Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan
+inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic
 join_demand.JoinStep	join-owned	Done Call

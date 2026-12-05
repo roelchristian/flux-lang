@@ -108,10 +108,8 @@ impl SeededGraph {
             }
             Callee::StagedTuple(plan) => {
                 self.seeded[owner] = true;
-                for i in 0..plan.width() {
-                    if let Some((target, _)) = plan.stage(i) {
-                        edge(target.function);
-                    }
+                for target in plan.owners().into_iter().flatten() {
+                    edge(target);
                 }
             }
             Callee::WithEvidence(site) => {
@@ -132,7 +130,8 @@ impl SeededGraph {
             | Callee::Sort(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)
-            | Callee::Filter(_) => {
+            | Callee::Filter(_)
+            | Callee::InclusiveScan(_) => {
                 self.seeded[owner] = true;
                 self.dynamic.push(owner);
             }

@@ -199,6 +199,24 @@ must still be qualified. Raw results:
 `/tmp/consummatio-filter-prefixes/summary.json`. This untimed dirty-source
 debug snapshot is not release or performance qualification.
 
+## Canonical reconciliation — D-B02, D-B04
+
+The merge of PR 354 still refused the initializer that computes running
+balances. The eager inclusive sequence scan now uses the shared VM callback
+scheduler and reserves the complete prefix before the first element. The
+summary's named replacements use the existing record kernels. Its checked
+tuple application evaluates the bundle before binding the nine arguments to
+the same callable in order.
+
+The canonical workload matches the golden output through CLI, `profile` and
+`phases` at both optimizer policies. HIR and VM profiles each report 401
+logical work units. Strict audit records one scan publication and six callback
+entries and returns, a complete empty reference trace, and zero static or
+runtime refusals. The build with the reference dispatcher compiled out also
+passes the canonical workload at both policies. The untimed debug replay
+passed all 38 rows across the 19 workload families. The blocker register
+still requires integrated qualification for D-B02 and D-B04.
+
 ## Lexical evidence and closed data — D-B02, D-B03
 
 Own and inherited generic variables have distinct source provenance.

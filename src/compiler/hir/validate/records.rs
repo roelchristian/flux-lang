@@ -18,7 +18,7 @@ fn selector<'a>(p: &'a HirProgram, ids: Option<&[ExprId]>) -> Option<&'a str> {
     .then_some(label)
 }
 
-pub(super) fn signature(
+pub(in crate::compiler::hir) fn signature(
     p: &HirProgram,
     op: CoreOp,
     xs: &[&Type],

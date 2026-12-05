@@ -1,34 +1,65 @@
-//! A small, authored tuple application. Each unary stage has its own checked
-//! owner and prefix; construction of the entire operand tuple still precedes
-//! any stage. No signature alone authorizes a residual callable.
+//! An authored tuple application binds each stage to a checked callable and
+//! prefix. Construction of the entire operand tuple precedes every stage.
 use super::*;
 
-/// Keep the hot call-site descriptor fixed-size. Unused final positions are
-/// zero; widths beyond this first cohort decline before evaluation.
+/// Keep the call-site descriptor fixed-size. A wide application can reuse
+/// one owner when all preceding operands only extend its bound prefix.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct TuplePlan {
-    functions: [FunctionId; 3],
-    prefixes: [u8; 3],
-    saturated: u8,
-    width: u8,
+pub(crate) enum TuplePlan {
+    Staged {
+        functions: [FunctionId; 3],
+        prefixes: [u8; 3],
+        saturated: u8,
+        width: u8,
+    },
+    Saturating {
+        target: CapturedTarget,
+        width: u16,
+    },
 }
 
 impl TuplePlan {
     pub(crate) fn width(self) -> usize {
-        usize::from(self.width)
+        match self {
+            Self::Staged { width, .. } => usize::from(width),
+            Self::Saturating { width, .. } => usize::from(width),
+        }
+    }
+
+    pub(super) fn owners(self) -> [Option<FunctionId>; 3] {
+        match self {
+            Self::Staged { .. } => {
+                std::array::from_fn(|i| self.stage(i).map(|(target, _)| target.function))
+            }
+            Self::Saturating { target, .. } => [Some(target.function), None, None],
+        }
     }
 
     pub(crate) fn stage(self, index: usize) -> Option<(CapturedTarget, bool)> {
         if index >= self.width() {
             return None;
         }
-        Some((
-            CapturedTarget {
-                function: *self.functions.get(index)?,
-                bound: u16::from(*self.prefixes.get(index)?),
-            },
-            self.saturated & (1 << index) != 0,
-        ))
+        match self {
+            Self::Staged {
+                functions,
+                prefixes,
+                saturated,
+                ..
+            } => Some((
+                CapturedTarget {
+                    function: *functions.get(index)?,
+                    bound: u16::from(*prefixes.get(index)?),
+                },
+                saturated & (1 << index) != 0,
+            )),
+            Self::Saturating { target, width } => Some((
+                CapturedTarget {
+                    bound: target.bound.checked_add(index as u16)?,
+                    ..target
+                },
+                index + 1 == usize::from(width),
+            )),
+        }
     }
 
     pub(crate) fn final_target(self) -> Option<CapturedTarget> {
@@ -40,7 +71,8 @@ impl TuplePlan {
         source: &HirProgram,
         origin: ExprId,
         bindings: &captura::CapturaBindings,
-        mut body: impl FnMut(captura::CallableFlow, &Type, bool) -> Option<FunctionId>,
+        complete: bool,
+        mut body: impl FnMut(captura::CallableFlow) -> Option<FunctionId>,
     ) -> Option<Self> {
         let node = source.node(origin);
         let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), args) = &node.kind else {
@@ -53,18 +85,53 @@ impl TuplePlan {
         let (ExprKind::Tuple(items), Type::Tuple(types)) = (&tuple.kind, &tuple.ty) else {
             return None;
         };
-        if node.lift_mode.is_some() || !(2..=3).contains(&types.len()) || items.len() != types.len()
-        {
+        if node.lift_mode.is_some() || types.len() < 2 || items.len() != types.len() {
             return None;
         }
-        let flows = bindings.tuple_flows(source, callee, types.len())?;
         let mut signature = &source.node(callee).ty;
-        let mut plan = Self {
-            functions: [FunctionId(0); 3],
-            prefixes: [0; 3],
-            saturated: 0,
-            width: types.len() as u8,
-        };
+        if types.len() > 3 {
+            if !complete {
+                return None;
+            }
+            let width = u16::try_from(types.len()).ok()?;
+            let [Some(flow), None] = bindings.application_flows(source, callee)? else {
+                return None;
+            };
+            let descriptor = source.callable_descriptor(flow.body)?;
+            if flow.bound.checked_add(width)? != flow.arity
+                || descriptor.shape_contract.is_some()
+                || !matches!(descriptor.evidence, crate::hir::EvidencePlan::Closed)
+                || !equivalent_type(residual_type(&descriptor.declared, flow.bound)?, signature)
+            {
+                return None;
+            }
+            for (&item, ty) in items.iter().zip(types) {
+                let Type::Fun(input, output) = signature else {
+                    return None;
+                };
+                if !equivalent_type(&source.node(item).ty, ty) || !equivalent_type(input, ty) {
+                    return None;
+                }
+                signature = output;
+            }
+            if !equivalent_type(signature, &node.ty)
+                || !equivalent_type(signature, &source.node(flow.body).ty)
+            {
+                return None;
+            }
+            return Some(Self::Saturating {
+                target: CapturedTarget {
+                    function: body(flow)?,
+                    bound: flow.bound,
+                },
+                width,
+            });
+        }
+
+        let flows = bindings.tuple_flows(source, callee, types.len())?;
+        let mut functions = [FunctionId(0); 3];
+        let mut prefixes = [0; 3];
+        let mut saturations = 0;
         for (i, (&item, ty)) in items.iter().zip(types).enumerate() {
             let Type::Fun(input, output) = signature else {
                 return None;
@@ -81,30 +148,139 @@ impl TuplePlan {
             {
                 return None;
             }
-            let mut declared = &descriptor.declared;
-            for _ in 0..flow.bound {
-                let Type::Fun(_, rest) = declared else {
-                    return None;
-                };
-                declared = rest;
-            }
-            if declared != signature {
+            if residual_type(&descriptor.declared, flow.bound)? != signature
+                || saturated && &source.node(flow.body).ty != output.as_ref()
+            {
                 return None;
             }
-            plan.functions[i] = body(flow, output, saturated)?;
-            plan.prefixes[i] = u8::try_from(flow.bound).ok()?;
+            functions[i] = body(flow)?;
+            prefixes[i] = u8::try_from(flow.bound).ok()?;
             if saturated {
-                plan.saturated |= 1 << i;
+                saturations |= 1 << i;
             }
             signature = output;
         }
-        (signature == &node.ty).then_some(plan)
+        (signature == &node.ty).then_some(Self::Staged {
+            functions,
+            prefixes,
+            saturated: saturations,
+            width: types.len() as u8,
+        })
     }
+}
+
+fn residual_type(mut declared: &Type, bound: u16) -> Option<&Type> {
+    for _ in 0..bound {
+        let Type::Fun(_, rest) = declared else {
+            return None;
+        };
+        declared = rest;
+    }
+    Some(declared)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hir::NativeKernelSite;
+
+    #[test]
+    fn wide_tuple_and_record_replacements_bind_exact_source_proofs() {
+        let syntax = crate::parser::parse(
+            "original := .{b := 2z, a := 1z}\nupdated := .={a := 3z, b := 4z} original\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        let (index, plan) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::StagedTuple(plan @ TuplePlan::Saturating { .. }) => Some((index, plan)),
+                _ => None,
+            })
+            .unwrap();
+        let TuplePlan::Saturating { target, width } = plan else {
+            unreachable!();
+        };
+        assert_eq!(width, 5);
+        assert_eq!(plan.final_target().unwrap().bound, 4);
+        for forged in [
+            TuplePlan::Saturating {
+                target,
+                width: width + 1,
+            },
+            TuplePlan::Saturating {
+                target: CapturedTarget { bound: 1, ..target },
+                width,
+            },
+            TuplePlan::Saturating {
+                target: CapturedTarget {
+                    function: FunctionId(u32::MAX),
+                    ..target
+                },
+                width,
+            },
+        ] {
+            image.sites[index].callee = Callee::StagedTuple(forged);
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[index].callee = Callee::StagedTuple(plan);
+
+        let sites: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, site)| match site.callee {
+                Callee::Native(native) if native.operation == CoreOp::RecPath => {
+                    Some((index, native))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(index, path), (_, foreign)] = sites.as_slice() else {
+            panic!("expected two separately owned record paths");
+        };
+        image.sites[*index].callee = Callee::Native(*foreign);
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[*index].callee = Callee::Native(*path);
+        verify::module(ir, &image).unwrap();
+
+        let ExprKind::Call(_, operands) = &ir.program().node(path.origin).kind else {
+            panic!("expected record path call");
+        };
+        let mut forged = ir.program().clone();
+        forged.arena[operands[0].0].kind =
+            ExprKind::Reference(Target::Projection("missing".into()));
+        assert!(NativeKernelSite::admit_record_replacement(
+            ExecutionIr::from_prepared(&forged),
+            path.origin,
+        )
+        .is_none());
+
+        let set = image
+            .sites
+            .iter()
+            .find_map(|site| match site.callee {
+                Callee::Native(native) if native.operation == CoreOp::RecSet => Some(native.origin),
+                _ => None,
+            })
+            .unwrap();
+        let ExprKind::Call(_, operands) = &ir.program().node(set).kind else {
+            panic!("expected record replacement call");
+        };
+        let mut forged = ir.program().clone();
+        forged.arena[operands[1].0].ty = Type::Prim(Prim::B);
+        assert!(NativeKernelSite::admit_record_replacement(
+            ExecutionIr::from_prepared(&forged),
+            set,
+        )
+        .is_none());
+    }
 
     #[test]
     fn vocatio_tuple_stage_order_prefix_final_resume_and_arity_are_independent() {
@@ -130,20 +306,29 @@ run(x:n):n := @@ &make (x,4n,5n)
             })
             .expect("three authored stages");
         assert_eq!(plan.width(), 3);
-        assert_eq!(plan.saturated, 7);
-        let mut swapped = plan;
-        swapped.functions.swap(1, 2);
+        let TuplePlan::Staged {
+            functions,
+            prefixes,
+            saturated,
+            width,
+        } = plan
+        else {
+            panic!("expected separate tuple owners");
+        };
+        assert_eq!(saturated, 7);
+        let mut swapped = functions;
+        swapped.swap(1, 2);
+        let staged = |functions, prefixes, saturated, width| TuplePlan::Staged {
+            functions,
+            prefixes,
+            saturated,
+            width,
+        };
         let bad = [
-            swapped,
-            TuplePlan {
-                prefixes: [0, 1, 0],
-                ..plan
-            },
-            TuplePlan {
-                saturated: 3,
-                ..plan
-            },
-            TuplePlan { width: 4, ..plan },
+            staged(swapped, prefixes, saturated, width),
+            staged(functions, [0, 1, 0], saturated, width),
+            staged(functions, prefixes, 3, width),
+            staged(functions, prefixes, saturated, 4),
         ];
         for forged in bad {
             image.sites[index].callee = Callee::StagedTuple(forged);
