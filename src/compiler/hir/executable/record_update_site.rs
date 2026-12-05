@@ -25,8 +25,8 @@ impl RecordUpdateSite {
         };
         if call.lift().is_some()
             || node.callee_type.is_some()
-            || !crate::builtins::for_operation(call.operation())
-                .is_some_and(|spec| name == spec.canonical)
+            || crate::builtins::for_operation(call.operation())
+                .is_none_or(|spec| name != spec.canonical)
         {
             return None;
         }
