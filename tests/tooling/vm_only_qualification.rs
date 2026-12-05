@@ -167,6 +167,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[[1 2] [1 12] [11 2] [11 12]]\n[[]]\n[[3] [13]]\n?1 [4 6]\nok [5 7]\n([], ?0, err stop)\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/scalar-math.flx"),
+                0,
+                "(-3, 2, 1/2)\n(0, 3, 2)\n(720, 15, (8, 6), [2 2 3 5], 1b)\n(ok 2, err range, err range)\n(17, [2 6], [1 0 -1])\n[0]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

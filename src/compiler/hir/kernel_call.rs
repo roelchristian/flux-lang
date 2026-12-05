@@ -527,6 +527,11 @@ impl NativeKernelSite {
         {
             return None;
         }
+        if spec.callback_free_math()
+            && (call.schema().is_some() || !call.source_operation_matches(ir))
+        {
+            return None;
+        }
         let inputs: Vec<_> = call
             .operands()
             .iter()
@@ -645,6 +650,23 @@ impl NativeKernelSite {
         output: &Type,
         template: bool,
     ) -> bool {
+        if let Some(spec) =
+            crate::builtins::for_operation(operation).filter(|spec| spec.callback_free_math())
+        {
+            // Scalar Mathesis has an exact catalogued signature, including the
+            // nominal error of the checked variants. Polynomial operations
+            // own their coefficient carriers and never invoke a callback.
+            let scalar_inputs = inputs.iter().all(|ty| {
+                matches!(
+                    ty,
+                    Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
+                )
+            });
+            return (scalar_inputs
+                || spec.polynomial() && inputs.iter().all(|ty| Self::leaf_type_domain(ty, false)))
+                && super::validate::mathesis_signature(spec, inputs, output, Span::default())
+                    .is_ok();
+        }
         // Explain reads only the verified plan metadata. It never demands
         // the row, even when the plan carries a nominal or generic row.
         if operation == CoreOp::QueryExplain {

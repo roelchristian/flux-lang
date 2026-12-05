@@ -1,7 +1,7 @@
 //! Static operation signatures and schema witnesses.
 use super::{builtins, invalid, CoreOp, Error, HirProgram, Prim, Span, TableSchema, Type};
 
-pub(super) fn mathesis_signature(
+pub(in crate::compiler::hir) fn mathesis_signature(
     spec: &builtins::Builtin,
     inputs: &[&Type],
     output: &Type,
