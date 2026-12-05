@@ -1,35 +1,60 @@
-//! Predicate versus mask mode comes from checked types, never runtime tags.
+//! Boolean, mask and optional row selection use checked source protocols.
 use super::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FilterMode {
+    Predicate,
+    Mask,
+    DropNa,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct FilterSite {
     pub(crate) origin: ExprId,
-    pub(crate) mask: bool,
+    pub(crate) mode: FilterMode,
 }
+
 impl FilterSite {
-    pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
+    pub(super) fn admit(source: &HirProgram, origin: ExprId, strict: bool) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
         let [predicate, collection] = call.operands() else {
             return None;
         };
         let collection = &source.node(*collection).ty;
-        let item = match collection {
-            Type::Seq(item) | Type::Table(item) => item,
-            _ => return None,
-        };
-        let mask = match &source.node(*predicate).ty {
-            Type::Fun(input, output)
+        let predicate = &source.node(*predicate).ty;
+        let mode = match (call.operation(), collection, predicate) {
+            (CoreOp::Filter, Type::Seq(item) | Type::Table(item), Type::Fun(input, output))
                 if equivalent_type(input, item) && **output == Type::Prim(Prim::B) =>
             {
-                false
+                FilterMode::Predicate
             }
-            Type::Seq(element) if **element == Type::Prim(Prim::B) => true,
+            (CoreOp::Filter, Type::Seq(_) | Type::Table(_), Type::Seq(element))
+                if **element == Type::Prim(Prim::B) =>
+            {
+                FilterMode::Mask
+            }
+            (CoreOp::DropNa, Type::Table(row), Type::Fun(input, output))
+                if strict
+                    && equivalent_type(input, row)
+                    && matches!(output.as_ref(), Type::Optional(_))
+                    && matches!(&source.node(origin).evidence,
+                        Some(crate::core::operation::Operation::Builtin(name)) if name == "df.dropna") =>
+            {
+                FilterMode::DropNa
+            }
             _ => return None,
         };
-        (call.operation() == CoreOp::Filter
-            && call.lift().is_none()
+        (call.lift().is_none()
             && source.node(origin).callee_type.is_none()
             && equivalent_type(collection, call.result()))
-        .then_some(Self { origin, mask })
+        .then_some(Self { origin, mode })
+    }
+
+    pub(crate) fn operation(self) -> CoreOp {
+        match self.mode {
+            FilterMode::Predicate | FilterMode::Mask => CoreOp::Filter,
+            FilterMode::DropNa => CoreOp::DropNa,
+        }
     }
 }
 
@@ -40,49 +65,96 @@ mod tests {
     const SOURCE: &str = "keep(x:z):b := > x 0z\n!^ =>\n    ! print (?: &keep [1z])\n    ! print (?: &keep [2z])\n    ! print (?: [1b 0b] [1z 2z])\n";
 
     #[test]
+    fn dropna_requires_strict_ownership_and_an_optional_table_callback() {
+        let syntax =
+            crate::parser::parse("<< df\n!^ =>\n    ! print (df.dropna &.x #[.{x := ?1 2z}])")
+                .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let site = (0..source.arena.len())
+            .find_map(|index| FilterSite::admit(source, ExprId(index), true))
+            .unwrap();
+        assert_eq!(site.mode, FilterMode::DropNa);
+        assert!(FilterSite::admit(source, site.origin, false).is_none());
+
+        let ExprKind::Call(_, args) = &source.node(site.origin).kind else {
+            unreachable!()
+        };
+        let mut forged = source.clone();
+        let Type::Fun(_, returned) = &mut forged.arena[args[0].0].ty else {
+            unreachable!()
+        };
+        **returned = Type::Prim(Prim::B);
+        assert!(FilterSite::admit(&forged, site.origin, true).is_none());
+
+        let mut forged = source.clone();
+        forged.arena[site.origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(FilterSite::admit(&forged, site.origin, true).is_none());
+
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir).unwrap().unwrap();
+        let call = image
+            .sites
+            .iter_mut()
+            .find(|call| call.callee == Callee::Filter(site))
+            .unwrap();
+        call.callee = Callee::Filter(FilterSite {
+            mode: FilterMode::Predicate,
+            ..site
+        });
+        assert!(verify::module_with_local_streams(ir, &image).is_err());
+    }
+
+    #[test]
     fn filter_protocol_rederives_predicate_mask_and_exact_type_equations() {
         let syntax = crate::parser::parse(SOURCE).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
         let sites: Vec<_> = (0..source.arena.len())
-            .filter_map(|index| FilterSite::admit(source, ExprId(index)))
+            .filter_map(|index| FilterSite::admit(source, ExprId(index), false))
             .collect();
         assert_eq!(sites.len(), 3);
-        assert_eq!(sites.iter().filter(|site| site.mask).count(), 1);
+        assert_eq!(
+            sites
+                .iter()
+                .filter(|site| site.mode == FilterMode::Mask)
+                .count(),
+            1
+        );
         for site in sites {
             let origin = site.origin;
             let mut bad = source.clone();
             bad.arena[origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
-            assert!(FilterSite::admit(&bad, origin).is_none());
+            assert!(FilterSite::admit(&bad, origin, false).is_none());
             let mut bad = source.clone();
             bad.arena[origin.0].callee_type = Some(Type::Prim(Prim::Z));
-            assert!(FilterSite::admit(&bad, origin).is_none());
+            assert!(FilterSite::admit(&bad, origin, false).is_none());
             let mut bad = source.clone();
             bad.arena[origin.0].lift_mode = Some(LiftMode::Scalar);
-            assert!(FilterSite::admit(&bad, origin).is_none());
+            assert!(FilterSite::admit(&bad, origin, false).is_none());
             let mut bad = source.clone();
             let ExprKind::Call(_, operands) = &bad.node(origin).kind else {
                 unreachable!()
             };
             let predicate = operands[0];
-            bad.arena[predicate.0].ty = if site.mask {
+            bad.arena[predicate.0].ty = if site.mode == FilterMode::Mask {
                 Type::Seq(Box::new(Type::Prim(Prim::Z)))
             } else {
                 Type::Fun(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::Z)))
             };
-            assert!(FilterSite::admit(&bad, origin).is_none());
+            assert!(FilterSite::admit(&bad, origin, false).is_none());
             let mut bad = source.clone();
             let ExprKind::Call(target, _) = &mut bad.arena[origin.0].kind else {
                 unreachable!()
             };
             *target = Target::Builtin(CoreOp::Map);
-            assert!(FilterSite::admit(&bad, origin).is_none());
+            assert!(FilterSite::admit(&bad, origin, false).is_none());
             let ExprKind::Call(target, operands) = &mut bad.arena[origin.0].kind else {
                 unreachable!()
             };
             *target = Target::Builtin(CoreOp::Filter);
             operands.swap(0, 1);
-            assert!(FilterSite::admit(&bad, origin).is_none());
+            assert!(FilterSite::admit(&bad, origin, false).is_none());
         }
     }
 
@@ -109,11 +181,11 @@ mod tests {
         let original = sites[0].1;
         let foreign = sites
             .iter()
-            .find(|(_, site)| site.origin != original.origin && site.mask == original.mask)
+            .find(|(_, site)| site.origin != original.origin && site.mode == original.mode)
             .unwrap()
             .1;
         image.sites[first].callee = Callee::Filter(FilterSite {
-            mask: !original.mask,
+            mode: FilterMode::Mask,
             ..original
         });
         assert!(verify::module(ir, &image).is_err());

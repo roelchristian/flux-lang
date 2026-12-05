@@ -335,6 +335,13 @@ fault leaves the partially built output unpublished. The existing pure
 column projection is available under the same optimizer policy, and
 `df.schema` reads the native result schema without forcing a callback.
 
+Strict `df.dropna` uses the same callback scheduler as boolean table
+filtering. The verifier requires an optional-returning callback on the
+input row and an unchanged result table type. An occupied result keeps
+the original row, and an absent result skips it. Successful publication
+uses the live input layout, even after every row is removed. A callback
+fault leaves the result unpublished.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

@@ -230,6 +230,7 @@ mod storage {
 
     fn pending(signature: Type, source: SharedValues<V>) -> FilterPending {
         FilterPending {
+            mode: FilterMode::Predicate,
             source: Collection::Sequence(source),
             output: TrackedVec::new(),
             predicate: function(Function::Identity),

@@ -642,6 +642,24 @@ rows:#.{y:z,x:z} := #[.{y := 2z, x := 1z} .{y := 4z, x := 3z}]
 }
 
 #[test]
+fn table_dropna_keeps_original_rows_order_and_empty_schema() {
+    compare_instances(
+        r#"
+<< df
+pick(row:.{x:?z,id:z}):?z := .x row
+rows:#.{x:?z,id:z} := #[.{x := ?1 4z, id := 2z} .{x := ?0, id := 1z} .{x := ?1 2z, id := 3z}]
+missing:#.{x:?z,id:z} := #[.{x := ?0, id := 1z}]
+empty:#.{x:?z,id:z} := #[]
+!^ =>
+    ! print (df.dropna &pick rows)
+    ! print (df.dropna &.x missing)
+    ! print (df.schema (df.dropna &.x empty))
+"#,
+        b"#[{x := ?1 4; id := 2} {x := ?1 2; id := 3}]\n#[]\n[(x, ?z) (id, z)]\n",
+    );
+}
+
+#[test]
 fn composed_record_lenses_preserve_generic_and_open_layouts() {
     compare_instances(
         r#"

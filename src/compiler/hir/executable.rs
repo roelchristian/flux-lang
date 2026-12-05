@@ -41,7 +41,7 @@ pub(crate) use seq_bind_site::SeqBindSite;
 mod join_site;
 pub(crate) use join_site::JoinSite;
 mod filter_site;
-pub(crate) use filter_site::FilterSite;
+pub(crate) use filter_site::{FilterMode, FilterSite};
 mod table_select_site;
 pub(crate) use table_select_site::TableSelectSite;
 mod record_update_site;

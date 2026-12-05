@@ -439,6 +439,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_sequence_bind_callback_entries,
                 metrics.vm_join_callback_entries,
                 metrics.vm_filter_callback_entries,
+                metrics.vm_dropna_callback_entries,
                 metrics.vm_inclusive_scan_callback_entries,
                 metrics.vm_record_update_callback_entries,
                 metrics.vm_table_select_callback_entries,
@@ -478,6 +479,16 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         ("join_owned", metrics.vm_join_owned),
         ("join_published", metrics.vm_join_publications),
         ("filter_owned", metrics.vm_filter_owned),
+        ("dropna_owned", metrics.vm_dropna_owned),
+        (
+            "dropna_callback_entered",
+            metrics.vm_dropna_callback_entries,
+        ),
+        (
+            "dropna_callback_returned",
+            metrics.vm_dropna_callback_returns,
+        ),
+        ("dropna_published", metrics.vm_dropna_publications),
         ("filter_published", metrics.vm_filter_publications),
         ("table_select_owned", metrics.vm_table_select_owned),
         (

@@ -1242,8 +1242,14 @@ impl<'a> Lower<'a> {
                     Target::Builtin(CoreOp::SeqBind) if self.image.generic_calls() => {
                         Callee::SeqBind(SeqBindSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(CoreOp::Filter) if self.image.generic_calls() => {
-                        Callee::Filter(FilterSite::admit(self.source, id)?)
+                    Target::Builtin(CoreOp::Filter | CoreOp::DropNa)
+                        if self.image.generic_calls() =>
+                    {
+                        Callee::Filter(FilterSite::admit(
+                            self.source,
+                            id,
+                            self.strict_action_claims,
+                        )?)
                     }
                     Target::Builtin(CoreOp::RecOver | CoreOp::RecOverSome)
                         if self.strict_action_claims =>
@@ -1962,7 +1968,8 @@ impl<'a> Lower<'a> {
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()
-                || self.image.generic_calls() && FilterSite::admit(self.source, body).is_some()
+                || self.image.generic_calls()
+                    && FilterSite::admit(self.source, body, self.strict_action_claims).is_some()
                 || self.image.generic_calls()
                     && InclusiveScanSite::admit(self.source, body).is_some()
                 || self.strict_action_claims

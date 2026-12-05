@@ -2002,9 +2002,10 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (Target::Builtin(CoreOp::Filter), Callee::Filter(actual))
+                    (Target::Builtin(CoreOp::Filter | CoreOp::DropNa), Callee::Filter(actual))
                         if self.image.generic_calls()
-                            && FilterSite::admit(self.source, id) == Some(actual) =>
+                            && FilterSite::admit(self.source, id, self.strict_action_claims)
+                                == Some(actual) =>
                     {
                         false
                     }

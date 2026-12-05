@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::{
-    hir::executable::FilterSite,
+    hir::executable::{FilterMode, FilterSite},
     hir_eval::{
         as_bool,
         resources::{self, SharedValues, TrackedVec},
@@ -15,6 +15,7 @@ use crate::{
 
 pub(super) struct FilterPending {
     source: Collection,
+    mode: FilterMode,
     output: TrackedVec<V>,
     predicate: V,
     signature: Type,
@@ -35,8 +36,27 @@ pub(super) fn start_filter(
     source: Collection,
     span: Span,
 ) -> R<FilterStep> {
+    start_row_filter(
+        eval,
+        predicate,
+        signature,
+        source,
+        FilterMode::Predicate,
+        span,
+    )
+}
+
+fn start_row_filter(
+    eval: &mut Eval<'_>,
+    predicate: V,
+    signature: Type,
+    source: Collection,
+    mode: FilterMode,
+    span: Span,
+) -> R<FilterStep> {
     FilterPending {
         source,
+        mode,
         output: TrackedVec::new(),
         predicate,
         signature,
@@ -60,10 +80,16 @@ pub(super) fn filter_step(step: FilterStep) -> NativeStep {
 impl FilterPending {
     fn step(mut self, eval: &mut Eval<'_>) -> R<FilterStep> {
         if self.next == self.source.len() {
-            return Ok(FilterStep::Done(wrap_shared(
-                SharedValues::from_tracked(self.output),
-                self.source.schema().cloned(),
-            )));
+            let rows = SharedValues::from_tracked(self.output);
+            let schema = self.source.schema().cloned();
+            let value = if self.mode == FilterMode::DropNa {
+                let schema = schema
+                    .ok_or_else(|| invariant(self.span, "df.dropna lost its input schema"))?;
+                crate::hir_eval::Table::try_from_rows(rows, schema, self.span)?
+            } else {
+                wrap_shared(rows, schema)
+            };
+            return Ok(FilterStep::Done(value));
         }
         let argument = self
             .source
@@ -93,7 +119,22 @@ impl FilterPending {
             .awaiting
             .take()
             .ok_or_else(|| invariant(self.span, "filter has no pending row"))?;
-        if as_bool(&value).map_err(|why| error(self.span, why))? {
+        let keep = match self.mode {
+            FilterMode::Predicate => as_bool(&value).map_err(|why| error(self.span, why))?,
+            FilterMode::DropNa => match value {
+                V::Optional(value) => value.is_some(),
+                _ => {
+                    return Err(invariant(
+                        self.span,
+                        "df.dropna callback did not return an optional",
+                    ))
+                }
+            },
+            FilterMode::Mask => {
+                return Err(invariant(self.span, "filter mask entered callback cursor"))
+            }
+        };
+        if keep {
             self.output
                 .try_push(row)
                 .map_err(|why| error(self.span, why))?;
@@ -143,7 +184,7 @@ impl Machine<'_> {
     ) -> R<()> {
         let call = ExecutionIr::from_prepared(eval.p)
             .kernel_call(site.origin)
-            .filter(|call| call.operation() == CoreOp::Filter && call.span() == span)
+            .filter(|call| call.operation() == site.operation() && call.span() == span)
             .ok_or_else(|| invariant(span, "invalid verified filter origin"))?;
         let [predicate, _] = call.operands() else {
             return Err(invariant(span, "filter has no predicate"));
@@ -158,9 +199,18 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified filter destination"))?;
         eval.tick(span)?;
-        eval.record(Event::VmOwnedFilter);
         let source = collection(source, span)?;
-        if site.mask {
+        let family = if site.mode == FilterMode::DropNa {
+            if !matches!(source, Collection::Table(_)) {
+                return Err(invariant(span, "df.dropna lost its verified table operand"));
+            }
+            eval.record(Event::VmOwnedDropNa);
+            NativeFamily::DropNa
+        } else {
+            eval.record(Event::VmOwnedFilter);
+            NativeFamily::Filter
+        };
+        if site.mode == FilterMode::Mask {
             let V::Sequence(mask) = predicate_value else {
                 return Err(invariant(span, "verified filter mask is not a sequence"));
             };
@@ -169,14 +219,15 @@ impl Machine<'_> {
             return Ok(());
         }
         let signature = eval.type_at(&eval.p.node(*predicate).ty, self.active.env);
-        let next = filter_step(start_filter(
+        let next = filter_step(start_row_filter(
             eval,
             predicate_value,
             signature,
             source,
+            site.mode,
             span,
         )?);
-        self.advance_native(eval, destination, NativeFamily::Filter, next, None, span)
+        self.advance_native(eval, destination, family, next, None, span)
     }
 }
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
