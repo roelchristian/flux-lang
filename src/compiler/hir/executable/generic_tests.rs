@@ -464,6 +464,71 @@ fn checked_lens_preview_rejects_a_nonoptional_result() {
     assert!(!admit(&source, true));
 }
 
+#[test]
+fn removing_open_record_fields_preserves_the_residual_row() {
+    compare_instances(
+        r#"
+<< rec
+drop_value(row:.{value:~a, keep:z, | ~r}):.{keep:z, | ~r} := rec.drop &.value row
+forward(row:.{keep:z, value:~a, | ~r}):.{keep:z, | ~r} := drop_value row
+!^ =>
+    ! print (drop_value .{note := "preserved", value := 7z, keep := 23z})
+    ! print (forward .{keep := 13z, value := [1z 2z], note := ?1 8z})
+    ! print (@ &drop_value .{keep := 5z, value := "gone"})
+"#,
+        b"{note := preserved; keep := 23}\n{keep := 13; note := ?1 8}\n{keep := 5}\n",
+    );
+}
+
+#[test]
+fn open_row_removal_rejects_unwitnessed_exclusions_and_changed_residuals() {
+    let parsed = parser::parse(
+        "<< rec\ndrop_value(row:.{value:z, keep:z, | ~r}):.{keep:z, | ~r} := rec.drop &.value row",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let def = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| !def.formals.is_empty())
+        .unwrap();
+    assert!(structural_row_contract(def));
+
+    let mut forged = def.clone();
+    forged
+        .scheme
+        .row_lacks
+        .values_mut()
+        .next()
+        .unwrap()
+        .insert("missing".into());
+    assert!(!structural_row_contract(&forged));
+    let mut forged = def.clone();
+    let Type::Fun(input, _) = &mut forged.scheme.ty else {
+        unreachable!()
+    };
+    **input = Type::Seq(input.clone());
+    assert!(!structural_row_contract(&forged));
+
+    let admit = |source: &HirProgram| {
+        super::super::NativeKernelSite::admit_record_lens(
+            ExecutionIr::from_prepared(source),
+            def.body,
+            true,
+        )
+        .is_some()
+    };
+    assert!(admit(source));
+    let mut forged = source.clone();
+    let Type::Record(row) = &mut forged.arena[def.body.0].ty else {
+        unreachable!()
+    };
+    row.tail = Some(u32::MAX);
+    assert!(!admit(&forged));
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

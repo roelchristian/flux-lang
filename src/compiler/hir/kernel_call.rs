@@ -133,7 +133,7 @@ pub(crate) struct NativeKernelSite {
 }
 
 impl NativeKernelSite {
-    /// Verified named lens construction and callback-free access or update.
+    /// Verified named lens operations and checked field removal.
     pub(crate) fn admit_record_lens(
         ir: ExecutionIr<'_>,
         origin: ExprId,
@@ -142,13 +142,20 @@ impl NativeKernelSite {
         let call = ir.kernel_call(origin)?;
         let program = ir.program();
         let operation = call.operation();
-        let lens = match (operation, call.operands()) {
-            (CoreOp::RecPath, [_]) => call.result(),
-            (CoreOp::RecSet, [lens, _, _]) => &program.node(*lens).ty,
-            (CoreOp::RecGet | CoreOp::RecPreview, [lens, _]) if strict => &program.node(*lens).ty,
+        let (root, focus) = match (operation, call.operands()) {
+            (CoreOp::RecPath, [_]) => call.result().lens_parts()?,
+            (CoreOp::RecSet, [lens, _, _]) => program.node(*lens).ty.lens_parts()?,
+            (CoreOp::RecGet | CoreOp::RecPreview, [lens, _]) if strict => {
+                program.node(*lens).ty.lens_parts()?
+            }
+            (CoreOp::RecDrop, [selector, _]) if strict => {
+                let Type::Fun(root, focus) = &program.node(*selector).ty else {
+                    return None;
+                };
+                (root.as_ref(), focus.as_ref())
+            }
             _ => return None,
         };
-        let (root, focus) = lens.lens_parts()?;
         let Type::Record(row) = root else {
             return None;
         };

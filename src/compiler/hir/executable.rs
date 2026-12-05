@@ -986,17 +986,41 @@ fn equivalent_row(a: &crate::types::Row, b: &crate::types::Row) -> bool {
         })
 }
 
-/// Only admit row exclusions already guaranteed by the fixed fields of
-/// every occurrence of the corresponding quantified row.
+/// A row's fixed fields establish its exclusions. When different
+/// occurrences expose different fixed fields, a direct record formal
+/// must establish the entire exclusion set before the body can run.
 fn structural_row_contract(def: &Definition) -> bool {
     let scheme = &def.scheme;
+    let mut fully_witnessed = std::collections::BTreeSet::new();
+    let mut signature = &scheme.ty;
+    for _ in &def.formals {
+        let Type::Fun(input, output) = signature else {
+            return false;
+        };
+        signature = output;
+        let Type::Record(row) = input.as_ref() else {
+            continue;
+        };
+        let Some(id) = row.tail else {
+            continue;
+        };
+        if scheme.row_lacks.get(&id).is_some_and(|excluded| {
+            excluded.len() == row.fields.len()
+                && row.fields.iter().all(|(name, _)| excluded.contains(name))
+        }) {
+            fully_witnessed.insert(id);
+        }
+    }
     scheme
         .ty
         .find_map(|ty| {
             let Type::Record(row) = ty else { return None };
             let id = row.tail?;
-            let labels = row.fields.iter().map(|(name, _)| name.clone()).collect();
-            (!scheme.vars.contains(&id) || scheme.row_lacks.get(&id) != Some(&labels)).then_some(())
+            let covered = scheme.row_lacks.get(&id).is_some_and(|excluded| {
+                row.fields.iter().all(|(name, _)| excluded.contains(name))
+                    && (excluded.len() == row.fields.len() || fully_witnessed.contains(&id))
+            });
+            (!scheme.vars.contains(&id) || !covered).then_some(())
         })
         .is_none()
         && scheme.row_lacks.keys().all(|id| {

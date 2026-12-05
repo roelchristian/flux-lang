@@ -298,8 +298,11 @@ and field order, and rejection of a forged selector or residual row.
 Open table projection is also exercised with distinct checked column
 layouts. Strict lens reads support `rec.get` and `rec.preview` for open
 records. An absent optional returns immediately, and an occupied optional
-retains the checked field type. Removing a field across an open row
-contract remains unsupported.
+retains the checked field type. Field removal is admitted when a direct
+record formal establishes every row exclusion. The verifier checks the
+authored selector and requires the result to keep the same residual row.
+Contracts with exclusions absent from every direct record formal still
+need coverage when the fixed prefixes differ.
 
 ## Constrained scalar arithmetic — D-B02
 
