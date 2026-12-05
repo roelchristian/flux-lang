@@ -2006,8 +2006,11 @@ impl<'a> Verify<'a> {
                     }
                     (Target::Builtin(CoreOp::Filter | CoreOp::DropNa), Callee::Filter(actual))
                         if self.image.generic_calls()
-                            && FilterSite::admit(self.source, id, self.strict_action_claims)
-                                == Some(actual) =>
+                            && FilterSite::admit(
+                                self.source,
+                                id,
+                                self.strict_action_claims || self.image.complete_callables,
+                            ) == Some(actual) =>
                     {
                         false
                     }
@@ -2020,7 +2023,7 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (Target::Builtin(CoreOp::DistinctBy), Callee::DistinctBy(actual))
-                        if self.strict_action_claims
+                        if (self.strict_action_claims || self.image.complete_callables)
                             && DistinctBySite::admit(self.source, id, Some(frame.owner.origin))
                                 == Some(actual) =>
                     {
@@ -2038,7 +2041,7 @@ impl<'a> Verify<'a> {
                         false
                     }
                     (Target::Builtin(CoreOp::TableSelect), Callee::TableSelect(actual))
-                        if self.strict_action_claims
+                        if (self.strict_action_claims || self.image.complete_callables)
                             && TableSelectSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
