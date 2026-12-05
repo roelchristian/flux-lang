@@ -1,9 +1,11 @@
 //! Deferred ordering owns keys and resumes only its parked query cursor.
+#[cfg(not(feature = "vm-only-qualification"))]
 use crate::{
     parser,
     semantic::{prepare, Mode},
-    ExecutionBackend, FsInput, RuntimeOptions,
+    FsInput,
 };
+use crate::{ExecutionBackend, RuntimeOptions};
 
 const SMALL: &str = r#"<< query
 rows := #: .{key := [1z 0z 1z 0z 1z], slot := [1z 2z 3z 2z 5z]}
@@ -173,6 +175,7 @@ projected := query.aggregate &.key &summarize source
     ! print (.total (query.run plan))
 "#;
 
+#[cfg(not(feature = "vm-only-qualification"))]
 const AGGREGATE_FAULT: &str = r#"<< query
 rows := #: .{key := [1z 0z], slot := [3z 4z]}
 key(row:.{key:z,slot:z}):z := // 1z (.key row)
