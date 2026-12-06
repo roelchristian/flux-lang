@@ -1284,6 +1284,64 @@ pub(super) fn value_transport_type(ty: &Type) -> bool {
     structural_value_type(ty, true) || generic_value_template(ty)
 }
 
+/// Check that the enclosing callable's formals supply the complete lexical
+/// evidence for a kernel that transports or counts open rows.
+pub(super) fn residual_row_types(owner: &Definition, inputs: &[&Type], output: &Type) -> bool {
+    if owner.scheme.row_lacks.is_empty()
+        || owner
+            .scheme
+            .ty
+            .find_map(Type::constructor_variable_id)
+            .is_some()
+        || !structural_row_contract(owner)
+    {
+        return false;
+    }
+    let mut rows = std::collections::BTreeMap::new();
+    let mut types = std::collections::BTreeSet::new();
+    let mut signature = &owner.scheme.ty;
+    for _ in &owner.formals {
+        let Type::Fun(input, rest) = signature else {
+            return false;
+        };
+        input.visit(|part| match part {
+            Type::Var(id) if owner.scheme.vars.contains(id) => {
+                types.insert(*id);
+            }
+            Type::Record(row) => {
+                if let Some((id, excluded)) = row
+                    .tail
+                    .and_then(|id| Some((id, owner.scheme.row_lacks.get(&id)?)))
+                    .filter(|(_, excluded)| {
+                        excluded.len() == row.fields.len()
+                            && row.fields.iter().all(|(name, _)| excluded.contains(name))
+                    })
+                {
+                    rows.insert(id, excluded);
+                }
+            }
+            _ => {}
+        });
+        signature = rest;
+    }
+    !rows.is_empty()
+        && std::iter::once(output)
+            .chain(inputs.iter().copied())
+            .all(|ty| {
+                (value_transport_type(ty) || structural_value_type_in(ty, true, true))
+                    && ty
+                        .find_map(|part| match part {
+                            Type::Record(row) => (!rows.get(&row.tail?).is_some_and(|excluded| {
+                                row.fields.iter().all(|(name, _)| excluded.contains(name))
+                            }))
+                            .then_some(()),
+                            Type::Var(id) => (!types.contains(id)).then_some(()),
+                            _ => part.constructor_variable_id().map(|_| ()),
+                        })
+                        .is_none()
+            })
+}
+
 fn vm_whole_type(ty: &Type, actions: bool) -> bool {
     super::kernel_call::native_whole_type(ty)
         || structural_value_type(ty, actions)
@@ -2020,6 +2078,7 @@ impl ExecutableModule {
                 if !(strict || self.complete_callables) {
                     return None;
                 }
+                let row_owner = owner.definition(ir.program());
                 let signature = match owner {
                     Origin::Anonymous(expr) => {
                         let closure = ir.program().node(expr);
@@ -2031,12 +2090,13 @@ impl ExecutableModule {
                         }
                         &closure.ty
                     }
-                    _ => &owner.definition(ir.program())?.scheme.ty,
+                    _ => &row_owner?.scheme.ty,
                 };
                 super::NativeKernelSite::admit_collection_template(
                     ir,
                     source,
                     &signature_variables(signature),
+                    row_owner,
                 )
             })
             .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
@@ -2057,7 +2117,13 @@ impl ExecutableModule {
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
             .or_else(|| {
                 (strict || self.complete_callables)
-                    .then(|| super::NativeKernelSite::admit_typed_deferred(ir, source))
+                    .then(|| {
+                        super::NativeKernelSite::admit_typed_deferred(
+                            ir,
+                            source,
+                            owner.definition(ir.program()),
+                        )
+                    })
                     .flatten()
             })
     }

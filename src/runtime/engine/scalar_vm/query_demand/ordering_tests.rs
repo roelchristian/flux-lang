@@ -408,6 +408,27 @@ fn generic_query_ordering_preserves_every_work_and_cancellation_boundary() {
 
 #[cfg(not(feature = "vm-only-qualification"))]
 #[test]
+fn residual_query_ordering_preserves_work_and_key_faults() {
+    let source = r#"<< query
+rank(row:.{key:z, | ~rest}):z := // 1z (.key row)
+choose(rows:#.{key:z, | ~r}):#.{key:z, | ~r} :=
+    query.run (query.limit 1n (query.sort &rank 0b (query.from rows)))
+ready := choose #[.{label := "one", key := 1z} .{label := "two", key := 2z}]
+!^ =>
+    ! print ready
+    ! print (choose #[.{key := 5z, flag := 1b} .{key := 3z, flag := 0b}])
+"#;
+    compare(
+        source,
+        true,
+        Some(b"#[{key := 2; label := two}]\n#[{key := 5; flag := 1b}]\n"),
+    );
+    let fault = source.replace("key := 5z", "key := 0z");
+    compare(&fault, true, Some(b"#[{key := 2; label := two}]\n"));
+}
+
+#[cfg(not(feature = "vm-only-qualification"))]
+#[test]
 fn generic_query_ordering_qualifies_the_mandatory_six_thousand_rows_and_replay() {
     compare(&mandatory(6000), false, Some(b"[3 6 9]\n[3 6 9]\n"));
 }

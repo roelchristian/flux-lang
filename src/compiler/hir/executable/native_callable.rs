@@ -32,6 +32,16 @@ impl NativeCallableContract {
         signature: &Type,
         template: bool,
     ) -> Option<Self> {
+        Self::admit_contract(program, operation, signature, template, None)
+    }
+
+    fn admit_contract(
+        program: Option<&HirProgram>,
+        operation: CoreOp,
+        signature: &Type,
+        template: bool,
+        row_owner: Option<&Definition>,
+    ) -> Option<Self> {
         let spec = crate::builtins::for_operation(operation)?;
         // Formatting and static dense access require evidence at the direct source call.
         if spec.availability != Availability::Runtime
@@ -66,8 +76,12 @@ impl NativeCallableContract {
         if contract.effect == Effect::Pure
             && contract.callbacks == CallbackBehavior::DeferredConstruction
         {
-            return (passive_input(output, template)
-                && inputs.iter().all(|input| passive_input(input, template))
+            let residual = template
+                && operation.deferred_query()
+                && row_owner.is_some_and(|owner| residual_row_types(owner, &inputs, output));
+            return ((residual
+                || passive_input(output, template)
+                    && inputs.iter().all(|input| passive_input(input, template)))
                 && super::super::validate::deferred_signature(
                     program, operation, &inputs, output,
                 ))
@@ -172,7 +186,18 @@ impl NativeCallableContract {
         schema: Option<&crate::hir::TableSchema>,
         template: bool,
     ) -> Option<Self> {
-        let contract = Self::admit_in(program, operation, signature, template)?;
+        Self::reference_contract(program, operation, signature, schema, template, None)
+    }
+
+    pub(super) fn reference_contract(
+        program: Option<&HirProgram>,
+        operation: CoreOp,
+        signature: &Type,
+        schema: Option<&crate::hir::TableSchema>,
+        template: bool,
+        row_owner: Option<&Definition>,
+    ) -> Option<Self> {
+        let contract = Self::admit_contract(program, operation, signature, template, row_owner)?;
         let layout = || program.and_then(|program| program.instance_schema(signature));
         let matches_layout = match contract {
             Self::DeferredConstructor if operation.deferred_query() => {

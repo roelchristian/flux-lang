@@ -4038,6 +4038,14 @@ fn abstract_query_plans_specialize_from_checked_rows_and_preserve_live_layouts()
 }
 
 #[test]
+fn residual_query_plans_preserve_live_layouts_and_checked_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-query-plans.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/residual-query-plans.stdout"),
+    );
+}
+
+#[test]
 fn generic_stream_construction_preserves_deferred_order_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),
