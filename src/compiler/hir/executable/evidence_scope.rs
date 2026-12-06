@@ -896,4 +896,32 @@ build(left:#.{x:z, | ~r}):#.{y:s, | ~s} -> n -> n :=
             .insert("unwitnessed".into());
         assert!(scopes(&forged).row_exclusions(incoming, future).is_none());
     }
+
+    #[test]
+    fn a_future_extension_row_stays_unwitnessed_until_its_table_formal() {
+        let source = r#"<< df
+build(labels:[s]):#.{id:z, | ~r} -> #.{id:z, label:s, | ~r} :=
+    \rows -> df.extend .{label := labels} (df.take 1n rows)
+"#;
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let definition = &program.groups[0][0];
+        let ExprKind::Closure { body, .. } = program.node(definition.body).kind else {
+            unreachable!()
+        };
+        let (&tail, excludes) = definition.scheme.row_lacks.iter().next().unwrap();
+        let scopes = |program| {
+            EvidenceScopes::derive(program, &captura::CapturaBindings::new(program, true)).unwrap()
+        };
+        let evidence = scopes(program);
+        assert!(evidence.row_exclusions(definition.body, tail).is_none());
+        assert_eq!(evidence.row_exclusions(body, tail), Some(excludes));
+
+        let mut forged = program.clone();
+        let labels = forged.groups[0][0].scheme.row_lacks.get_mut(&tail).unwrap();
+        assert!(labels.remove("label"));
+        labels.insert("different".into());
+        assert!(scopes(&forged).row_exclusions(body, tail).is_none());
+    }
 }

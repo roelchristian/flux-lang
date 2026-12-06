@@ -585,6 +585,26 @@ mod tests {
     }
 
     #[test]
+    fn residual_extension_templates_require_the_appended_label_exclusion() {
+        for header in ["attach", "attach(unit:())"] {
+            let syntax = crate::parser::parse(&format!(
+                "<< df\n{header}:.{{label:[s]}} -> #.{{id:z, | ~r}} -> #.{{id:z, label:s, | ~r}} := &df.extend\n"
+            ))
+            .unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let program = prepared.hir();
+            let def = &program.groups[0][0];
+            assert!(NativeCallableContract::open_reference(program, def));
+
+            let mut forged = def.clone();
+            let excludes = forged.scheme.row_lacks.values_mut().next().unwrap();
+            assert!(excludes.remove("label"));
+            assert!(!NativeCallableContract::open_reference(program, &forged));
+        }
+    }
+
+    #[test]
     fn stored_residual_native_capture_cannot_be_substituted_with_an_ordinary_reference() {
         let syntax = crate::parser::parse(
             "materialize:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:\n\
