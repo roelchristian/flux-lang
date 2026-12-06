@@ -1799,7 +1799,14 @@ impl ExecutableModule {
                 }
             })
             .or_else(|| self.record_lens_site(ir, source, strict_lenses))
-            .or_else(|| super::NativeKernelSite::admit_leaf(ir, source))
+            .or_else(|| {
+                super::NativeKernelSite::admit_leaf_with_equality(ir, source, |item| {
+                    let owner = strict_lenses
+                        .then(|| owner.definition(ir.program()))
+                        .flatten();
+                    scalar_evidence::structural_class(crate::types::Class::Eq, item, owner)
+                })
+            })
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {
                 self.generic_calls()
