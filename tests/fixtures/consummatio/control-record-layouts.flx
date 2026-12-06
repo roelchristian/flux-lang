@@ -1,0 +1,32 @@
+issue ::
+    | stopped z
+    | denied z
+canonical := .{id := 1z, label := "first"}
+reordered := .{label := "second", id := 2z}
+
+succeed(value:.{label:s,id:z}):.{id:z,label:s}^issue := ^ =>
+    value
+match(flag:b):.{id:z,label:s} :=
+    ?= flag =>
+        1b : canonical
+        _ : reordered
+recover(flag:b):.{id:z,label:s} :=
+    attempt:.{id:z,label:s}^issue := ? flag (^1 canonical) (^0 (stopped 3z))
+    ^= attempt =>
+        stopped _ : reordered
+        denied _ : canonical
+choose(flag:b):(.{id:z,label:s},n) :=
+    ? =>
+        flag : (canonical, 4n)
+        _ : (reordered, 5n)
+
+saved := succeed reordered
+matched := match 0b
+!^ =>
+    ! print "records"
+    ! print saved
+    ! print (matched, match 1b)
+    recovered := recover 0b
+    ! print (recovered, recover 1b, .label recovered, .id recovered)
+    chosen := choose 0b
+    ! print (chosen, .label (.1 chosen), .2 chosen)

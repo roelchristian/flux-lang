@@ -47,8 +47,8 @@ pub(super) struct EvidenceScopes {
     local_values: HashMap<ExprId, LocalValueTemplate>,
     native_templates: HashSet<ExprId>,
     native_prefixes: native_prefix::NativePrefixes,
-    empty_tables: empty_tables::EmptyTables,
-    empty_producers: empty_producer::EmptyProducers,
+    table_layouts: table_layouts::TableLayouts,
+    table_operands: table_operand::TableOperands,
     empty_table_observers: empty_table_observer::EmptyTableObservers,
     empty_queries: empty_query::EmptyQueries,
 }
@@ -409,8 +409,8 @@ impl EvidenceScopes {
             local_values,
             native_templates,
             native_prefixes: Default::default(),
-            empty_tables: Default::default(),
-            empty_producers: Default::default(),
+            table_layouts: Default::default(),
+            table_operands: Default::default(),
             empty_table_observers: Default::default(),
             empty_queries: Default::default(),
         };
@@ -421,25 +421,25 @@ impl EvidenceScopes {
             &definitions,
             &generalized_values,
         );
-        let mut empty_producers =
-            empty_producer::EmptyProducerProof::new(source, bindings, &result, &definitions);
-        let empty_tables = empty_tables::EmptyTables::derive(
+        let mut table_operands =
+            table_operand::TableOperandProof::new(source, bindings, &result, &definitions);
+        let table_layouts = table_layouts::TableLayouts::derive(
             source,
             bindings,
             &result,
             &definitions,
             &aliases,
-            &mut empty_producers,
+            &mut table_operands,
         );
-        result.empty_producers = empty_producers.finish();
-        result.empty_tables = empty_tables;
+        result.table_operands = table_operands.finish();
+        result.table_layouts = table_layouts;
         result.empty_queries =
             empty_query::EmptyQueries::derive(source, bindings, &result, &definitions, |id| {
-                result.empty_tables.retains(id)
+                result.verified_empty_table(id)
             });
         result.empty_table_observers =
             empty_table_observer::EmptyTableObservers::derive(source, bindings, |id| {
-                result.verified_empty_table(id)
+                result.verified_table_layout(id)
             });
         result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
@@ -585,23 +585,44 @@ impl EvidenceScopes {
     pub(super) fn local_value(&self, origin: ExprId) -> bool {
         self.local_values.contains_key(&origin)
             || self.native_prefixes.retains(origin)
-            || self.verified_empty_table(origin)
-            || self.empty_producers.retains(origin)
+            || self.verified_table_layout(origin).is_some()
+            || self.table_operands.retains(origin)
             || self.empty_table_observers.retains(origin)
             || self.empty_queries.retains_query(origin)
             || self.empty_queries.retains_table(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
-        self.empty_tables.extension(origin)
+        self.table_layouts.extension(origin)
     }
 
-    pub(super) fn empty_table_origin(&self, origin: ExprId) -> bool {
-        self.empty_tables.materializer(origin)
+    pub(super) fn table_materializer_kind(&self, origin: ExprId) -> Option<TableValueKind> {
+        self.table_layouts.materializer(origin)
+    }
+
+    pub(super) fn table_materializer_kernel(
+        &self,
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<super::super::NativeKernelSite> {
+        match self.table_materializer_kind(origin)? {
+            TableValueKind::Empty => super::super::NativeKernelSite::admit_empty_table(ir, origin),
+            TableValueKind::AbsentOptionals => {
+                super::super::NativeKernelSite::admit_absent_table(ir, origin)
+            }
+        }
+    }
+
+    pub(super) fn verified_table_layout(&self, origin: ExprId) -> Option<TableValueKind> {
+        self.table_layouts.value(origin).or_else(|| {
+            self.empty_queries
+                .retains_table(origin)
+                .then_some(TableValueKind::Empty)
+        })
     }
 
     pub(super) fn verified_empty_table(&self, origin: ExprId) -> bool {
-        self.empty_tables.retains(origin) || self.empty_queries.retains_table(origin)
+        self.verified_table_layout(origin) == Some(TableValueKind::Empty)
     }
 
     pub(super) fn empty_query_source_kernel(
@@ -619,26 +640,26 @@ impl EvidenceScopes {
         self.empty_queries.run(origin)
     }
 
-    pub(super) fn empty_table_count(
+    pub(super) fn table_layout_count(
         &self,
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<super::super::NativeKernelSite> {
-        super::super::NativeKernelSite::admit_empty_table_count(ir, origin, |operand| {
-            self.verified_empty_table(operand)
+        super::super::NativeKernelSite::admit_table_layout_count(ir, origin, |operand| {
+            self.verified_table_layout(operand).is_some()
         })
     }
 
-    pub(super) fn rejects_empty_table_use(&self, origin: ExprId) -> bool {
-        self.empty_tables.rejects(origin) || self.empty_queries.rejects(origin)
+    pub(super) fn rejects_table_layout_use(&self, origin: ExprId) -> bool {
+        self.table_layouts.rejects(origin) || self.empty_queries.rejects(origin)
     }
 
     pub(super) fn empty_extension_return(&self, origin: ExprId) -> Option<ExprId> {
-        self.empty_tables.extension_return(origin)
+        self.table_layouts.extension_return(origin)
     }
 
-    pub(super) fn empty_table_return(&self, origin: ExprId) -> Option<ExprId> {
-        self.empty_tables.materializer_return(origin)
+    pub(super) fn table_materializer_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.table_layouts.materializer_return(origin)
     }
 
     pub(super) fn empty_table_observer(
@@ -652,8 +673,8 @@ impl EvidenceScopes {
         self.empty_table_observers.reference(origin)
     }
 
-    pub(super) fn empty_producer_return(&self, origin: ExprId) -> Option<ExprId> {
-        self.empty_producers.returned(origin)
+    pub(super) fn table_operand_return(&self, origin: ExprId) -> Option<TableOperandReturn> {
+        self.table_operands.returned(origin)
     }
 
     pub(super) fn local_native_reference(&self, origin: ExprId) -> bool {

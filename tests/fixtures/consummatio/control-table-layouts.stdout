@@ -1,0 +1,8 @@
+tables
+load
+([(label, s) (id, z)], [second third], [2 3])
+([(label, s) (id, z)], 0, [(id, z) (label, s)])
+([(label, s) (id, z)], [2 3], [(id, z) (label, s)])
+([(label, s) (id, z)], [second third])
+([(label, s) (id, z)], [(id, z) (label, s)])
+done

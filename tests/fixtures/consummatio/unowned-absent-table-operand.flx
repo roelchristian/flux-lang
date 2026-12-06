@@ -1,0 +1,11 @@
+<< df
+rows(unit:()):[.{tag:s,cell:?~t}] := [.{tag := "here", cell := ?0}]
+make(unit:()):#.{tag:s,cell:?~t} :=
+    =>
+        held := rows unit
+        size := # held
+        #: held
+!^ =>
+    ! print "before"
+    ! print (df.schema (make ()))
+    ! print "after"

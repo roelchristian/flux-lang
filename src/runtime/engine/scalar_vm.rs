@@ -17,7 +17,7 @@ use crate::{
             ownership::{self, EntryOwner, Ingress, Region, RegionOwnership, StartupOwner},
             ActionBlock, ActionInstruction, Binding, Callee, Capture, ContextSite,
             ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg, ReturnSite,
-            TypeEvidenceKind,
+            TableOperandReturn, TableValueKind, TypeEvidenceKind,
         },
         CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
@@ -134,7 +134,7 @@ pub(super) struct Image {
 
 enum ReturnProducer {
     NativePrefix(ExprId),
-    EmptyColumns(ExprId),
+    TableOperand(TableOperandReturn),
 }
 
 pub(super) struct Images {
@@ -499,8 +499,8 @@ impl Image {
                     .native_prefix_return(at, target)
                     .map(ReturnProducer::NativePrefix)
                     .or_else(|| {
-                        code.empty_producer_return(at, target)
-                            .map(ReturnProducer::EmptyColumns)
+                        code.table_operand_return(at, target)
+                            .map(ReturnProducer::TableOperand)
                     })?;
                 Some((target, producer))
             })
@@ -1503,9 +1503,9 @@ impl<'a> Machine<'a> {
                 code.native_prefix_return(at, function).is_some()
                     || code.predicate_return(at, function).is_some()
                     || code
-                        .empty_producer_return(at, function)
-                        .is_some_and(|origin| {
-                            empty_extension::result_instance(eval.p, origin, &returned)
+                        .table_operand_return(at, function)
+                        .is_some_and(|proof| {
+                            empty_extension::result_instance(eval.p, proof.origin, &returned)
                         })
                     || code
                         .empty_extension_return(at, function)
@@ -1514,9 +1514,13 @@ impl<'a> Machine<'a> {
                                 ir, origin, &returned,
                             )
                         })
-                    || code.empty_table_return(at, function).is_some_and(|origin| {
-                        crate::hir::NativeKernelSite::empty_table_result(ir, origin, &returned)
-                    })
+                    || code
+                        .table_materializer_return(at, function)
+                        .is_some_and(|origin| {
+                            crate::hir::NativeKernelSite::table_materializer_result(
+                                ir, origin, &returned,
+                            )
+                        })
             };
             // A checked producer may return an abstract variable under
             // another name. Both directions preserve its known structure
@@ -2453,11 +2457,12 @@ impl<'a> Machine<'a> {
                             let descriptor = ir.kernel_call(native.origin).ok_or_else(|| {
                                 invariant(span, "invalid verified native call origin")
                             })?;
-                            let empty_result = if matches!(
+                            let checked_table_result = if matches!(
                                 native.family,
                                 KernelFamily::CollectionTemplate
                                     | KernelFamily::EmptyExtension
                                     | KernelFamily::EmptyTable
+                                    | KernelFamily::AbsentTable
                             ) {
                                 let inputs: Vec<_> = descriptor
                                     .operands()
@@ -2490,6 +2495,18 @@ impl<'a> Machine<'a> {
                                                 if crate::hir::NativeKernelSite::passive_empty_table(
                                                     ir, native.origin, input, &result,
                                                 ) && empty_extension::matches_producer(input, value))
+                                        => Some(result),
+                                    KernelFamily::AbsentTable
+                                        if native.origin == instruction.source
+                                            && matches!(native.operation, CoreOp::TableRows | CoreOp::TableFrom)
+                                            && matches!((descriptor.operands(), inputs.as_slice(), &*args),
+                                                ([operand], [input], [value])
+                                                    if crate::hir::NativeKernelSite::passive_absent_table(
+                                                        ir, native.origin, input, &result,
+                                                    ) && empty_extension::matches_absent_producer(
+                                                        &eval.p.node(*operand).ty,
+                                                        value,
+                                                    ))
                                         => Some(result),
                                     _ => {
                                         return Err(invariant(
@@ -2545,9 +2562,9 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Leaf
                                 | KernelFamily::CollectionTemplate
                                 | KernelFamily::EmptyExtension => Event::VmNativeLeafCall,
-                                KernelFamily::EmptyTable | KernelFamily::ValueTransport => {
-                                    Event::VmNativeValueTransport
-                                }
+                                KernelFamily::EmptyTable
+                                | KernelFamily::AbsentTable
+                                | KernelFamily::ValueTransport => Event::VmNativeValueTransport,
                                 KernelFamily::HostConstructor => Event::VmNativeHostConstructorCall,
                                 KernelFamily::DeferredConstructor => {
                                     Event::VmDeferredPlanConstruction
@@ -2563,17 +2580,28 @@ impl<'a> Machine<'a> {
                             )?;
                             // Check the producer's layout while its resolved
                             // lexical witness is still available.
-                            if let Some(result) = empty_result {
-                                let (valid, reason) = if native.family == KernelFamily::EmptyTable {
-                                    (
-                                        empty_extension::matches_materialized(&result, &value),
+                            if let Some(result) = checked_table_result {
+                                let (valid, reason) = match native.family {
+                                    KernelFamily::EmptyTable => (
+                                        empty_extension::matches_materialized(
+                                            TableValueKind::Empty,
+                                            &result,
+                                            &value,
+                                        ),
                                         "empty table lost its verified schema",
-                                    )
-                                } else {
-                                    (
+                                    ),
+                                    KernelFamily::AbsentTable => (
+                                        empty_extension::matches_materialized(
+                                            TableValueKind::AbsentOptionals,
+                                            &result,
+                                            &value,
+                                        ),
+                                        "table with absent Optionals lost its verified schema",
+                                    ),
+                                    _ => (
                                         empty_extension::matches_result(&result, &value),
                                         "empty-column extension lost its verified schema",
-                                    )
+                                    ),
                                 };
                                 if !valid {
                                     return Err(invariant(span, reason));
@@ -3030,18 +3058,22 @@ impl<'a> Machine<'a> {
                                 span,
                             )?
                         }
-                        Some(&ReturnProducer::EmptyColumns(producer)) => {
+                        Some(&ReturnProducer::TableOperand(proof)) => {
                             // Finish may already have retired this frame. The
-                            // empty payload is independent of its element type.
-                            if instruction.source != producer
-                                || !empty_extension::matches_producer(
-                                    &eval.p.node(producer).ty,
-                                    &value,
-                                )
-                            {
+                            // absent payload is independent of its element type.
+                            let ty = &eval.p.node(proof.origin).ty;
+                            let valid = match proof.kind {
+                                TableValueKind::Empty => {
+                                    empty_extension::matches_producer(ty, &value)
+                                }
+                                TableValueKind::AbsentOptionals => {
+                                    empty_extension::matches_absent_producer(ty, &value)
+                                }
+                            };
+                            if instruction.source != proof.origin || !valid {
                                 return Err(invariant(
                                     span,
-                                    "empty producer changed its checked payload",
+                                    "table operand producer changed its checked payload",
                                 ));
                             }
                             value

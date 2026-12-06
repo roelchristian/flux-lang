@@ -4136,6 +4136,48 @@ fn native_table_saturation_faults_preserve_operand_effects() {
 }
 
 #[test]
+fn control_flow_preserves_record_and_table_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/control-record-layouts.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/control-record-layouts.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/control-table-layouts.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/control-table-layouts.stdout"),
+    );
+}
+
+#[test]
+fn control_flow_preserves_skipped_and_selected_arm_faults() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/control-layout-fault.flx"),
+        b"before\n{label := second; id := 2}\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn absent_table_cells_preserve_named_positional_and_packed_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/absent-table-rows.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/absent-table-rows.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/absent-table-columns.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/absent-table-columns.stdout"),
+    );
+}
+
+#[test]
+fn absent_table_cells_preserve_conditional_known_cell_faults() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/absent-table-cell-fault.flx"),
+        b"before\nseed\n([(mark, ?n) (payload, ?~t2)], [1 2], [?1 7 ?0], 2)\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn empty_table_materializers_preserve_named_and_positional_layouts() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-table-materializers.flx"),

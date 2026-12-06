@@ -1,40 +1,40 @@
-//! Prove that rows or columns contain no cells by following their actual
-//! literal producers through immutable values and saturated named calls.
+//! Prove empty operands or exact absent cells from authored literals,
+//! immutable aliases, and checked named sequence or column factories.
 use super::native_prefix::remaining_type;
 use super::*;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
-pub(super) struct EmptyProducers {
+pub(super) struct TableOperands {
     values: HashSet<ExprId>,
-    returns: HashMap<ExprId, ExprId>,
+    returns: HashMap<ExprId, TableOperandReturn>,
 }
 
-impl EmptyProducers {
+impl TableOperands {
     pub(super) fn retains(&self, origin: ExprId) -> bool {
         self.values.contains(&origin)
     }
 
-    pub(super) fn returned(&self, origin: ExprId) -> Option<ExprId> {
+    pub(super) fn returned(&self, origin: ExprId) -> Option<TableOperandReturn> {
         self.returns.get(&origin).copied()
     }
 }
 
-struct EmptyValue {
+struct OperandValue {
     dependencies: Vec<ExprId>,
     producer: Option<ExprId>,
 }
 
-pub(super) struct EmptyProducerProof<'a> {
+pub(super) struct TableOperandProof<'a> {
     source: &'a HirProgram,
     bindings: &'a captura::CapturaBindings,
     scopes: &'a evidence_scope::EvidenceScopes,
     definitions: HashMap<ExprId, &'a Definition>,
-    checked: HashMap<ExprId, Option<EmptyValue>>,
-    admitted: EmptyProducers,
+    checked: HashMap<(ExprId, TableValueKind), Option<OperandValue>>,
+    admitted: TableOperands,
 }
 
-impl<'a> EmptyProducerProof<'a> {
+impl<'a> TableOperandProof<'a> {
     pub(super) fn new(
         source: &'a HirProgram,
         bindings: &'a captura::CapturaBindings,
@@ -47,83 +47,156 @@ impl<'a> EmptyProducerProof<'a> {
             scopes,
             definitions: definitions.iter().map(|&def| (def.body, def)).collect(),
             checked: HashMap::new(),
-            admitted: EmptyProducers::default(),
+            admitted: TableOperands::default(),
         }
     }
 
-    pub(super) fn prove_empty(&mut self, origin: ExprId) -> bool {
-        self.prove(origin, 32)
+    pub(super) fn prove_operand(&mut self, origin: ExprId, kind: TableValueKind) -> bool {
+        self.prove(origin, kind, 32)
     }
 
     /// Retain only the symbolic values an admitted table kernel actually
     /// evaluates; a standalone call gains no new return authority.
-    pub(super) fn admit(&mut self, origin: ExprId) {
+    pub(super) fn admit(&mut self, origin: ExprId, kind: TableValueKind) {
         let mut pending = vec![origin];
         while let Some(id) = pending.pop() {
-            let Some(Some(value)) = self.checked.get(&id) else {
+            let Some(Some(value)) = self.checked.get(&(id, kind)) else {
                 continue;
             };
             if !self.admitted.values.insert(id) {
                 continue;
             }
             if let Some(producer) = value.producer {
-                self.admitted.returns.insert(id, producer);
+                self.admitted.returns.insert(
+                    id,
+                    TableOperandReturn {
+                        origin: producer,
+                        kind,
+                    },
+                );
             }
             pending.extend(&value.dependencies);
         }
     }
 
-    pub(super) fn finish(self) -> EmptyProducers {
+    pub(super) fn finish(self) -> TableOperands {
         self.admitted
     }
 
-    fn prove(&mut self, origin: ExprId, fuel: u8) -> bool {
+    /// Another reader of one of the symbolic operands can still require a
+    /// concrete type. Only the proved materializer reads waive that need.
+    pub(super) fn protects_symbolic_uses(
+        &self,
+        origin: ExprId,
+        aliases: &HashMap<ExprId, Vec<ExprId>>,
+    ) -> bool {
+        let mut checked = HashSet::new();
+        let mut pending = vec![origin];
+        while let Some(id) = pending.pop() {
+            if !checked.insert(id) {
+                continue;
+            }
+            let Some(Some(proof)) = self.checked.get(&(id, TableValueKind::AbsentOptionals)) else {
+                return false;
+            };
+            if aliases.get(&id).is_some_and(|reads| {
+                reads.iter().any(|&read| {
+                    !self.admitted.retains(read)
+                        && !self
+                            .scopes
+                            .witnessed_native_operand(read, &self.source.node(read).ty)
+                })
+            }) {
+                return false;
+            }
+            pending.extend(&proof.dependencies);
+        }
+        true
+    }
+
+    fn prove(&mut self, origin: ExprId, kind: TableValueKind, fuel: u8) -> bool {
         let Some(fuel) = fuel.checked_sub(1) else {
             return false;
         };
-        if let Some(proof) = self.checked.get(&origin) {
+        let key = (origin, kind);
+        if let Some(proof) = self.checked.get(&key) {
             return proof.is_some();
         }
-        self.checked.insert(origin, None);
-        let proof = self.derive(origin, fuel);
+        self.checked.insert(key, None);
+        let proof = self.derive(origin, kind, fuel);
         let valid = proof.is_some();
-        self.checked.insert(origin, proof);
+        self.checked.insert(key, proof);
         valid
     }
 
-    fn derive(&mut self, origin: ExprId, fuel: u8) -> Option<EmptyValue> {
+    fn derive(&mut self, origin: ExprId, kind: TableValueKind, fuel: u8) -> Option<OperandValue> {
         let source = self.source;
         let node = source.node(origin);
-        if node.lift_mode.is_some() || !empty_carrier(&node.ty) {
+        let absent = kind == TableValueKind::AbsentOptionals;
+        if node.lift_mode.is_some()
+            || if absent {
+                node.ty.find_map(Type::variable_id).is_none()
+            } else {
+                !sequence_or_columns(&node.ty)
+            }
+        {
             return None;
         }
         let mut producer = None;
         let dependencies = match &node.kind {
-            ExprKind::Sequence(items) if items.is_empty() && matches!(node.ty, Type::Seq(_)) => {
+            ExprKind::Call(Target::Builtin(CoreOp::Absent), _)
+                if absent && matches!(node.ty, Type::Optional(_)) =>
+            {
+                super::super::NativeKernelSite::admit_generic_value_transport(
+                    ExecutionIr::from_prepared(source),
+                    origin,
+                )?;
                 Vec::new()
+            }
+            ExprKind::Sequence(items) => {
+                let Type::Seq(item) = &node.ty else {
+                    return None;
+                };
+                if items.is_empty() != (kind == TableValueKind::Empty) {
+                    return None;
+                }
+                self.children(
+                    items.iter().copied().map(|id| (id, item.as_ref())),
+                    kind,
+                    fuel,
+                )?
+            }
+            ExprKind::Tuple(items) if absent => {
+                let Type::Tuple(types) = &node.ty else {
+                    return None;
+                };
+                if items.len() != types.len() {
+                    return None;
+                }
+                self.children(items.iter().copied().zip(types), kind, fuel)?
             }
             ExprKind::Record(fields) => {
                 let Type::Record(row) = &node.ty else {
                     return None;
                 };
                 let labels: HashSet<_> = fields.iter().map(|(name, _)| name).collect();
-                if labels.len() != fields.len() || fields.len() != row.fields.len() {
+                if row.tail.is_some()
+                    || labels.len() != fields.len()
+                    || fields.len() != row.fields.len()
+                {
                     return None;
                 }
                 let mut children = Vec::new();
                 for (field, id) in fields {
                     let (_, ty) = row.fields.iter().find(|(name, _)| name == field.as_ref())?;
-                    if !equivalent_type(ty, &source.node(*id).ty) || !self.prove(*id, fuel) {
-                        return None;
-                    }
-                    children.push(*id);
+                    children.push((*id, ty));
                 }
-                children
+                self.children(children.into_iter(), kind, fuel)?
             }
             ExprKind::Load(symbol) => {
                 let body = self.bindings.immutable_value(*symbol)?;
                 if !signature_instance_in(Some(source), &source.node(body).ty, &node.ty)
-                    || !self.prove(body, fuel)
+                    || !self.prove(body, kind, fuel)
                 {
                     return None;
                 }
@@ -134,12 +207,17 @@ impl<'a> EmptyProducerProof<'a> {
                 tail: Some(tail),
                 ..
             } => {
-                if !equivalent_type(&source.node(*tail).ty, &node.ty) || !self.prove(*tail, fuel) {
+                if !equivalent_type(&source.node(*tail).ty, &node.ty)
+                    || !self.prove(*tail, kind, fuel)
+                {
                     return None;
                 }
                 vec![*tail]
             }
             ExprKind::Call(Target::Symbol(symbol), args) => {
+                if !sequence_or_columns(&node.ty) {
+                    return None;
+                }
                 let body = self.bindings.callable_body(*symbol)?;
                 let def = *self.definitions.get(&body)?;
                 if def.formals.is_empty()
@@ -152,7 +230,7 @@ impl<'a> EmptyProducerProof<'a> {
                         &source.node(body).ty,
                     )
                     || !checked_arguments(source, self.scopes, origin, &def.scheme.ty, args)
-                    || !self.prove(body, fuel)
+                    || !self.prove(body, kind, fuel)
                 {
                     return None;
                 }
@@ -161,14 +239,35 @@ impl<'a> EmptyProducerProof<'a> {
             }
             _ => return None,
         };
-        Some(EmptyValue {
+        Some(OperandValue {
             dependencies,
             producer,
         })
     }
+
+    fn children(
+        &mut self,
+        children: impl Iterator<Item = (ExprId, &'a Type)>,
+        kind: TableValueKind,
+        fuel: u8,
+    ) -> Option<Vec<ExprId>> {
+        let mut dependencies = Vec::new();
+        for (id, expected) in children {
+            if !equivalent_type(expected, &self.source.node(id).ty) {
+                return None;
+            }
+            if kind == TableValueKind::Empty || expected.find_map(Type::variable_id).is_some() {
+                if !self.prove(id, kind, fuel) {
+                    return None;
+                }
+                dependencies.push(id);
+            }
+        }
+        Some(dependencies)
+    }
 }
 
-fn empty_carrier(ty: &Type) -> bool {
+fn sequence_or_columns(ty: &Type) -> bool {
     match ty {
         Type::Seq(_) => true,
         Type::Record(row) => {
@@ -241,17 +340,23 @@ kept := grow empty
         assert!(proof.empty_extension_origin(grow));
         let mut image = lower::complete_startup(ir).expect("certified named empty producers");
         verify::module(ir, &image).unwrap();
+        let empty_return = |origin| {
+            Some(TableOperandReturn {
+                origin,
+                kind: TableValueKind::Empty,
+            })
+        };
         assert!(image
             .sites
             .iter()
-            .any(|site| site.empty_producer_return == Some(columns)));
+            .any(|site| site.table_operand_return == empty_return(columns)));
         let slot = image
             .sites
             .iter()
-            .position(|site| site.empty_producer_return == Some(nil))
+            .position(|site| site.table_operand_return == empty_return(nil))
             .unwrap();
-        for forged in [None, Some(other)] {
-            image.sites[slot].empty_producer_return = forged;
+        for forged in [None, empty_return(other)] {
+            image.sites[slot].table_operand_return = forged;
             assert!(verify::module(ir, &image).is_err());
         }
     }

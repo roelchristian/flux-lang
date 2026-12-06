@@ -1,0 +1,18 @@
+<< df
+labeled(unit:()):#.{id:z,left:?~a,right:?~a,mark:?n} := #: .{
+    right := [?0 ?0], mark := [?1 7n ?0], id := [2z 3z], left := [?0 ?0]
+}
+columns(seed:z):.{id:[z],provisional:[?~t],checked:[?n]} :=
+    .{provisional := [?0 ?0], checked := [?0 ?1 11n], id := [(+ seed 1z) (* seed 2z)]}
+from_columns(seed:z):#.{id:z,provisional:?~t,checked:?n} :=
+    #: (columns seed)
+built := from_columns 4z
+again := built
+!^ =>
+    ! print "columns"
+    literal := labeled ()
+    literal_stats := @ &df.describe literal
+    ! print (df.schema literal, .missing literal_stats, .mean literal_stats, # literal)
+    built_stats := df.describe again
+    ! print (@ &df.schema built, .rows built_stats, .missing built_stats, .mean built_stats, @ & # again)
+    ! print "done"

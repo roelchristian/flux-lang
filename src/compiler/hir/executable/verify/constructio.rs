@@ -295,8 +295,9 @@ impl Verify<'_> {
         }
         let fields = OperandWindow::new(frame.next_register, args.len())
             .ok_or_else(|| invalid("variant operand registers overflow"))?;
+        let checked = self.strict_action_claims || self.image.complete_callables;
         for (&arg, expected) in args.iter().zip(expected) {
-            if self.source.node(arg).ty != expected {
+            if !control_types_match(&self.source.node(arg).ty, &expected, checked) {
                 return Err(invalid("variant payload type mismatch"));
             }
         }

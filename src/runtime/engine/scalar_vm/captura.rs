@@ -292,7 +292,7 @@ fn check_empty_table_observer(
 ) -> R<()> {
     use crate::hir::executable::{equivalent_type, signature_instance_in};
 
-    let invalid = || invariant(span, "empty-table observer lost its verified call");
+    let invalid = || invariant(span, "table observer lost its verified call");
     let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
         return Err(invalid());
     };
@@ -316,7 +316,7 @@ fn check_empty_table_observer(
             .as_ref()
             .is_some_and(|earlier| !fits(earlier, signature))
         || !equivalent_type(input, actual_input)
-        || !empty_extension::matches_observed(program, actual_input, argument)
+        || !empty_extension::matches_observed(program, observer.kind, actual_input, argument)
     {
         return Err(invalid());
     }

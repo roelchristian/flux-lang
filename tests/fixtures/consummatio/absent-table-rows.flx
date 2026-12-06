@@ -1,0 +1,21 @@
+<< df
+labeled(unit:()):#.{id:z, left:?~a, right:?~b, again:?~a, mark:?n} := #[
+    .{right := ?0, mark := ?1 7n, id := 2z, again := ?0, left := ?0}
+    .{id := 3z, left := ?0, again := ?0, mark := ?0, right := ?0}
+]
+positions(label:s):[(s, ?~a, z)] := [(label, ?0, 2z) ("next", ?0, 4z)]
+from_positions(label:s):#(s, ?~a, z) := #: (positions label)
+schema:#.{id:z,left:?~a,right:?~b,again:?~a,mark:?n} -> [(s,s)] := &df.schema
+saved := labeled ()
+alias := saved
+!^ =>
+    ! print "rows"
+    stats := df.describe saved
+    ! print (@ schema alias, .rows stats, .missing stats, .mean stats, @ & # alias)
+    positional := from_positions "root"
+    ! print (@ &df.schema positional, .missing (@ &df.describe positional), # positional)
+    known:#(s, ?n, z) := from_positions "typed"
+    ! print (df.schema known, known)
+    inline := #[(?0, "direct", ?1 8n) (?0, "again", ?0)]
+    ! print (df.schema inline, .missing (df.describe inline), # inline)
+    ! print "done"

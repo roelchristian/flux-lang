@@ -654,7 +654,7 @@ impl<'a> Lower<'a> {
             && self
                 .evidence_scopes
                 .as_ref()
-                .is_some_and(|scopes| scopes.rejects_empty_table_use(id))
+                .is_some_and(|scopes| scopes.rejects_table_layout_use(id))
         {
             return None;
         }
@@ -1784,27 +1784,39 @@ impl<'a> Lower<'a> {
                     }
                     Target::Builtin(_) if initializer.is_some() => {
                         let ir = ExecutionIr::from_prepared(self.source);
-                        Callee::Native(
-                            startup::initializer_kernel(
-                                ir,
-                                initializer?,
-                                id,
-                                &self.image.startup_claim,
-                                self.image.complete_callables,
-                            )
-                            .or_else(|| {
-                                self.image
-                                    .record_lens_site(ir, id, self.strict_action_claims)
+                        let materializer = self
+                            .image
+                            .complete_callables
+                            .then(|| {
+                                self.evidence_scopes
+                                    .as_ref()?
+                                    .table_materializer_kernel(ir, id)
                             })
-                            .or_else(|| {
-                                if !self.image.complete_callables {
-                                    return None;
-                                }
-                                let scopes = self.evidence_scopes.as_ref()?;
-                                scopes
-                                    .empty_table_count(ir, id)
-                                    .or_else(|| scopes.empty_query_source_kernel(ir, id))
-                            })?,
+                            .flatten();
+                        Callee::Native(
+                            materializer
+                                .or_else(|| {
+                                    startup::initializer_kernel(
+                                        ir,
+                                        initializer?,
+                                        id,
+                                        &self.image.startup_claim,
+                                        self.image.complete_callables,
+                                    )
+                                })
+                                .or_else(|| {
+                                    self.image
+                                        .record_lens_site(ir, id, self.strict_action_claims)
+                                })
+                                .or_else(|| {
+                                    if !self.image.complete_callables {
+                                        return None;
+                                    }
+                                    let scopes = self.evidence_scopes.as_ref()?;
+                                    scopes
+                                        .table_layout_count(ir, id)
+                                        .or_else(|| scopes.empty_query_source_kernel(ir, id))
+                                })?,
                         )
                     }
                     Target::Builtin(_) if self.image.islands => {
@@ -1975,17 +1987,17 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_extension_return(id))
                     .flatten();
-                let empty_table_return = (self.strict_action_claims
+                let table_materializer_return = (self.strict_action_claims
                     || self.image.complete_callables)
-                    .then(|| self.evidence_scopes.as_ref()?.empty_table_return(id))
+                    .then(|| self.evidence_scopes.as_ref()?.table_materializer_return(id))
                     .flatten();
-                let empty_producer_return = (self.strict_action_claims
+                let table_operand_return = (self.strict_action_claims
                     || self.image.complete_callables)
-                    .then(|| self.evidence_scopes.as_ref()?.empty_producer_return(id))
+                    .then(|| self.evidence_scopes.as_ref()?.table_operand_return(id))
                     .flatten();
                 if (empty_extension_return.is_some()
-                    || empty_table_return.is_some()
-                    || empty_producer_return.is_some())
+                    || table_materializer_return.is_some()
+                    || table_operand_return.is_some())
                     && !matches!(callee, Callee::Direct(_))
                 {
                     return None;
@@ -2011,8 +2023,8 @@ impl<'a> Lower<'a> {
                     empty_table_observer,
                     native_prefix_return,
                     empty_extension_return,
-                    empty_table_return,
-                    empty_producer_return,
+                    table_materializer_return,
+                    table_operand_return,
                     predicate_return,
                 });
                 if callee.direct_function().is_some() {
@@ -2062,11 +2074,20 @@ impl<'a> Lower<'a> {
                 branches,
                 otherwise,
             } => {
+                let checked = self.strict_action_claims || self.image.complete_callables;
                 // The bounded inline scratch can skip unselected register
                 // gaps without a tracked allocation. Only the authored tail,
                 // reached after every local store, gets one two-way choice.
                 if self.root_locals_frame
                     && (depth != 0 || self.root_tail != Some(id) || branches.len() != 1)
+                {
+                    return None;
+                }
+                if !branches
+                    .iter()
+                    .map(|(_, arm)| arm)
+                    .chain([otherwise])
+                    .all(|arm| control_arm_matches(&self.source.node(*arm).ty, &node.ty, checked))
                 {
                     return None;
                 }

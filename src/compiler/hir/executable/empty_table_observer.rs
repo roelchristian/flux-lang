@@ -1,5 +1,5 @@
 //! A first-class passive reader may use the layout of an independently
-//! verified empty table while an ordinary column type is still unresolved.
+//! verified table whose unresolved columns have no payloads.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct EmptyTableObserver {
     pub(crate) reference: ExprId,
     pub(crate) operation: CoreOp,
+    pub(crate) kind: TableValueKind,
 }
 
 impl EmptyTableObserver {
@@ -36,7 +37,7 @@ impl EmptyTableObservers {
     pub(super) fn derive(
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
-        verified_empty: impl Fn(ExprId) -> bool,
+        verified_layout: impl Fn(ExprId) -> Option<TableValueKind>,
     ) -> Self {
         let mut result = Self::default();
         for (index, node) in source.arena.iter().enumerate() {
@@ -46,11 +47,11 @@ impl EmptyTableObservers {
             let &[mut callee, operand] = args.as_slice() else {
                 continue;
             };
-            if !verified_empty(operand) {
+            let Some(kind) = verified_layout(operand) else {
                 continue;
-            }
+            };
             let origin = ExprId(index);
-            let Some(site) = admit_for_operand(source, bindings, origin, operand) else {
+            let Some(site) = admit_for_operand(source, bindings, origin, operand, kind) else {
                 continue;
             };
             result.calls.insert(origin, site);
@@ -87,6 +88,7 @@ pub(super) fn admit_for_operand(
     bindings: &captura::CapturaBindings,
     call: ExprId,
     operand: ExprId,
+    kind: TableValueKind,
 ) -> Option<EmptyTableObserver> {
     let application = source.node(call);
     let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &application.kind else {
@@ -122,6 +124,7 @@ pub(super) fn admit_for_operand(
                 let site = EmptyTableObserver {
                     reference,
                     operation,
+                    kind,
                 };
                 return (site.admits_signature(input, output)
                     && node.lift_mode.is_none()
@@ -165,6 +168,11 @@ empty(unit:()):#.{id:z,value:~a} := #[]
         assert_eq!(site.operation, CoreOp::TableSchemaInfo);
         image.sites[index].empty_table_observer = Some(EmptyTableObserver {
             operation: CoreOp::Count,
+            ..site
+        });
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[index].empty_table_observer = Some(EmptyTableObserver {
+            kind: TableValueKind::AbsentOptionals,
             ..site
         });
         assert!(verify::module(ir, &image).is_err());

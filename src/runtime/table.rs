@@ -319,11 +319,16 @@ impl Table {
         program: &crate::hir::HirProgram,
         row: &Type,
     ) -> bool {
+        self.len() == 0 && self.matches_schema_instance(program, row)
+    }
+
+    pub(super) fn matches_schema_instance(
+        &self,
+        program: &crate::hir::HirProgram,
+        row: &Type,
+    ) -> bool {
         use crate::{hir::executable::signature_instance_in, types::Row};
 
-        if self.len() != 0 {
-            return false;
-        }
         let actual = match (row, self.schema.as_ref()) {
             (Type::Record(row), TableSchema::Named(fields)) if row.tail.is_none() => {
                 Type::Record(Row {

@@ -203,6 +203,8 @@ pub(crate) enum KernelFamily {
     EmptyExtension,
     /// Materialize a checked layout from a verified empty row or column value.
     EmptyTable,
+    /// Materialize a checked layout with absent values in unresolved columns.
+    AbsentTable,
     /// Retrieve an existing value with an exact checked payload relation.
     ValueTransport,
     /// Inert, source-checked construction; grants belong to a later force.

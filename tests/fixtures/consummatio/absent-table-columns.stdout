@@ -1,0 +1,4 @@
+columns
+([(right, ?~t0) (mark, ?n) (id, z) (left, ?~t0)], [2 1 0 2], [?0 ?1 7 ?1 5/2 ?0], 2)
+([(id, z) (provisional, ?~t16) (checked, ?n)], [2 2 2], [0 2 1], [?1 13/2 ?0 ?1 11], 2)
+done

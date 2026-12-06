@@ -32,6 +32,7 @@ impl<'a> Verify<'a> {
     ) -> Result<(), Error> {
         let node = self.source.node(owner);
         let invalid = |message| diagnose(node.span, message);
+        let checked = self.strict_action_claims || self.image.complete_callables;
         let (scrutinee, bodies, recover): (_, Vec<_>, _) = match &node.kind {
             ExprKind::Match { value, arms } => {
                 (*value, arms.iter().map(|arm| arm.body).collect(), false)
@@ -40,7 +41,7 @@ impl<'a> Verify<'a> {
                 let Type::Result(ok, _) = &self.source.node(*result).ty else {
                     return Err(invalid("recovery scrutinee is not Result"));
                 };
-                if **ok != node.ty {
+                if !control_types_match(ok, &node.ty, checked) {
                     return Err(invalid("recovery success type mismatch"));
                 }
                 (*result, arms.iter().map(|arm| arm.body).collect(), true)
@@ -64,7 +65,7 @@ impl<'a> Verify<'a> {
             joins.push(join);
         }
         for (index, body) in bodies.into_iter().enumerate() {
-            if (self.source.node(body).ty != node.ty && self.source.node(body).ty != Type::Never)
+            if !control_arm_matches(&self.source.node(body).ty, &node.ty, checked)
                 || index > u16::MAX as usize
             {
                 return Err(invalid("branch body type or extent mismatch"));
@@ -116,6 +117,7 @@ impl<'a> Verify<'a> {
     ) -> Result<(), Error> {
         let node = self.source.node(owner);
         let invalid = |message| diagnose(node.span, message);
+        let checked = self.strict_action_claims || self.image.complete_callables;
         let ExprKind::Fallible { steps, tail, .. } = &node.kind else {
             return Err(invalid("foreign lexical boundary owner"));
         };
@@ -145,7 +147,7 @@ impl<'a> Verify<'a> {
         frame.boundaries.push(owner);
         self.verify_steps(owner, steps, layout, frame, depth)?;
         let value = if let Some(tail) = tail {
-            if self.source.node(*tail).ty != **ok && self.source.node(*tail).ty != Type::Never {
+            if !control_arm_matches(&self.source.node(*tail).ty, ok, checked) {
                 return Err(invalid("boundary success type mismatch"));
             }
             self.expression(*tail, frame, depth + 1, None)?

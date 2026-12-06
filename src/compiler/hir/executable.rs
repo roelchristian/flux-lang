@@ -3,12 +3,12 @@
 mod action;
 mod call_evidence;
 mod constructor_evidence;
-mod empty_producer;
 mod empty_query;
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;
-mod empty_tables;
 mod evidence_scope;
+mod table_layouts;
+mod table_operand;
 pub(crate) use constructor_evidence::ConstructorEvidence;
 pub(crate) use evidence_scope::{TypeEvidenceCapture, TypeEvidenceKind};
 mod captura;
@@ -753,9 +753,21 @@ pub(crate) struct CallSite {
     pub(crate) empty_table_observer: Option<EmptyTableObserver>,
     native_prefix_return: Option<ExprId>,
     empty_extension_return: Option<ExprId>,
-    empty_table_return: Option<ExprId>,
-    empty_producer_return: Option<ExprId>,
+    table_materializer_return: Option<ExprId>,
+    table_operand_return: Option<TableOperandReturn>,
     predicate_return: Option<ExprId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum TableValueKind {
+    Empty,
+    AbsentOptionals,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct TableOperandReturn {
+    pub(crate) origin: ExprId,
+    pub(crate) kind: TableValueKind,
 }
 
 /// Child destinations are consecutive, even when computing an operand
@@ -1160,6 +1172,17 @@ pub(crate) fn equivalent_type(a: &Type, b: &Type) -> bool {
         (Type::Record(a), Type::Record(b)) => equivalent_row(a, b),
         _ => false,
     }
+}
+
+/// Control edges move the authored value. A complete image may join the
+/// same checked type in another named-field order without rebuilding it.
+fn control_types_match(actual: &Type, expected: &Type, checked: bool) -> bool {
+    actual == expected
+        || checked && equivalent_type(actual, expected) && equivalent_type(expected, actual)
+}
+
+fn control_arm_matches(actual: &Type, expected: &Type, checked: bool) -> bool {
+    *actual == Type::Never || control_types_match(actual, expected, checked)
 }
 
 fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: SymbolId) -> Binding {
@@ -2245,20 +2268,18 @@ impl ExecutableModule {
         let complete_scopes = lexical
             .filter(|_| strict || self.complete_callables)
             .map(|(scopes, _)| scopes);
-        // Both empty producer families check their output before publishing
-        // the live table, including instances whose source layout is closed.
-        let empty_table = complete_scopes.and_then(|scopes| {
+        // The producer checks the live layout even when the caller supplied
+        // a concrete column type.
+        let table_producer = complete_scopes.and_then(|scopes| {
             if scopes.empty_extension_origin(source) {
                 super::NativeKernelSite::admit_empty_extension(ir, source)
-            } else if scopes.empty_table_origin(source) {
-                super::NativeKernelSite::admit_empty_table(ir, source)
             } else {
-                None
+                scopes.table_materializer_kernel(ir, source)
             }
         });
-        empty_table
+        table_producer
             .or_else(|| super::NativeKernelSite::admit(ir, source))
-            .or_else(|| complete_scopes?.empty_table_count(ir, source))
+            .or_else(|| complete_scopes?.table_layout_count(ir, source))
             .or_else(|| {
                 (strict
                     || self.complete_callables

@@ -278,14 +278,14 @@ impl<'a> EmptyExtension<'a> {
 }
 
 /// Exact authored materializer types. The executable verifier separately
-/// follows the operand to its empty producer before admitting this kernel.
-pub(in crate::compiler::hir) struct EmptyTableMaterializer<'a> {
+/// follows the operand to its literal producer before admitting this kernel.
+pub(in crate::compiler::hir) struct TableMaterializer<'a> {
     pub(in crate::compiler::hir) operand: ExprId,
     pub(in crate::compiler::hir) output: &'a Type,
     operation: CoreOp,
 }
 
-impl<'a> EmptyTableMaterializer<'a> {
+impl<'a> TableMaterializer<'a> {
     pub(in crate::compiler::hir) fn at(ir: ExecutionIr<'a>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let [operand] = call.operands() else {
@@ -299,7 +299,7 @@ impl<'a> EmptyTableMaterializer<'a> {
             && output == &call.source.ty
             && call.schema().is_some()
             && call.schema() == program.instance_schema(output).as_ref()
-            && empty_table_signature(call.operation(), &program.node(*operand).ty, output))
+            && materializer_signature(call.operation(), &program.node(*operand).ty, output))
         .then_some(Self {
             operand: *operand,
             output,
@@ -312,12 +312,36 @@ impl<'a> EmptyTableMaterializer<'a> {
         program: &HirProgram,
         result: &Type,
     ) -> bool {
-        empty_table_row(result).is_some()
+        materializer_row(result).is_some()
             && super::super::executable::signature_instance_in(Some(program), self.output, result)
+    }
+
+    /// Every variable occurs in an optional cell, never in the row layout or
+    /// in another live column. The source proof requires absence at each slot.
+    pub(in crate::compiler::hir) fn has_optional_columns(&self) -> bool {
+        let Some(row) = materializer_row(self.output) else {
+            return false;
+        };
+        let mut symbolic = false;
+        let mut checked = |field: &Type| {
+            if field.find_map(Type::variable_id).is_some() {
+                if !matches!(field, Type::Optional(_)) {
+                    return false;
+                }
+                symbolic = true;
+            }
+            true
+        };
+        let valid = match row {
+            Type::Record(row) => row.fields.iter().all(|(_, field)| checked(field)),
+            Type::Tuple(items) => items.iter().all(checked),
+            _ => false,
+        };
+        valid && symbolic
     }
 }
 
-fn empty_table_row(output: &Type) -> Option<&Type> {
+fn materializer_row(output: &Type) -> Option<&Type> {
     let Type::Table(row) = output else {
         return None;
     };
@@ -333,8 +357,8 @@ fn empty_table_row(output: &Type) -> Option<&Type> {
     .then_some(row.as_ref())
 }
 
-fn empty_table_signature(operation: CoreOp, input: &Type, output: &Type) -> bool {
-    let Some(row) = empty_table_row(output) else {
+fn materializer_signature(operation: CoreOp, input: &Type, output: &Type) -> bool {
+    let Some(row) = materializer_row(output) else {
         return false;
     };
     match (operation, input, row) {
@@ -385,7 +409,7 @@ impl NativeKernelSite {
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<Self> {
-        let proof = EmptyTableMaterializer::at(ir, origin)?;
+        let proof = TableMaterializer::at(ir, origin)?;
         Some(Self {
             origin,
             operation: proof.operation,
@@ -399,14 +423,43 @@ impl NativeKernelSite {
         input: &Type,
         result: &Type,
     ) -> bool {
-        EmptyTableMaterializer::at(ir, origin).is_some_and(|proof| {
-            empty_table_signature(proof.operation, input, result)
+        TableMaterializer::at(ir, origin).is_some_and(|proof| {
+            materializer_signature(proof.operation, input, result)
                 && proof.accepts_layout(ir.program(), result)
         })
     }
 
-    pub(crate) fn empty_table_result(ir: ExecutionIr<'_>, origin: ExprId, result: &Type) -> bool {
-        EmptyTableMaterializer::at(ir, origin)
+    pub(in crate::compiler::hir) fn admit_absent_table(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<Self> {
+        let proof = TableMaterializer::at(ir, origin)?;
+        proof.has_optional_columns().then_some(Self {
+            origin,
+            operation: proof.operation,
+            family: KernelFamily::AbsentTable,
+        })
+    }
+
+    pub(crate) fn passive_absent_table(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        input: &Type,
+        result: &Type,
+    ) -> bool {
+        TableMaterializer::at(ir, origin).is_some_and(|proof| {
+            proof.has_optional_columns()
+                && materializer_signature(proof.operation, input, result)
+                && proof.accepts_layout(ir.program(), result)
+        })
+    }
+
+    pub(crate) fn table_materializer_result(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        result: &Type,
+    ) -> bool {
+        TableMaterializer::at(ir, origin)
             .is_some_and(|proof| proof.accepts_layout(ir.program(), result))
     }
 
@@ -422,7 +475,7 @@ impl NativeKernelSite {
         })
     }
 
-    pub(in crate::compiler::hir) fn admit_empty_table_count(
+    pub(in crate::compiler::hir) fn admit_table_layout_count(
         ir: ExecutionIr<'_>,
         origin: ExprId,
         certified: impl FnOnce(ExprId) -> bool,

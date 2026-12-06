@@ -28,6 +28,7 @@ impl<'a> Lower<'a> {
         depth: usize,
     ) -> Option<()> {
         let node = self.source.node(owner);
+        let checked = self.strict_action_claims || self.image.complete_callables;
         let (scrutinee, bodies, recover): (_, Vec<_>, _) = match &node.kind {
             ExprKind::Match { value, arms } => {
                 (*value, arms.iter().map(|arm| arm.body).collect(), false)
@@ -36,7 +37,7 @@ impl<'a> Lower<'a> {
                 let Type::Result(ok, _) = &self.source.node(*result).ty else {
                     return None;
                 };
-                if **ok != node.ty {
+                if !control_types_match(ok, &node.ty, checked) {
                     return None;
                 }
                 (*result, arms.iter().map(|arm| arm.body).collect(), true)
@@ -58,7 +59,7 @@ impl<'a> Lower<'a> {
         };
         let mut joins = Vec::with_capacity(bodies.len());
         for (index, body) in bodies.into_iter().enumerate() {
-            if self.source.node(body).ty != node.ty && self.source.node(body).ty != Type::Never {
+            if !control_arm_matches(&self.source.node(body).ty, &node.ty, checked) {
                 return None;
             }
             let index = u16::try_from(index).ok()?;
@@ -105,6 +106,7 @@ impl<'a> Lower<'a> {
         depth: usize,
     ) -> Option<()> {
         let node = self.source.node(owner);
+        let checked = self.strict_action_claims || self.image.complete_callables;
         let ExprKind::Fallible { steps, tail, .. } = &node.kind else {
             return None;
         };
@@ -126,7 +128,7 @@ impl<'a> Lower<'a> {
         let value = (|| {
             self.emit_steps(owner, steps, layout, locals, registers, depth)?;
             if let Some(tail) = tail {
-                if self.source.node(*tail).ty != **ok && self.source.node(*tail).ty != Type::Never {
+                if !control_arm_matches(&self.source.node(*tail).ty, ok, checked) {
                     return None;
                 }
                 self.expr(*tail, locals, registers, depth + 1, None)
