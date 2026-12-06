@@ -283,6 +283,7 @@ impl ExecutableModule {
             || self.table_materializer_return(at, callee).is_some()
             || self.table_operand_return(at, callee).is_some()
             || self.predicate_return(at, callee).is_some()
+            || self.deferred_extension_return(at, callee).is_some()
             || matches!(
                 self.sites.get(site.0 as usize).map(|site| site.callee),
                 Some(Callee::StagedTuple(TuplePlan::Saturating { target, startup_factory: true, .. }))
@@ -313,6 +314,39 @@ impl ExecutableModule {
 
     pub(crate) fn predicate_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
         self.direct_return_call(at, callee)?.predicate_return
+    }
+
+    pub(crate) fn deferred_extension_return(
+        &self,
+        at: Pc,
+        callee: FunctionId,
+    ) -> Option<DeferredExtensionResult> {
+        let located = self.code.get(at.0 as usize)?;
+        let Instruction::Call {
+            dest,
+            site,
+            resume: Some(resume),
+        } = located.op
+        else {
+            return None;
+        };
+        let call = self.sites.get(site.0 as usize)?;
+        let proof = call.deferred_extension?;
+        let target = self.functions.get(callee.0 as usize)?;
+        let finish = self.code.get(at.0.checked_add(1)? as usize)?;
+        let exact_target = match call.callee {
+            Callee::Direct(known) => {
+                known == callee && call.operands.len() == usize::from(target.arity)
+            }
+            Callee::Indirect => target.arity == 1 && call.operands.len() == 2,
+            _ => false,
+        };
+        (exact_target
+            && self.code.get(target.start.0 as usize)?.source == proof.callee_body
+            && resume.0 == at.0.checked_add(2)?
+            && finish.source == located.source
+            && finish.op == Instruction::Finish(dest))
+        .then_some(proof.result)
     }
 
     fn direct_return_call(&self, at: Pc, callee: FunctionId) -> Option<&CallSite> {

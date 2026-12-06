@@ -1254,6 +1254,10 @@ impl<'a> Lower<'a> {
                 let native_prefix = (self.strict_action_claims || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.native_prefix_site(id))
                     .flatten();
+                let deferred_extension = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.deferred_extension(id))
+                    .flatten();
                 let callee = match target {
                     _ if node.evidence == Some(Operation::ScalarLift)
                         && (self.strict_action_claims || self.image.complete_callables) =>
@@ -1382,7 +1386,10 @@ impl<'a> Lower<'a> {
                                 })
                             }
                         };
-                        specialized()
+                        deferred_extension
+                            .is_none()
+                            .then(specialized)
+                            .flatten()
                             .or_else(|| self.image.generic_calls().then_some(Callee::Indirect))?
                     }
                     Target::Builtin(op)
@@ -2009,6 +2016,15 @@ impl<'a> Lower<'a> {
                 if predicate_return.is_some() && !matches!(callee, Callee::Direct(_)) {
                     return None;
                 }
+                if deferred_extension.is_some()
+                    && !matches!(
+                        (target, callee),
+                        (Target::Symbol(_), Callee::Direct(_))
+                            | (Target::Builtin(CoreOp::Apply), Callee::Indirect)
+                    )
+                {
+                    return None;
+                }
                 let empty_table_observer = (self.strict_action_claims
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_table_observer(id))
@@ -2041,6 +2057,7 @@ impl<'a> Lower<'a> {
                     table_materializer_return,
                     table_operand_return,
                     predicate_return,
+                    deferred_extension,
                 });
                 if callee.direct_function().is_some() {
                     self.emit(id, Instruction::Resolve(site))?;

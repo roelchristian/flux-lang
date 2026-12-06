@@ -1,0 +1,16 @@
+<< df
+choice ::
+    | safe n
+    | mismatch n
+choose(mode:choice):.{note:[s],item:[?~a],mark:[?n]} :=
+    ?= mode =>
+        safe mark : .{note := ["safe"], item := [?0], mark := [?1 mark]}
+        mismatch mark : .{mark := [?1 mark], note := ["extra" "mismatch"], item := [?0 ?0]}
+make(mode:choice):#.{note:s,item:?~a,mark:?n} := #: (choose mode)
+!^ =>
+    ! print "before"
+    accepted := make (safe 7n)
+    ! print (df.schema accepted, .missing (df.describe accepted), @ & # accepted)
+    ! print "selected"
+    ! print (df.schema (make (mismatch 9n)))
+    ! print "after"

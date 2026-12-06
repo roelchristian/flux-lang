@@ -1,0 +1,18 @@
+<< df
+empty:#.{memo:s,id:z} := #[]
+other:#.{id:z,active:b} := #[]
+live := #[.{memo := "first", id := 2z} .{id := 3z, memo := "second"}]
+
+defer(rows:#.{id:z, | ~r}):() -> #.{id:z,column:~a, | ~r} :=
+    \unit -> df.extend .{column := []} rows
+
+kept := defer empty
+!^ =>
+    ! print "before"
+    held := @ kept ()
+    alias := held
+    ! print (@ &df.schema alias, @ & # held)
+    ! print alias
+    ! print "selected"
+    ! print (.memo alias)
+    ! print "after"

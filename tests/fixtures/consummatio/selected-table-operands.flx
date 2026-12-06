@@ -1,0 +1,34 @@
+<< df
+choice ::
+    | first n
+    | second s
+rows(flag:b):[.{tag:s, value:?~a, rank:?n}] := ? =>
+    flag : [.{rank := ?1 7n, tag := "early", value := ?0}]
+    _ : [.{value := ?0, tag := "late", rank := ?0} .{tag := "last", value := ?0, rank := ?1 3n}]
+from_rows(flag:b):#.{tag:s,value:?~a,rank:?n} :=
+    =>
+        authored := rows flag
+        alias := authored
+        #: alias
+columns(pick:choice):.{note:[s],item:[?~a],rank:[?n],again:[?~a]} :=
+    ?= pick =>
+        first mark : .{item := [?0], rank := [?1 mark], note := ["first"], again := [?0]}
+        second note : .{again := [?0 ?0], note := [note "next"], rank := [?0 ?1 13n], item := [?0 ?0]}
+from_columns(pick:choice):#.{note:s,item:?~a,rank:?n,again:?~a} := #: (columns pick)
+positions(flag:b):#(s, ?~a, ?n) := #: (?= flag =>
+    1b : [("direct", ?0, ?1 2n)]
+    _ : [("tail", ?0, ?0)]
+)
+eager := from_rows 0b
+kept := eager
+!^ =>
+    ! print "selected layouts"
+    ! print (@ &df.schema kept, .missing (@ &df.describe eager), @ & # kept)
+    fresh := from_rows 1b
+    ! print (df.schema fresh, .mean (df.describe fresh), # fresh)
+    packed := from_columns (second "second")
+    ! print (df.schema packed, .rows (df.describe packed), .missing (df.describe packed), .mean (df.describe packed))
+    ! print packed
+    positional := positions 1b
+    ! print (@ &df.schema positional, .mean (df.describe positional), @ & # positional)
+    ! print "done"

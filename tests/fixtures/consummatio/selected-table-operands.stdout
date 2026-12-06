@@ -1,0 +1,7 @@
+selected layouts
+([(tag, s) (value, ?~t7) (rank, ?n)], [0 2 1], 2)
+([(tag, s) (value, ?~t7) (rank, ?n)], [?0 ?0 ?1 7], 1)
+([(note, s) (item, ?~t22) (rank, ?n) (again, ?~t22)], [2 2 2 2], [0 2 1 2], [?0 ?0 ?1 13 ?0])
+#[{note := second; item := ?0; rank := ?0; again := ?0} {note := next; item := ?0; rank := ?1 13; again := ?0}]
+([(1, s) (2, ?~t30) (3, ?n)], [?0 ?0 ?1 2], 1)
+done

@@ -759,6 +759,19 @@ pub(crate) struct CallSite {
     table_materializer_return: Option<ExprId>,
     table_operand_return: Option<TableOperandReturn>,
     predicate_return: Option<ExprId>,
+    pub(crate) deferred_extension: Option<DeferredExtensionSite>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DeferredExtensionSite {
+    pub(crate) callee_body: ExprId,
+    pub(crate) result: DeferredExtensionResult,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DeferredExtensionResult {
+    Closure(ExprId),
+    Table(ExprId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -1345,20 +1358,69 @@ fn checked_structural_row_signature(
     })
 }
 
-/// A named factory can certify the exclusions on an exactly returned
-/// callable's future row formal. The enclosing activation may witness only
-/// the types in the formals it receives itself.
+#[derive(Clone, Copy)]
+struct ReturnedClosure {
+    origin: ExprId,
+    body: ExprId,
+    arity: usize,
+}
+
+fn checked_returned_closures(
+    source: &HirProgram,
+    def: &Definition,
+) -> Option<Vec<ReturnedClosure>> {
+    let mut signature = native_prefix::remaining_type(&def.scheme.ty, def.formals.len())?;
+    let mut origin = def.body;
+    let mut closures = Vec::new();
+    for _ in 0..32 {
+        let node = source.node(origin);
+        if let ExprKind::Block {
+            suspended: false,
+            tail: Some(tail),
+            ..
+        } = &node.kind
+        {
+            if matches!(node.ty, Type::Fun(..)) && control_types_match(&node.ty, signature, true) {
+                origin = *tail;
+                continue;
+            }
+        }
+        let ExprKind::Closure { body, formals } = &node.kind else {
+            return (!closures.is_empty()).then_some(closures);
+        };
+        if formals.is_empty()
+            || node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || !control_types_match(&node.ty, signature, true)
+        {
+            return None;
+        }
+        signature = native_prefix::remaining_type(signature, formals.len())?;
+        closures.push(ReturnedClosure {
+            origin,
+            body: *body,
+            arity: formals.len(),
+        });
+        origin = *body;
+    }
+    None
+}
+
+/// A named factory can certify the exclusions on exactly returned
+/// callable formals. Each activation may witness only the types in the
+/// formals it receives itself.
 fn checked_returned_row_signature<'a>(
     source: &HirProgram,
     def: &'a Definition,
 ) -> Option<CheckedRowSignature<'a>> {
     let node = source.node(def.body);
     let predicate = native_prefix::returned_predicate(source, def.body).is_some();
-    let future_formals = match &node.kind {
-        ExprKind::Closure { formals, .. } => formals.len(),
-        _ if predicate => 1,
-        _ => return None,
-    };
+    let future_formals = checked_returned_closures(source, def)
+        .map(|closures| closures.iter().map(|closure| closure.arity).sum())
+        .or_else(|| match &node.kind {
+            ExprKind::Closure { formals, .. } => Some(formals.len()),
+            _ => predicate.then_some(1),
+        })?;
     if def.formals.is_empty() || future_formals == 0 {
         return None;
     }

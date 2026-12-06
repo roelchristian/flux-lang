@@ -566,6 +566,16 @@ aliases. The VM checks the cells and layout before publishing the
 table. Schema, Describe, and Count preserve its type names, column order,
 row count, and missing-value statistics.
 
+Cases and Match can supply a checked empty or absent-cell operand when
+each arm establishes the same proof. The selected arm keeps its authored
+work and fault order. Direct `print` renders a verified table using its
+live schema and the ordinary output quotas.
+
+An exact named factory can return a chain of unary closures that ends in
+a checked empty-column extension. The VM verifies the returned callable
+and its inherited row evidence at each application. A result-only column
+keeps its symbolic type until the caller supplies a concrete instance.
+
 Fallible success values, Match and Recover arms, and conditional joins
 can transfer checked records and tables with equivalent named fields
 in different orders. A nominal constructor can carry the same checked

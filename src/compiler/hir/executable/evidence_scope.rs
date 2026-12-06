@@ -4,6 +4,7 @@
 use super::*;
 use crate::types::{Class, Scheme};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum TypeEvidenceKind {
@@ -218,6 +219,12 @@ impl EvidenceScopes {
                     returned.as_ref(),
                 )?;
                 if let Some(returned) = returned {
+                    let returned = Rc::new(returned);
+                    if let Some(closures) = checked_returned_closures(source, def) {
+                        for closure in closures {
+                            returned_extensions.insert(closure.origin, Rc::clone(&returned));
+                        }
+                    }
                     returned_extensions.insert(def.body, returned);
                 }
             }
@@ -280,7 +287,7 @@ impl EvidenceScopes {
                         &node.ty,
                         value_schemes.get(&ExprId(index)).copied(),
                         formals.len(),
-                        returned_extensions.get(&ExprId(index)),
+                        returned_extensions.get(&ExprId(index)).map(Rc::as_ref),
                     )?;
                 }
                 ExprKind::Pipeline(stages) => {
@@ -593,6 +600,7 @@ impl EvidenceScopes {
             || self.native_prefixes.retains(origin)
             || self.verified_table_layout(origin).is_some()
             || self.table_operands.retains(origin)
+            || self.table_layouts.retains_deferred_extension(origin)
             || self.table_layouts.retains_reference(origin)
             || self.empty_table_observers.retains(origin)
             || self.empty_queries.retains_query(origin)
@@ -683,6 +691,10 @@ impl EvidenceScopes {
 
     pub(super) fn empty_extension_return(&self, origin: ExprId) -> Option<ExprId> {
         self.table_layouts.extension_return(origin)
+    }
+
+    pub(super) fn deferred_extension(&self, origin: ExprId) -> Option<DeferredExtensionSite> {
+        self.table_layouts.deferred_extension(origin)
     }
 
     pub(super) fn table_materializer_return(&self, origin: ExprId) -> Option<ExprId> {
@@ -811,7 +823,7 @@ impl EvidenceScopes {
         while let Some(index) = current {
             let scope = self.scopes.get(index)?;
             for &variable in &scope.variables {
-                if seen.insert(variable) {
+                if seen.insert(variable) && !self.table_layouts.vacant_capture(body, variable) {
                     captures.push(TypeEvidenceCapture {
                         owner: scope.owner,
                         variable,

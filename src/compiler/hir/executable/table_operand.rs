@@ -213,6 +213,20 @@ impl<'a> TableOperandProof<'a> {
                 }
                 vec![*tail]
             }
+            ExprKind::Cases {
+                branches,
+                otherwise,
+            } => self.children(
+                branches
+                    .iter()
+                    .map(|(_, arm)| (*arm, &node.ty))
+                    .chain(std::iter::once((*otherwise, &node.ty))),
+                kind,
+                fuel,
+            )?,
+            ExprKind::Match { arms, .. } => {
+                self.children(arms.iter().map(|arm| (arm.body, &node.ty)), kind, fuel)?
+            }
             ExprKind::Call(Target::Symbol(symbol), args) => {
                 if !sequence_or_columns(&node.ty) {
                     return None;
@@ -371,6 +385,24 @@ kept := grow empty
         let source = prepared.hir();
         let grow = source.groups.iter().flatten().nth(3).unwrap().body;
         assert!(!scopes(source).empty_extension_origin(grow));
+        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+    }
+
+    #[test]
+    fn selected_empty_operands_require_each_possible_result_to_be_proved() {
+        let text = SOURCE.replace(
+            "nil(unit:()):[~a] := []",
+            "nil(unit:()):[~a] := ? =>\n    1b : []\n    _ : []",
+        );
+        let syntax = crate::parser::parse(&text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("empty producers on both paths");
+        verify::module(ir, &image).unwrap();
+
+        let unknown = text.replace("_ : []", "_ : df.take 0n []");
+        let syntax = crate::parser::parse(&unknown).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         assert!(lower::complete_startup(prepared.execution_ir()).is_none());
     }
 

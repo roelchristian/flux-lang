@@ -461,6 +461,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-table-from-nil.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/selected-table-operands.flx"),
+                0,
+                include_str!("../fixtures/consummatio/selected-table-operands.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/returned-empty-extensions.flx"),
+                0,
+                include_str!("../fixtures/consummatio/returned-empty-extensions.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-plans.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-plans.stdout"),
@@ -1163,6 +1173,28 @@ fn vm_only_qualification_preserves_selected_arm_faults() {
         include_str!("../fixtures/consummatio/control-layout-fault.flx"),
         b"before\n{label := second; id := 2}\nselected\n",
         "division by zero",
+    );
+}
+
+#[test]
+fn vm_only_qualification_preserves_selected_producer_faults_and_scope() {
+    assert_vm_only_fault(
+        "vm-only-selected-table-extent",
+        include_str!("../fixtures/consummatio/selected-table-extent-fault.flx"),
+        b"before\n([(note, s) (item, ?~t6) (mark, ?n)], [0 1 0], 1)\nselected\n",
+        "record columns have unequal lengths",
+    );
+    assert_vm_only_fault(
+        "vm-only-returned-extension-selected-fault",
+        include_str!("../fixtures/consummatio/returned-extension-selected-fault.flx"),
+        b"before\nsource\nselected\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-unowned-returned-extension-projection",
+        include_str!("../fixtures/consummatio/unowned-returned-extension-projection.flx"),
+        b"",
+        "VM backend cannot own",
     );
 }
 

@@ -1,0 +1,35 @@
+<< df
+left:#.{memo:s,id:z} := #[]
+right:#.{id:z,active:b} := #[]
+load(rows:#~a):!(#~a^ioerr) := !^ =>
+    ! print "source"
+    rows
+packed(flag:b):.{new:[~a],again:[~a],another:[~b]} :=
+    ?= flag =>
+        1b : .{again := [], another := [], new := []}
+        _ : .{new := [], again := [], another := []}
+single(rows:#.{id:z, | ~r}):() -> #.{id:z,column:~a, | ~r} :=
+    =>
+        alias := rows
+        \unit -> df.extend .{column := []} alias
+twice(rows:#.{id:z, | ~r}):n -> b -> #.{id:z,new:~a,again:~a,another:~b, | ~r} :=
+    \ignored -> \flag -> df.extend (packed flag) rows
+stored := single left
+stage1 := twice right
+stage2 := @ stage1 4n
+alias := stage2
+eager := @ alias 0b
+!^ =>
+    ! print "deferred layouts"
+    kept := @ stored ()
+    ! print (@ &df.schema kept, .missing (df.describe kept), # kept)
+    ! print kept
+    ! print (df.schema eager, @ & # eager)
+    actual := ^? ! (load left)
+    pending := @ (twice actual) 7n
+    ! print "apply"
+    first := @ pending 1b
+    ! print (df.schema first, .missing (@ &df.describe first), # first)
+    typed:#.{memo:s,id:z,column:?n} := @ (single left) ()
+    ! print (df.schema typed, typed)
+    ! print "done"

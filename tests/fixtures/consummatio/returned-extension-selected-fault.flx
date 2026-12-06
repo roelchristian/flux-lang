@@ -1,0 +1,23 @@
+<< df
+empty:#.{memo:s,id:z} := #[]
+other:#.{id:z,active:b} := #[]
+live := #[.{memo := "first", id := 2z} .{id := 3z, memo := "second"}]
+
+columns(flag:b):[~a] := ? =>
+    flag : ? =>
+        > (/ 1z 0z) 0q : []
+        _ : []
+    _ : []
+load(rows:#~a):!(#~a^ioerr) := !^ =>
+    ! print "source"
+    rows
+defer(rows:#.{id:z, | ~r}):() -> b -> #.{id:z,column:~a, | ~r} :=
+    \ignored -> \flag -> df.extend .{column := columns flag} rows
+!^ =>
+    ! print "before"
+    ready := ^? ! (load live)
+    make := defer ready
+    held := @ make ()
+    ! print "selected"
+    ! print (df.schema (@ held 1b))
+    ! print "after"
