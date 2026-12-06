@@ -772,6 +772,13 @@ impl NativeKernelSite {
             return Self::admit_dense_access(ir, origin, call, template);
         }
         let spec = crate::builtins::for_operation(operation)?;
+        // Dense reads and section retain their own admission and schedule.
+        if matches!(
+            operation,
+            CoreOp::ArrayShape | CoreOp::ArrayRavel | CoreOp::ArraySection
+        ) {
+            return None;
+        }
         // These constructors need their own source/schema certificates.
         // Callback freedom alone does not establish that boundary.
         if matches!(
