@@ -88,6 +88,12 @@ fn actions_with_claims(
             && source
                 .early_callables()
                 .is_some_and(|plan| !plan.positions.is_empty())
+        || imports.is_empty()
+            && source
+                .groups
+                .iter()
+                .flatten()
+                .any(|def| def.formals.is_empty())
     {
         return None;
     }
@@ -141,9 +147,6 @@ fn actions_with_claims(
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
             if def.formals.is_empty() {
-                if lower.image.action_imports.is_empty() {
-                    return None;
-                }
                 // Program admission checks every imported identity and
                 // initialization order independently before exposing the root.
                 continue;
@@ -236,7 +239,7 @@ fn actions_with_claims(
     }
     (lower.image.factory_forces, lower.image.dynamic_forces) =
         super::super::action::action_force_ownership(source, &lower.image, &lower.captura).ok()?;
-    Some(lower.image)
+    Some(lower.finish())
 }
 
 impl Lower<'_> {

@@ -140,7 +140,7 @@ fn module_image(source: &HirProgram, mode: RootMode) -> Option<ExecutableModule>
     {
         return None;
     }
-    Some(lower.image)
+    Some(lower.finish())
 }
 
 impl<'a> Lower<'a> {
@@ -164,14 +164,7 @@ impl<'a> Lower<'a> {
                 types: SCALARS,
                 callable_types: Vec::new(),
                 whole_types: Vec::new(),
-                sources: source
-                    .arena
-                    .iter()
-                    .map(|node| Source {
-                        syntax: node.source_id,
-                        span: node.span,
-                    })
-                    .collect(),
+                sources: Vec::new(),
             },
             symbols: HashMap::new(),
             globals: HashMap::new(),
@@ -201,6 +194,20 @@ impl<'a> Lower<'a> {
         }
     }
 
+    fn finish(mut self) -> ExecutableModule {
+        // Only a completed image needs its own source table.
+        self.image.sources = self
+            .source
+            .arena
+            .iter()
+            .map(|node| Source {
+                syntax: node.source_id,
+                span: node.span,
+            })
+            .collect();
+        self.image
+    }
+
     fn declares_nested_action(&self) -> bool {
         self.nested_action_id().is_some()
     }
@@ -215,17 +222,22 @@ impl<'a> Lower<'a> {
         .then_some(id)
     }
 
-    fn constructor_authority(
-        &mut self,
-        origin: Origin,
-        body: ExprId,
-    ) -> Option<(Vec<ConstructorEvidence>, Vec<ConstructorEvidence>)> {
+    fn ensure_evidence_scopes(&mut self) -> Option<()> {
         if self.evidence_scopes.is_none() {
             self.evidence_scopes = Some(evidence_scope::EvidenceScopes::derive(
                 self.source,
                 &self.captura,
             )?);
         }
+        Some(())
+    }
+
+    fn constructor_authority(
+        &mut self,
+        origin: Origin,
+        body: ExprId,
+    ) -> Option<(Vec<ConstructorEvidence>, Vec<ConstructorEvidence>)> {
+        self.ensure_evidence_scopes()?;
         if self.constructor_scopes.is_none() {
             self.constructor_scopes = Some(constructor_evidence::ConstructorScopes::derive(
                 self.source,
@@ -2197,7 +2209,7 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
     }
     if retaining && !lower.decls.is_empty() && rejected.iter().all(|rejected| !rejected) {
         lower.image.functions = retained_functions;
-        return Some(lower.image);
+        return Some(lower.finish());
     }
     // Dependency or capture rejection needs the existing relocation pass.
     // Discard all tentative bytecode rather than rewriting its provenance.
@@ -2249,22 +2261,31 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
         let function = lower.emit_body(i)?;
         lower.image.functions.push(function);
     }
-    Some(lower.image)
+    Some(lower.finish())
 }
 
 impl<'a> Lower<'a> {
     fn add_initializer(&mut self, origin: Origin, def: &'a Definition) -> Option<()> {
         if self.decls.len() >= MAX_NODES
             || !startup::initializer_signature(self.source, def, self.image.complete_callables)
-            || !self.local_template(def.body)
-                && !startup::may_evaluate(
-                    ExecutionIr::from_prepared(self.source),
-                    origin,
-                    def.body,
-                    &self.image.startup_claim,
-                )
         {
             return None;
+        }
+        if !self.local_template(def.body)
+            && !startup::may_evaluate(
+                ExecutionIr::from_prepared(self.source),
+                origin,
+                def.body,
+                &self.image.startup_claim,
+            )
+        {
+            if !self.image.complete_callables {
+                return None;
+            }
+            self.ensure_evidence_scopes()?;
+            if !self.local_template(def.body) {
+                return None;
+            }
         }
         let result = scalar(&def.scheme.ty).or_else(|| self.intern_whole(&def.scheme.ty, true))?;
         self.decls.push(Decl {
