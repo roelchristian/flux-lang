@@ -253,6 +253,19 @@ impl<'a> TableOperandProof<'a> {
             ExprKind::Match { arms, .. } => {
                 self.children(arms.iter().map(|arm| (arm.body, &node.ty)), kind, fuel)?
             }
+            ExprKind::Fallible {
+                tail: Some(tail), ..
+            } => {
+                let Type::Result(success, failure) = &node.ty else {
+                    return None;
+                };
+                if !sequence_or_columns(success)
+                    || !self.scopes.witnessed_native_operand(origin, failure)
+                {
+                    return None;
+                }
+                self.children(std::iter::once((*tail, success.as_ref())), kind, fuel)?
+            }
             ExprKind::Recover { result, arms } => {
                 let Type::Result(success, _) = &source.node(*result).ty else {
                     return None;
@@ -308,6 +321,9 @@ impl<'a> TableOperandProof<'a> {
         let mut dependencies = Vec::new();
         for (id, expected) in children {
             if !equivalent_type(expected, &self.source.node(id).ty) {
+                if self.raises_from_fallible_tail(id) {
+                    continue;
+                }
                 return None;
             }
             if kind == TableValueKind::Empty || expected.find_map(Type::variable_id).is_some() {
@@ -318,6 +334,58 @@ impl<'a> TableOperandProof<'a> {
             }
         }
         Some(dependencies)
+    }
+
+    /// A raise on the authored tail's value path contributes no successful
+    /// payload. The ordinary control verifier still checks and runs its edge.
+    fn raises_from_fallible_tail(&self, origin: ExprId) -> bool {
+        let source = self.source;
+        let raise = source.node(origin);
+        let ExprKind::Raise { boundary, payload } = &raise.kind else {
+            return false;
+        };
+        if raise.ty != Type::Never || raise.lift_mode.is_some() {
+            return false;
+        }
+
+        let mut child = origin;
+        while let Some(parent) = self.scopes.parents[child.0].map(ExprId) {
+            let owner = source.node(parent);
+            let on_value_path = match &owner.kind {
+                ExprKind::Fallible {
+                    boundary: target,
+                    tail: Some(tail),
+                    ..
+                } => {
+                    let Type::Result(success, failure) = &owner.ty else {
+                        return false;
+                    };
+                    return *tail == child
+                        && target == boundary
+                        && owner.lift_mode.is_none()
+                        && sequence_or_columns(success)
+                        && failure.as_ref() == &source.node(*payload).ty
+                        && self.scopes.witnessed_native_operand(parent, failure);
+                }
+                ExprKind::Block {
+                    suspended: false,
+                    tail: Some(tail),
+                    ..
+                } => *tail == child,
+                ExprKind::Cases {
+                    branches,
+                    otherwise,
+                } => *otherwise == child || branches.iter().any(|(_, arm)| *arm == child),
+                ExprKind::Match { arms, .. } => arms.iter().any(|arm| arm.body == child),
+                ExprKind::Recover { arms, .. } => arms.iter().any(|arm| arm.body == child),
+                _ => false,
+            };
+            if !on_value_path {
+                return false;
+            }
+            child = parent;
+        }
+        false
     }
 }
 
@@ -495,6 +563,100 @@ kept := grow empty
         let syntax = crate::parser::parse(&unknown).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+    }
+
+    fn fallible_source(body: &str) -> String {
+        SOURCE.replace(
+            "nil(unit:()):[~a] := []",
+            &format!(
+                "result(flag:b):[~a]^n := ^ =>\n    {body}\n\
+                 nil(unit:()):[~a] := ^= (result 1b) =>\n    _ : []"
+            ),
+        )
+    }
+
+    #[test]
+    fn fallible_empty_operands_prove_success_paths_and_local_raises() {
+        for body in [
+            "[]",
+            "? flag [] (^: 2n)",
+            "checked := ? flag () (^: 2n)\n    []",
+            "^: 2n",
+        ] {
+            let text = fallible_source(body);
+            let syntax = crate::parser::parse(&text).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let ir = prepared.execution_ir();
+            let producer = ir.program().groups.iter().flatten().next().unwrap().body;
+            let image = lower::complete_startup(ir).unwrap_or_else(|| panic!("{body}"));
+            verify::module(ir, &image).unwrap();
+            assert!(image.sites.iter().any(|call| {
+                call.table_operand_return
+                    == Some(TableOperandReturn {
+                        origin: producer,
+                        kind: TableValueKind::Empty,
+                    })
+            }));
+        }
+    }
+
+    #[test]
+    fn fallible_operands_decline_opaque_and_propagated_successes() {
+        let propagated = fallible_source("^? (earlier flag)").replace(
+            "result(flag:b)",
+            "earlier(flag:b):[~a]^n := ? flag (^1 []) (^0 2n)\nresult(flag:b)",
+        );
+        for text in [
+            fallible_source("df.take 0n []"),
+            fallible_source("df.take 0n (? flag [] (^: 2n))"),
+            propagated,
+        ] {
+            let syntax = crate::parser::parse(&text).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        }
+    }
+
+    #[test]
+    fn fallible_operands_recheck_the_lexical_raise_and_error_type() {
+        let text = fallible_source("? flag [] (^: 2n)");
+        let syntax = crate::parser::parse(&text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let producer = source.groups.iter().flatten().next().unwrap();
+        let call = ExprId(
+            source
+                .arena
+                .iter()
+                .position(|node| {
+                    matches!(&node.kind, ExprKind::Call(Target::Symbol(symbol), _)
+                        if *symbol == producer.symbol)
+                })
+                .unwrap(),
+        );
+        let (raise, boundary, payload) = source
+            .arena
+            .iter()
+            .enumerate()
+            .find_map(|(index, node)| match node.kind {
+                ExprKind::Raise { boundary, payload } => Some((index, boundary, payload)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(scopes(source).table_operand_return(call).is_some());
+
+        let mut forged = source.clone();
+        forged.arena[raise].kind = ExprKind::Raise {
+            boundary: crate::hir::BoundaryId(boundary.0 + 1),
+            payload,
+        };
+        assert!(scopes(&forged).table_operand_return(call).is_none());
+
+        let mut forged = source.clone();
+        forged.arena[payload.0].ty = Type::Prim(Prim::B);
+        assert!(scopes(&forged).table_operand_return(call).is_none());
     }
 
     #[test]
