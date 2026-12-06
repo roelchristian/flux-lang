@@ -1940,6 +1940,60 @@ fn constrained_reductions_keep_numeric_domains_across_calls_and_references() {
     );
 }
 
+const MATH_REFERENCES: &str =
+    include_str!("../../../../tests/fixtures/consummatio/math-reference-instances.flx");
+
+#[test]
+fn polymorphic_math_references_preserve_startup_aliases_and_callback_work() {
+    compare_instances(
+        MATH_REFERENCES,
+        include_bytes!("../../../../tests/fixtures/consummatio/math-reference-instances.stdout"),
+    );
+}
+
+#[test]
+fn polymorphic_math_references_require_the_lexical_witness_and_exact_result() {
+    let parsed = parser::parse(MATH_REFERENCES).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let mut forged = source.clone();
+    let stored = forged
+        .groups
+        .iter_mut()
+        .flatten()
+        .find(|def| {
+            matches!(
+                source.node(def.body).kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::Sqrt))
+            )
+        })
+        .unwrap();
+    stored.scheme.constraints[0].class = crate::types::Class::Eq;
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+
+    let mut forged = source.clone();
+    let reference = forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::CheckedSqrt))
+            )
+        })
+        .unwrap();
+    let Type::Fun(_, output) = &mut reference.ty else {
+        panic!("checked square-root signature");
+    };
+    **output = Type::Prim(Prim::R);
+    assert!(!scalar_evidence::numeric_reference(reference, |_| true));
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+}
+
 #[test]
 fn numeric_templates_require_lexical_num_and_the_exact_checked_result() {
     use super::super::NativeKernelSite;

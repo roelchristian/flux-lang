@@ -1,0 +1,14 @@
+<< math
+
+stored := &math.sqrt
+checked := &math.sqrt_checked
+take_root/1 => math.sqrt
+checked_root/1 => math.sqrt_checked
+retained := stored
+startup := (@ stored 16q, take_root 9d, @ checked -1z, checked_root 49z)
+
+!^ =>
+    ! print startup
+    ! print (@ retained 25n, @ stored 36z, @ stored 64q)
+    ! print (@: stored [4z 9z])
+    ! print (@: checked [4z -4z])

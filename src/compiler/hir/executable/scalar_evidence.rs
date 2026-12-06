@@ -24,31 +24,60 @@ pub(super) fn value_definition(source: &HirProgram, def: &Definition) -> bool {
     }
     let node = source.node(def.body);
     node.ty == def.scheme.ty
-        && (matches!(&node.kind, ExprKind::Closure { formals, .. }
-            if signature(&def.scheme, formals.len()))
-            || numeric_reduction_reference(node, &def.scheme)
-            || closure_factory(source, def).is_some())
+        && match &node.kind {
+            ExprKind::Closure { formals, .. } => signature(&def.scheme, formals.len()),
+            ExprKind::Load(_) | ExprKind::Reference(Target::Symbol(_)) => {
+                let mut residual = &node.ty;
+                let mut arity = 0;
+                while let Type::Fun(_, result) = residual {
+                    arity += 1;
+                    residual = result;
+                }
+                signature(&def.scheme, arity)
+            }
+            ExprKind::Reference(Target::Builtin(_)) => numeric_reference_definition(def, node),
+            _ => closure_factory(source, def).is_some(),
+        }
 }
 
-fn numeric_reduction_reference(node: &super::super::ExprNode, scheme: &Scheme) -> bool {
-    if !matches!(
-        node.kind,
-        ExprKind::Reference(Target::Builtin(CoreOp::Sum | CoreOp::Product))
-    ) {
+pub(super) fn numeric_reference_definition(
+    def: &Definition,
+    node: &super::super::ExprNode,
+) -> bool {
+    let ExprKind::Reference(Target::Builtin(operation)) = node.kind else {
         return false;
-    }
-    let Type::Fun(input, output) = &node.ty else {
+    };
+    let Some(spec) = crate::builtins::for_operation(operation) else {
+        return false;
+    };
+    let numeric = |id| {
+        def.scheme.constraints.iter().any(|constraint| {
+            constraint.ty == Type::Var(id) && constraint.class.entails(Class::Num)
+        })
+    };
+    def.formals.is_empty()
+        && node.ty == def.scheme.ty
+        && numeric_reference(node, numeric)
+        && signature(&def.scheme, spec.arity)
+}
+
+pub(super) fn numeric_reference(
+    node: &super::super::ExprNode,
+    numeric: impl Fn(u32) -> bool,
+) -> bool {
+    let ExprKind::Reference(Target::Builtin(operation)) = node.kind else {
         return false;
     };
     node.lift_mode.is_none()
         && node.callee_type.is_none()
         && node.table_schema.is_none()
-        && matches!(input.as_ref(), Type::Seq(item) if item == output)
-        && matches!(output.as_ref(), Type::Var(_))
-        && signature(scheme, 1)
-        && scheme.constraints.iter().any(|constraint| {
-            &constraint.ty == output.as_ref() && constraint.class.entails(Class::Num)
-        })
+        && match (operation, &node.ty) {
+            (CoreOp::Sum | CoreOp::Product, Type::Fun(input, output)) => {
+                matches!(input.as_ref(), Type::Seq(item) if item == output)
+                    && matches!(output.as_ref(), Type::Var(id) if numeric(*id))
+            }
+            _ => NativeCallableContract::numeric_math_template(operation, &node.ty, numeric),
+        }
 }
 
 pub(super) struct ClosureFactory<'a> {

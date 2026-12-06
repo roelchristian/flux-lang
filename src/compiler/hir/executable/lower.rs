@@ -776,6 +776,10 @@ impl<'a> Lower<'a> {
                     id,
                     self.strict_action_claims || self.image.complete_callables,
                     self.active_owner.as_ref().map(|(owner, _, _)| *owner),
+                    self.active_owner
+                        .as_ref()
+                        .zip(self.evidence_scopes.as_ref())
+                        .map(|((_, body, _), scopes)| (scopes, *body)),
                 ) || (self.strict_action_claims || self.image.complete_callables)
                     && StructuralFoldSite::reference_head(node).is_some_and(|head| {
                         self.active_constructors.iter().any(|entry| {

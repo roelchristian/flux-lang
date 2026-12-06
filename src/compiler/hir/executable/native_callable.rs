@@ -162,6 +162,33 @@ impl NativeCallableContract {
         matches!(self, Self::DeferredConstructor | Self::ValueTransport)
     }
 
+    /// Recheck the signature of a scalar Mathesis template. At the source
+    /// reference, `numeric` resolves each variable in its lexical scope.
+    pub(crate) fn numeric_math_template(
+        operation: CoreOp,
+        signature: &Type,
+        numeric: impl Fn(u32) -> bool,
+    ) -> bool {
+        let Some(spec) = crate::builtins::for_operation(operation) else {
+            return false;
+        };
+        if !spec.callback_free_math() || signature.find_map(Type::variable_id).is_none() {
+            return false;
+        }
+        let mut output = signature;
+        let mut inputs = Vec::with_capacity(spec.arity);
+        for _ in 0..spec.arity {
+            let Type::Fun(input, next) = output else {
+                return false;
+            };
+            inputs.push(input.as_ref());
+            output = next;
+        }
+        super::super::NativeKernelSite::numeric_math_template_signature(
+            operation, &inputs, output, numeric,
+        )
+    }
+
     /// Retrieve an existing checked value without changing its nominal,
     /// callable, action or deferred-plan identity. No arithmetic/contextual
     /// dispatch is performed on the transported payload.

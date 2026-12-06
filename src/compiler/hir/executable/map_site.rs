@@ -433,6 +433,7 @@ pub(super) fn leaf_reference(
     origin: ExprId,
     complete_demand: bool,
     owner: Option<Origin>,
+    lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
 ) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
@@ -484,14 +485,25 @@ pub(super) fn leaf_reference(
                 complete_demand || contract != NativeCallableContract::LiftedMath
             }) || StreamSite::fold_reference(op, &node.ty).is_some()
                 || complete_demand
-                    && CollectionReference::admit(
-                        source,
-                        op,
-                        &node.ty,
-                        node.table_schema.as_deref(),
-                        owner.and_then(|owner| owner.definition(source)),
-                    )
-                    .is_some()
+                    && (lexical.is_some_and(|(scopes, body)| {
+                        scalar_evidence::numeric_reference(node, |variable| {
+                            scopes.scalar_permits(body, variable, crate::types::Class::Num)
+                        })
+                    }) || matches!(owner, Some(Origin::Initializer { .. }))
+                        && owner
+                            .and_then(|owner| owner.definition(source))
+                            .is_some_and(|def| {
+                                def.body == origin
+                                    && scalar_evidence::numeric_reference_definition(def, node)
+                            })
+                        || CollectionReference::admit(
+                            source,
+                            op,
+                            &node.ty,
+                            node.table_schema.as_deref(),
+                            owner.and_then(|owner| owner.definition(source)),
+                        )
+                        .is_some())
         }
         ExprKind::Reference(Target::Constructor(ctor)) => {
             constructor_reference_arity(source, ctor, &node.ty).is_some()

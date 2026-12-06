@@ -67,7 +67,8 @@ pub(super) fn checked_user_callable(
 }
 
 /// A startup template retains the declared type. A verified read supplies a
-/// concrete instance before the value can enter a native application.
+/// concrete instance before native application. An intervening alias can
+/// retain a renamed template with its own checked restrictions.
 pub(super) fn instantiate_native_reference(
     program: &HirProgram,
     value: V,
@@ -91,6 +92,9 @@ pub(super) fn instantiate_native_reference(
             template,
         )
         .is_some_and(|contract| layout.is_none() || contract.admits_template_layout())
+            || template
+                && layout.is_none()
+                && NativeCallableContract::numeric_math_template(*operation, signature, |_| true)
             || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
     };
     if fun.bound.is_some()
@@ -118,10 +122,18 @@ pub(super) fn instantiate_native_reference(
     } else {
         None
     };
-    if fun.instance.as_ref().is_some_and(|existing| {
-        !crate::hir::executable::equivalent_type(existing, declared)
-            && !crate::hir::executable::equivalent_type(existing, &instance)
-    }) || !signature_instance_in(None, declared, &instance)
+    let alias_matches = |existing: &Type| {
+        crate::hir::executable::equivalent_type(existing, declared)
+            || crate::hir::executable::equivalent_type(existing, &instance)
+            || existing.find_map(Type::variable_id).is_some()
+                && signature_instance_in(None, declared, existing)
+                && signature_instance_in(None, existing, &instance)
+    };
+    if fun
+        .instance
+        .as_ref()
+        .is_some_and(|existing| !alias_matches(existing))
+        || !signature_instance_in(None, declared, &instance)
         || !admissible(&instance, instance_schema.as_deref(), false)
     {
         return Err(invariant(
