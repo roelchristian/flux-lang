@@ -26,8 +26,8 @@ fn complete_startup_verifies_dense_views_alongside_a_numeric_recipe() {
     assert!(image.functions.iter().enumerate().any(|(index, function)| {
         (function.start.0..function.end.0).any(|pc| {
             image
-                .startup_range_form(ir, FunctionId(index as u32), Pc(pc))
-                .is_some()
+                .packed_range_form(ir, FunctionId(index as u32), Pc(pc))
+                .is_some_and(|proof| proof.startup)
         })
     }));
     let call = image

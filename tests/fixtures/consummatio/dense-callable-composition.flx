@@ -1,0 +1,13 @@
+extent(a:array[~a]):[n] := dim a
+cells(a:array[~a]):[~a] := ,. a
+pick(a:array[~a]):?~a := .: [2n 1n] a
+reshape(a:array[~a]):array[~a] := form [# a] a
+build(size:n):array[n] := form [2n size] (.. 1n (* 2n size))
+scale(x:n):z := -: x
+
+grid := build 3n
+mapped := @: scale (|: grid)
+flatten: array[z] -> [z] := &,.
+
+!^ =>
+    ! print (extent mapped, cells mapped, @ flatten (reshape mapped), pick mapped)

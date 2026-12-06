@@ -1395,12 +1395,14 @@ impl<'a> Lower<'a> {
                         | CoreOp::ResMap
                         | CoreOp::ResMapErr),
                     ) if self.image.generic_calls()
-                        && (*op != CoreOp::ArrayMap || self.strict_action_claims) =>
+                        && (*op != CoreOp::ArrayMap
+                            || self.strict_action_claims
+                            || self.image.complete_callables) =>
                     {
                         Callee::Map(MapSite::admit_with_witness(
                             self.source,
                             id,
-                            self.strict_action_claims,
+                            self.strict_action_claims || self.image.complete_callables,
                         )?)
                     }
                     Target::Builtin(
@@ -2296,8 +2298,12 @@ impl<'a> Lower<'a> {
                         self.strict_action_claims || self.image.complete_callables,
                     )
                 || self.image.generic_calls()
-                    && MapSite::admit_with_witness(self.source, body, self.strict_action_claims)
-                        .is_some()
+                    && MapSite::admit_with_witness(
+                        self.source,
+                        body,
+                        self.strict_action_claims || self.image.complete_callables,
+                    )
+                    .is_some()
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && NominalStructureSite::supports(self.source, body)

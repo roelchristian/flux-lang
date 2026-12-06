@@ -878,6 +878,70 @@ fn initium_closed_data_publishes_inline_and_split_recipes_without_reference() {
 }
 
 #[test]
+fn dense_callable_composition_preserves_each_work_cutoff() {
+    let source =
+        include_str!("../../../../tests/fixtures/consummatio/dense-callable-composition.flx");
+    program(source, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..Default::default()
+            };
+            let run = |backend: ExecutionBackend, options| {
+                backend.during(|| {
+                    let (out, result) = measured(&ready, false, options);
+                    (out, result.map(|(status, _, work)| (status, work)))
+                })
+            };
+            let full = run(ExecutionBackend::Hir, options);
+            assert_eq!(
+                full.0,
+                b"([3 2], [-1 -4 -2 -5 -3 -6], [-1 -4 -2 -5 -3 -6], ?1 -2)\n"
+            );
+            assert_eq!(run(ExecutionBackend::Vm, options), full);
+            for work in 1..=full.1.unwrap().1 {
+                let mut limited = options;
+                limited.resources.max_work = work;
+                assert_eq!(
+                    run(ExecutionBackend::Vm, limited),
+                    run(ExecutionBackend::Hir, limited),
+                    "work={work} optimize={optimize}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn ordinary_range_form_keeps_the_packed_reservation_for_computed_endpoints() {
+    let source = "build(size:n):array[n] := form [size] (.. 1n (+ 0n size))\ndata := build 4096n\n!^ =>\n    ! print (# data)\n";
+    program(source, |ready| {
+        for optimize in [false, true] {
+            let mut options = RuntimeOptions {
+                optimize,
+                ..Default::default()
+            };
+            options.resources.max_memory = 64 * 1024;
+            let run = |backend: ExecutionBackend| {
+                backend.during(|| {
+                    let (out, result) = measured(&ready, false, options);
+                    (out, result.map(|(status, _, work)| (status, work)))
+                })
+            };
+            let expected = run(ExecutionBackend::Hir);
+            assert_eq!(run(ExecutionBackend::Vm), expected);
+            if optimize {
+                assert_eq!(expected.0, b"4096\n");
+                assert_eq!(expected.1.unwrap().0, 0);
+            } else {
+                assert!(expected.0.is_empty());
+                assert!(expected.1.unwrap_err().message.contains("memory"));
+            }
+        }
+    });
+}
+
+#[test]
 fn initium_packed_startup_elides_the_boxed_range_not_its_work_or_lease() {
     let large = RANGE_CAST
         .replace("[2n 2n] (.. 1z 4z)", "[8000n] (.. 1z 8000z)")

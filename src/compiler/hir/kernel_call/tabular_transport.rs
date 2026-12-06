@@ -64,6 +64,17 @@ pub(in crate::compiler::hir) fn window_signature(
         && equivalent_type(source, output)
 }
 
+pub(in crate::compiler::hir) fn flatten_signature(input: &Type, output: &Type) -> bool {
+    let item = match input {
+        Type::Seq(rows) => match rows.as_ref() {
+            Type::Seq(item) => Some(item.as_ref()),
+            _ => None,
+        },
+        dense => dense.array_element(),
+    };
+    matches!(output, Type::Seq(output) if item.is_some_and(|item| equivalent_type(item, output)))
+}
+
 impl NativeKernelSite {
     pub(crate) fn admit_tabular_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
@@ -158,9 +169,8 @@ impl NativeKernelSite {
             (CoreOp::Reverse, [input], Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S)) => {
                 equivalent_type(ty(*input), result)
             }
-            (CoreOp::Flatten, [input], Type::Seq(output)) => {
-                matches!(ty(*input), Type::Seq(rows)
-                    if matches!(rows.as_ref(), Type::Seq(item) if equivalent_type(item, output)))
+            (CoreOp::Flatten, [input], Type::Seq(_)) => {
+                matches!(ty(*input), Type::Seq(_)) && flatten_signature(ty(*input), result)
             }
             (CoreOp::Transpose, [input], Type::Seq(rows))
                 if matches!(rows.as_ref(), Type::Seq(_)) =>

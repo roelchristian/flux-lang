@@ -465,7 +465,12 @@ pub(super) fn leaf_reference(
             ContextSite::admit_reference(source, origin).is_some()
         }
         ExprKind::Reference(Target::Builtin(op)) => {
-            if !complete_demand && matches!(op, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil) {
+            if !complete_demand
+                && matches!(
+                    op,
+                    CoreOp::ArrowFold | CoreOp::ArrowFoldUntil | CoreOp::Flatten
+                )
+            {
                 return false;
             }
             NativeCallableContract::admit_reference(
