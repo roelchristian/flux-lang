@@ -29,7 +29,7 @@ pub(in crate::compiler::hir) fn structural_rows_signature(
     input == output
 }
 
-pub(super) fn cross_join_signature(inputs: &[&Type], output: &Type) -> bool {
+pub(in crate::compiler::hir) fn cross_join_signature(inputs: &[&Type], output: &Type) -> bool {
     let ([Type::Table(left), Type::Table(right)], Type::Table(row)) = (inputs, output) else {
         return false;
     };

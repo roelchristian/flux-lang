@@ -1253,6 +1253,121 @@ fn first_class_optional_sequences_require_matching_payloads_and_absent_schema() 
 }
 
 #[test]
+fn generic_cross_join_references_specialize_rows_and_preserve_product_order() {
+    compare_instances(
+        r#"
+<< df
+cross := &df.cross
+paired(left:#~a,right:#~b):#(~a,~b) := @@ cross (left,right)
+prefix(left:#.{id:~a},right:#.{label:~b}):#(.{id:~a}, .{label:~b}) :=
+    @ (@ &df.cross left) right
+left := #[.{id := 2z} .{id := 1z}]
+right := #[.{label := "b"} .{label := "a"}]
+saved := paired left right
+!^ =>
+    ! print saved
+    ! print (prefix left right)
+    ! print (paired #[(3z,"pos")] #[(7n, 1b)])
+    ! print (df.schema (paired ([: 0n left) right))
+"#,
+        b"#[({id := 2}, {label := b}) ({id := 2}, {label := a}) ({id := 1}, {label := b}) ({id := 1}, {label := a})]\n\
+#[({id := 2}, {label := b}) ({id := 2}, {label := a}) ({id := 1}, {label := b}) ({id := 1}, {label := a})]\n\
+#[((3, pos), (7, 1b))]\n\
+[(1, .{id:z;}) (2, .{label:s;})]\n",
+    );
+}
+
+#[test]
+fn generic_cross_join_reference_preserves_output_limit_and_effect_prefix() {
+    let syntax = parser::parse(
+        r#"
+<< df
+cross := &df.cross
+!^ =>
+    ! print "begin"
+    ! print (@@ cross (#[.{id := 1z} .{id := 2z}], #[.{name := "a"} .{name := "b"}]))
+"#,
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let mut output = Vec::new();
+            let mut options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            options.resources.max_elements = 3;
+            let error = backend
+                .during(|| {
+                    prepared.run_with_host_options(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        options,
+                    )
+                })
+                .unwrap_err();
+            (error, output)
+        };
+        let (error, output) = run(ExecutionBackend::Hir);
+        assert!(error
+            .message
+            .contains("cross join output row limit exceeded"));
+        assert_eq!(output, b"begin\n");
+        assert_eq!(run(ExecutionBackend::Vm), (error, output));
+    }
+}
+
+#[test]
+fn generic_cross_join_reference_rejects_reversed_rows_and_missing_schema() {
+    let syntax = parser::parse("<< df\ncross := &df.cross\n").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let node = source
+        .arena
+        .iter()
+        .find(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::CrossJoin))
+            )
+        })
+        .unwrap();
+    let admit = |signature: &Type, layout: Option<&crate::hir::TableSchema>| {
+        NativeCallableContract::admit_reference(
+            Some(source),
+            CoreOp::CrossJoin,
+            signature,
+            layout,
+            true,
+        )
+    };
+    assert_eq!(
+        admit(&node.ty, node.table_schema.as_deref()),
+        Some(NativeCallableContract::ValueTransport)
+    );
+    assert!(admit(&node.ty, None).is_none());
+    let mut reversed = node.ty.clone();
+    let Type::Fun(_, rest) = &mut reversed else {
+        panic!("expected left table")
+    };
+    let Type::Fun(_, output) = rest.as_mut() else {
+        panic!("expected right table")
+    };
+    let Type::Table(row) = output.as_mut() else {
+        panic!("expected a result table")
+    };
+    let Type::Tuple(items) = row.as_mut() else {
+        panic!("expected a pair of result rows")
+    };
+    items.swap(0, 1);
+    let reversed_layout = source.instance_schema(&reversed).unwrap();
+    assert!(admit(&reversed, Some(&reversed_layout)).is_none());
+}
+
+#[test]
 fn first_class_table_sets_preserve_live_layout_and_lexical_equality() {
     compare_instances(
         r#"

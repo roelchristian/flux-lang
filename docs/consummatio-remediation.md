@@ -406,6 +406,13 @@ row type at each call. `df.describe` retains its fixed result schema;
 both operations read the input's live column order, including empty
 named tables and positional rows.
 
+First-class `df.cross` can retain a generic pair of table row types.
+The verifier requires the result table to contain those rows in left,
+right order. The VM specializes the positional result schema from the
+checked instance for tuple or partial application. The shared kernel
+keeps left-major product order and checks the output row limit before
+materializing rows.
+
 Verified table assembly also owns column-record construction with
 optional or structural cells, disjoint named extension, and collection
 concatenation. The site verifies each column-to-field type and the
