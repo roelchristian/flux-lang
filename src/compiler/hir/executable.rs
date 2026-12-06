@@ -1993,7 +1993,9 @@ impl ExecutableModule {
             .or_else(|| self.record_lens_site(ir, source, strict))
             .or_else(|| {
                 super::NativeKernelSite::admit_leaf_with_equality(ir, source, |item| {
-                    let owner = strict.then(|| owner.definition(ir.program())).flatten();
+                    let owner = (strict || self.complete_callables)
+                        .then(|| owner.definition(ir.program()))
+                        .flatten();
                     scalar_evidence::structural_class(crate::types::Class::Eq, item, owner)
                 })
             })

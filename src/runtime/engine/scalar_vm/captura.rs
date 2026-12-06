@@ -1445,15 +1445,13 @@ impl Machine<'_> {
                 let code = match &node.kind {
                     ExprKind::Reference(Target::Builtin(op) | Target::OrderedContext(op, _)) => {
                         let signature = eval.type_at(&node.ty, env);
-                        let schema = if node.table_schema.is_some()
-                            && node.ty != signature
+                        let schema = if node.ty != signature
                             && (matches!(
                                 op,
                                 CoreOp::TableDistinct | CoreOp::TableUnion | CoreOp::CrossJoin
-                            ) || CollectionReference::admit(
-                                eval.p, *op, &signature, None, None,
-                            )
-                            .is_some())
+                            ) || node.table_schema.is_some()
+                                && CollectionReference::admit(eval.p, *op, &signature, None, None)
+                                    .is_some())
                         {
                             eval.p.instance_schema(&signature)
                         } else {
