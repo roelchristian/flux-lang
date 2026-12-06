@@ -2021,3 +2021,38 @@ fn data_codecs_reject_reordered_csv_layout_evidence() {
     fields.swap(0, 1);
     assert!(NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(&source), origin).is_none());
 }
+
+#[test]
+fn numeric_reductions_preserve_lane_types_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/numeric-reductions.flx"),
+        b"(?1 5/2, ?1 5/2, ?1 1, ?1 0, ?1 3/2)\n(?0, ?0, ?1 1)\n(array [2] [?1 3 ?1 8], array [2] [?1 1 ?1 5], array [2] [?0 ?0])\n(2.34, ok 2/3, err divzero)\n",
+    );
+}
+
+#[test]
+fn numeric_reductions_require_matching_optional_lanes() {
+    use crate::hir::NativeKernelSite;
+    let real = Type::Prim(Prim::R);
+    let input = Type::dense_array(real.clone());
+    let matching = Type::dense_array(Type::Optional(Box::new(real.clone())));
+    let wrong = Type::dense_array(Type::Optional(Box::new(Type::Prim(Prim::Z))));
+    assert!(NativeKernelSite::leaf_signature_domain(
+        CoreOp::Min,
+        &[&input],
+        &matching,
+        false
+    ));
+    assert!(!NativeKernelSite::leaf_signature_domain(
+        CoreOp::Min,
+        &[&input],
+        &wrong,
+        false
+    ));
+    assert!(!NativeKernelSite::leaf_signature_domain(
+        CoreOp::Min,
+        &[&input],
+        &real,
+        false
+    ));
+}

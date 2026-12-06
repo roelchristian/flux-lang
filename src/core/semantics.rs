@@ -193,6 +193,21 @@ impl CoreOp {
         )
     }
 
+    pub(crate) fn callback_free_numeric_values(self) -> bool {
+        matches!(
+            self,
+            Self::Mean
+                | Self::Median
+                | Self::Variance
+                | Self::StdDev
+                | Self::Percentile
+                | Self::Min
+                | Self::Max
+                | Self::Quantize
+                | Self::CheckedDiv
+        )
+    }
+
     /// These tensor kernels validate their layouts and consume values directly.
     /// None can invoke an authored callable.
     pub(crate) fn callback_free_tensor(self) -> bool {
@@ -221,6 +236,7 @@ fn callback_free(op: CoreOp) -> bool {
         || op.callback_free_sequence_product()
         || op.callback_free_context_value()
         || op.callback_free_household()
+        || op.callback_free_numeric_values()
         || matches!(
             op,
             Add | Sub
