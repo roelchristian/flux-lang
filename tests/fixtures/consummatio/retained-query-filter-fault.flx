@@ -1,0 +1,17 @@
+<< df
+<< query
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+hazard(row:.{id:z, | ~r}):b := = (// 1z (.id row)) 1z
+prepare(unit:()):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ filter &hazard
+inert := prepare ()
+rows := #[.{note := "accepted", id := 1z} .{note := "late fault", id := 0z}]
+typed := @ filter &hazard
+empty_first := @ typed (query.limit 0n (query.from rows))
+full := @ typed (query.from rows)
+!^ =>
+    ! print "before"
+    ! print inert
+    ! print (df.schema (query.run empty_first))
+    ! print "demand"
+    ! print (query.run (query.limit 0n full))
+    ! print "after"

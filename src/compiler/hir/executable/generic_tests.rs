@@ -4136,6 +4136,36 @@ fn native_table_saturation_faults_preserve_operand_effects() {
 }
 
 #[test]
+fn empty_column_results_preserve_contextual_and_symbolic_schema() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/empty-column-result-types.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/empty-column-result-types.stdout"),
+    );
+}
+
+#[test]
+fn retained_query_filters_use_authored_callbacks_at_demand() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/retained-query-filter.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/retained-query-filter.stdout"),
+    );
+}
+
+#[test]
+fn empty_column_and_retained_filter_faults_preserve_authored_order() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/empty-column-result-fault.flx"),
+        b"before\ntable\nsaturate\n",
+        "extension column length does not match table height",
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/retained-query-filter-fault.flx"),
+        b"before\n<function>\n[(note, s) (id, z)]\ndemand\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn residual_optional_and_result_values_preserve_layout_and_laziness() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/residual-optional-results.flx"),

@@ -525,6 +525,18 @@ construction, conversion, and retrieval, including at height zero.
 Tuples and records can carry both a residual-row table and a table
 whose row type is supplied by a checked formal.
 
+An exact `df.extend` producer with literal empty columns can get a
+column type from its caller. When the caller leaves a column type
+unresolved, the VM preserves the producer's type in the empty table
+layout. Schema, description, and count can read that checked table
+through immutable bindings. The operation still checks the input
+height and reports the original fault for an incompatible extension.
+
+A pending `query.filter` can retain a checked named predicate or
+closure while the query row is unresolved. When the query arrives,
+the VM checks the predicate against its concrete row. Materialization
+owns predicate application and preserves the original demand order.
+
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic
 dense functions use the same signature proof. The verifier checks that

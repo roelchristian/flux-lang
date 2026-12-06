@@ -1,0 +1,23 @@
+<< df
+empty:#.{note:s,id:z} := #[]
+other:#.{active:b,id:z} := #[]
+grow(rows:#.{id:z, | ~r}):#.{id:z,column:~t, | ~r} := df.extend .{column := []} rows
+producer(witness:~a, rows:#.{id:z, | ~r}):#.{id:z,producer:~a, | ~r} :=
+    df.extend .{producer := []} rows
+counted(rows:#.{id:z,column:n, | ~r}):[(s,s)] := df.schema rows
+reordered(rows:#.{id:z, | ~r}):#.{id:z,first:~t,second:~u,third:~t, | ~r} :=
+    df.extend .{second := [], third := [], first := []} rows
+prepared:#.{note:s,id:z,column:s} := grow empty
+kept:#.{active:b,id:z,column:?n} := grow other
+columns:#.{note:s,id:z,first:n,second:?s,third:n} := reordered empty
+unresolved := grow empty
+alias := unresolved
+!^ =>
+    ! print "before"
+    ! print (df.schema prepared, df.schema kept)
+    chosen:#.{active:b,id:z,column:?s} := grow other
+    ! print (df.schema chosen, counted (grow other))
+    ! print (df.schema alias, # alias)
+    ! print (.type (df.describe (grow other)))
+    ! print (df.schema (producer 1b empty))
+    ! print (df.schema columns)

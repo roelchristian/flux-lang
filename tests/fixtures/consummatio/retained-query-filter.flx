@@ -1,0 +1,21 @@
+<< df
+<< query
+other:#.{active:b,id:z} := #[]
+live := #[.{note := "first", id := 1z} .{id := 2z, note := "second"}]
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+keep(row:.{id:z, | ~r}):b := > (.id row) 1z
+prepare(threshold:z):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] :=
+    =>
+        selects(row:.{id:z, | ~r}):b := > (.id row) threshold
+        @ filter &selects
+anonymous(threshold:z):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] :=
+    @ filter (\row -> > (.id row) threshold)
+held := (@ filter &keep, prepare 1z, anonymous 1z)
+!^ =>
+    ! print "before"
+    ! print held
+    local := @ filter &keep
+    ! print local
+    ! print (query.run (@ (anonymous 1z) (query.from live)))
+    ! print (df.schema (query.run (@ (prepare 1z) (query.from other))))
+    ! print "after"

@@ -426,6 +426,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/residual-slice-prefixes.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/empty-column-result-types.flx"),
+                0,
+                include_str!("../fixtures/consummatio/empty-column-result-types.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/retained-query-filter.flx"),
+                0,
+                include_str!("../fixtures/consummatio/retained-query-filter.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/residual-optional-results.flx"),
                 0,
                 include_str!("../fixtures/consummatio/residual-optional-results.stdout"),
@@ -1077,6 +1087,22 @@ fn vm_only_qualification_forces_native_table_operands_before_saturation_faults()
         include_str!("../fixtures/consummatio/residual-slice-prefix-fault.flx"),
         b"before\nstart\nsize\n<function>\ntable\n",
         "slice start is one-based",
+    );
+}
+
+#[test]
+fn vm_only_qualification_retains_empty_column_and_query_fault_order() {
+    assert_vm_only_fault(
+        "vm-only-empty-column-result",
+        include_str!("../fixtures/consummatio/empty-column-result-fault.flx"),
+        b"before\ntable\nsaturate\n",
+        "extension column length does not match table height",
+    );
+    assert_vm_only_fault(
+        "vm-only-retained-query-filter",
+        include_str!("../fixtures/consummatio/retained-query-filter-fault.flx"),
+        b"before\n<function>\n[(note, s) (id, z)]\ndemand\n",
+        "division by zero",
     );
 }
 
