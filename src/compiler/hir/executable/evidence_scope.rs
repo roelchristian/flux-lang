@@ -709,6 +709,10 @@ impl EvidenceScopes {
         self.empty_queries.callback_links()
     }
 
+    pub(super) fn empty_query_joins(&self) -> &[EmptyQueryJoin] {
+        self.empty_queries.join_links()
+    }
+
     pub(super) fn empty_query_application(
         &self,
         origin: ExprId,

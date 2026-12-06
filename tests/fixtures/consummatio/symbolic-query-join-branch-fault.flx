@@ -1,0 +1,14 @@
+<< query
+make(unit:()):#.{id:z,value:?~t} :=
+    #[.{id := 3z, value := ?0} .{value := ?0, id := 1z}]
+pick(row:.{id:z,value:?~t}):.{key:z} := .{key := .id row}
+short(table:#.{key:z}):[z] := [8z]
+hazard(row:.{key:z}):z := // 1z (- (.key row) 3z)
+right_key(pair:(.{key:z}, z)):z := .key (.1 pair)
+!^ =>
+    ! print "before"
+    left := query.select &pick (query.from (make ()))
+    right := query.window &short (query.select &pick (query.from (make ())))
+    plan := query.limit 0n (query.join &hazard &right_key left right)
+    ! print (query.run plan)
+    ! print "unreachable"

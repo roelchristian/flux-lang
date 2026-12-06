@@ -167,6 +167,7 @@ impl<'a> Lower<'a> {
                 whole_types: Vec::new(),
                 sources: Vec::new(),
                 empty_query_callbacks: Vec::new(),
+                empty_query_joins: Vec::new(),
             },
             symbols: HashMap::new(),
             globals: HashMap::new(),
@@ -210,6 +211,7 @@ impl<'a> Lower<'a> {
             .collect();
         if let (true, Some(scopes)) = (self.image.generic_calls(), &self.evidence_scopes) {
             self.image.empty_query_callbacks = scopes.empty_query_callbacks().to_vec();
+            self.image.empty_query_joins = scopes.empty_query_joins().to_vec();
         }
         self.image
     }

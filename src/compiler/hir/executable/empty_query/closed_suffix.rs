@@ -188,9 +188,19 @@ mod tests {
 
     #[test]
     fn aggregate_rechecks_the_key_and_summary_as_distinct_callbacks() {
-        let syntax = crate::parser::parse(include_str!(
-            "../../../../../tests/fixtures/consummatio/symbolic-query-aggregate.flx"
-        ))
+        let syntax = crate::parser::parse(
+            r#"<< df
+<< query
+input(unit:()):#.{hole:?~a,id:z} := #[.{hole := ?0, id := 1z}]
+project(row:.{hole:?~a,id:z}):.{id:z} := .{id := .id row}
+key(row:.{id:z}):z := .id row
+summary(group_key:z, group:#.{id:z}):.{key:z,members:n} :=
+    .{key := group_key, members := # group}
+!^ =>
+    plan := query.select &project (query.from (input ()))
+    ! print (query.run (query.aggregate &key &summary plan))
+"#,
+        )
         .unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();

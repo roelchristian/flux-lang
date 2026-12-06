@@ -495,7 +495,7 @@ fn empty_plan_ticket_requires_the_original_empty_callback_free_source() {
     let prepare = |plan: &Rc<Query>, span, depth| {
         let proof = EmptyQueryPlan {
             source: crate::hir::ExprId(0),
-            source_kind: TableValueKind::Empty,
+            anchor: QueryPlanAnchor::Table(TableValueKind::Empty),
             depth,
             last_callback: None,
             output_class: QueryTableClass::Empty,
@@ -555,7 +555,7 @@ fn symbolic_ticket_requires_the_checked_zero_limit_at_its_exact_depth() {
     };
     let proof = EmptyQueryPlan {
         source: crate::hir::ExprId(0),
-        source_kind: TableValueKind::AbsentOptionals,
+        anchor: QueryPlanAnchor::Table(TableValueKind::AbsentOptionals),
         depth: 2,
         last_callback: None,
         output_class: QueryTableClass::Empty,

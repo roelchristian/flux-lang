@@ -1,4 +1,4 @@
-//! Exact unary source plans over certified symbolic tables.
+//! Exact plans over certified symbolic tables and their closed compositions.
 use super::*;
 use std::{
     collections::{HashMap, HashSet},
@@ -10,21 +10,29 @@ mod call_flow;
 mod closed_suffix;
 mod limit_extent;
 mod reshape;
+mod signed_join;
 mod staged_mapper;
 mod tuple_limit;
 pub(crate) use closed_suffix::checked_closed_query_suffix;
+pub(crate) use signed_join::{closed_query_source, EmptyQueryJoin, QueryJoinInput, QueryJoinSite};
 pub(crate) use staged_mapper::EmptyQueryMapperApplication;
 pub(crate) use tuple_limit::EmptyQueryTupleLimit;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EmptyQueryPlan {
     pub(crate) source: ExprId,
-    pub(crate) source_kind: TableValueKind,
+    pub(crate) anchor: QueryPlanAnchor,
     pub(crate) depth: usize,
     pub(crate) last_callback: Option<ExprId>,
     pub(crate) output_class: QueryTableClass,
     /// The first class-changing zero Limit after the last linked stage.
     pub(crate) zero_limit_depth: Option<NonZeroUsize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum QueryPlanAnchor {
+    Table(TableValueKind),
+    Join,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,6 +168,7 @@ enum QueryStageKind {
     Limit,
     StagedLimit(NativePrefixSite),
     TupleLimit(EmptyQueryTupleLimit),
+    Join(signed_join::JoinStage),
     Callback {
         operation: CoreOp,
         mapper: EmptyQueryMapper,
@@ -189,6 +198,7 @@ pub(super) struct EmptyQueries {
     callback_references: HashSet<ExprId>,
     callback_uses: HashMap<ExprId, ExprId>,
     callback_links: Vec<EmptyQueryCallbackStage>,
+    join_links: Vec<EmptyQueryJoin>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     plan_returns: HashMap<ExprId, EmptyQueryReturn>,
@@ -250,7 +260,7 @@ impl EmptyQueries {
                 origin,
                 EmptyQueryPlan {
                     source: origin,
-                    source_kind,
+                    anchor: QueryPlanAnchor::Table(source_kind),
                     depth: 1,
                     last_callback: None,
                     output_class: source_kind.into(),
@@ -282,6 +292,7 @@ impl EmptyQueries {
                     })
                 })
                 .or_else(|| callback_stage(ir, bindings, origin))
+                .or_else(|| signed_join::stage(ir, bindings, origin))
                 .or_else(|| closed_suffix::stage(ir, bindings, origin))
                 .or_else(|| reshape::stage(ir, bindings, scopes, origin, &mut closed_reshape))
                 .or_else(|| {
@@ -309,23 +320,23 @@ impl EmptyQueries {
         }
         let mut calls = call_flow::PlanCalls::derive(source, bindings, scopes, definitions);
         let mut live_mappers = HashMap::new();
+        let mut joins = HashMap::new();
         let mut trace_plans = |calls: &call_flow::PlanCalls<'_>, values: &mut HashMap<_, _>| {
-            let mut traced = HashSet::new();
+            let mut trace = PlanTrace {
+                source,
+                values,
+                stages: &stages,
+                live_mappers: &mut live_mappers,
+                joins: &mut joins,
+                traced: HashSet::new(),
+            };
             for (index, node) in source.arena.iter().enumerate() {
                 if fixed_query(&node.ty) {
-                    trace(
-                        source,
-                        |id| {
-                            calls
-                                .value_edge(id)
-                                .or_else(|| alias_input(source, bindings, id))
-                        },
-                        ExprId(index),
-                        values,
-                        &mut traced,
-                        &stages,
-                        &mut live_mappers,
-                    );
+                    trace.visit(ExprId(index), |id| {
+                        calls
+                            .value_edge(id)
+                            .or_else(|| alias_input(source, bindings, id))
+                    });
                 }
             }
         };
@@ -359,6 +370,11 @@ impl EmptyQueries {
             if let Some(plan) = result.values.get(&origin).copied() {
                 if let Some(stage) = stages.get(&origin) {
                     match stage.kind {
+                        QueryStageKind::Join(_) => {
+                            let proof = joins[&origin];
+                            result.constructors.insert(origin, proof.operation);
+                            result.join_links.push(proof);
+                        }
                         QueryStageKind::Limit => {
                             result.constructors.insert(origin, CoreOp::QueryLimit);
                         }
@@ -555,10 +571,10 @@ impl EmptyQueries {
             });
             let exact_stage = scopes.parents[origin.0].is_some_and(|parent| {
                 let parent = ExprId(parent);
-                result.values.contains_key(&parent)
-                    && stages
-                        .get(&parent)
-                        .is_some_and(|stage| stage.input == origin)
+                result.values.contains_key(&parent) && stages.get(&parent).is_some_and(|stage| {
+                    stage.input == origin
+                        || matches!(stage.kind, QueryStageKind::Join(join) if join.right == origin)
+                })
             });
             let exact_tuple = scopes.parents[origin.0].is_some_and(|bundle| {
                 scopes.parents[bundle].is_some_and(|parent| {
@@ -767,6 +783,10 @@ impl EmptyQueries {
         &self.callback_links
     }
 
+    pub(super) fn join_links(&self) -> &[EmptyQueryJoin] {
+        &self.join_links
+    }
+
     pub(super) fn retains_query(&self, origin: ExprId) -> bool {
         self.values.contains_key(&origin)
     }
@@ -819,76 +839,104 @@ fn fixed_query(ty: &Type) -> bool {
     })
 }
 
-fn trace(
-    source: &HirProgram,
-    value_edge: impl Fn(ExprId) -> Option<ExprId>,
-    mut origin: ExprId,
-    proved: &mut HashMap<ExprId, EmptyQueryPlan>,
-    traced: &mut HashSet<ExprId>,
-    stages: &HashMap<ExprId, QueryStage>,
-    live_mappers: &mut HashMap<(CoreOp, ExprId), bool>,
-) {
-    let mut path = Vec::new();
-    let mut plan = loop {
-        if let Some(plan) = proved.get(&origin).copied() {
-            break plan;
+struct PlanTrace<'a> {
+    source: &'a HirProgram,
+    values: &'a mut HashMap<ExprId, EmptyQueryPlan>,
+    stages: &'a HashMap<ExprId, QueryStage>,
+    live_mappers: &'a mut HashMap<(CoreOp, ExprId), bool>,
+    joins: &'a mut HashMap<ExprId, EmptyQueryJoin>,
+    traced: HashSet<ExprId>,
+}
+
+impl PlanTrace<'_> {
+    fn visit(&mut self, origin: ExprId, value_edge: impl Fn(ExprId) -> Option<ExprId>) {
+        enum Visit {
+            Inspect(ExprId),
+            Compose { origin: ExprId, input: ExprId },
         }
-        // A failed path or a cycle cannot reach a certified source.
-        if !traced.insert(origin) {
-            return;
-        }
-        path.push(origin);
-        if let Some(stage) = stages.get(&origin) {
-            origin = stage.input;
-        } else if let Some(value) = value_edge(origin) {
-            origin = value;
-        } else {
-            return;
-        }
-    };
-    // Each immutable alias shares the same proof. Only a stage extends it.
-    for origin in path.into_iter().rev() {
-        if let Some(stage) = stages.get(&origin) {
-            let Some(depth) = plan.depth.checked_add(1) else {
-                return;
-            };
-            plan.depth = depth;
-            match stage.kind {
-                QueryStageKind::Callback { .. } => {
-                    let Some(output) =
-                        callback_output(source, origin, stage, plan.output_class, live_mappers)
-                    else {
-                        return;
-                    };
-                    plan.output_class = output;
-                    plan.last_callback = Some(origin);
-                    plan.zero_limit_depth = None;
-                }
-                QueryStageKind::Reshape { output, .. } => {
-                    plan.output_class = output.output(plan.output_class);
-                    plan.last_callback = Some(origin);
-                    plan.zero_limit_depth = None;
-                }
-                QueryStageKind::ClosedUnary { .. } => {
-                    if plan.output_class == QueryTableClass::AbsentOptionals {
-                        return;
+
+        let mut path = vec![Visit::Inspect(origin)];
+        while let Some(next) = path.pop() {
+            match next {
+                Visit::Inspect(origin) => {
+                    if self.values.contains_key(&origin) || !self.traced.insert(origin) {
+                        continue;
                     }
-                    plan.last_callback = Some(origin);
-                    plan.zero_limit_depth = None;
+                    let stage = self.stages.get(&origin);
+                    let Some(input) = stage
+                        .map(|stage| stage.input)
+                        .or_else(|| value_edge(origin))
+                    else {
+                        continue;
+                    };
+                    path.push(Visit::Compose { origin, input });
+                    if let Some(QueryStageKind::Join(join)) = stage.map(|stage| stage.kind) {
+                        path.push(Visit::Inspect(join.right));
+                    }
+                    path.push(Visit::Inspect(input));
                 }
-                QueryStageKind::Limit
-                | QueryStageKind::StagedLimit(_)
-                | QueryStageKind::TupleLimit(_) => {
-                    if plan.output_class != QueryTableClass::Empty
-                        && limit_extent::is_authored_zero(source, origin, stage.kind)
-                    {
-                        plan.output_class = QueryTableClass::Empty;
-                        plan.zero_limit_depth = NonZeroUsize::new(depth);
+                Visit::Compose { origin, input } => {
+                    if let Some(plan) = self.compose(origin, input) {
+                        self.values.insert(origin, plan);
                     }
                 }
             }
         }
-        proved.insert(origin, plan);
+    }
+
+    fn compose(&mut self, origin: ExprId, input: ExprId) -> Option<EmptyQueryPlan> {
+        let stage = self.stages.get(&origin);
+        if let Some(QueryStageKind::Join(join)) = stage.map(|stage| stage.kind) {
+            let proof = join.prove(origin, input, self.values)?;
+            self.joins.insert(origin, proof);
+            return Some(EmptyQueryPlan {
+                source: origin,
+                anchor: QueryPlanAnchor::Join,
+                depth: proof.depth,
+                last_callback: None,
+                output_class: QueryTableClass::Closed,
+                zero_limit_depth: None,
+            });
+        }
+        let mut plan = *self.values.get(&input)?;
+        let Some(stage) = stage else {
+            return Some(plan);
+        };
+        plan.depth = plan.depth.checked_add(1)?;
+        match stage.kind {
+            QueryStageKind::Callback { .. } => {
+                plan.output_class = callback_output(
+                    self.source,
+                    origin,
+                    stage,
+                    plan.output_class,
+                    self.live_mappers,
+                )?;
+            }
+            QueryStageKind::Reshape { output, .. } => {
+                plan.output_class = output.output(plan.output_class);
+            }
+            QueryStageKind::ClosedUnary { .. } => {
+                if plan.output_class == QueryTableClass::AbsentOptionals {
+                    return None;
+                }
+            }
+            QueryStageKind::Limit
+            | QueryStageKind::StagedLimit(_)
+            | QueryStageKind::TupleLimit(_) => {
+                if plan.output_class != QueryTableClass::Empty
+                    && limit_extent::is_authored_zero(self.source, origin, stage.kind)
+                {
+                    plan.output_class = QueryTableClass::Empty;
+                    plan.zero_limit_depth = NonZeroUsize::new(plan.depth);
+                }
+                return Some(plan);
+            }
+            QueryStageKind::Join(_) => unreachable!("binary plan already checked"),
+        }
+        plan.last_callback = Some(origin);
+        plan.zero_limit_depth = None;
+        Some(plan)
     }
 }
 
@@ -1244,6 +1292,9 @@ pub(super) fn constructor_kernel(
             callback_signature(ir, origin).is_some_and(|(actual, ..)| actual == operation)
         }
         CoreOp::QueryReshape => reshape::signature(ir, origin).is_some(),
+        CoreOp::QueryJoin | CoreOp::QueryLeft | CoreOp::QuerySemi | CoreOp::QueryAnti => {
+            QueryJoinSite::check(ir, origin).is_some_and(|site| site.operation == operation)
+        }
         CoreOp::QueryDistinct
         | CoreOp::QuerySort
         | CoreOp::QuerySortAsc
@@ -1358,7 +1409,7 @@ info := @ alias (query.limit 3n plan)
                     reference,
                     operation,
                     EmptyQueryPlan {
-                        source_kind: TableValueKind::AbsentOptionals,
+                        anchor: QueryPlanAnchor::Table(TableValueKind::AbsentOptionals),
                         ..plan
                     },
                 ),
@@ -1412,8 +1463,14 @@ same(rows:#.{tag:s,value:~t}):#.{tag:s,value:~t} := rows
         else {
             panic!("expected independently verified Run and Profile");
         };
-        assert_eq!(reshape.source_kind, TableValueKind::Empty);
-        assert_eq!(live.source_kind, TableValueKind::AbsentOptionals);
+        assert_eq!(
+            reshape.anchor,
+            QueryPlanAnchor::Table(TableValueKind::Empty)
+        );
+        assert_eq!(
+            live.anchor,
+            QueryPlanAnchor::Table(TableValueKind::AbsentOptionals)
+        );
         assert_ne!(live.last_callback, reshape.last_callback);
         image.sites[profile].empty_query_application = Some(EmptyQueryApplication::Terminal {
             reference,

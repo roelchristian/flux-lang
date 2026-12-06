@@ -1,9 +1,18 @@
 //! Checked binary query demand. Admission memoizes identity, while execution
 //! visits each occurrence in the original left-to-right order.
 use super::*;
-use crate::hir_eval::{
-    joins::JoinCursor,
-    resources::{TrackedMap, TrackedVec},
+use crate::{
+    hir::{
+        executable::{
+            closed_query_source, signature_instance_in, EmptyQueryJoin, ExecutableModule,
+            QueryJoinInput, QueryJoinSite,
+        },
+        ExecutionIr, ExprId, HirProgram,
+    },
+    hir_eval::{
+        joins::JoinCursor,
+        resources::{TrackedMap, TrackedVec},
+    },
 };
 
 pub(in crate::hir_eval) enum GraphAdmission {
@@ -20,6 +29,226 @@ struct Capacity {
 enum Walk<'a> {
     Enter(&'a Query),
     Leave(&'a Query, [Option<&'a Mapper>; 2]),
+}
+
+type CertifiedStages = TrackedMap<*const Query, Option<SymbolicStage>>;
+
+fn mark_stage(
+    stages: &mut CertifiedStages,
+    node: &Child,
+    stage: Option<SymbolicStage>,
+    span: Span,
+) -> R<bool> {
+    let address = Rc::as_ptr(node);
+    if let Some(previous) = stages.get(&address) {
+        return Ok(*previous == stage);
+    }
+    stages
+        .try_insert(address, stage)
+        .map_err(|why| error(span, why))?;
+    Ok(true)
+}
+
+/// The graph is immutable once admitted. Only these symbolic nodes need
+/// special execution tags. The cursor still schedules every edge occurrence.
+pub(super) struct SymbolicGraph {
+    stages: CertifiedStages,
+    _memory: resources::MemoryReservation,
+}
+
+impl SymbolicGraph {
+    pub(super) fn stage(&self, node: &Child) -> Option<SymbolicStage> {
+        self.stages.get(&Rc::as_ptr(node)).copied().flatten()
+    }
+}
+
+pub(super) fn prepare_symbolic(
+    input: &Child,
+    row: &Type,
+    proof: EmptyQueryPlan,
+    program: &HirProgram,
+    image: &ExecutableModule,
+) -> R<Option<SymbolicTicket>> {
+    let Some(stages) = verify_frontiers(input, row, proof, program, image)? else {
+        return Ok(None);
+    };
+    let GraphAdmission::Owned(ticket) =
+        Ticket::prepare_graph_with(input, row, program, &mut |_, _, _| false, Some(&stages))?
+    else {
+        return Ok(None);
+    };
+    let memory =
+        resources::reserve_for::<SymbolicGraph>(1).map_err(|why| error(input.span, why))?;
+    Ok(Some(SymbolicTicket {
+        ticket,
+        entries: SymbolicEntries::Graph(Rc::new(SymbolicGraph {
+            stages,
+            _memory: memory,
+        })),
+    }))
+}
+
+fn verify_frontiers(
+    input: &Child,
+    row: &Type,
+    proof: EmptyQueryPlan,
+    program: &HirProgram,
+    image: &ExecutableModule,
+) -> R<Option<CertifiedStages>> {
+    let mut stages = CertifiedStages::default();
+    let mut roots = TrackedMap::<*const Query, EmptyQueryPlan>::default();
+    let mut joins = TrackedMap::<*const Query, EmptyQueryJoin>::default();
+    let mut walk = TrackedVec::new();
+    let alloc = |why| error(input.span, why);
+    walk.try_push((input, row, QueryJoinInput::Signed(proof)))
+        .map_err(alloc)?;
+    while let Some((node, row, proof)) = walk.pop() {
+        if !signature_instance_in(Some(program), row, &node.row)
+            || !signature_instance_in(Some(program), &node.row, row)
+        {
+            return Ok(None);
+        }
+        let proof = match proof {
+            QueryJoinInput::OrdinarySource(origin) => {
+                if !ordinary_source(node, origin, program) {
+                    return Ok(None);
+                }
+                continue;
+            }
+            QueryJoinInput::Signed(proof) => proof,
+        };
+        if let Some(previous) = roots.get(&Rc::as_ptr(node)) {
+            if *previous != proof {
+                return Ok(None);
+            }
+            continue;
+        }
+        roots.try_insert(Rc::as_ptr(node), proof).map_err(alloc)?;
+        let (anchor, join) = match proof.anchor {
+            QueryPlanAnchor::Table(kind) => ((1, kind.into()), None),
+            QueryPlanAnchor::Join => {
+                let Some(proof) = image.empty_query_join(proof.source) else {
+                    return Ok(None);
+                };
+                ((proof.depth, QueryTableClass::Closed), Some(proof))
+            }
+        };
+        let Some((base, execution)) =
+            checked_symbolic_spine(node, row, proof, anchor, program, &|id| {
+                image.empty_query_callback(id)
+            })
+        else {
+            return Ok(None);
+        };
+        let mut cursor = node;
+        while !Rc::ptr_eq(cursor, base) {
+            let stage = Some(execution[usize::from(cursor.depth) - 1]);
+            if !mark_stage(&mut stages, cursor, stage, input.span)? {
+                return Ok(None);
+            }
+            cursor = cursor.kind.children()[0].expect("checked symbolic spine");
+        }
+        if !mark_stage(&mut stages, base, None, input.span)? {
+            return Ok(None);
+        }
+        if let Some(join) = join {
+            if let Some(previous) = joins.get(&Rc::as_ptr(base)) {
+                if *previous != join {
+                    return Ok(None);
+                }
+                continue;
+            }
+            joins.try_insert(Rc::as_ptr(base), join).map_err(alloc)?;
+            let Some(inputs) = checked_signed_join(base, join, program) else {
+                return Ok(None);
+            };
+            for (child, row, proof) in inputs.into_iter().rev() {
+                walk.try_push((child, row, proof)).map_err(alloc)?;
+            }
+        } else {
+            let QueryPlanAnchor::Table(kind) = proof.anchor else {
+                unreachable!("source anchor has table kind");
+            };
+            let Some((authored_row, span)) = authored_symbolic_source(program, proof.source) else {
+                return Ok(None);
+            };
+            if !checked_symbolic_source(base, authored_row, span, kind, program) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(stages))
+}
+
+fn ordinary_source(node: &Query, origin: ExprId, program: &HirProgram) -> bool {
+    let Some(authored) = program.arena.get(origin.0) else {
+        return false;
+    };
+    closed_query_source(ExecutionIr::from_prepared(program), origin)
+        && authored.span == node.span
+        && authored
+            .ty
+            .query_row()
+            .is_some_and(|row| equivalent_type(row, &node.row))
+        && matches!(&node.kind, Plan::Source(_))
+}
+
+fn checked_signed_join<'a>(
+    node: &'a Query,
+    proof: EmptyQueryJoin,
+    program: &'a HirProgram,
+) -> Option<[(&'a Child, &'a Type, QueryJoinInput); 2]> {
+    let site = QueryJoinSite::check(ExecutionIr::from_prepared(program), proof.origin)?;
+    let authored = program.node(proof.origin);
+    let Plan::Join {
+        op,
+        left_key,
+        right_key,
+        left,
+        right,
+    } = &node.kind
+    else {
+        return None;
+    };
+    let eager = match proof.operation {
+        CoreOp::QueryJoin => CoreOp::InnerJoin,
+        CoreOp::QueryLeft => CoreOp::LeftJoin,
+        CoreOp::QuerySemi => CoreOp::SemiJoin,
+        CoreOp::QueryAnti => CoreOp::AntiJoin,
+        _ => return None,
+    };
+    if eager != *op
+        || site.operation != proof.operation
+        || authored.span != node.span
+        || usize::from(node.depth) != proof.depth
+        || !closed_row(&node.row)
+        || !closed_row(&left.row)
+        || !closed_row(&right.row)
+        || !equivalent_type(authored.ty.query_row()?, &node.row)
+        || !schema_matches_row(program, &node.row, node.schema())
+        || !checked_join(node)
+        || !proof
+            .inputs
+            .iter()
+            .any(|input| matches!(input, QueryJoinInput::Signed(_)))
+    {
+        return None;
+    }
+    let authorized = |index: usize, mapper: &Mapper| {
+        let ty = &program.node(site.callbacks[index]).ty;
+        closed_row(&mapper.ty)
+            && equivalent_type(ty, &mapper.ty)
+            && matches_symbolic_mapper(program, proof.mappers[index], &mapper.callback, &mapper.ty)
+    };
+    let child_row = |index: usize| program.node(site.inputs[index]).ty.query_row();
+    if !authorized(0, left_key) || !authorized(1, right_key) {
+        return None;
+    }
+    let [left_proof, right_proof] = proof.inputs;
+    Some([
+        (left, child_row(0)?, left_proof),
+        (right, child_row(1)?, right_proof),
+    ])
 }
 
 fn checked_join(node: &Query) -> bool {
@@ -97,6 +326,16 @@ impl Ticket {
         program: &crate::hir::HirProgram,
         check: &mut CallbackProof<'_>,
     ) -> R<GraphAdmission> {
+        Self::prepare_graph_with(input, row, program, check, None)
+    }
+
+    fn prepare_graph_with(
+        input: &Rc<Query>,
+        row: &Type,
+        program: &crate::hir::HirProgram,
+        check: &mut CallbackProof<'_>,
+        symbolic: Option<&CertifiedStages>,
+    ) -> R<GraphAdmission> {
         use GraphAdmission::{Invalid, Owned};
         if !equivalent_type(&input.row, row) || input.depth > resources::limits().max_depth {
             return Ok(Invalid);
@@ -119,13 +358,19 @@ impl Ticket {
                         left.map_or(0, |v| v.depth)
                             .max(right.map_or(0, |v| v.depth)),
                     );
+                    let signed = symbolic
+                        .is_some_and(|stages| stages.get(&(node as *const Query)).is_some());
                     if usize::from(node.depth) != depth
-                        || node.row.find_map(Type::variable_id).is_some()
-                        || !schema_matches_row(program, &node.row, node.schema.as_ref())
+                        || !signed
+                            && (node.row.find_map(Type::variable_id).is_some()
+                                || !schema_matches_row(program, &node.row, node.schema.as_ref()))
                     {
                         return Ok(Invalid);
                     }
+                    // Signed callbacks were already checked against their exact
+                    // authored origins and live lexical callable descriptors.
                     let mappers = match &node.kind {
+                        _ if signed => [None, None],
                         Plan::Aggregate(key, summarize, _) => {
                             if !checked_aggregate(node) {
                                 return Ok(Invalid);
