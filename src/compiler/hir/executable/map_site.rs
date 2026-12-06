@@ -474,16 +474,23 @@ pub(super) fn leaf_reference(
             {
                 return false;
             }
-            NativeCallableContract::admit_reference(
-                Some(source),
-                op,
-                &node.ty,
-                node.table_schema.as_deref(),
-                true,
-            )
-            .is_some_and(|contract| {
-                complete_demand || contract != NativeCallableContract::LiftedMath
-            }) || StreamSite::fold_reference(op, &node.ty).is_some()
+            // A retained scalar arithmetic template needs the lexical or
+            // declaration witness before it can be used in a complete image.
+            let numeric_template = complete_demand
+                && matches!(op, CoreOp::Add | CoreOp::Sub | CoreOp::Mul)
+                && matches!(&node.ty, Type::Fun(input, _) if matches!(input.as_ref(), Type::Var(_)));
+            !numeric_template
+                && NativeCallableContract::admit_reference(
+                    Some(source),
+                    op,
+                    &node.ty,
+                    node.table_schema.as_deref(),
+                    true,
+                )
+                .is_some_and(|contract| {
+                    complete_demand || contract != NativeCallableContract::LiftedMath
+                })
+                || StreamSite::fold_reference(op, &node.ty).is_some()
                 || complete_demand
                     && (lexical.is_some_and(|(scopes, body)| {
                         scopes.local_numeric_reference(origin)

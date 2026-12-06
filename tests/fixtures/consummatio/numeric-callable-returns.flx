@@ -1,0 +1,11 @@
+pair => @, (@, @= & @* + . . _) _
+labeled(tag) := .{ tag := tag, multiply := &* }
+maybe(dummy: ()) := ?1 &+
+
+early : ((z -> z, z), z) := pair 3z 4z
+
+!^ =>
+    ! print (@ (.1 (.1 early)) 5z, .2 (.1 early), .2 early)
+    output := labeled "record"
+    ! print (.tag output, @@ (.multiply output) (3z, 4z))
+    ! print (@@ (?! (maybe ())) (2.5d, 4.0d))

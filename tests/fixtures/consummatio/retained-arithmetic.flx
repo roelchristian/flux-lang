@@ -1,0 +1,10 @@
+add := &+
+deduct := &-
+multiply := &*
+alias := multiply
+prepared := @@ add (4z, 5z)
+
+!^ =>
+    local := &+
+    ! print (prepared, @@ add (1.25d, 2.5d), @ (@ local 3z) 7z)
+    ! print (@@ deduct (5z, 2z), @@ alias (2.5d, 4.0d), @@ multiply (2q, 3q))
