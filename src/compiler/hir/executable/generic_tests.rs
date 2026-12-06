@@ -1253,6 +1253,90 @@ fn first_class_optional_sequences_require_matching_payloads_and_absent_schema() 
 }
 
 #[test]
+fn first_class_geometry_preserves_rectangularity_and_section_faults() {
+    for (expression, diagnostic) in [
+        (
+            "@ &|: [[1z 2z] [3z]]",
+            "transpose requires a rectangular sequence",
+        ),
+        (
+            "@@ &arr.sect ([0n 1n], [1n 1n], form [2n 2n] [1z 2z 3z 4z])",
+            "arr.sect starts must be one-based",
+        ),
+    ] {
+        let script = format!("<< arr\n!^ =>\n    ! print \"before\"\n    ! print ({expression})\n");
+        let syntax = parser::parse(&script).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let error = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                        )
+                    })
+                    .unwrap_err();
+                (error, output)
+            };
+            let hir = run(ExecutionBackend::Hir);
+            assert_eq!(hir.1, b"before\n");
+            assert!(hir.0.message.contains(diagnostic), "{}", hir.0);
+            assert_eq!(run(ExecutionBackend::Vm), hir);
+        }
+    }
+}
+
+#[test]
+fn first_class_geometry_requires_exact_dimensions_payloads_and_no_table_layout() {
+    let source = Type::dense_array(Type::Prim(Prim::Z));
+    let dimensions = Type::Seq(Box::new(Type::Prim(Prim::N)));
+    let unary = |output| Type::Fun(Box::new(source.clone()), Box::new(output));
+    let section = |counts, output| {
+        Type::Fun(
+            Box::new(dimensions.clone()),
+            Box::new(Type::Fun(Box::new(counts), Box::new(unary(output)))),
+        )
+    };
+    let foreign = Type::dense_array(Type::Prim(Prim::B));
+    let good = section(dimensions.clone(), source.clone());
+    assert_eq!(
+        NativeCallableContract::admit(CoreOp::ArraySection, &good, false),
+        Some(NativeCallableContract::ValueTransport)
+    );
+    assert!(NativeCallableContract::admit(
+        CoreOp::ArraySection,
+        &section(dimensions.clone(), foreign.clone()),
+        false,
+    )
+    .is_none());
+    assert!(NativeCallableContract::admit(
+        CoreOp::ArraySection,
+        &section(Type::Seq(Box::new(Type::Prim(Prim::Z))), source.clone()),
+        false,
+    )
+    .is_none());
+    assert!(NativeCallableContract::admit(CoreOp::Transpose, &unary(foreign), false).is_none());
+    assert!(NativeCallableContract::admit(CoreOp::ArrayRavel, &unary(dimensions), false).is_none());
+    let layout = crate::hir::TableSchema::Positional(vec![Type::Prim(Prim::Z)]);
+    assert!(NativeCallableContract::admit_reference(
+        None,
+        CoreOp::ArraySection,
+        &good,
+        Some(&layout),
+        false,
+    )
+    .is_none());
+}
+
+#[test]
 fn first_class_collection_assembly_preserves_orders_and_generic_payloads() {
     compare_instances(
         r#"

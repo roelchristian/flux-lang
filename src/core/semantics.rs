@@ -257,6 +257,10 @@ fn callback_free(op: CoreOp) -> bool {
             | Concat
             | Extend
             | Reverse
+            | Transpose
+            | ArraySection
+            | ArrayShape
+            | ArrayRavel
             | TableSchemaInfo
             | TableDescribeInfo
             | Fill

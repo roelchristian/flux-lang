@@ -1830,20 +1830,47 @@ fn closed_dense_view(
         return false;
     }
     let ty = |id| &ir.program().node(id).ty;
-    let dimensions = |id| matches!(ty(id), Type::Seq(n) if **n == Type::Prim(Prim::N));
-    let input = match (call.operation(), call.operands()) {
-        (CoreOp::Transpose, [input]) => *input,
-        (CoreOp::ArraySection, [starts, counts, input])
-            if dimensions(*starts) && dimensions(*counts) =>
-        {
-            *input
+    if !matches!(source.ty.array_element(), Some(Type::Prim(_))) {
+        return false;
+    }
+    match (call.operation(), call.operands()) {
+        (CoreOp::Transpose, [input]) => {
+            geometry_signature(call.operation(), &[ty(*input)], &source.ty)
         }
-        _ => return false,
+        (CoreOp::ArraySection, [starts, counts, input]) => geometry_signature(
+            call.operation(),
+            &[ty(*starts), ty(*counts), ty(*input)],
+            &source.ty,
+        ),
+        _ => false,
+    }
+}
+
+pub(super) fn geometry_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    let same_dense = |input: &Type| {
+        input
+            .array_element()
+            .zip(output.array_element())
+            .is_some_and(|(before, after)| {
+                matches!(before, Type::Var(_) | Type::Prim(_)) && before == after
+            })
     };
-    ty(input)
-        .array_element()
-        .zip(source.ty.array_element())
-        .is_some_and(|(before, after)| matches!(before, Type::Prim(_)) && before == after)
+    let dimensions = |ty: &Type| matches!(ty, Type::Seq(n) if **n == Type::Prim(Prim::N));
+    match (operation, inputs) {
+        (CoreOp::Transpose, [input]) => {
+            tabular_transport::sequence_transpose_signature(input, output) || same_dense(input)
+        }
+        (CoreOp::ArraySection, [starts, counts, input]) => {
+            dimensions(starts) && dimensions(counts) && same_dense(input)
+        }
+        (CoreOp::ArrayShape | CoreOp::ArrayRavel, [input]) => {
+            input.array_element().is_some_and(|item| {
+                matches!(item, Type::Var(_) | Type::Prim(_))
+                    && dense_read_signature(operation, item, output)
+            })
+        }
+        _ => false,
+    }
 }
 
 /// Register compatibility is not enough: prove the exact carrier and

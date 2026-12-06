@@ -515,6 +515,10 @@ pub(super) fn leaf_reference(
                         | CoreOp::Extend
                         | CoreOp::TableFrom
                         | CoreOp::Reverse
+                        | CoreOp::Transpose
+                        | CoreOp::ArraySection
+                        | CoreOp::ArrayShape
+                        | CoreOp::ArrayRavel
                 )
             {
                 return false;
