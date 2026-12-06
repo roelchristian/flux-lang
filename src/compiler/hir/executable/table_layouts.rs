@@ -4,11 +4,12 @@ use super::super::kernel_call::tabular_transport::{
     structural_table_row, EmptyExtension, TableMaterializer,
 };
 use super::native_prefix::remaining_type;
-use super::table_operand::{checked_arguments, TableOperandProof};
+use super::table_operand::{checked_arguments, checked_arguments_with, TableOperandProof};
 use super::*;
 use std::collections::{HashMap, HashSet};
 
 mod deferred;
+mod unused_formals;
 
 #[derive(Default)]
 pub(super) struct TableLayouts {
@@ -22,6 +23,7 @@ pub(super) struct TableLayouts {
     values: HashMap<ExprId, TableValueKind>,
     rejected: HashSet<ExprId>,
     deferred: deferred::DeferredExtensions,
+    unused_formals: HashMap<ExprId, HashSet<u32>>,
 }
 
 impl TableLayouts {
@@ -34,12 +36,13 @@ impl TableLayouts {
         operands: &mut TableOperandProof<'_>,
     ) -> Self {
         let ir = ExecutionIr::from_prepared(source);
-        let producers: HashMap<_, _> = definitions
+        let mut producers: HashMap<_, _> = definitions
             .iter()
             .filter_map(|&def| {
                 prove_producer(ir, bindings, scopes, operands, def).map(|proof| (def.body, proof))
             })
             .collect();
+        unused_formals::record(source, scopes, &mut producers);
         let mut result = Self::default();
         for proof in producers.values() {
             match proof.layout {
@@ -155,7 +158,7 @@ impl TableLayouts {
                 ExprKind::Call(_, args) if args.len() == def.formals.len() => {
                     if !proof.closures.is_empty() {
                         if result.deferred.site(origin).is_none()
-                            && !(checked_arguments(source, scopes, origin, &def.scheme.ty, args)
+                            && !(proof.checked_factory_arguments(source, scopes, origin, args)
                                 && scopes.witnessed_native_operand(origin, &node.ty))
                         {
                             result.rejected.insert(origin);
@@ -225,6 +228,12 @@ impl TableLayouts {
             }
         }
         result.check_reference_uses(source, bindings, scopes, definitions);
+        result.unused_formals = producers
+            .into_iter()
+            .filter_map(|(origin, producer)| {
+                (!producer.unused_formals.is_empty()).then_some((origin, producer.unused_formals))
+            })
+            .collect();
         result
     }
 
@@ -315,8 +324,17 @@ impl TableLayouts {
         self.deferred.retains(origin)
     }
 
-    pub(super) fn vacant_capture(&self, body: ExprId, variable: u32) -> bool {
+    pub(super) fn omits_ordinary_capture(
+        &self,
+        body: ExprId,
+        owner: ExprId,
+        variable: u32,
+    ) -> bool {
         self.deferred.vacant_capture(body, variable)
+            || self
+                .unused_formals
+                .get(&owner)
+                .is_some_and(|variables| variables.contains(&variable))
     }
 
     pub(super) fn extension_return(&self, origin: ExprId) -> Option<ExprId> {
@@ -395,6 +413,30 @@ struct TableProducer<'a> {
     origin: ExprId,
     layout: ProducerLayout<'a>,
     closures: Vec<ReturnedClosure>,
+    unused_formals: HashSet<u32>,
+}
+
+impl TableProducer<'_> {
+    fn checked_factory_arguments(
+        &self,
+        source: &HirProgram,
+        scopes: &evidence_scope::EvidenceScopes,
+        origin: ExprId,
+        args: &[ExprId],
+    ) -> bool {
+        checked_arguments_with(
+            source,
+            origin,
+            &self.definition.scheme.ty,
+            args,
+            |formal, argument| {
+                scopes.witnessed_native_operand(origin, &source.node(argument).ty)
+                    || unused_formals::optional_variable(formal)
+                        .is_some_and(|variable| self.unused_formals.contains(&variable))
+                        && unused_formals::authored_absence(source, argument)
+            },
+        )
+    }
 }
 
 fn prove_producer<'a>(
@@ -456,6 +498,7 @@ fn prove_producer<'a>(
             origin,
             layout: ProducerLayout::Materializer(proof, kind),
             closures,
+            unused_formals: HashSet::new(),
         });
     }
     let proof = EmptyExtension::at(ir, origin)?;
@@ -488,6 +531,7 @@ fn prove_producer<'a>(
         origin,
         layout: ProducerLayout::Extension(proof),
         closures,
+        unused_formals: HashSet::new(),
     })
 }
 

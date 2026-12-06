@@ -823,7 +823,11 @@ impl EvidenceScopes {
         while let Some(index) = current {
             let scope = self.scopes.get(index)?;
             for &variable in &scope.variables {
-                if seen.insert(variable) && !self.table_layouts.vacant_capture(body, variable) {
+                if seen.insert(variable)
+                    && !self
+                        .table_layouts
+                        .omits_ordinary_capture(body, scope.owner, variable)
+                {
                     captures.push(TypeEvidenceCapture {
                         owner: scope.owner,
                         variable,

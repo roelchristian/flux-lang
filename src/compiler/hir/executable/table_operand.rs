@@ -347,19 +347,32 @@ pub(super) fn checked_arguments(
     declared: &Type,
     args: &[ExprId],
 ) -> bool {
+    checked_arguments_with(source, origin, declared, args, |_, argument| {
+        scopes.witnessed_native_operand(origin, &source.node(argument).ty)
+    })
+}
+
+pub(super) fn checked_arguments_with(
+    source: &HirProgram,
+    origin: ExprId,
+    mut declared: &Type,
+    args: &[ExprId],
+    mut permits: impl FnMut(&Type, ExprId) -> bool,
+) -> bool {
     let node = source.node(origin);
     let mut signature = node.callee_type.as_ref().unwrap_or(declared);
     if node.lift_mode.is_some() || !signature_instance_in(Some(source), declared, signature) {
         return false;
     }
-    for argument in args {
-        let Type::Fun(input, result) = signature else {
+    for &argument in args {
+        let (Type::Fun(formal, declared_result), Type::Fun(input, result)) = (declared, signature)
+        else {
             return false;
         };
-        let actual = &source.node(*argument).ty;
-        if !equivalent_type(input, actual) || !scopes.witnessed_native_operand(origin, actual) {
+        if !equivalent_type(input, &source.node(argument).ty) || !permits(formal, argument) {
             return false;
         }
+        declared = declared_result;
         signature = result;
     }
     equivalent_type(signature, &node.ty)
