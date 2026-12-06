@@ -191,7 +191,10 @@ impl SeededGraph {
             }
             Callee::Direct(target) => edge(target),
             Callee::Shaped(site) => edge(site.target),
-            Callee::Scalar(_) | Callee::Native(_) | Callee::ScalarLift(_) => {}
+            Callee::Scalar(_)
+            | Callee::Native(_)
+            | Callee::ScalarLift(_)
+            | Callee::NativePrefix(_) => {}
         }
         valid
     }

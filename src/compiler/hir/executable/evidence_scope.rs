@@ -46,6 +46,7 @@ pub(super) struct EvidenceScopes {
     used_rows: HashMap<ExprId, BTreeSet<u32>>,
     local_values: HashMap<ExprId, LocalValueTemplate>,
     native_templates: HashSet<ExprId>,
+    native_prefixes: native_prefix::NativePrefixes,
 }
 
 impl EvidenceScopes {
@@ -142,6 +143,7 @@ impl EvidenceScopes {
         let mut value_schemes = HashMap::new();
         let mut local_values = HashMap::new();
         let mut native_templates = HashSet::new();
+        let mut generalized_values = HashSet::new();
         let mut returned_extensions = HashMap::new();
         let local_definitions = source.arena.iter().flat_map(|node| {
             let steps = match &node.kind {
@@ -161,6 +163,12 @@ impl EvidenceScopes {
                 native_templates.insert(def.body);
             }
             if def.formals.is_empty() {
+                if !def.scheme.vars.is_empty()
+                    || !def.scheme.constraints.is_empty()
+                    || !def.scheme.row_lacks.is_empty()
+                {
+                    generalized_values.insert(def.body);
+                }
                 let closure = scalar_evidence::closure_block(source, def);
                 if !global && startup::initializer_template(source, def) {
                     let kind = if scalar_evidence::numeric_reference_definition(
@@ -394,7 +402,10 @@ impl EvidenceScopes {
             used_rows: HashMap::new(),
             local_values,
             native_templates,
+            native_prefixes: Default::default(),
         };
+        result.native_prefixes =
+            native_prefix::NativePrefixes::derive(source, bindings, &result, &generalized_values);
         result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
         Some(result)
@@ -537,7 +548,7 @@ impl EvidenceScopes {
     }
 
     pub(super) fn local_value(&self, origin: ExprId) -> bool {
-        self.local_values.contains_key(&origin)
+        self.local_values.contains_key(&origin) || self.native_prefixes.retains(origin)
     }
 
     pub(super) fn local_native_reference(&self, origin: ExprId) -> bool {
@@ -549,6 +560,43 @@ impl EvidenceScopes {
 
     pub(super) fn native_template(&self, origin: ExprId) -> bool {
         self.native_templates.contains(&origin)
+    }
+
+    pub(super) fn native_templates(&self) -> impl Iterator<Item = ExprId> + '_ {
+        self.native_templates.iter().copied()
+    }
+
+    pub(super) fn witnessed_native_operand(&self, origin: ExprId, ty: &Type) -> bool {
+        ty.find_map(|part| match part {
+            Type::Record(row) => row.tail.and_then(|id| {
+                (!self.row_exclusions(origin, id).is_some_and(|excludes| {
+                    row.fields.iter().all(|(name, _)| excludes.contains(name))
+                }))
+                .then_some(())
+            }),
+            Type::Var(id) => (!self.formal_type(origin, *id)).then_some(()),
+            _ => part.constructor_variable_id().map(|_| ()),
+        })
+        .is_none()
+    }
+
+    pub(super) fn native_prefix_site(&self, origin: ExprId) -> Option<NativePrefixSite> {
+        self.native_prefixes.site(origin)
+    }
+
+    pub(super) fn native_prefix_return(&self, origin: ExprId, callee: Callee) -> Option<ExprId> {
+        if !matches!(callee, Callee::Direct(_)) {
+            return None;
+        }
+        self.native_prefixes.prefix_template(origin)
+    }
+
+    pub(super) fn checked_native_prefix_return(
+        &self,
+        source: &HirProgram,
+        def: &Definition,
+    ) -> bool {
+        self.native_prefixes.checked_return(source, def)
     }
 
     /// A reused numeric variable ID gets its authority from its nearest binder.

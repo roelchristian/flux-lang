@@ -503,6 +503,12 @@ a table constructor whose fresh row comes from the constructor's later
 argument. Qualification covers interleaved captures, ordinary field
 types, eager bindings, partial applications, and typed empty layouts.
 
+Strict execution can retain a checked argument for a native function
+whose future row is still open. The verifier ties each partial
+application to its authored reference. When a later call supplies the
+row, the VM checks the full signature and layout against that
+reference and the retained argument before invoking the kernel.
+
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic
 dense functions use the same signature proof. The verifier checks that

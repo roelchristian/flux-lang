@@ -7,7 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-residual-prefix-entry.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-residual-optional-entry.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -408,6 +408,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/residual-extension-callables.flx"),
                 0,
                 include_str!("../fixtures/consummatio/residual-extension-callables.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/residual-native-prefixes.flx"),
+                0,
+                include_str!("../fixtures/consummatio/residual-native-prefixes.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/deferred-plan-references.flx"),
@@ -1025,6 +1030,31 @@ fn assert_owned_examples(entries: &[&str]) {
             );
             assert_eq!(output.stdout, expected.as_bytes(), "{entry}");
         }
+    }
+}
+
+#[test]
+fn vm_only_qualification_retains_prefix_effects_before_the_late_extension_fault() {
+    let directory = TempDir::with_script(
+        "vm-only-residual-native-prefix",
+        "prefix.flx",
+        include_str!("../fixtures/consummatio/residual-native-prefix-fault.flx"),
+    );
+    for generic in [false, true] {
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let output = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "prefix.flx"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(output.stdout, b"before\ncolumns\n<function>\nsource\n");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("extension column length does not match table height"),
+            "{stderr}"
+        );
     }
 }
 

@@ -127,7 +127,7 @@ impl CallClaim {
         use CallOwnership::*;
         let qualify = |function| OwnedFunction { region, function };
         match callee {
-            Callee::Scalar(_) => NativeLeaf,
+            Callee::Scalar(_) | Callee::NativePrefix(_) => NativeLeaf,
             Callee::Native(site)
                 if site.family == crate::hir::KernelFamily::DeferredConstructor =>
             {

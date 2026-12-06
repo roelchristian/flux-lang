@@ -1319,7 +1319,11 @@ impl<'a> Lower<'a> {
                         {
                             return None;
                         }
-                        let specialized = (|| {
+                        let native_prefix = (self.strict_action_claims
+                            || self.image.complete_callables)
+                            .then(|| self.evidence_scopes.as_ref()?.native_prefix_site(id))
+                            .flatten();
+                        let specialized = || {
                             let ordinary = self.captura.application_flows(self.source, *callee);
                             let uses_formal = ordinary.is_none();
                             let [first, second] = ordinary.or_else(|| {
@@ -1355,8 +1359,10 @@ impl<'a> Lower<'a> {
                                     bound: first.bound,
                                 })
                             }
-                        })();
-                        specialized
+                        };
+                        native_prefix
+                            .map(Callee::NativePrefix)
+                            .or_else(specialized)
                             .or_else(|| self.image.generic_calls().then_some(Callee::Indirect))?
                     }
                     Target::Builtin(op)
@@ -1917,11 +1923,20 @@ impl<'a> Lower<'a> {
                     registers.push(self.ty(&self.source.node(arg).ty, self.local_template(arg))?);
                 }
                 let site = CallId(self.image.sites.len() as u32);
+                let native_prefix_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| {
+                        self.evidence_scopes
+                            .as_ref()?
+                            .native_prefix_return(id, callee)
+                    })
+                    .flatten();
                 self.image.sites.push(CallSite {
                     callee,
                     operands,
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
+                    native_prefix_return,
                 });
                 if callee.direct_function().is_some() {
                     self.emit(id, Instruction::Resolve(site))?;
@@ -2336,6 +2351,12 @@ impl<'a> Lower<'a> {
     }
 
     fn add_definition(&mut self, origin: Origin, def: &'a Definition) {
+        if (self.strict_action_claims || self.image.complete_callables)
+            && !def.scheme.row_lacks.is_empty()
+            && self.ensure_evidence_scopes().is_none()
+        {
+            return;
+        }
         if (def
             .scheme
             .constraints
@@ -2346,7 +2367,7 @@ impl<'a> Lower<'a> {
                 && scalar_evidence::definition(def))
             && (def.scheme.row_lacks.is_empty()
                 || (self.strict_action_claims || self.image.complete_callables)
-                    && checked_row_contract(self.source, def))
+                    && checked_row_contract(self.source, def, self.evidence_scopes.as_ref()))
             && (self.strict_action_claims
                 || self.image.complete_callables
                 || !self

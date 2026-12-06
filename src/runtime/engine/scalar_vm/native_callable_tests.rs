@@ -250,6 +250,149 @@ fn residual_native_template_requires_its_verified_origin_and_one_consistent_row(
 }
 
 #[test]
+fn pending_cross_prefix_checks_the_retained_row_when_its_remaining_arrow_closes() {
+    use super::{
+        captura::{checked_native_core_callable, instantiate_native_reference},
+        *,
+    };
+    use crate::{
+        hir::TableSchema,
+        hir_eval::{
+            resources,
+            value::{native_template, BoundArgs, CallableOrigin},
+            Table,
+        },
+        types::Row,
+    };
+
+    let syntax = parser::parse(
+        "<< df\njoin:#.{id:z, | ~a} -> #.{tag:s, | ~b} -> #(.{id:z, | ~a}, .{tag:s, | ~b}) := &df.cross\n",
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let program = prepared.hir();
+    let origin = ExprId(
+        program
+            .arena
+            .iter()
+            .position(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::CrossJoin))
+                )
+            })
+            .unwrap(),
+    );
+    let source = program.node(origin);
+    let row = |fields: &[(&str, Prim)], tail| {
+        Type::Record(Row {
+            fields: fields
+                .iter()
+                .map(|(name, ty)| ((*name).into(), Type::Prim(*ty)))
+                .collect(),
+            tail,
+        })
+    };
+    let table = |row| Type::Table(Box::new(row));
+    let arrow = |input, output| Type::Fun(Box::new(input), Box::new(output));
+    let residual = |left: &Type, right: &Type| {
+        arrow(
+            table(right.clone()),
+            table(Type::Tuple(vec![left.clone(), right.clone()])),
+        )
+    };
+    let left = row(&[("note", Prim::S), ("id", Prim::Z)], None);
+    let retained_type = table(left.clone());
+    let retained_value =
+        Table::from_rows([].into(), program.instance_schema(&retained_type).unwrap());
+    let earlier = residual(&left, &row(&[("tag", Prim::S)], Some(u32::MAX - 1)));
+    let width = row(&[("flag", Prim::B), ("tag", Prim::S)], None);
+    let remaining = residual(&left, &width);
+    let bound = |values, types| {
+        Rc::new(BoundArgs {
+            values,
+            types,
+            _memory: resources::reserve(0).unwrap(),
+        })
+    };
+    let prefix = bound(vec![retained_value.clone()], vec![retained_type.clone()]);
+    let pending = |origin, prefix, instance| {
+        let V::Fun(mut fun) = native_template(
+            CoreOp::CrossJoin,
+            source.ty.clone(),
+            source.table_schema.clone(),
+            origin,
+        ) else {
+            unreachable!("native template is a callable value");
+        };
+        let value = Rc::get_mut(&mut fun).unwrap();
+        value.bound = Some(prefix);
+        value.instance = Some(instance);
+        V::Fun(fun)
+    };
+    let instantiate = |value, ty: &Type| {
+        instantiate_native_reference(program, value, || Some(ty.clone()), Span::default())
+    };
+    let value = pending(origin, Rc::clone(&prefix), earlier.clone());
+    let still_pending = instantiate(value.clone(), &earlier)
+        .map_err(Control::into_error)
+        .unwrap();
+    assert!(
+        checked_native_core_callable(Some(program), &still_pending, &earlier, Span::default())
+            .is_err()
+    );
+
+    let closed = instantiate(value, &remaining)
+        .map_err(Control::into_error)
+        .unwrap();
+    let V::Fun(fun) = &closed else {
+        panic!("concrete prefix lost the callable");
+    };
+    assert!(matches!(fun.origin, CallableOrigin::None));
+    assert!(Rc::ptr_eq(fun.bound.as_ref().unwrap(), &prefix));
+    assert_eq!(fun.instance.as_ref(), Some(&remaining));
+    let whole = arrow(retained_type.clone(), remaining.clone());
+    let layout = TableSchema::Positional(vec![left.clone(), width.clone()]);
+    assert!(
+        matches!(&fun.code, Function::Core(CoreOp::CrossJoin, ty, Some(schema))
+        if ty == &whole && schema.as_ref() == &layout)
+    );
+    assert!(
+        !checked_native_core_callable(Some(program), &closed, &remaining, Span::default())
+            .map_err(Control::into_error)
+            .unwrap()
+    );
+
+    let wrong_left = row(&[("other", Prim::N), ("id", Prim::Z)], None);
+    for forged in [
+        pending(ExprId(usize::MAX), Rc::clone(&prefix), earlier.clone()),
+        pending(
+            origin,
+            bound(vec![retained_value.clone()], vec![]),
+            earlier.clone(),
+        ),
+        pending(
+            origin,
+            bound(vec![], vec![retained_type.clone()]),
+            earlier.clone(),
+        ),
+        pending(
+            origin,
+            bound(vec![retained_value], vec![table(wrong_left.clone())]),
+            earlier.clone(),
+        ),
+        pending(origin, Rc::clone(&prefix), residual(&wrong_left, &width)),
+    ] {
+        assert!(instantiate(forged, &remaining).is_err());
+    }
+    assert!(instantiate(
+        pending(origin, prefix, earlier),
+        &residual(&wrong_left, &width)
+    )
+    .is_err());
+}
+
+#[test]
 fn native_math_reference_failures_keep_the_authored_scope_and_output() {
     for (source, expected, at) in [
         (

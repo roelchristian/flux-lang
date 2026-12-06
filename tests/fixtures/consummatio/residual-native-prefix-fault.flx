@@ -1,0 +1,16 @@
+<< df
+extend:.{label:[s]} -> #.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := &df.extend
+decorate(labels:[s]):#.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := @ extend .{label := labels}
+labels_for(unit:()):!([s]^ioerr) := !^ =>
+    ! print "columns"
+    ["short"]
+source_for(unit:()):!(#.{note:s,id:z}^ioerr) := !^ =>
+    ! print "source"
+    #[.{note := "one", id := 1z} .{id := 2z, note := "two"}]
+!^ =>
+    ! print "before"
+    pending := decorate (^? ! (labels_for ()))
+    ! print pending
+    source := ^? ! (source_for ())
+    ! print (@ pending source)
+    ! print "after"

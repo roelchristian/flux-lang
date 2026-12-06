@@ -1,0 +1,9 @@
+before
+(<function>, <function>, <function>, <function>)
+#[{note := first; id := 1; label := later}]
+limit argument
+(<function>, <function>)
+[(active, b) (id, z) (label, s)]
+[(1, .{id:z; note:s;}) (2, .{tag:s; weight:?n;})]
+[(active, b) (id, z)]
+(0, [(active, b) (id, z)])

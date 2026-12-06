@@ -278,11 +278,36 @@ impl ExecutableModule {
         else {
             return false;
         };
-        matches!(
-            self.sites.get(site.0 as usize).map(|site| site.callee),
-            Some(Callee::StagedTuple(TuplePlan::Saturating { target, startup_factory: true, .. }))
-                if target.function == callee
-        )
+        self.native_prefix_return(at, callee).is_some()
+            || matches!(
+                self.sites.get(site.0 as usize).map(|site| site.callee),
+                Some(Callee::StagedTuple(TuplePlan::Saturating { target, startup_factory: true, .. }))
+                    if target.function == callee
+            )
+    }
+
+    pub(crate) fn native_prefix_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
+        let located = self.code.get(at.0 as usize)?;
+        let Instruction::Call {
+            dest,
+            site,
+            resume: Some(resume),
+        } = located.op
+        else {
+            return None;
+        };
+        let call = self.sites.get(site.0 as usize)?;
+        let target = self.functions.get(callee.0 as usize)?;
+        let finish = self.code.get(at.0.checked_add(1)? as usize)?;
+        if call.callee != Callee::Direct(callee)
+            || call.operands.len() != usize::from(target.arity)
+            || resume.0 != at.0.checked_add(2)?
+            || finish.source != located.source
+            || finish.op != Instruction::Finish(dest)
+        {
+            return None;
+        }
+        call.native_prefix_return
     }
 
     fn checked_return_site(

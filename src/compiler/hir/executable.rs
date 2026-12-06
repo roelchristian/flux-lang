@@ -94,6 +94,8 @@ mod iterate_site;
 pub(crate) use iterate_site::IterateSite;
 mod native_callable;
 pub(crate) use native_callable::NativeCallableContract;
+mod native_prefix;
+pub(crate) use native_prefix::NativePrefixSite;
 mod traversal_site;
 pub(crate) use traversal_site::TraversalSite;
 
@@ -375,6 +377,7 @@ pub(crate) enum Callee {
     Shaped(ShapeSite),
     WithEvidence(EvidenceSite),
     Indirect,
+    NativePrefix(NativePrefixSite),
     CapturedIndirect { function: FunctionId, bound: u16 },
     CapturedChoice([CapturedTarget; 2]),
     StagedTuple(TuplePlan),
@@ -742,6 +745,7 @@ pub(crate) struct CallSite {
     pub(crate) operands: OperandWindow,
     pub(crate) lift: Option<LiftMode>,
     pub(crate) evidence: Option<Operation>,
+    native_prefix_return: Option<ExprId>,
 }
 
 /// Child destinations are consecutive, even when computing an operand
@@ -1341,11 +1345,16 @@ fn structural_row_contract(def: &Definition) -> bool {
     structural_row_signature(&def.scheme, def.formals.len())
 }
 
-fn checked_row_contract(source: &HirProgram, def: &Definition) -> bool {
+fn checked_row_contract(
+    source: &HirProgram,
+    def: &Definition,
+    scopes: Option<&evidence_scope::EvidenceScopes>,
+) -> bool {
     let ir = ExecutionIr::from_prepared(source);
     structural_row_contract(def)
         || checked_returned_table_signature(source, def).is_some()
         || NativeCallableContract::open_reference(source, def)
+        || scopes.is_some_and(|scopes| scopes.checked_native_prefix_return(source, def))
         || super::NativeKernelSite::admit_record_prefix(ir, def).is_some()
 }
 
@@ -1387,8 +1396,16 @@ pub(super) fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool
             Type::Result(ok, err) => {
                 visit(ok, actions, open_rows) && visit(err, actions, open_rows)
             }
-            Type::Dict(key, value) | Type::Fun(key, value) => {
+            Type::Dict(key, value) => {
                 visit(key, actions, open_rows) && visit(value, actions, open_rows)
+            }
+            Type::Fun(input, output) => {
+                visit(input, actions, open_rows) && visit(output, actions, open_rows)
+                    // An aggregate can retain both a residual record prefix
+                    // and an independently representable whole-row template.
+                    || open_rows
+                        && native_prefix::abstract_future_row(ty)
+                        && generic_value_template(ty)
             }
             Type::Action(item) if actions => visit(item, actions, open_rows),
             // Callable admission independently checks that both the value
