@@ -47,8 +47,10 @@ pub(super) struct EvidenceScopes {
     local_values: HashMap<ExprId, LocalValueTemplate>,
     native_templates: HashSet<ExprId>,
     native_prefixes: native_prefix::NativePrefixes,
-    empty_extensions: empty_extension::EmptyExtensions,
+    empty_tables: empty_tables::EmptyTables,
     empty_producers: empty_producer::EmptyProducers,
+    empty_table_observers: empty_table_observer::EmptyTableObservers,
+    empty_queries: empty_query::EmptyQueries,
 }
 
 impl EvidenceScopes {
@@ -407,8 +409,10 @@ impl EvidenceScopes {
             local_values,
             native_templates,
             native_prefixes: Default::default(),
-            empty_extensions: Default::default(),
+            empty_tables: Default::default(),
             empty_producers: Default::default(),
+            empty_table_observers: Default::default(),
+            empty_queries: Default::default(),
         };
         result.native_prefixes = native_prefix::NativePrefixes::derive(
             source,
@@ -419,7 +423,7 @@ impl EvidenceScopes {
         );
         let mut empty_producers =
             empty_producer::EmptyProducerProof::new(source, bindings, &result, &definitions);
-        let empty_extensions = empty_extension::EmptyExtensions::derive(
+        let empty_tables = empty_tables::EmptyTables::derive(
             source,
             bindings,
             &result,
@@ -428,7 +432,15 @@ impl EvidenceScopes {
             &mut empty_producers,
         );
         result.empty_producers = empty_producers.finish();
-        result.empty_extensions = empty_extensions;
+        result.empty_tables = empty_tables;
+        result.empty_queries =
+            empty_query::EmptyQueries::derive(source, bindings, &result, &definitions, |id| {
+                result.empty_tables.retains(id)
+            });
+        result.empty_table_observers =
+            empty_table_observer::EmptyTableObservers::derive(source, bindings, |id| {
+                result.verified_empty_table(id)
+            });
         result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
         Some(result)
@@ -573,30 +585,71 @@ impl EvidenceScopes {
     pub(super) fn local_value(&self, origin: ExprId) -> bool {
         self.local_values.contains_key(&origin)
             || self.native_prefixes.retains(origin)
-            || self.empty_extensions.retains(origin)
+            || self.verified_empty_table(origin)
             || self.empty_producers.retains(origin)
+            || self.empty_table_observers.retains(origin)
+            || self.empty_queries.retains_query(origin)
+            || self.empty_queries.retains_table(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
-        self.empty_extensions.owns(origin)
+        self.empty_tables.extension(origin)
     }
 
-    pub(super) fn empty_extension_count(
+    pub(super) fn empty_table_origin(&self, origin: ExprId) -> bool {
+        self.empty_tables.materializer(origin)
+    }
+
+    pub(super) fn verified_empty_table(&self, origin: ExprId) -> bool {
+        self.empty_tables.retains(origin) || self.empty_queries.retains_table(origin)
+    }
+
+    pub(super) fn empty_query_source_kernel(
         &self,
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<super::super::NativeKernelSite> {
-        super::super::NativeKernelSite::admit_empty_extension_count(ir, origin, |operand| {
-            self.empty_extensions.retains(operand)
+        self.empty_queries
+            .source(origin)
+            .then(|| empty_query::source_kernel(ir, origin))
+            .flatten()
+    }
+
+    pub(super) fn empty_query_terminal(&self, origin: ExprId) -> Option<ExprId> {
+        self.empty_queries.run(origin)
+    }
+
+    pub(super) fn empty_table_count(
+        &self,
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<super::super::NativeKernelSite> {
+        super::super::NativeKernelSite::admit_empty_table_count(ir, origin, |operand| {
+            self.verified_empty_table(operand)
         })
     }
 
-    pub(super) fn rejects_empty_extension_use(&self, origin: ExprId) -> bool {
-        self.empty_extensions.rejects(origin)
+    pub(super) fn rejects_empty_table_use(&self, origin: ExprId) -> bool {
+        self.empty_tables.rejects(origin) || self.empty_queries.rejects(origin)
     }
 
     pub(super) fn empty_extension_return(&self, origin: ExprId) -> Option<ExprId> {
-        self.empty_extensions.returned(origin)
+        self.empty_tables.extension_return(origin)
+    }
+
+    pub(super) fn empty_table_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.empty_tables.materializer_return(origin)
+    }
+
+    pub(super) fn empty_table_observer(
+        &self,
+        origin: ExprId,
+    ) -> Option<empty_table_observer::EmptyTableObserver> {
+        self.empty_table_observers.call(origin)
+    }
+
+    pub(super) fn empty_table_observer_reference(&self, origin: ExprId) -> bool {
+        self.empty_table_observers.reference(origin)
     }
 
     pub(super) fn empty_producer_return(&self, origin: ExprId) -> Option<ExprId> {

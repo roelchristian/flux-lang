@@ -119,6 +119,36 @@ impl Ticket {
         })
     }
 
+    /// A verified empty QueryFrom may retain ordinary variables in its
+    /// schema. Recheck its single Source without opening a callback path.
+    pub(in crate::hir_eval) fn prepare_empty_source(
+        input: &Rc<Query>,
+        row: &Type,
+        authored_row: &Type,
+        source_span: Span,
+        program: &crate::hir::HirProgram,
+    ) -> Option<Self> {
+        use crate::hir::executable::signature_instance_in;
+
+        let Plan::Source(table) = &input.kind else {
+            return None;
+        };
+        (input.depth == 1
+            && input.depth <= resources::limits().max_depth
+            && input.span == source_span
+            && Rc::ptr_eq(table.schema(), input.schema())
+            && signature_instance_in(Some(program), authored_row, &input.row)
+            && signature_instance_in(Some(program), row, &input.row)
+            && signature_instance_in(Some(program), &input.row, row)
+            && table.matches_empty_schema(program, &input.row))
+        .then(|| Self {
+            input: input.clone(),
+            owned_extent: Some(NonZeroUsize::MIN),
+            owned_values: NonZeroUsize::MIN,
+            protocol: Protocol::GenericUnary,
+        })
+    }
+
     /// Reference and Preview retain their existing reservation policy, even
     /// when Preview owns a cursor through an independently proved ticket.
     pub(in crate::hir_eval) fn open(self, span: Span) -> R<Cursor> {

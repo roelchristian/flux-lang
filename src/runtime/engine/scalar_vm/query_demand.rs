@@ -180,7 +180,7 @@ impl Machine<'_> {
         let CallArgs::Unary([V::Query(plan)]) = args else {
             return Err(invariant(span, "verified query terminal lost its plan"));
         };
-        if site.generic {
+        if site.generic || site.empty_source.is_some() {
             let row = if site.operation == CoreOp::QueryProfile {
                 let [input] = call.operands() else {
                     return Err(invariant(span, "generic query profile lost its operand"));
@@ -194,7 +194,27 @@ impl Machine<'_> {
                 None
             }
             .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
-            let step = self.prepare_generic_query(eval, site.operation, plan, &row, span)?;
+            let step = if let Some(origin) = site.empty_source {
+                let invalid = || invariant(span, "verified empty query lost its source plan");
+                if site.operation != CoreOp::QueryMaterialize
+                    || site.callback.is_some()
+                    || site.distinct_terminal
+                    || !self.image.code.generic_calls()
+                {
+                    return Err(invalid());
+                }
+                let source = ExecutionIr::from_prepared(eval.p)
+                    .kernel_call(origin)
+                    .filter(|source| source.operation() == CoreOp::QueryFrom)
+                    .ok_or_else(invalid)?;
+                let authored_row = source.result().query_row().ok_or_else(invalid)?;
+                let ticket =
+                    Ticket::prepare_empty_source(&plan, &row, authored_row, source.span(), eval.p)
+                        .ok_or_else(invalid)?;
+                open_query_terminal(eval, site.operation, plan, ticket, span)?
+            } else {
+                self.prepare_generic_query(eval, site.operation, plan, &row, span)?
+            };
             return self.advance_native(eval, destination, NativeFamily::Query, step, None, span);
         }
         let window = self.image.code.query_window_lane()

@@ -1497,31 +1497,33 @@ impl<'a> Machine<'a> {
             let returned = self.image.code.result_type(function).ok_or_else(invalid)?;
             let returned = eval.type_at(&returned, env);
             let symbolic = expected.find_map(Type::variable_id).is_some();
+            let checked_producer = || {
+                let code = &self.image.code;
+                let ir = ExecutionIr::from_prepared(eval.p);
+                code.native_prefix_return(at, function).is_some()
+                    || code.predicate_return(at, function).is_some()
+                    || code
+                        .empty_producer_return(at, function)
+                        .is_some_and(|origin| {
+                            empty_extension::result_instance(eval.p, origin, &returned)
+                        })
+                    || code
+                        .empty_extension_return(at, function)
+                        .is_some_and(|origin| {
+                            crate::hir::NativeKernelSite::empty_extension_result(
+                                ir, origin, &returned,
+                            )
+                        })
+                    || code.empty_table_return(at, function).is_some_and(|origin| {
+                        crate::hir::NativeKernelSite::empty_table_result(ir, origin, &returned)
+                    })
+            };
             // A checked producer may return an abstract variable under
             // another name. Both directions preserve its known structure
             // and repeated variables across the return boundary.
             let same_type = crate::hir::executable::equivalent_type(&expected, &returned)
                 || symbolic
-                    && (self.image.code.native_prefix_return(at, function).is_some()
-                        || self.image.code.predicate_return(at, function).is_some()
-                        || self
-                            .image
-                            .code
-                            .empty_producer_return(at, function)
-                            .is_some_and(|origin| {
-                                empty_extension::result_instance(eval.p, origin, &returned)
-                            })
-                        || self
-                            .image
-                            .code
-                            .empty_extension_return(at, function)
-                            .is_some_and(|origin| {
-                                crate::hir::NativeKernelSite::empty_extension_result(
-                                    ExecutionIr::from_prepared(eval.p),
-                                    origin,
-                                    &returned,
-                                )
-                            }))
+                    && checked_producer()
                     && crate::hir::executable::signature_instance_in(
                         Some(eval.p),
                         &expected,
@@ -2453,7 +2455,9 @@ impl<'a> Machine<'a> {
                             })?;
                             let empty_result = if matches!(
                                 native.family,
-                                KernelFamily::CollectionTemplate | KernelFamily::EmptyExtension
+                                KernelFamily::CollectionTemplate
+                                    | KernelFamily::EmptyExtension
+                                    | KernelFamily::EmptyTable
                             ) {
                                 let inputs: Vec<_> = descriptor
                                     .operands()
@@ -2479,6 +2483,14 @@ impl<'a> Machine<'a> {
                                                 &result,
                                             )
                                             && empty_extension::matches_operands(&inputs, &args) => Some(result),
+                                    KernelFamily::EmptyTable
+                                        if native.origin == instruction.source
+                                            && matches!(native.operation, CoreOp::TableRows | CoreOp::TableFrom)
+                                            && matches!((inputs.as_slice(), &*args), ([input], [value])
+                                                if crate::hir::NativeKernelSite::passive_empty_table(
+                                                    ir, native.origin, input, &result,
+                                                ) && empty_extension::matches_producer(input, value))
+                                        => Some(result),
                                     _ => {
                                         return Err(invariant(
                                             span,
@@ -2533,7 +2545,9 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Leaf
                                 | KernelFamily::CollectionTemplate
                                 | KernelFamily::EmptyExtension => Event::VmNativeLeafCall,
-                                KernelFamily::ValueTransport => Event::VmNativeValueTransport,
+                                KernelFamily::EmptyTable | KernelFamily::ValueTransport => {
+                                    Event::VmNativeValueTransport
+                                }
                                 KernelFamily::HostConstructor => Event::VmNativeHostConstructorCall,
                                 KernelFamily::DeferredConstructor => {
                                     Event::VmDeferredPlanConstruction
@@ -2549,13 +2563,21 @@ impl<'a> Machine<'a> {
                             )?;
                             // Check the producer's layout while its resolved
                             // lexical witness is still available.
-                            if empty_result.is_some_and(|result| {
-                                !empty_extension::matches_result(&result, &value)
-                            }) {
-                                return Err(invariant(
-                                    span,
-                                    "empty-column extension lost its verified schema",
-                                ));
+                            if let Some(result) = empty_result {
+                                let (valid, reason) = if native.family == KernelFamily::EmptyTable {
+                                    (
+                                        empty_extension::matches_materialized(&result, &value),
+                                        "empty table lost its verified schema",
+                                    )
+                                } else {
+                                    (
+                                        empty_extension::matches_result(&result, &value),
+                                        "empty-column extension lost its verified schema",
+                                    )
+                                };
+                                if !valid {
+                                    return Err(invariant(span, reason));
+                                }
                             }
                             self.put(dest, value, span)?;
                         }

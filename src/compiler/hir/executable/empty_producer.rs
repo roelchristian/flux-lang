@@ -1,4 +1,4 @@
-//! Prove that extension columns contain no cells by following their actual
+//! Prove that rows or columns contain no cells by following their actual
 //! literal producers through immutable values and saturated named calls.
 use super::native_prefix::remaining_type;
 use super::*;
@@ -51,13 +51,13 @@ impl<'a> EmptyProducerProof<'a> {
         }
     }
 
-    pub(super) fn prove_columns(&mut self, origin: ExprId) -> bool {
-        matches!(self.source.node(origin).ty, Type::Record(_)) && self.prove(origin, 32)
+    pub(super) fn prove_empty(&mut self, origin: ExprId) -> bool {
+        self.prove(origin, 32)
     }
 
-    /// Retain only the symbolic values that an admitted extension actually
+    /// Retain only the symbolic values an admitted table kernel actually
     /// evaluates; a standalone call gains no new return authority.
-    pub(super) fn admit_columns(&mut self, origin: ExprId) {
+    pub(super) fn admit(&mut self, origin: ExprId) {
         let mut pending = vec![origin];
         while let Some(id) = pending.pop() {
             let Some(Some(value)) = self.checked.get(&id) else {

@@ -103,6 +103,7 @@ pub(crate) struct QuerySite {
     /// Complete authored-callable coverage is separate from the live native
     /// plan proof required before opening a generic materialization cursor.
     pub(crate) generic: bool,
+    pub(crate) empty_source: Option<ExprId>,
 }
 
 impl QuerySite {
@@ -120,7 +121,21 @@ impl QuerySite {
             callback: None,
             distinct_terminal: false,
             generic: true,
+            empty_source: None,
         })
+    }
+
+    pub(super) fn admit_empty_source(
+        source: &HirProgram,
+        origin: ExprId,
+        producer: ExprId,
+    ) -> Option<Self> {
+        let mut site = Self::admit_generic(source, origin)?;
+        if site.operation != CoreOp::QueryMaterialize {
+            return None;
+        }
+        site.empty_source = Some(producer);
+        Some(site)
     }
 
     pub(super) fn terminal_signature(operation: CoreOp, input: &Type, output: &Type) -> bool {
@@ -500,6 +515,7 @@ impl QuerySite {
             callback,
             distinct_terminal,
             generic: false,
+            empty_source: None,
         })
     }
 }
