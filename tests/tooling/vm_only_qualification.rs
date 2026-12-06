@@ -7,11 +7,11 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = r#"<< num
-opts := .{tol := 0.1r, max := 5n}
+const UNOWNED: &str = r#"<< lin
 !^ =>
+    opts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}
     ! print "before"
-    ! print (# [(@@ &num.bisect (&-:, 0r, 1r, opts)) (@@ &num.bisect (&-:, -1r, 0r, opts))])
+    ! print (# [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))])
 "#;
 
 #[test]
@@ -283,6 +283,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/numerical-solvers.flx"),
                 0,
                 "(ok 1, ok 1)\n(ok 1, ok 1)\n(err badbracket, err singular)\n(err badparams, err badparams)\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/numerical-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/numerical-references.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/adaptive-sampling.flx"),

@@ -10,6 +10,7 @@ pub(crate) enum CollectionReference {
     SequenceApplicative,
     SequenceTraversal(CoreOp),
     PartialContext(CoreOp),
+    Numerical(CoreOp),
     SequenceReduction(CoreOp),
     AxisReduction(CoreOp),
     Pairwise(CoreOp),
@@ -67,6 +68,7 @@ impl CollectionReference {
                     | CoreOp::TablePivot
             )
             && !PartialContextSite::supports(operation)
+            && !NumericalSite::supports(operation)
             && !AxisReductionSite::supports(operation, None)
             && !JoinSite::supports(operation, true)
             && !GroupSite::supports(operation)
@@ -126,6 +128,10 @@ impl CollectionReference {
             (_, operands) if PartialContextSite::supports(operation) => {
                 PartialContextSite::checked_signature(operation, operands, output)
                     .then_some(Self::PartialContext(operation))
+            }
+            (_, operands) if NumericalSite::supports(operation) => {
+                NumericalSite::checked_signature(operation, operands, output)
+                    .then_some(Self::Numerical(operation))
             }
             (_, operands) if WindowMapSite::supports(operation) => {
                 WindowMapSite::checked_signature(operation, operands, output)

@@ -338,11 +338,11 @@ fn host_reentry_is_independent_even_when_the_nested_execution_has_no_audit() {
 
 #[test]
 fn static_unsupported_receipt_cannot_claim_execution_ingress_or_runtime_events() {
-    let source = r#"<< num
-opts := .{tol := 0.1r, max := 5n}
+    let source = r#"<< lin
 !^ =>
+    opts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}
     ! print "before"
-    ! print (# [(@@ &num.bisect (&-:, 0r, 1r, opts)) (@@ &num.bisect (&-:, -1r, 0r, opts))])
+    ! print (# [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))])
 "#;
     for optimize in [false, true] {
         let syntax = parser::parse(source).unwrap();
