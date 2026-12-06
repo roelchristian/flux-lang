@@ -1,0 +1,4 @@
+step(x:~a):n | eq ~a := ? (= x x) 2n 0n
+!^ =>
+    ! print "before"
+    ! print (step 7z)

@@ -10,7 +10,7 @@ const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
 const REPL_UNOWNED_EAGER: &[u8] = concat!(
-    include_str!("../fixtures/consummatio/unowned-contextual-closure-initializers.flx"),
+    include_str!("../fixtures/consummatio/unowned-equality-initializer.flx"),
     "collection\n:quit\n",
 )
 .as_bytes();
