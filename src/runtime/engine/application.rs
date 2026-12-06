@@ -13,8 +13,10 @@ use super::{
 use crate::{
     hir::{CallableDescriptor, EvidencePlan, ExprId, Span},
     hir_eval::{
-        error, invariant, projection, resources,
-        value::{BoundArgs, Fun},
+        error, invariant, projection,
+        relational::query::retained_filter_predicate,
+        resources,
+        value::{BoundArgs, CallableOrigin, Fun},
         wide, Action, Function, R, V,
     },
     types::Type,
@@ -652,6 +654,22 @@ impl Eval<'_> {
         }
         let mut types = supplied_types
             .unwrap_or_else(|| CallArgs::from_exact((0..args.len()).map(|_| Type::Var(u32::MAX))));
+        let filter_predicate = if count == arity
+            && matches!(f.origin, CallableOrigin::NativeTemplate(_))
+            && matches!(f.code, Function::Core(crate::hir::CoreOp::QueryFilter, ..))
+        {
+            let invalid = || invariant(span, "invalid retained query filter application");
+            let ([input], Some(output)) = (&types[..], out.as_ref()) else {
+                return Err(invalid());
+            };
+            let signature = Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
+            if signature.find_map(Type::variable_id).is_some() {
+                return Err(invalid());
+            }
+            Some(retained_filter_predicate(self.p, &f, &signature).ok_or_else(invalid)?)
+        } else {
+            None
+        };
         let hint = |i: usize| {
             // A contextual formal expectation can be more informative than a
             // polymorphic call's supplied expression (e.g., a higher-order ref).
@@ -659,7 +677,7 @@ impl Eval<'_> {
                 .and_then(|sig| fun_arg(sig, i))
                 .or_else(|| signature.and_then(|sig| fun_arg(sig, prebound + i)))
         };
-        let (values, types, _scratch) = if count == arity && prebound == 0 {
+        let (values, mut types, _scratch) = if count == arity && prebound == 0 {
             // No persistent backing or duplicate buffer for ordinary calls.
             for (i, actual) in types.iter_mut().enumerate() {
                 if matches!(actual, Type::Var(_)) {
@@ -782,8 +800,28 @@ impl Eval<'_> {
                 })
             }
             Function::Core(op, ty, schema) => {
-                let values = values.into_vec();
+                let mut values = values.into_vec();
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
+                let _predicate_memory = if let Some(predicate) = filter_predicate {
+                    let invalid = || invariant(span, "retained query filter changed its input row");
+                    let ([V::Fun(callback), V::Query(query)], Type::Fun(row, _)) =
+                        (&mut values[..], &predicate)
+                    else {
+                        return Err(invalid());
+                    };
+                    if !query.matches_row(row) {
+                        return Err(invalid());
+                    }
+                    let bytes = type_heap_bytes(&predicate).map_err(|why| error(span, why))?;
+                    let memory = resources::reserve(bytes).map_err(|why| error(span, why))?;
+                    // The closed Mapper witness supplies the row at demand.
+                    // Remove the earlier symbolic instance from this copy.
+                    Rc::make_mut(callback).instance = None;
+                    types[0] = predicate;
+                    Some(memory)
+                } else {
+                    None
+                };
                 let value = if let Some(origin) = context_origin {
                     self.construct_referenced_context((op, &ty, origin), values, &types, out, span)?
                 } else if let Some(owner) = self.ordered_effect_owner(op, out) {

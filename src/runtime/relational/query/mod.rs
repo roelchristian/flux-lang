@@ -14,6 +14,93 @@ mod barriers;
 mod column;
 pub(in crate::hir_eval) mod demand;
 
+/// Rebind an exact stamped filter prefix to the row supplied by its later
+/// application. The original callback and its bound argument storage stay
+/// shared. The materializer independently checks ownership of the callback.
+pub(in crate::hir_eval) fn retained_filter_predicate(
+    program: &crate::hir::HirProgram,
+    function: &crate::hir_eval::value::Fun,
+    signature: &Type,
+) -> Option<Type> {
+    use crate::hir::executable::{signature_instance_in, NativeCallableContract, NativePrefixSite};
+    use crate::hir::{ExprKind, Target};
+    use crate::hir_eval::value::{CallableOrigin, Function};
+
+    let CallableOrigin::NativeTemplate(origin) = function.origin else {
+        return None;
+    };
+    let Function::Core(CoreOp::QueryFilter, template, layout) = &function.code else {
+        return None;
+    };
+    let source = program.arena.get(origin.0)?;
+    if !matches!(
+        source.kind,
+        ExprKind::Reference(Target::Builtin(CoreOp::QueryFilter))
+    ) || source.callee_type.is_some()
+        || source.lift_mode.is_some()
+        || source.ty != *template
+        || source.table_schema != *layout
+    {
+        return None;
+    }
+    let bound = function.bound.as_deref()?;
+    let ([V::Fun(callback)], [previous]) = (bound.values.as_slice(), bound.types.as_slice()) else {
+        return None;
+    };
+    let Function::User { descriptor, .. } = &callback.code else {
+        return None;
+    };
+    let checked = program.callable_descriptor(descriptor.body)?;
+    let earlier = function.instance.as_ref()?;
+    let earlier_predicate = NativePrefixSite::query_filter_predicate(earlier)?;
+    let predicate = NativePrefixSite::query_filter_predicate(signature)?;
+    let Type::Fun(original_row, original_result) = previous else {
+        return None;
+    };
+    if **original_result != Type::Prim(crate::types::Prim::B) {
+        return None;
+    }
+    let original_query = Type::query(original_row.as_ref().clone());
+    let original = Type::Fun(Box::new(original_query.clone()), Box::new(original_query));
+    let full = |predicate: &Type, rest: &Type| {
+        Type::Fun(Box::new(predicate.clone()), Box::new(rest.clone()))
+    };
+    let fits =
+        |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    if callback.bound.is_some()
+        || descriptor.formals.len() != 1
+        || descriptor.shape_contract.is_some()
+        || !Rc::ptr_eq(&checked, descriptor)
+        || previous.find_map(Type::variable_id).is_none()
+        || !fits(template, &full(previous, &original))
+        || !fits(template, &full(&earlier_predicate, earlier))
+        || !fits(previous, &earlier_predicate)
+        || !fits(earlier, signature)
+        || !fits(previous, &predicate)
+        || !fits(&descriptor.declared, &predicate)
+        || callback
+            .instance
+            .as_ref()
+            .is_some_and(|instance| !fits(instance, &predicate))
+    {
+        return None;
+    }
+    let instantiated = full(&predicate, signature);
+    if !fits(template, &instantiated)
+        || signature.find_map(Type::variable_id).is_none()
+            && NativeCallableContract::admit_reference(
+                Some(program),
+                CoreOp::QueryFilter,
+                &instantiated,
+                program.instance_schema(&instantiated).as_deref(),
+                false,
+            ) != Some(NativeCallableContract::DeferredConstructor)
+    {
+        return None;
+    }
+    Some(predicate)
+}
+
 pub(in crate::hir_eval) struct Query {
     row: Type,
     schema: Rc<TableSchema>,
@@ -117,6 +204,10 @@ impl Plan {
 }
 
 impl Query {
+    pub(in crate::hir_eval) fn matches_row(&self, row: &Type) -> bool {
+        crate::hir::executable::equivalent_type(&self.row, row)
+    }
+
     pub(in crate::hir_eval) fn schema(&self) -> &Rc<TableSchema> {
         &self.schema
     }

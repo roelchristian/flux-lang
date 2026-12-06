@@ -393,6 +393,103 @@ fn pending_cross_prefix_checks_the_retained_row_when_its_remaining_arrow_closes(
 }
 
 #[test]
+fn pending_query_filter_keeps_its_predicate_backing_across_row_instances() {
+    use super::{
+        captura::{checked_native_core_callable, instantiate_native_reference},
+        *,
+    };
+    use crate::{
+        hir::executable::NativePrefixSite,
+        hir_eval::{
+            relational::query::retained_filter_predicate,
+            resources,
+            value::{function, native_template, BoundArgs},
+        },
+        types::Row,
+    };
+
+    let syntax = parser::parse(
+        r#"<< query
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+keep(row:.{id:z, | ~r}):b := > (.id row) 0z
+"#,
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let program = prepared.hir();
+    let mut declarations = program.groups.iter().flatten();
+    let origin = declarations.next().unwrap().body;
+    let user = declarations.next().unwrap().body;
+    let source = program.node(origin);
+    let Type::Fun(predicate, residual) = &source.ty else {
+        unreachable!("a query filter has a predicate and a remaining arrow");
+    };
+    let bound = Rc::new(BoundArgs {
+        values: vec![function(Function::User {
+            descriptor: program.callable_descriptor(user).unwrap(),
+            env: LexicalEnv::Linked(0),
+        })],
+        types: vec![predicate.as_ref().clone()],
+        _memory: resources::reserve(0).unwrap(),
+    });
+    let V::Fun(mut template) = native_template(
+        CoreOp::QueryFilter,
+        source.ty.clone(),
+        source.table_schema.clone(),
+        origin,
+    ) else {
+        unreachable!("a stamped query filter is callable");
+    };
+    let fun = Rc::get_mut(&mut template).unwrap();
+    fun.bound = Some(bound.clone());
+    fun.instance = Some(residual.as_ref().clone());
+    let instance = |name: &str, prim| {
+        let row = Type::Record(Row {
+            fields: vec![
+                (name.into(), Type::Prim(prim)),
+                ("id".into(), Type::Prim(Prim::Z)),
+            ],
+            tail: None,
+        });
+        let query = Type::query(row);
+        Type::Fun(Box::new(query.clone()), Box::new(query))
+    };
+    let first = instance("label", Prim::S);
+    let second = instance("active", Prim::B);
+    let close = |ty: &Type| {
+        instantiate_native_reference(
+            program,
+            V::Fun(template.clone()),
+            || Some(ty.clone()),
+            Span::default(),
+        )
+        .map_err(Control::into_error)
+        .unwrap()
+    };
+    for signature in [&first, &second] {
+        let alias = Eval::specialize_result(close(signature), signature.clone());
+        assert!(
+            !checked_native_core_callable(Some(program), &alias, signature, Span::default())
+                .map_err(Control::into_error)
+                .unwrap()
+        );
+        let V::Fun(alias) = alias else {
+            unreachable!("retyping preserves the filter callable");
+        };
+        assert!(Rc::ptr_eq(alias.bound.as_ref().unwrap(), &bound));
+        assert_eq!(
+            retained_filter_predicate(program, &alias, signature),
+            NativePrefixSite::query_filter_predicate(signature)
+        );
+    }
+    let reified = Eval::specialize_result(close(&first), first);
+    assert!(
+        checked_native_core_callable(Some(program), &reified, &second, Span::default()).is_err()
+    );
+    assert!(bound.types[0].find_map(Type::variable_id).is_some());
+}
+
+#[test]
 fn native_math_reference_failures_keep_the_authored_scope_and_output() {
     for (source, expected, at) in [
         (
