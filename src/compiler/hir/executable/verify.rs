@@ -599,6 +599,13 @@ impl<'a> Verify<'a> {
             captura,
             constructor_scopes: None,
         };
+        let empty_query_callbacks = result.evidence_scopes.as_ref().map_or(
+            &[][..],
+            evidence_scope::EvidenceScopes::empty_query_callbacks,
+        );
+        if image.empty_query_callbacks != empty_query_callbacks {
+            return Err(invalid("unproved empty query callback links"));
+        }
         if image.generic_calls() {
             result.constructor_scopes = Some(
                 constructor_evidence::ConstructorScopes::derive(
@@ -1352,6 +1359,10 @@ impl<'a> Verify<'a> {
         if ty == Ty::Never
             && !abrupt_aggregate
             && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_))
+            && !((self.strict_action_claims || self.image.complete_callables)
+                && frame.boundaries.last().is_some_and(|&owner| {
+                    table_operand::raises_to_fallible_boundary(self.source, id, owner)
+                }))
         {
             return Err(invalid(
                 "non-returning slot lacks a checked control transfer",

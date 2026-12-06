@@ -1,0 +1,4 @@
+before
+(Project <- Limit <- Filter <- Source, 0, 4, [(text, s) (symbol, ~t16)], 0)
+[(text, s) (symbol, ~t16)]
+after

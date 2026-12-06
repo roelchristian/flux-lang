@@ -1,0 +1,11 @@
+<< df
+grow(rows:#.{id:z, | ~r}):#.{id:z,x:?~a,nested:?(?~b), | ~r} :=
+    df.extend .{nested := rev (+: [] []), x := +: [] []} rows
+empty:#.{note:s,id:z} := #[]
+saved := grow empty
+typed:#.{note:s,id:z,x:?s,nested:?(?n)} := grow empty
+!^ =>
+    ! print "before"
+    ! print (df.schema saved, .missing (df.describe saved), # saved)
+    ! print (@ &df.schema typed, @ & # typed)
+    ! print "after"

@@ -14,5 +14,5 @@ kept := defer empty
     ! print (@ &df.schema alias, @ & # held)
     ! print alias
     ! print "selected"
-    ! print (.memo alias)
+    ! print (.column alias)
     ! print "after"

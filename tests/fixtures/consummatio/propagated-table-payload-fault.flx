@@ -1,0 +1,24 @@
+<< df
+issue ::
+    | rejected n
+seed(unit:()):!(n^ioerr) := !^ =>
+    ! print "seed"
+    7n
+original(num:n, flag:b):[.{tag:s,value:~a}]^issue :=
+    ? flag (^1 []) (^0 (rejected (// num 0n)))
+relay(num:n, flag:b):[.{tag:s,value:~a}]^issue := ^ =>
+    ^? (original num flag)
+rows(num:n, flag:b):[.{tag:s,value:~a}] :=
+    ^= (relay num flag) =>
+        rejected _ : ? =>
+            > (/ 1z 0z) 0q : []
+            _ : []
+make(num:n, flag:b):#.{tag:s,value:~a} := #: (rows num flag)
+!^ =>
+    ! print "before"
+    num := ^? ! (seed ())
+    ready := make num 1b
+    ! print (df.schema ready, # ready)
+    ! print "selected"
+    ! print (df.schema (make num 0b))
+    ! print "after"

@@ -481,9 +481,34 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/fallible-table-operands.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/propagated-table-operands.flx"),
+                0,
+                include_str!("../fixtures/consummatio/propagated-table-operands.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/passive-table-operand-reads.flx"),
+                0,
+                include_str!("../fixtures/consummatio/passive-table-operand-reads.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/composed-nil-extension-columns.flx"),
+                0,
+                include_str!("../fixtures/consummatio/composed-nil-extension-columns.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/empty-query-mappers.flx"),
                 0,
                 include_str!("../fixtures/consummatio/empty-query-mappers.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/verified-query-mapper-chains.flx"),
+                0,
+                include_str!("../fixtures/consummatio/verified-query-mapper-chains.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/shared-query-mapper-routes.flx"),
+                0,
+                include_str!("../fixtures/consummatio/shared-query-mapper-routes.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/symbolic-query-select.flx"),

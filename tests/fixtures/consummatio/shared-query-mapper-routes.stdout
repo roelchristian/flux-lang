@@ -1,0 +1,4 @@
+before
+#[{name := live}]
+[(name, s)]
+after

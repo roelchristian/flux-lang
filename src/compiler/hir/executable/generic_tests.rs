@@ -4239,6 +4239,52 @@ fn authored_fallible_table_operands_preserve_local_raise_and_success_layouts() {
 }
 
 #[test]
+fn propagated_table_operands_keep_the_payload_and_failure_provenance() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/propagated-table-operands.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/propagated-table-operands.stdout"),
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/propagated-table-payload-fault.flx"),
+        b"before\nseed\n([(tag, s) (value, ~t16)], 0)\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn exact_table_operands_admit_passive_reads_and_composed_nil_columns() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/passive-table-operand-reads.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/passive-table-operand-reads.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/composed-nil-extension-columns.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/composed-nil-extension-columns.stdout"
+        ),
+    );
+}
+
+#[test]
+fn composed_query_mappers_profile_exact_layouts_and_keep_ordinary_routes() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/verified-query-mapper-chains.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/verified-query-mapper-chains.stdout"
+        ),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/shared-query-mapper-routes.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/shared-query-mapper-routes.stdout"),
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/query-mapper-construction-fault.flx"),
+        b"before\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn exact_empty_query_mappers_preserve_layout_and_live_callback_faults() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-query-mappers.flx"),

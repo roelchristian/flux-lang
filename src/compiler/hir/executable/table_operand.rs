@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct TableOperands {
     values: HashSet<ExprId>,
     returns: HashMap<ExprId, TableOperandReturn>,
+    sequence_counts: HashSet<ExprId>,
 }
 
 impl TableOperands {
@@ -17,6 +18,10 @@ impl TableOperands {
 
     pub(super) fn returned(&self, origin: ExprId) -> Option<TableOperandReturn> {
         self.returns.get(&origin).copied()
+    }
+
+    pub(super) fn counts_sequence(&self, origin: ExprId) -> bool {
+        self.sequence_counts.contains(&origin)
     }
 }
 
@@ -78,6 +83,14 @@ impl<'a> TableOperandProof<'a> {
                     },
                 );
             }
+            if let Some(reads) = self.symbolic_value_reads.get(&id) {
+                for &read in reads {
+                    if let Some(count) = self.sequence_count(id, read) {
+                        self.admitted.values.insert(read);
+                        self.admitted.sequence_counts.insert(count);
+                    }
+                }
+            }
             pending.extend(&value.dependencies);
         }
     }
@@ -86,8 +99,22 @@ impl<'a> TableOperandProof<'a> {
         self.admitted
     }
 
-    /// Another reader of one of the symbolic operands can still require a
-    /// concrete type. Only the proved materializer reads waive that need.
+    fn sequence_count(&self, producer: ExprId, read: ExprId) -> Option<ExprId> {
+        let ty = &self.source.node(read).ty;
+        if !matches!(ty, Type::Seq(_)) || !equivalent_type(&self.source.node(producer).ty, ty) {
+            return None;
+        }
+        let count = ExprId(self.scopes.parents[read.0]?);
+        super::super::NativeKernelSite::admit_layout_count(
+            ExecutionIr::from_prepared(self.source),
+            count,
+            |operand| operand == read,
+        )?;
+        Some(count)
+    }
+
+    /// A separate reader can still require a concrete item type. The proved
+    /// carrier and its exact length reads share the materializer evidence.
     pub(super) fn protects_symbolic_uses(&self, origin: ExprId, kind: TableValueKind) -> bool {
         let mut checked = HashSet::new();
         let mut pending = vec![origin];
@@ -178,6 +205,15 @@ impl<'a> TableOperandProof<'a> {
                 )?;
                 Vec::new()
             }
+            ExprKind::Call(Target::Builtin(CoreOp::Concat | CoreOp::Reverse), args)
+                if !absent && matches!(node.ty, Type::Seq(_)) =>
+            {
+                super::super::NativeKernelSite::admit_leaf(
+                    ExecutionIr::from_prepared(source),
+                    origin,
+                )?;
+                self.children(args.iter().copied().map(|id| (id, &node.ty)), kind, fuel)?
+            }
             ExprKind::Sequence(items) => {
                 let Type::Seq(item) = &node.ty else {
                     return None;
@@ -266,6 +302,22 @@ impl<'a> TableOperandProof<'a> {
                 }
                 self.children(std::iter::once((*tail, success.as_ref())), kind, fuel)?
             }
+            ExprKind::Propagate { boundary, result } => {
+                let Type::Result(success, failure) = &source.node(*result).ty else {
+                    return None;
+                };
+                let (target, error) =
+                    fallible_boundary(source, self.fallible_value_owner(origin)?)?;
+                if *boundary != target
+                    || failure.as_ref() != error
+                    || success.as_ref() != &node.ty
+                    || !sequence_or_columns(success)
+                    || !self.prove(*result, kind, fuel)
+                {
+                    return None;
+                }
+                vec![*result]
+            }
             ExprKind::Recover { result, arms } => {
                 let Type::Result(success, _) = &source.node(*result).ty else {
                     return None;
@@ -321,7 +373,11 @@ impl<'a> TableOperandProof<'a> {
         let mut dependencies = Vec::new();
         for (id, expected) in children {
             if !equivalent_type(expected, &self.source.node(id).ty) {
-                if self.raises_from_fallible_tail(id) {
+                if self.source.node(id).ty == Type::Never
+                    && self
+                        .fallible_value_owner(id)
+                        .is_some_and(|owner| raises_to_fallible_boundary(self.source, id, owner))
+                {
                     continue;
                 }
                 return None;
@@ -336,42 +392,29 @@ impl<'a> TableOperandProof<'a> {
         Some(dependencies)
     }
 
-    /// A raise on the authored tail's value path contributes no successful
-    /// payload. The ordinary control verifier still checks and runs its edge.
-    fn raises_from_fallible_tail(&self, origin: ExprId) -> bool {
+    /// Follow authored values and eager bindings within one lexical boundary.
+    fn fallible_value_owner(&self, origin: ExprId) -> Option<ExprId> {
         let source = self.source;
-        let raise = source.node(origin);
-        let ExprKind::Raise { boundary, payload } = &raise.kind else {
-            return false;
-        };
-        if raise.ty != Type::Never || raise.lift_mode.is_some() {
-            return false;
-        }
-
         let mut child = origin;
         while let Some(parent) = self.scopes.parents[child.0].map(ExprId) {
             let owner = source.node(parent);
             let on_value_path = match &owner.kind {
-                ExprKind::Fallible {
-                    boundary: target,
-                    tail: Some(tail),
-                    ..
-                } => {
+                ExprKind::Fallible { steps, tail, .. } => {
                     let Type::Result(success, failure) = &owner.ty else {
-                        return false;
+                        return None;
                     };
-                    return *tail == child
-                        && target == boundary
+                    return (block_value(steps, *tail, child)
                         && owner.lift_mode.is_none()
                         && sequence_or_columns(success)
-                        && failure.as_ref() == &source.node(*payload).ty
-                        && self.scopes.witnessed_native_operand(parent, failure);
+                        && self.scopes.witnessed_native_operand(parent, failure))
+                    .then_some(parent);
                 }
                 ExprKind::Block {
+                    steps,
+                    tail,
                     suspended: false,
-                    tail: Some(tail),
-                    ..
-                } => *tail == child,
+                } => block_value(steps, *tail, child),
+                ExprKind::Record(fields) => fields.iter().any(|(_, id)| *id == child),
                 ExprKind::Cases {
                     branches,
                     otherwise,
@@ -381,12 +424,80 @@ impl<'a> TableOperandProof<'a> {
                 _ => false,
             };
             if !on_value_path {
-                return false;
+                return None;
             }
             child = parent;
         }
-        false
+        None
     }
+}
+
+fn block_value(steps: &[Step], tail: Option<ExprId>, child: ExprId) -> bool {
+    tail == Some(child)
+        || steps.iter().any(|step| match step {
+            Step::Define(def) => def.formals.is_empty() && def.body == child,
+            Step::Evaluate {
+                binding: Some(_),
+                body,
+            } => *body == child,
+            Step::Evaluate { binding: None, .. } => false,
+        })
+}
+
+fn fallible_boundary(
+    source: &HirProgram,
+    owner: ExprId,
+) -> Option<(crate::hir::BoundaryId, &Type)> {
+    let node = source.node(owner);
+    let (ExprKind::Fallible { boundary, .. }, Type::Result(_, failure)) = (&node.kind, &node.ty)
+    else {
+        return None;
+    };
+    node.lift_mode
+        .is_none()
+        .then_some((*boundary, failure.as_ref()))
+}
+
+/// Every selected value path transfers to the same checked boundary. The
+/// normal lowerer and verifier still check steps, predicates, and arm order.
+pub(super) fn raises_to_fallible_boundary(
+    source: &HirProgram,
+    origin: ExprId,
+    owner: ExprId,
+) -> bool {
+    let Some((boundary, failure)) = fallible_boundary(source, owner) else {
+        return false;
+    };
+    let mut pending = vec![origin];
+    while let Some(id) = pending.pop() {
+        let node = source.node(id);
+        if node.ty != Type::Never || node.lift_mode.is_some() {
+            return false;
+        }
+        match &node.kind {
+            ExprKind::Raise {
+                boundary: target,
+                payload,
+            } if *target == boundary && &source.node(*payload).ty == failure => {}
+            ExprKind::Block {
+                suspended: false,
+                tail: Some(tail),
+                ..
+            } => pending.push(*tail),
+            ExprKind::Cases {
+                branches,
+                otherwise,
+            } => {
+                pending.push(*otherwise);
+                pending.extend(branches.iter().map(|(_, arm)| *arm));
+            }
+            ExprKind::Match { arms, .. } if !arms.is_empty() => {
+                pending.extend(arms.iter().map(|arm| arm.body));
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn table_operand_shape(ty: &Type) -> bool {
@@ -582,6 +693,9 @@ kept := grow empty
             "? flag [] (^: 2n)",
             "checked := ? flag () (^: 2n)\n    []",
             "^: 2n",
+            "? flag (^: 2n) (^: 3n)",
+            "? flag (=>\n        code := 2n\n        ^: code\n    ) \
+             (?= flag =>\n        1b : ^: 3n\n        _ : ^: 4n\n    )",
         ] {
             let text = fallible_source(body);
             let syntax = crate::parser::parse(&text).unwrap();
@@ -602,15 +716,44 @@ kept := grow empty
     }
 
     #[test]
-    fn fallible_operands_decline_opaque_and_propagated_successes() {
-        let propagated = fallible_source("^? (earlier flag)").replace(
+    fn fallible_operands_prove_the_exact_propagated_result() {
+        for body in [
+            "^? (earlier flag)",
+            "held := earlier flag\n    alias := held\n    ^? alias",
+            "rows := ^? (earlier flag)\n    rows",
+        ] {
+            let text = fallible_source(body).replace(
+                "result(flag:b)",
+                "earlier(flag:b):[~a]^n := ? flag (^1 []) (^0 2n)\nresult(flag:b)",
+            );
+            let syntax = crate::parser::parse(&text).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let ir = prepared.execution_ir();
+            let image = lower::complete_startup(ir).unwrap_or_else(|| panic!("{body}"));
+            verify::module(ir, &image).unwrap();
+            for def in ir.program().groups.iter().flatten().take(2) {
+                assert!(image.sites.iter().any(|call| {
+                    call.table_operand_return
+                        == Some(TableOperandReturn {
+                            origin: def.body,
+                            kind: TableValueKind::Empty,
+                        })
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn fallible_operands_decline_opaque_successes() {
+        let propagated_opaque = fallible_source("^? (earlier flag)").replace(
             "result(flag:b)",
-            "earlier(flag:b):[~a]^n := ? flag (^1 []) (^0 2n)\nresult(flag:b)",
+            "earlier(flag:b):[~a]^n := ? flag (^1 (df.take 0n [])) (^0 2n)\nresult(flag:b)",
         );
         for text in [
             fallible_source("df.take 0n []"),
             fallible_source("df.take 0n (? flag [] (^: 2n))"),
-            propagated,
+            propagated_opaque,
         ] {
             let syntax = crate::parser::parse(&text).unwrap();
             let prepared =
@@ -656,6 +799,44 @@ kept := grow empty
 
         let mut forged = source.clone();
         forged.arena[payload.0].ty = Type::Prim(Prim::B);
+        assert!(scopes(&forged).table_operand_return(call).is_none());
+    }
+
+    #[test]
+    fn fallible_operands_recheck_the_propagation_boundary() {
+        let text = fallible_source("^? (earlier flag)").replace(
+            "result(flag:b)",
+            "earlier(flag:b):[~a]^n := ? flag (^1 []) (^0 2n)\nresult(flag:b)",
+        );
+        let syntax = crate::parser::parse(&text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let producer = source.groups.iter().flatten().nth(1).unwrap();
+        let call = ExprId(
+            source
+                .arena
+                .iter()
+                .position(|node| {
+                    matches!(&node.kind, ExprKind::Call(Target::Symbol(symbol), _)
+                        if *symbol == producer.symbol)
+                })
+                .unwrap(),
+        );
+        let mut forged = source.clone();
+        let ExprKind::Fallible {
+            tail: Some(tail), ..
+        } = source.node(producer.body).kind
+        else {
+            panic!("expected checked fallible tail");
+        };
+        let ExprKind::Propagate { boundary, result } = source.node(tail).kind else {
+            panic!("expected checked propagation");
+        };
+        assert!(scopes(source).table_operand_return(call).is_some());
+        forged.arena[tail.0].kind = ExprKind::Propagate {
+            boundary: crate::hir::BoundaryId(boundary.0 + 1),
+            result,
+        };
         assert!(scopes(&forged).table_operand_return(call).is_none());
     }
 

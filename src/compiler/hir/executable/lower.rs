@@ -166,6 +166,7 @@ impl<'a> Lower<'a> {
                 callable_types: Vec::new(),
                 whole_types: Vec::new(),
                 sources: Vec::new(),
+                empty_query_callbacks: Vec::new(),
             },
             symbols: HashMap::new(),
             globals: HashMap::new(),
@@ -207,6 +208,9 @@ impl<'a> Lower<'a> {
                 span: node.span,
             })
             .collect();
+        if let (true, Some(scopes)) = (self.image.generic_calls(), &self.evidence_scopes) {
+            self.image.empty_query_callbacks = scopes.empty_query_callbacks().to_vec();
+        }
         self.image
     }
 
@@ -684,6 +688,10 @@ impl<'a> Lower<'a> {
         if ty == Ty::Never
             && !abrupt_aggregate
             && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_))
+            && !((self.strict_action_claims || self.image.complete_callables)
+                && self.boundaries.last().is_some_and(|&owner| {
+                    table_operand::raises_to_fallible_boundary(self.source, id, owner)
+                }))
         {
             return None;
         }

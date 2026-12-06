@@ -1,0 +1,20 @@
+<< df
+<< query
+empty(unit:()):#.{label:s,id:z,payload:~a} := #[]
+pick(row:.{payload:~a,id:z,label:s}):.{text:s,symbol:~a} :=
+    .{symbol := .payload row, text := .label row}
+keep(row:.{payload:~a,id:z,label:s}):b := = (// 1z (.id row)) 1z
+source := query.from (empty ())
+filter := @ &query.filter &keep
+select := @ &query.select &pick
+filtered := @ filter source
+selected := @ select (query.limit 2n filtered)
+info := query.profile selected
+alias := info
+rows := .table alias
+count := # rows
+!^ =>
+    ! print "before"
+    ! print (.plan alias, .rows alias, .work alias, df.schema rows, count)
+    ! print (df.schema (@ &query.run selected))
+    ! print "after"

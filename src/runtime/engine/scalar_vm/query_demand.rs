@@ -196,14 +196,24 @@ impl Machine<'_> {
             .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
             let step = if let Some(proof) = site.empty_plan {
                 let invalid = || invariant(span, "verified empty query lost its source plan");
-                if site.operation != CoreOp::QueryMaterialize
-                    || site.callback.is_some()
+                if !matches!(
+                    site.operation,
+                    CoreOp::QueryMaterialize | CoreOp::QueryProfile
+                ) || site.callback.is_some()
                     || site.distinct_terminal
                     || !self.image.code.generic_calls()
                 {
                     return Err(invalid());
                 }
-                prepare_empty_query(eval, plan, &row, proof, span)?
+                prepare_empty_query(
+                    eval,
+                    &self.image.code,
+                    site.operation,
+                    plan,
+                    &row,
+                    proof,
+                    span,
+                )?
             } else {
                 self.prepare_generic_query(eval, site.operation, plan, &row, span)?
             };
@@ -278,6 +288,8 @@ impl Machine<'_> {
 
 pub(super) fn prepare_empty_query(
     eval: &mut Eval<'_>,
+    image: &ExecutableModule,
+    operation: CoreOp,
     plan: Rc<Query>,
     row: &Type,
     proof: EmptyQueryPlan,
@@ -303,9 +315,12 @@ pub(super) fn prepare_empty_query(
     if !valid_source || source.lift_mode.is_some() || source.callee_type.is_some() {
         return Err(invalid());
     }
-    let ticket = Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof, eval.p)
+    let ticket =
+        Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof, eval.p, |id| {
+            image.empty_query_callback(id)
+        })
         .ok_or_else(invalid)?;
-    open_query_terminal(eval, CoreOp::QueryMaterialize, plan, ticket, span)
+    open_query_terminal(eval, operation, plan, ticket, span)
 }
 
 fn open_query_terminal(

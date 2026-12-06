@@ -1,0 +1,12 @@
+<< df
+<< query
+empty(unit:()):#.{label:s,id:z,payload:~a} := #[]
+pick(row:.{payload:~a,id:z,label:s}):.{text:s} := .{text := .label row}
+!^ =>
+    ! print "before"
+    source := query.from (empty ())
+    key := // 1z 0z
+    keep:.{payload:~a,id:z,label:s} -> b := \row -> = (.id row) key
+    info := query.profile (query.select &pick (query.filter keep source))
+    ! print (.plan info, .rows info, .work info, df.schema (.table info))
+    ! print "after"
