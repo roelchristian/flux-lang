@@ -690,9 +690,9 @@ unrelated(rows:#.{x:z, | ~r}):n -> n := \cap -> cap
         let owner = owners.next().unwrap();
         let unrelated = owners.next().unwrap();
         let variable = *owner.scheme.row_lacks.keys().next().unwrap();
-        let admit = || lower::actions_with_formals(ir).expect("residual evidence lowers");
+        let admit = || lower::actions_with_seeded_choices(ir).expect("residual evidence lowers");
         let image = admit();
-        verify::module_with_formals(ir, &image).unwrap();
+        verify::module_with_seeded_choices(ir, &image).unwrap();
         let (index, function) = image
             .functions
             .iter()
@@ -724,7 +724,7 @@ unrelated(rows:#.{x:z, | ~r}):n -> n := \cap -> cap
                 3 => *inherited = Box::new([]),
                 _ => unreachable!(),
             }
-            assert!(verify::module_with_formals(ir, &image).is_err());
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         }
     }
 }
