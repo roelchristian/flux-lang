@@ -268,6 +268,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Indirect
                     | Callee::Map(_)
                     | Callee::NominalMethod(_)
+                    | Callee::NominalStructure(_)
                     | Callee::WitnessedContext(_)
                     | Callee::Sort(_)
                     | Callee::WindowMap(_)
@@ -1607,7 +1608,7 @@ impl<'a> Machine<'a> {
         let invalid = || {
             invariant(
                 span,
-                "VM constructor evidence lost its source binder or supported method",
+                "VM constructor evidence lost its source binder or supported instance",
             )
         };
         let required = info
@@ -1637,6 +1638,11 @@ impl<'a> Machine<'a> {
                         );
                         let captured = eval.type_at(&template, index);
                         let prepared = eval.type_at(&template, env);
+                        if capture.capability.is_none() {
+                            found = !matches!(prepared, Type::ApplyCtor(..))
+                                && crate::hir::executable::equivalent_type(&captured, &prepared);
+                            break;
+                        }
                         let method = eval.contextual_method(CoreOp::Map, capture.head, env);
                         let supported = match method {
                             Some(ContextualMethod::Native(
@@ -1781,7 +1787,9 @@ impl<'a> Machine<'a> {
                                 "traversal_demand"
                             }
                             Callee::Map(_) => "sequence_map",
-                            Callee::NominalMethod(_) => "authored_contextual",
+                            Callee::NominalMethod(_) | Callee::NominalStructure(_) => {
+                                "authored_contextual"
+                            }
                             Callee::WitnessedContext(_) => "witnessed_contextual",
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
@@ -2223,6 +2231,9 @@ impl<'a> Machine<'a> {
                                 mark,
                                 span,
                             )?;
+                        }
+                        Callee::NominalStructure(site) => {
+                            self.authored_structure_call(eval, (at, dest), site, args, mark, span)?;
                         }
                         Callee::WitnessedContext(site) => {
                             self.witnessed_context_call(eval, (at, dest), site, args, mark, span)?;

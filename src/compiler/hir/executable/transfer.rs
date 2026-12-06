@@ -305,6 +305,14 @@ impl ExecutableModule {
                             && matches!(target.origin, Origin::Named { .. })
                             && resume.0 == at.0.checked_add(2)?
                     }
+                    Callee::NominalStructure(site) => {
+                        site.target == callee
+                            && site.origin == instruction.source
+                            && descriptor.operands.len() + usize::from(site.collect)
+                                == usize::from(target.arity)
+                            && matches!(target.origin, Origin::Named { .. })
+                            && resume.0 == at.0.checked_add(2)?
+                    }
                     Callee::Map(site) => {
                         site.origin == instruction.source
                             && (site.nominal_witness

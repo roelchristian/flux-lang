@@ -9,6 +9,7 @@ pub(crate) enum CollectionReference {
     SeqBind,
     SequenceApplicative,
     ContextTraversal(CoreOp, crate::core::operation::TraversalShape),
+    NominalStructure(CoreOp),
     PartialContext(CoreOp),
     Numerical(CoreOp),
     Spectral,
@@ -49,6 +50,9 @@ impl CollectionReference {
                     | CoreOp::OptTraverse
                     | CoreOp::ResTraverse
                     | CoreOp::SeqTraverse
+                    | CoreOp::OptCollect
+                    | CoreOp::ResCollect
+                    | CoreOp::SeqCollect
                     | CoreOp::Fold
                     | CoreOp::Scan
                     | CoreOp::Filter
@@ -106,6 +110,14 @@ impl CollectionReference {
             };
             *operand = input;
             output = residual;
+        }
+        if schema.is_none()
+            && super::super::validate::authored_structure_method(
+                program, operation, operands, output,
+            )
+            .is_some()
+        {
+            return Some(Self::NominalStructure(operation));
         }
         match (operation, operands) {
             (CoreOp::LinEigshApply, operands) if schema.is_none() => {

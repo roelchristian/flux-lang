@@ -382,14 +382,11 @@ impl NativeKernelSite {
         Self::value_transport(ir, origin, false)
     }
 
-    pub(crate) fn admit_result_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        let call = ir.kernel_call(origin)?;
-        match call.operation() {
-            CoreOp::ResOptional | CoreOp::ResOk | CoreOp::ResultFailure => {
-                Self::value_transport(ir, origin, true)
-            }
-            _ => None,
-        }
+    pub(crate) fn admit_generic_value_transport(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<Self> {
+        Self::value_transport(ir, origin, true)
     }
 
     fn value_transport(ir: ExecutionIr<'_>, origin: ExprId, template: bool) -> Option<Self> {
@@ -423,6 +420,18 @@ impl NativeKernelSite {
     /// not invoking it: consumers must independently own every reached demand
     /// callback, regardless of where this plan was constructed or stored.
     pub(crate) fn admit_deferred_constructor(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        Self::deferred_constructor(ir, origin, false)
+    }
+
+    pub(super) fn admit_structural_unfold(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        Self::deferred_constructor(ir, origin, true)
+    }
+
+    fn deferred_constructor(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        structural_unfold: bool,
+    ) -> Option<Self> {
         use crate::{
             builtins::{Availability, Effect},
             core::semantics::CallbackBehavior,
@@ -448,14 +457,27 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
+        let representation = if structural_unfold {
+            call.operation() == CoreOp::StreamUnfold
+                && std::iter::once(call.result())
+                    .chain(inputs.iter().copied())
+                    .all(super::executable::value_transport_type)
+                && super::validate::deferred_signature(
+                    Some(ir.program()),
+                    call.operation(),
+                    &inputs,
+                    call.result(),
+                )
+        } else {
+            closed(call.result()) && inputs.iter().all(|ty| closed(ty))
+        };
         let contract = spec.execution_contract(&inputs, call.result(), call.lift());
         (spec.availability == Availability::Runtime
             && spec.arity == inputs.len()
             && call.lift().is_none()
             && call.source.callee_type.is_none()
             && call.result() == &call.source.ty
-            && closed(call.result())
-            && inputs.iter().all(|ty| closed(ty))
+            && representation
             && contract.effect == Effect::Pure
             && contract.callbacks == CallbackBehavior::DeferredConstruction
             && call.source_operation_matches(ir))
@@ -535,7 +557,8 @@ impl NativeKernelSite {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
         if variables.is_empty()
-            || !(operation.callback_free_sequence_product()
+            || !(operation == CoreOp::Count
+                || operation.callback_free_sequence_product()
                 || operation.callback_free_indexed_sequence()
                 || operation.callback_free_context_value())
             || std::iter::once(call.result())
@@ -959,7 +982,9 @@ impl NativeKernelSite {
         inputs: &[&Type],
         output: &Type,
     ) -> bool {
-        if operation.callback_free_indexed_sequence() {
+        if operation == CoreOp::Count {
+            Self::leaf_signature_domain(operation, inputs, output, false)
+        } else if operation.callback_free_indexed_sequence() {
             indexed_sequence_signature(operation, inputs, output)
         } else if operation.callback_free_sequence_product() {
             super::validate::checked_sequence_product_signature(operation, inputs, output)

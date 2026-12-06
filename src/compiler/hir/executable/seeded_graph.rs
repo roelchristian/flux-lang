@@ -136,7 +136,8 @@ impl SeededGraph {
                 method: Some((_, target)),
                 ..
             })
-            | Callee::NominalMethod(target) => {
+            | Callee::NominalMethod(target)
+            | Callee::NominalStructure(NominalStructureSite { target, .. }) => {
                 self.seeded[owner] = true;
                 edge(target);
             }

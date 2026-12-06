@@ -378,6 +378,7 @@ impl ContextSite {
         source: &HirProgram,
         id: ExprId,
         bindings: &super::captura::CapturaBindings,
+        generic_values: bool,
         owner: impl Fn(ExprId) -> Option<FunctionId>,
     ) -> Option<Self> {
         let node = source.arena.get(id.0)?;
@@ -393,7 +394,10 @@ impl ContextSite {
         let callback = match (*op, args.as_slice()) {
             // Absence does not execute or store a payload. The image still
             // verifies the exact Optional type, including generator tuples.
-            (CoreOp::Absent, []) if matches!(&node.ty, Type::Optional(item) if vm_whole_type(item, true)) => {
+            (CoreOp::Absent, [])
+                if matches!(&node.ty, Type::Optional(item)
+                if vm_whole_type(item, true) || generic_values && generic_value_template(item)) =>
+            {
                 None
             }
             (CoreOp::ActionPure, [value]) if matches!(&node.ty, Type::Action(output) if source.node(*value).ty == **output) => {

@@ -1,15 +1,16 @@
 //! Use the checked reference-independent callable primitives, not Eval::eval.
 use super::super::call_args::CallArgs;
 use super::{
-    native_demand::{CallbackSignature, NativeFamily, NativeStep},
+    native_demand::{CallbackSignature, NativeFamily, NativeRequest, NativeStep},
     numerical_demand::{prepare_numerical, NumericalArgs},
     *,
 };
 use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
-    executable::{method_signature, AxisReductionSite, CollectionReference},
+    executable::{method_signature, AxisReductionSite, CollectionReference, NominalStructureSite},
     CoreOp,
 };
+use crate::hir_eval::value::function;
 
 /// Resolve the live callable epoch and residual signature, not merely an
 /// equal source body number or a declared value tag. Both ordinary dynamic
@@ -267,6 +268,25 @@ pub(super) enum CoreDemand {
     Collection(CollectionReference),
 }
 
+fn nominal_structure_args(
+    args: CallArgs<V>,
+    inputs: CallArgs<Type>,
+    identity_item: Option<Type>,
+    span: Span,
+) -> R<(CallArgs<V>, CallArgs<Type>)> {
+    let Some(item) = identity_item else {
+        return Ok((args, inputs));
+    };
+    let (CallArgs::Unary([source]), CallArgs::Unary([source_type])) = (args, inputs) else {
+        return Err(invariant(span, "invalid verified nominal Collect operands"));
+    };
+    let identity = Type::Fun(Box::new(item.clone()), Box::new(item));
+    Ok((
+        CallArgs::Binary([function(Function::Identity), source]),
+        CallArgs::Binary([identity, source_type]),
+    ))
+}
+
 /// Called only after checking the native contract, at an actual application.
 /// A curried prefix constructs a function, not an action.
 pub(super) fn saturated_host_constructor(callable: &V) -> bool {
@@ -388,6 +408,18 @@ impl Machine<'_> {
                                 self.prepare_generic_query(eval, operation, plan, row, span)?;
                             Ok((NativeFamily::Query, step))
                         }
+                        (CollectionReference::NominalStructure(operation), source) => self
+                            .prepare_nominal_structure_reference(
+                                eval,
+                                operation,
+                                (
+                                    CallArgs::unary(source),
+                                    CallArgs::unary(input.as_ref().clone()),
+                                ),
+                                output,
+                                None,
+                                span,
+                            ),
                         _ => Err(invalid()),
                     };
                 }
@@ -404,6 +436,15 @@ impl Machine<'_> {
                     CollectionReference::StreamCollect | CollectionReference::QueryTerminal(_) => {
                         Err(invalid())
                     }
+                    CollectionReference::NominalStructure(operation) => self
+                        .prepare_nominal_structure_reference(
+                            eval,
+                            operation,
+                            (CallArgs::Owned(values), CallArgs::Owned(types)),
+                            output,
+                            Some(_memory),
+                            span,
+                        ),
                     CollectionReference::Spectral => {
                         let step = super::spectral_demand::prepare_spectral(
                             eval,
@@ -680,6 +721,35 @@ impl Machine<'_> {
                 }
             }
         }
+    }
+
+    fn prepare_nominal_structure_reference(
+        &self,
+        eval: &Eval<'_>,
+        operation: CoreOp,
+        (args, inputs): (CallArgs<V>, CallArgs<Type>),
+        output: &Type,
+        argument_storage: Option<crate::hir_eval::resources::MemoryReservation>,
+        span: Span,
+    ) -> R<(NativeFamily, NativeStep)> {
+        let (role, method, identity) =
+            NominalStructureSite::live_selection(eval.p, operation, &inputs, output)
+                .ok_or_else(|| invariant(span, "invalid verified nominal structural reference"))?;
+        let identity = identity.cloned();
+        let (args, inputs) = nominal_structure_args(args, inputs, identity, span)?;
+        let signature = method_signature(inputs.iter(), output);
+        let (callable, target) =
+            self.checked_nominal_method(eval, role, method, None, &signature, span)?;
+        self.preflight_inherited_callable(eval, target, &callable, span)?;
+        let step = NativeRequest::nominal_structure(
+            (callable, target),
+            args.into_vec(),
+            inputs.into_vec(),
+            output.clone(),
+            argument_storage,
+            span,
+        )?;
+        Ok((NativeFamily::NominalStructure, step))
     }
 
     /// Resolve a live checked callable in a complete action image. The
@@ -1042,7 +1112,7 @@ impl Machine<'_> {
         (origin, at, dest): (ExprId, Pc, Reg),
         (role, method, known): (ContextMethod, crate::resolve::SymbolId, Option<FunctionId>),
         args: CallArgs<V>,
-        mut mark: usize,
+        mark: usize,
         span: Span,
     ) -> R<()> {
         let invalid = || invariant(span, "invalid verified authored contextual call");
@@ -1059,6 +1129,64 @@ impl Machine<'_> {
                 .map(|id| eval.type_at(&eval.p.node(*id).ty, self.active.env)),
         );
         let output = eval.type_at(&node.ty, self.active.env);
+        self.transfer_authored_context_call(
+            eval,
+            (at, dest),
+            (role, method, known),
+            (args, inputs, output),
+            mark,
+            span,
+        )
+    }
+
+    pub(super) fn authored_structure_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        destination: (Pc, Reg),
+        site: NominalStructureSite,
+        args: CallArgs<V>,
+        mark: usize,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || invariant(span, "invalid verified nominal structural call");
+        let node = eval.p.node(site.origin);
+        let ExprKind::Call(Target::Builtin(operation), operands) = &node.kind else {
+            return Err(invalid());
+        };
+        if *operation != site.operation || operands.len() != args.len() || node.span != span {
+            return Err(invalid());
+        }
+        let inputs = CallArgs::from_exact(
+            operands
+                .iter()
+                .map(|id| eval.type_at(&eval.p.node(*id).ty, self.active.env)),
+        );
+        let output = eval.type_at(&node.ty, self.active.env);
+        let identity = site
+            .checked_inputs(eval.p, &inputs, &output)
+            .ok_or_else(invalid)?
+            .cloned();
+        let (args, inputs) = nominal_structure_args(args, inputs, identity, span)?;
+        self.transfer_authored_context_call(
+            eval,
+            destination,
+            (site.role, site.method, Some(site.target)),
+            (args, inputs, output),
+            mark,
+            span,
+        )
+    }
+
+    fn transfer_authored_context_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        (at, dest): (Pc, Reg),
+        (role, method, known): (ContextMethod, crate::resolve::SymbolId, Option<FunctionId>),
+        (args, inputs, output): (CallArgs<V>, CallArgs<Type>, Type),
+        mut mark: usize,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || invariant(span, "invalid verified authored contextual call");
         let signature = method_signature(inputs.iter(), &output);
         let (callable, function) =
             self.checked_nominal_method(eval, role, method, known, &signature, span)?;

@@ -30,10 +30,12 @@ mod transfer;
 mod tuple_call;
 pub(crate) use tuple_call::TuplePlan;
 mod map_site;
+mod nominal_structure_site;
 pub(crate) use map_site::{
     action_map_reference, eager_map_reference, method_signature, nominal_method_arrow, MapSite,
     WitnessedContextSite,
 };
+pub(crate) use nominal_structure_site::NominalStructureSite;
 mod axis_reduction_site;
 mod derived_contraction_site;
 pub(crate) use derived_contraction_site::DerivedContractionSite;
@@ -333,6 +335,7 @@ pub(crate) enum Callee {
     Traversal(TraversalSite),
     Map(MapSite),
     NominalMethod(FunctionId),
+    NominalStructure(NominalStructureSite),
     WitnessedContext(WitnessedContextSite),
     Sort(SortSite),
     WindowMap(WindowMapSite),
@@ -951,16 +954,9 @@ pub(crate) fn signature_instance_in(
                     R::Result(error) => H::Result(Box::new(error.clone())),
                     R::ActOpt => H::ActOpt,
                     R::ActRes(error) => H::ActRes(Box::new(error.clone())),
-                    R::Named(owner) | R::NamedFixed(owner, ..)
-                        if source.is_some_and(|source| {
-                            source.contextual_methods.contains_key(&(
-                                owner.clone(),
-                                crate::core::operation::ContextMethod::Map,
-                            ))
-                        }) =>
-                    {
-                        head.owned()
-                    }
+                    // The checked caller supplies the representation. Lexical
+                    // constructor evidence separately governs method selection.
+                    R::Named(_) | R::NamedFixed(..) if source.is_some() => head.owned(),
                     _ => return false,
                 };
                 let consistent = match heads.get(id) {
@@ -1963,7 +1959,7 @@ impl ExecutableModule {
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {
                 self.generic_calls()
-                    .then(|| super::NativeKernelSite::admit_result_transport(ir, source))
+                    .then(|| super::NativeKernelSite::admit_generic_value_transport(ir, source))
                     .flatten()
             })
             .or_else(|| {
@@ -1975,6 +1971,11 @@ impl ExecutableModule {
             })
             .or_else(|| super::NativeKernelSite::admit_tabular_transport(ir, source))
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
+            .or_else(|| {
+                (strict || self.complete_callables)
+                    .then(|| super::NativeKernelSite::admit_structural_unfold(ir, source))
+                    .flatten()
+            })
     }
 
     fn lifted_native_site(
