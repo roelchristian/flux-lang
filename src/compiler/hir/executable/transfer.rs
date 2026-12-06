@@ -279,6 +279,7 @@ impl ExecutableModule {
             return false;
         };
         self.native_prefix_return(at, callee).is_some()
+            || self.empty_extension_return(at, callee).is_some()
             || matches!(
                 self.sites.get(site.0 as usize).map(|site| site.callee),
                 Some(Callee::StagedTuple(TuplePlan::Saturating { target, startup_factory: true, .. }))
@@ -287,6 +288,14 @@ impl ExecutableModule {
     }
 
     pub(crate) fn native_prefix_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
+        self.direct_return_call(at, callee)?.native_prefix_return
+    }
+
+    pub(crate) fn empty_extension_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
+        self.direct_return_call(at, callee)?.empty_extension_return
+    }
+
+    fn direct_return_call(&self, at: Pc, callee: FunctionId) -> Option<&CallSite> {
         let located = self.code.get(at.0 as usize)?;
         let Instruction::Call {
             dest,
@@ -307,7 +316,7 @@ impl ExecutableModule {
         {
             return None;
         }
-        call.native_prefix_return
+        Some(call)
     }
 
     fn checked_return_site(

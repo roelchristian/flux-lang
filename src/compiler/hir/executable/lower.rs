@@ -650,6 +650,14 @@ impl<'a> Lower<'a> {
             return None;
         }
         let node = self.source.node(id);
+        if (self.strict_action_claims || self.image.complete_callables)
+            && self
+                .evidence_scopes
+                .as_ref()
+                .is_some_and(|scopes| scopes.rejects_empty_extension_use(id))
+        {
+            return None;
+        }
         let initializer = self.active_owner.as_ref().and_then(|(owner, _, _)| {
             matches!(owner, Origin::Initializer { .. }).then_some(*owner)
         });
@@ -1767,6 +1775,12 @@ impl<'a> Lower<'a> {
                             .or_else(|| {
                                 self.image
                                     .record_lens_site(ir, id, self.strict_action_claims)
+                            })
+                            .or_else(|| {
+                                if !self.image.complete_callables {
+                                    return None;
+                                }
+                                self.evidence_scopes.as_ref()?.empty_extension_count(ir, id)
                             })?,
                         )
                     }
@@ -1934,12 +1948,20 @@ impl<'a> Lower<'a> {
                             .native_prefix_return(id, callee)
                     })
                     .flatten();
+                let empty_extension_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_extension_return(id))
+                    .flatten();
+                if empty_extension_return.is_some() && !matches!(callee, Callee::Direct(_)) {
+                    return None;
+                }
                 self.image.sites.push(CallSite {
                     callee,
                     operands,
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
                     native_prefix_return,
+                    empty_extension_return,
                 });
                 if callee.direct_function().is_some() {
                     self.emit(id, Instruction::Resolve(site))?;

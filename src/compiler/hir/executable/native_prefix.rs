@@ -11,6 +11,7 @@ pub(crate) struct NativePrefixSite {
     pub(crate) operation: CoreOp,
     pub(crate) bound: u16,
     pub(crate) width: u16,
+    pub(crate) predicate: Option<ExprId>,
 }
 
 impl NativePrefixSite {
@@ -21,6 +22,7 @@ impl NativePrefixSite {
     pub(crate) fn arity(operation: CoreOp) -> Option<u16> {
         let arity = match operation {
             CoreOp::QueryLimit
+            | CoreOp::QueryFilter
             | CoreOp::CrossJoin
             | CoreOp::Extend
             | CoreOp::Take
@@ -30,6 +32,15 @@ impl NativePrefixSite {
         };
         let spec = crate::builtins::for_operation(operation)?;
         (spec.arity == usize::from(arity)).then_some(arity)
+    }
+
+    pub(crate) fn query_filter_predicate(signature: &Type) -> Option<Type> {
+        let Type::Fun(input, output) = signature else {
+            return None;
+        };
+        let row = input.query_row()?;
+        equivalent_type(row, output.query_row()?)
+            .then(|| Type::Fun(Box::new(row.clone()), Box::new(Type::Prim(Prim::B))))
     }
 }
 
@@ -51,6 +62,7 @@ enum NativeValue {
 pub(super) struct NativePrefixes {
     values: HashMap<ExprId, NativeValue>,
     sites: HashMap<ExprId, NativePrefixSite>,
+    predicates: HashSet<ExprId>,
 }
 
 impl NativePrefixes {
@@ -77,11 +89,23 @@ impl NativePrefixes {
         for id in (0..source.arena.len()).map(ExprId) {
             planner.value(id, 32);
         }
+        planner.prefixes.predicates = planner
+            .prefixes
+            .sites
+            .values()
+            .filter(|site| site.predicate.is_some())
+            .filter_map(|site| match &source.node(site.origin).kind {
+                ExprKind::Call(Target::Builtin(CoreOp::Apply), operands) => {
+                    operands.get(1).copied()
+                }
+                _ => None,
+            })
+            .collect();
         planner.prefixes
     }
 
     pub(super) fn retains(&self, origin: ExprId) -> bool {
-        self.values.contains_key(&origin)
+        self.values.contains_key(&origin) || self.predicates.contains(&origin)
     }
 
     pub(super) fn site(&self, origin: ExprId) -> Option<NativePrefixSite> {
@@ -295,14 +319,37 @@ impl Planner<'_> {
             return None;
         }
         let mut output = signature;
+        let mut predicate = None;
         for actual in supplied {
             let Type::Fun(input, rest) = output else {
                 return None;
             };
             if !equivalent_type(input, actual)
                 || operation == CoreOp::Slice && *actual != Type::Prim(Prim::N)
-                || !self.scopes.witnessed_native_operand(operand, actual)
             {
+                return None;
+            }
+            if operation == CoreOp::QueryFilter {
+                let checked = NativePrefixSite::query_filter_predicate(rest)?;
+                if !equivalent_type(&checked, actual) {
+                    return None;
+                }
+                let body = match source.node(operand).kind {
+                    ExprKind::Reference(Target::Symbol(symbol)) => {
+                        self.bindings.callable_body(symbol)?
+                    }
+                    ExprKind::Closure { body, .. } => body,
+                    _ => return None,
+                };
+                let descriptor = source.callable_descriptor(body)?;
+                if descriptor.formals.len() != 1
+                    || descriptor.shape_contract.is_some()
+                    || !signature_instance_in(Some(source), &descriptor.declared, &checked)
+                {
+                    return None;
+                }
+                predicate = Some(body);
+            } else if !self.scopes.witnessed_native_operand(operand, actual) {
                 return None;
             }
             output = rest;
@@ -317,6 +364,7 @@ impl Planner<'_> {
             operation,
             bound,
             width,
+            predicate,
         })
     }
 
@@ -578,5 +626,48 @@ prepare(labels:[~a]):#.{id:z, | ~r} -> #.{id:z, label:~a, | ~r} :=
         };
         **input = Type::Prim(Prim::Unit);
         assert!(evidence(&forged).native_prefix_site(origin).is_none());
+    }
+
+    #[test]
+    fn pending_query_filter_requires_the_exact_unary_predicate() {
+        let syntax = crate::parser::parse(
+            r#"<< query
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+keep(row:.{id:z, | ~r}):b := > (.id row) 0z
+make(unit:()):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ filter &keep
+held := make ()
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let mut image = lower::complete_startup(ir).expect("verified pending query filter");
+        verify::module(ir, &image).unwrap();
+        let (index, site) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match call.callee {
+                Callee::NativePrefix(site) if site.operation == CoreOp::QueryFilter => {
+                    Some((index, site))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let kept = source.groups.iter().flatten().nth(1).unwrap().body;
+        assert_eq!(site.predicate, Some(kept));
+        image.sites[index].callee = Callee::NativePrefix(NativePrefixSite {
+            predicate: Some(site.template),
+            ..site
+        });
+        assert!(verify::module(ir, &image).is_err());
+
+        let ExprKind::Call(_, args) = &source.node(site.origin).kind else {
+            unreachable!()
+        };
+        let mut forged = source.clone();
+        forged.arena[args[1].0].kind = ExprKind::Reference(Target::Builtin(CoreOp::Not));
+        assert!(evidence(&forged).native_prefix_site(site.origin).is_none());
     }
 }

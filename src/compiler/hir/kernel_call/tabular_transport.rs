@@ -191,6 +191,102 @@ fn unique_field_labels(row: &crate::types::Row) -> bool {
         == row.fields.len()
 }
 
+/// Exact authored columns whose type can remain in the layout when there
+/// are no cells of that type. A native reference or a computed sequence
+/// cannot prove that its result contains no cells.
+pub(in crate::compiler::hir) struct EmptyExtension<'a> {
+    pub(in crate::compiler::hir) input: &'a Type,
+    pub(in crate::compiler::hir) output: &'a Type,
+    pub(in crate::compiler::hir) columns_type: &'a Type,
+    columns: &'a crate::types::Row,
+}
+
+impl<'a> EmptyExtension<'a> {
+    pub(in crate::compiler::hir) fn at(ir: ExecutionIr<'a>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [columns, input] = call.operands() else {
+            return None;
+        };
+        let program = ir.program();
+        let columns = program.node(*columns);
+        let input = &program.node(*input).ty;
+        let output = call.result();
+        let (ExprKind::Record(fields), Type::Record(row)) = (&columns.kind, &columns.ty) else {
+            return None;
+        };
+        let residual = structural_table_row(input)?.tail.is_some();
+        if call.operation() != CoreOp::Extend
+            || call.lift().is_some()
+            || call.source.callee_type.is_some()
+            || !call.source_operation_matches(ir)
+            || output != &call.source.ty
+            || call.schema() != program.instance_schema(output).as_ref()
+            || !table_extension_signature(&[&columns.ty, input], output, residual)
+            || fields.len() != row.fields.len()
+            || fields
+                .iter()
+                .map(|(name, _)| name)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != fields.len()
+            || !fields.iter().all(|(name, id)| {
+                let field = program.node(*id);
+                matches!(&field.kind, ExprKind::Sequence(items) if items.is_empty())
+                    && row
+                        .fields
+                        .iter()
+                        .any(|(label, ty)| name.as_ref() == label && equivalent_type(&field.ty, ty))
+            })
+        {
+            return None;
+        }
+        let proof = Self {
+            input,
+            output,
+            columns_type: &columns.ty,
+            columns: row,
+        };
+        proof
+            .columns
+            .fields
+            .iter()
+            .any(|(name, _)| proof.vacant_variable(name).is_some())
+            .then_some(proof)
+    }
+
+    pub(in crate::compiler::hir) fn vacant_variable(&self, label: &str) -> Option<u32> {
+        let (_, Type::Seq(item)) = self.columns.fields.iter().find(|(name, _)| name == label)?
+        else {
+            return None;
+        };
+        let Type::Var(variable) = item.as_ref() else {
+            return None;
+        };
+        let uses = |ty: &Type| {
+            ty.find_map(|ty| (ty.variable_id() == Some(*variable)).then_some(()))
+                .is_some()
+        };
+        (!uses(self.input)
+            && self
+                .columns
+                .fields
+                .iter()
+                .all(|(_, ty)| matches!(ty, Type::Seq(other) if other == item) || !uses(ty)))
+        .then_some(*variable)
+    }
+
+    pub(in crate::compiler::hir) fn covers_result_fields(
+        &self,
+        result: &crate::types::Row,
+        witnessed: impl Fn(&Type) -> bool,
+    ) -> bool {
+        result.fields.iter().all(|(label, field)| {
+            witnessed(field)
+                || matches!(field, Type::Var(_)) && self.vacant_variable(label).is_some()
+        })
+    }
+}
+
 pub(in crate::compiler::hir) fn table_from_signature(
     program: Option<&HirProgram>,
     inputs: &[&Type],
@@ -224,6 +320,79 @@ pub(in crate::compiler::hir) fn residual_table_from_signature(
 }
 
 impl NativeKernelSite {
+    pub(in crate::compiler::hir) fn admit_empty_extension(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<Self> {
+        EmptyExtension::at(ir, origin)?;
+        Some(Self {
+            origin,
+            operation: CoreOp::Extend,
+            family: KernelFamily::CollectionTemplate,
+        })
+    }
+
+    pub(in crate::compiler::hir) fn admit_empty_extension_count(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        certified: impl FnOnce(ExprId) -> bool,
+    ) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [operand] = call.operands() else {
+            return None;
+        };
+        (call.operation() == CoreOp::Count
+            && call.lift().is_none()
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && call.result() == &Type::Prim(Prim::N)
+            && call.result() == &call.source.ty
+            && call.source_operation_matches(ir)
+            && structural_table_row(&ir.program().node(*operand).ty).is_some()
+            && certified(*operand))
+        .then_some(Self {
+            origin,
+            operation: CoreOp::Count,
+            family: KernelFamily::Leaf,
+        })
+    }
+
+    pub(crate) fn passive_empty_extension(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        inputs: &[&Type],
+        result: &Type,
+    ) -> bool {
+        let Some(proof) = EmptyExtension::at(ir, origin) else {
+            return false;
+        };
+        table_extension_signature(inputs, result, false)
+            && matches!(inputs, [_, input] if input.find_map(Type::variable_id).is_none())
+            && structural_table_row(result).is_some_and(|row| {
+                proof.covers_result_fields(row, |field| field.find_map(Type::variable_id).is_none())
+            })
+    }
+
+    pub(crate) fn empty_extension_result(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        result: &Type,
+    ) -> bool {
+        let Some(proof) = EmptyExtension::at(ir, origin) else {
+            return false;
+        };
+        structural_table_row(result).is_some_and(|row| {
+            row.tail.is_none()
+                && super::super::executable::signature_instance_in(
+                    Some(ir.program()),
+                    proof.output,
+                    result,
+                )
+                && proof
+                    .covers_result_fields(row, |field| field.find_map(Type::variable_id).is_none())
+        })
+    }
+
     pub(in crate::compiler::hir) fn admit_residual_table_from(
         ir: ExecutionIr<'_>,
         origin: ExprId,

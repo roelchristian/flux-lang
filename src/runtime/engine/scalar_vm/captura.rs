@@ -13,6 +13,7 @@ use crate::hir::{
     },
     CoreOp, ExprNode,
 };
+use crate::hir_eval::relational::query::retained_filter_predicate;
 use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin};
 
 /// Resolve the live callable epoch and residual signature, not merely an
@@ -145,6 +146,13 @@ pub(super) fn instantiate_native_reference(
     } else {
         false
     };
+    if residual_template && *operation == CoreOp::QueryFilter && fun.bound.is_some() {
+        let signature = instance().ok_or_else(invalid)?;
+        retained_filter_predicate(program, fun, &signature).ok_or_else(invalid)?;
+        // Saturation owns the copied argument packet. A read of this alias
+        // leaves its generic callback and original backing intact.
+        return Ok(value);
+    }
     let retained_type = if let Some(bound) = &fun.bound {
         if !residual_template {
             return Ok(value);
@@ -288,6 +296,11 @@ pub(super) fn checked_native_prefix_result(
     let Function::Core(operation, declared, _) = &fun.code else {
         return Err(invalid());
     };
+    if *operation == CoreOp::QueryFilter
+        && matches!(fun.origin, CallableOrigin::NativeTemplate(origin) if origin == template)
+    {
+        return instantiate_native_reference(program, value, || Some(signature), span);
+    }
     let source = native_template_source(program, template, *operation).ok_or_else(invalid)?;
     let arity = pending_native_arity(*operation, &source.ty).ok_or_else(invalid)?;
     let prefix = fun
@@ -376,7 +389,12 @@ fn checked_core_callable(
         return Err(invalid());
     };
     if matches!(fun.origin, CallableOrigin::NativeTemplate(_)) {
-        return Err(invalid());
+        return (signature.find_map(Type::variable_id).is_none()
+            && program.is_some_and(|program| {
+                retained_filter_predicate(program, fun, signature).is_some()
+            }))
+        .then_some(false)
+        .ok_or_else(invalid);
     }
     let spec = crate::builtins::for_operation(*operation).ok_or_else(invalid)?;
     let prefix = fun.bound.as_ref();
@@ -1016,6 +1034,25 @@ impl Machine<'_> {
             }
             _ => return Err(invalid()),
         };
+        if let Some(body) = site.predicate {
+            let [V::Fun(predicate)] = &arguments[..] else {
+                return Err(invalid());
+            };
+            let Function::User { descriptor, .. } = &predicate.code else {
+                return Err(invalid());
+            };
+            let expected = NativePrefixSite::query_filter_predicate(&output).ok_or_else(invalid)?;
+            if site.operation != CoreOp::QueryFilter
+                || !eval
+                    .callable_descriptor(body)
+                    .is_some_and(|checked| Rc::ptr_eq(&checked, descriptor))
+                || predicate.bound.is_some()
+                || !signature_instance_in(Some(eval.p), &descriptor.declared, &expected)
+                || !matches!(&inputs[..], [actual] if equivalent_type(&expected, actual))
+            {
+                return Err(invalid());
+            }
+        }
         let V::Fun(fun) = &callable else {
             return Err(invalid());
         };
@@ -1038,9 +1075,10 @@ impl Machine<'_> {
         };
         if *operation != site.operation
             || retained.len() != bound
-            || inputs
-                .iter()
-                .any(|input| input.find_map(Type::variable_id).is_some())
+            || site.predicate.is_none()
+                && inputs
+                    .iter()
+                    .any(|input| input.find_map(Type::variable_id).is_some())
             || !matches!(&output, Type::Fun(..))
             || !fits(&template.ty, checked)
         {

@@ -1,0 +1,7 @@
+before
+([(note, s) (id, z) (column, s)], [(active, b) (id, z) (column, ?n)])
+([(active, b) (id, z) (column, ?s)], [(active, b) (id, z) (column, n)])
+([(note, s) (id, z) (column, ~t1)], 0)
+[b z ~t1]
+[(note, s) (id, z) (producer, b)]
+[(note, s) (id, z) (second, ?s) (third, n) (first, n)]
