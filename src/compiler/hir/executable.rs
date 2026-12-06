@@ -5,8 +5,8 @@ mod call_evidence;
 mod constructor_evidence;
 mod empty_query;
 pub(crate) use empty_query::{
-    EmptyQueryApplication, EmptyQueryCallbackStage, EmptyQueryMapper, EmptyQueryPlan,
-    EmptyQueryTupleLimit,
+    EmptyQueryApplication, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryMapper,
+    EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryTupleLimit,
 };
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;
@@ -857,6 +857,7 @@ pub(crate) struct ExecutableModule {
     callable_types: Vec<Type>,
     whole_types: Vec<Type>,
     sources: Vec<Source>,
+    empty_query_callbacks: Vec<EmptyQueryCallbackStage>,
 }
 
 impl Function {
@@ -2125,6 +2126,14 @@ impl ExecutableModule {
 
     pub(crate) fn generic_calls(&self) -> bool {
         self.general_actions() || self.islands && self.complete_callables
+    }
+
+    pub(crate) fn empty_query_callback(&self, origin: ExprId) -> Option<EmptyQueryCallbackStage> {
+        let index = self
+            .empty_query_callbacks
+            .binary_search_by_key(&origin.0, |stage| stage.origin.0)
+            .ok()?;
+        Some(self.empty_query_callbacks[index])
     }
 
     pub(crate) fn query_window_lane(&self) -> bool {

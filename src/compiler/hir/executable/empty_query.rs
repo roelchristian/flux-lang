@@ -2,14 +2,16 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+mod staged_mapper;
 mod tuple_limit;
+pub(crate) use staged_mapper::EmptyQueryMapperApplication;
 pub(crate) use tuple_limit::EmptyQueryTupleLimit;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EmptyQueryPlan {
     pub(crate) source: ExprId,
     pub(crate) depth: usize,
-    pub(crate) callback: Option<EmptyQueryCallbackStage>,
+    pub(crate) last_callback: Option<ExprId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,6 +19,14 @@ pub(crate) struct EmptyQueryCallbackStage {
     pub(crate) origin: ExprId,
     pub(crate) depth: usize,
     pub(crate) mapper: EmptyQueryMapper,
+    pub(crate) source: EmptyQueryCallbackSource,
+    pub(crate) previous: Option<ExprId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EmptyQueryCallbackSource {
+    Direct,
+    Staged { prefix: ExprId, reference: ExprId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,6 +41,8 @@ pub(crate) enum EmptyQueryApplication {
     Run(ExprId, EmptyQueryPlan),
     Limit { reference: ExprId, prefix: ExprId },
     TupleLimit(EmptyQueryTupleLimit),
+    MapperPrefix(EmptyQueryMapperApplication),
+    Mapper(EmptyQueryMapperApplication),
 }
 
 impl EmptyQueryApplication {
@@ -40,6 +52,7 @@ impl EmptyQueryApplication {
             Self::Run(reference, _) => (reference, CoreOp::QueryMaterialize),
             Self::Limit { reference, .. } => (reference, CoreOp::QueryLimit),
             Self::TupleLimit(proof) => (proof.reference, CoreOp::QueryLimit),
+            Self::MapperPrefix(proof) | Self::Mapper(proof) => (proof.reference, proof.operation),
         }
     }
 }
@@ -58,22 +71,26 @@ enum QueryStageKind {
         operation: CoreOp,
         mapper: EmptyQueryMapper,
         reference: ExprId,
+        application: Option<EmptyQueryMapperApplication>,
     },
 }
 
 #[derive(Default)]
 pub(super) struct EmptyQueries {
     constructors: HashMap<ExprId, CoreOp>,
-    runs: HashMap<ExprId, EmptyQueryPlan>,
+    terminals: HashMap<ExprId, EmptyQueryPlan>,
     applications: HashMap<ExprId, EmptyQueryApplication>,
     references: HashSet<ExprId>,
     limit_references: HashSet<ExprId>,
     limit_prefixes: HashMap<ExprId, NativePrefixSite>,
+    mapper_operators: HashSet<ExprId>,
     callback_references: HashSet<ExprId>,
-    callback_stages: HashMap<ExprId, ExprId>,
+    callback_uses: HashMap<ExprId, ExprId>,
+    callback_links: Vec<EmptyQueryCallbackStage>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     tables: HashSet<ExprId>,
+    profiles: HashSet<ExprId>,
     rejected: HashSet<ExprId>,
 }
 
@@ -122,7 +139,7 @@ impl EmptyQueries {
                 EmptyQueryPlan {
                     source: origin,
                     depth: 1,
-                    callback: None,
+                    last_callback: None,
                 },
             );
         }
@@ -148,18 +165,44 @@ impl EmptyQueries {
                         kind: QueryStageKind::TupleLimit(proof),
                     })
                 })
-                .or_else(|| callback_stage(ir, bindings, origin));
+                .or_else(|| callback_stage(ir, bindings, origin))
+                .or_else(|| {
+                    let candidate = staged_mapper::admit(ir, bindings, origin)?;
+                    let proof = candidate.application;
+                    if scopes.native_template(proof.reference)
+                        || scopes.native_prefix_site(proof.prefix).is_some()
+                    {
+                        return None;
+                    }
+                    Some(QueryStage {
+                        input: candidate.input,
+                        kind: QueryStageKind::Callback {
+                            operation: proof.operation,
+                            mapper: proof.mapper,
+                            reference: candidate.mapper_reference,
+                            application: Some(proof),
+                        },
+                    })
+                });
             if let Some(stage) = stage {
                 stages.insert(origin, stage);
             }
         }
+        let mut traced = HashSet::new();
         for (index, node) in source.arena.iter().enumerate() {
             if !fixed_query(&node.ty) {
                 continue;
             }
             let origin = ExprId(index);
-            if let Some(plan) = trace(source, bindings, origin, &result.values, &stages) {
-                result.values.insert(origin, plan);
+            trace(
+                source,
+                bindings,
+                origin,
+                &mut result.values,
+                &mut traced,
+                &stages,
+            );
+            if let Some(plan) = result.values.get(&origin).copied() {
                 if let Some(stage) = stages.get(&origin) {
                     match stage.kind {
                         QueryStageKind::Limit => {
@@ -186,11 +229,39 @@ impl EmptyQueries {
                         QueryStageKind::Callback {
                             operation,
                             reference,
-                            ..
+                            mapper,
+                            application,
                         } => {
-                            result.constructors.insert(origin, operation);
+                            let (use_at, callback_source) = if let Some(proof) = application {
+                                result.references.insert(proof.reference);
+                                result.mapper_operators.insert(proof.reference);
+                                result.applications.insert(
+                                    proof.prefix,
+                                    EmptyQueryApplication::MapperPrefix(proof),
+                                );
+                                result
+                                    .applications
+                                    .insert(origin, EmptyQueryApplication::Mapper(proof));
+                                (
+                                    proof.prefix,
+                                    EmptyQueryCallbackSource::Staged {
+                                        prefix: proof.prefix,
+                                        reference: proof.reference,
+                                    },
+                                )
+                            } else {
+                                result.constructors.insert(origin, operation);
+                                (origin, EmptyQueryCallbackSource::Direct)
+                            };
                             result.callback_references.insert(reference);
-                            result.callback_stages.insert(origin, reference);
+                            result.callback_uses.insert(use_at, reference);
+                            result.callback_links.push(EmptyQueryCallbackStage {
+                                origin,
+                                depth: plan.depth,
+                                mapper,
+                                source: callback_source,
+                                previous: result.values[&stage.input].last_callback,
+                            });
                         }
                     }
                 }
@@ -198,7 +269,11 @@ impl EmptyQueries {
         }
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
-            if let ExprKind::Call(Target::Builtin(CoreOp::QueryMaterialize), args) = &node.kind {
+            if let ExprKind::Call(
+                Target::Builtin(operation @ (CoreOp::QueryMaterialize | CoreOp::QueryProfile)),
+                args,
+            ) = &node.kind
+            {
                 let [operand] = args.as_slice() else {
                     continue;
                 };
@@ -213,7 +288,13 @@ impl EmptyQueries {
                 {
                     continue;
                 }
-                result.runs.insert(origin, query);
+                result.terminals.insert(origin, query);
+                if *operation == CoreOp::QueryProfile {
+                    if node.ty.find_map(Type::variable_id).is_some() {
+                        result.profiles.insert(origin);
+                    }
+                    continue;
+                }
             } else {
                 let Some(checked) = run_reference(source, bindings, origin) else {
                     continue;
@@ -231,6 +312,26 @@ impl EmptyQueries {
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
+            if matches!(node.ty, Type::Record(_))
+                && reaches(source, bindings, ExprId(index), &result.profiles).is_some()
+            {
+                result.profiles.insert(ExprId(index));
+            }
+        }
+        for (index, node) in source.arena.iter().enumerate() {
+            if let ExprKind::Call(Target::Projection(label), args) = &node.kind {
+                if let [profile] = args.as_slice() {
+                    let origin = ExprId(index);
+                    if label.as_ref() == "table"
+                        && result.profiles.contains(profile)
+                        && checked_profile_projection(source, origin, *profile)
+                    {
+                        result.tables.insert(origin);
+                    }
+                }
+            }
+        }
+        for (index, node) in source.arena.iter().enumerate() {
             if matches!(node.ty, Type::Table(_))
                 && reaches(source, bindings, ExprId(index), &result.tables).is_some()
             {
@@ -240,7 +341,7 @@ impl EmptyQueries {
         let stored = table_layouts::monomorphic_bindings(source, definitions);
         for &origin in result.values.keys() {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
-                let direct = result.runs.contains_key(&ExprId(parent));
+                let direct = result.terminals.contains_key(&ExprId(parent));
                 let reference = matches!(result.applications.get(&ExprId(parent)), Some(EmptyQueryApplication::Run(..)));
                 (direct || reference)
                     && matches!(&source.arena[parent].kind, ExprKind::Call(_, args) if args.last() == Some(&origin))
@@ -260,6 +361,13 @@ impl EmptyQueries {
                 })
             });
             if !stored.contains(&origin) && !exact_terminal && !exact_stage && !exact_tuple {
+                result.rejected.insert(origin);
+            }
+        }
+        for &origin in &result.profiles {
+            let projected = scopes.parents[origin.0]
+                .is_some_and(|parent| checked_profile_projection(source, ExprId(parent), origin));
+            if !stored.contains(&origin) && !projected {
                 result.rejected.insert(origin);
             }
         }
@@ -316,17 +424,39 @@ impl EmptyQueries {
                 let limit_reference = self.limit_references.contains(&reference);
                 let limit_prefix = self.limit_prefixes.contains_key(&reference);
                 let callback_reference = self.callback_references.contains(&reference);
-                if unary_reference || limit_reference || limit_prefix || callback_reference {
+                let mapper_prefix = matches!(
+                    self.applications.get(&reference),
+                    Some(EmptyQueryApplication::MapperPrefix(_))
+                );
+                if unary_reference
+                    || limit_reference
+                    || limit_prefix
+                    || callback_reference
+                    || mapper_prefix
+                {
                     self.reference_values.insert(origin);
                     let applied = scopes.parents[index].is_some_and(|parent| {
-                        if !matches!(&source.arena[parent].kind, ExprKind::Call(_, args)
-                            if args.first() == Some(&origin))
-                        {
+                        let ExprKind::Call(_, args) = &source.arena[parent].kind else {
                             return false;
-                        }
+                        };
                         let parent = ExprId(parent);
                         if callback_reference {
-                            return self.callback_stages.get(&parent) == Some(&reference);
+                            let mapper = match self.applications.get(&parent) {
+                                Some(EmptyQueryApplication::MapperPrefix(proof)) => {
+                                    Some(proof.mapper_operand)
+                                }
+                                _ => args.first().copied(),
+                            };
+                            return self.callback_uses.get(&parent) == Some(&reference)
+                                && mapper == Some(origin);
+                        }
+                        if args.first() != Some(&origin) {
+                            return false;
+                        }
+                        if mapper_prefix {
+                            return matches!(self.applications.get(&parent),
+                                Some(EmptyQueryApplication::Mapper(proof))
+                                    if proof.prefix == reference);
                         }
                         if limit_reference {
                             return self
@@ -347,12 +477,17 @@ impl EmptyQueries {
                             _ => unary_reference && application.reference().0 == reference,
                         }
                     });
-                    let stored = if limit_prefix { monomorphic } else { &stored };
+                    let stored = if limit_prefix || mapper_prefix {
+                        monomorphic
+                    } else {
+                        &stored
+                    };
                     // Keep existing abstract and residual prefix lanes where
                     // this proof happens to reuse their stamped values.
                     let legacy = limit_reference && scopes.native_template(reference)
                         || limit_prefix && scopes.native_prefix_site(reference).is_some()
-                        || callback_reference && scopes.witnessed_native_operand(origin, &node.ty);
+                        || (callback_reference || self.mapper_operators.contains(&reference))
+                            && scopes.witnessed_native_operand(origin, &node.ty);
                     if !stored.contains(&origin) && !applied && !legacy {
                         self.rejected.insert(origin);
                     }
@@ -393,8 +528,12 @@ impl EmptyQueries {
         self.constructors.get(&origin).copied()
     }
 
-    pub(super) fn run(&self, origin: ExprId) -> Option<EmptyQueryPlan> {
-        self.runs.get(&origin).copied()
+    pub(super) fn terminal(&self, origin: ExprId) -> Option<EmptyQueryPlan> {
+        self.terminals.get(&origin).copied()
+    }
+
+    pub(super) fn callback_links(&self) -> &[EmptyQueryCallbackStage] {
+        &self.callback_links
     }
 
     pub(super) fn retains_query(&self, origin: ExprId) -> bool {
@@ -403,6 +542,10 @@ impl EmptyQueries {
 
     pub(super) fn retains_table(&self, origin: ExprId) -> bool {
         self.tables.contains(&origin)
+    }
+
+    pub(super) fn retains_profile(&self, origin: ExprId) -> bool {
+        self.profiles.contains(&origin)
     }
 
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
@@ -437,44 +580,61 @@ fn trace(
     source: &HirProgram,
     bindings: &captura::CapturaBindings,
     mut origin: ExprId,
-    proved: &HashMap<ExprId, EmptyQueryPlan>,
+    proved: &mut HashMap<ExprId, EmptyQueryPlan>,
+    traced: &mut HashSet<ExprId>,
     stages: &HashMap<ExprId, QueryStage>,
-) -> Option<EmptyQueryPlan> {
-    let mut traversed = 0;
-    let mut callback = None;
-    // Each step follows one immutable source edge. A finite source graph
-    // can prove every stage even when construction later hits a host quota.
-    for _ in 0..source.arena.len() {
-        if let Some(plan) = proved.get(&origin) {
-            let depth = plan.depth.checked_add(traversed)?;
-            let callback = match (callback, plan.callback) {
-                (None, known) => known,
-                (Some((origin, mapper, distance)), None) => Some(EmptyQueryCallbackStage {
-                    origin,
-                    mapper,
-                    depth: depth.checked_sub(distance)?,
-                }),
-                (Some(_), Some(_)) => return None,
-            };
-            return Some(EmptyQueryPlan {
-                source: plan.source,
-                depth,
-                callback,
-            });
+) {
+    let mut path = Vec::new();
+    let mut plan = loop {
+        if let Some(plan) = proved.get(&origin).copied() {
+            break plan;
         }
+        // A failed path or a cycle cannot reach a certified source.
+        if !traced.insert(origin) {
+            return;
+        }
+        path.push(origin);
         if let Some(stage) = stages.get(&origin) {
-            if let QueryStageKind::Callback { mapper, .. } = stage.kind {
-                if callback.replace((origin, mapper, traversed)).is_some() {
-                    return None;
-                }
-            }
-            traversed += 1;
             origin = stage.input;
+        } else if let Some(value) = alias_input(source, bindings, origin) {
+            origin = value;
         } else {
-            origin = alias_input(source, bindings, origin)?;
+            return;
         }
+    };
+    // Each immutable alias shares the same proof. Only a stage extends it.
+    for origin in path.into_iter().rev() {
+        if let Some(stage) = stages.get(&origin) {
+            let Some(depth) = plan.depth.checked_add(1) else {
+                return;
+            };
+            plan.depth = depth;
+            if matches!(stage.kind, QueryStageKind::Callback { .. }) {
+                plan.last_callback = Some(origin);
+            }
+        }
+        proved.insert(origin, plan);
     }
-    None
+}
+
+fn checked_profile_projection(source: &HirProgram, origin: ExprId, profile: ExprId) -> bool {
+    let node = source.node(origin);
+    let ExprKind::Call(Target::Projection(label), args) = &node.kind else {
+        return false;
+    };
+    args.as_slice() == [profile]
+        && matches!(label.as_ref(), "plan" | "rows" | "work" | "table")
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && node.table_schema == source.instance_schema(&node.ty)
+        && structural_projection(
+            Some(source),
+            &source.node(profile).ty,
+            label,
+            &node.ty,
+            true,
+        )
+        .is_some()
 }
 
 fn alias_input(
@@ -701,6 +861,7 @@ fn callback_stage(
             operation,
             mapper,
             reference,
+            application: None,
         },
     })
 }
@@ -836,7 +997,9 @@ resolved := @ run (query.limit 2n plan)
                 EmptyQueryApplication::Run(reference, proof) => Some((index, reference, proof)),
                 EmptyQueryApplication::Source(_)
                 | EmptyQueryApplication::Limit { .. }
-                | EmptyQueryApplication::TupleLimit(_) => None,
+                | EmptyQueryApplication::TupleLimit(_)
+                | EmptyQueryApplication::MapperPrefix(_)
+                | EmptyQueryApplication::Mapper(_) => None,
             })
             .unwrap();
         assert_eq!(proof.depth, 2);
@@ -943,15 +1106,20 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         verify::module_with_seeded_choices(ir, &image).unwrap();
         let terminal = image
             .sites
-            .iter_mut()
-            .find(|call| matches!(call.callee, Callee::Query(site) if site.empty_plan.is_some()))
+            .iter()
+            .position(
+                |call| matches!(call.callee, Callee::Query(site) if site.empty_plan.is_some()),
+            )
             .unwrap();
-        let Callee::Query(site) = terminal.callee else {
+        let Callee::Query(site) = image.sites[terminal].callee else {
             unreachable!("the selected call has a query terminal");
         };
         let plan = site.empty_plan.unwrap();
-        let stage = plan.callback.expect("selected mapper");
+        let stage = image
+            .empty_query_callback(plan.last_callback.expect("selected mapper"))
+            .unwrap();
         assert_eq!(stage.depth, 3);
+        assert_eq!(stage.previous, None);
         let ExprKind::Call(Target::Builtin(CoreOp::QuerySelect), args) =
             &ir.program().node(stage.origin).kind
         else {
@@ -961,45 +1129,82 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
             panic!("authored mapper");
         };
         assert_eq!(stage.mapper, EmptyQueryMapper::User(body));
-        for callback in [
-            None,
-            Some(EmptyQueryCallbackStage { depth: 2, ..stage }),
-            Some(EmptyQueryCallbackStage {
-                mapper: EmptyQueryMapper::Projection(args[0]),
-                ..stage
-            }),
-        ] {
-            image
-                .sites
-                .iter_mut()
-                .find(
-                    |call| matches!(call.callee, Callee::Query(site) if site.empty_plan.is_some()),
-                )
-                .unwrap()
-                .callee = Callee::Query(QuerySite {
-                empty_plan: Some(EmptyQueryPlan { callback, ..plan }),
+        for last_callback in [None, Some(plan.source)] {
+            image.sites[terminal].callee = Callee::Query(QuerySite {
+                empty_plan: Some(EmptyQueryPlan {
+                    last_callback,
+                    ..plan
+                }),
                 ..site
             });
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
+        image.sites[terminal].callee = Callee::Query(site);
+        for forged in [
+            EmptyQueryCallbackStage { depth: 2, ..stage },
+            EmptyQueryCallbackStage {
+                mapper: EmptyQueryMapper::Projection(args[0]),
+                ..stage
+            },
+        ] {
+            image.empty_query_callbacks[0] = forged;
             assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         }
     }
 
     #[test]
-    fn an_empty_query_certificate_does_not_cover_two_callbacks() {
-        let syntax = crate::parser::parse(
-            r#"<< df
+    fn empty_query_profile_rechecks_distinct_links_and_limits_symbolic_record_uses() {
+        let source = r#"<< df
 << query
 empty(unit:()):#.{id:z,cell:~a} := #[]
 !^ =>
-    ! print (df.schema (query.run (query.filter (\row -> 1b) (query.select (\row -> .{key := .id row}) (query.from (empty ()))))))
-"#,
-        )
-        .unwrap();
+    filtered := query.filter (\row -> = (.id row) 0z) (query.from (empty ()))
+    chosen := query.select (\row -> .{key := .id row, cell := .cell row}) (query.limit 2n filtered)
+    info := query.profile chosen
+    alias := info
+    ! print (.plan alias, .rows alias, .work alias, df.schema (.table alias))
+"#;
+        let syntax = crate::parser::parse(source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        assert!(
-            ExecutableModule::admit_strict_actions(prepared.execution_ir())
-                .unwrap()
-                .is_none()
-        );
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified empty profile");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let plan = image
+            .sites
+            .iter()
+            .find_map(|call| match call.callee {
+                Callee::Query(site) if site.operation == CoreOp::QueryProfile => site.empty_plan,
+                _ => None,
+            })
+            .expect("exact Profile terminal");
+        let last = image
+            .empty_query_callback(plan.last_callback.unwrap())
+            .unwrap();
+        let first = image.empty_query_callback(last.previous.unwrap()).unwrap();
+        assert_eq!((plan.depth, last.depth, first.depth), (4, 4, 2));
+        assert_ne!(last.mapper, first.mapper);
+        assert_eq!(first.previous, None);
+        let last_slot = image
+            .empty_query_callbacks
+            .iter()
+            .position(|stage| stage.origin == last.origin)
+            .unwrap();
+        for previous in [None, Some(last.origin), Some(plan.source)] {
+            image.empty_query_callbacks[last_slot] = EmptyQueryCallbackStage { previous, ..last };
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
+        for unsupported_use in ["alias", ".cell (.table alias)"] {
+            let alternative = source.replace(
+                "(.plan alias, .rows alias, .work alias, df.schema (.table alias))",
+                &format!("({unsupported_use})"),
+            );
+            let syntax = crate::parser::parse(&alternative).unwrap();
+            let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            assert!(
+                ExecutableModule::admit_strict_actions(checked.execution_ir())
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 }

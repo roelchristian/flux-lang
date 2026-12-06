@@ -9,8 +9,8 @@ use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
         equivalent_type, method_signature, AxisReductionSite, CollectionReference,
-        EmptyQueryApplication, EmptyTableObserver, NativeCallableContract, NativePrefixSite,
-        NominalStructureSite, TableValueKind,
+        EmptyQueryApplication, EmptyQueryMapper, EmptyQueryMapperApplication, EmptyTableObserver,
+        NativeCallableContract, NativePrefixSite, NominalStructureSite, TableValueKind,
     },
     CoreOp, ExprNode,
 };
@@ -440,6 +440,100 @@ fn check_empty_query_limit(
         }
         _ => Err(invalid()),
     }
+}
+
+fn matches_empty_query_mapper(
+    program: &HirProgram,
+    mapper: EmptyQueryMapper,
+    value: &V,
+    signature: &Type,
+) -> bool {
+    let V::Fun(callback) = value else {
+        return false;
+    };
+    if callback.bound.is_some() {
+        return false;
+    }
+    match (mapper, &callback.code) {
+        (EmptyQueryMapper::User(body), Function::User { descriptor, .. }) => {
+            descriptor.body == body && checked_user_predicate(program, callback, signature)
+        }
+        (EmptyQueryMapper::Projection(reference), Function::Projection(field, slot)) => {
+            program.arena.get(reference.0).is_some_and(|node| {
+                matches!(&node.kind, ExprKind::Reference(Target::Projection(name)) if name == field)
+                    && *slot == program.record_slot(reference)
+                    && crate::hir::executable::signature_instance_in(
+                        Some(program),
+                        &node.ty,
+                        signature,
+                    )
+            })
+        }
+        _ => false,
+    }
+}
+
+fn checked_empty_query_mapper_prefix(
+    program: &HirProgram,
+    proof: EmptyQueryMapperApplication,
+    source: ExprId,
+    argument: &V,
+    signature: &Type,
+) -> bool {
+    let Type::Fun(mapper, residual) = signature else {
+        return false;
+    };
+    let Type::Fun(input, output) = residual.as_ref() else {
+        return false;
+    };
+    proof.prefix == source
+        && proof.operands(program).is_some()
+        && proof.admits_signature(mapper, input, output)
+        && matches_empty_query_mapper(program, proof.mapper, argument, mapper)
+}
+
+fn checked_empty_query_mapper_saturation(
+    program: &HirProgram,
+    proof: EmptyQueryMapperApplication,
+    callable: &V,
+    argument: &V,
+    signature: &Type,
+) -> Option<()> {
+    use crate::hir::executable::signature_instance_in;
+
+    let (V::Fun(fun), V::Query(plan), Type::Fun(input, output)) = (callable, argument, signature)
+    else {
+        return None;
+    };
+    let Function::Core(operation, declared, schema) = &fun.code else {
+        return None;
+    };
+    let reference = native_template_source(program, proof.reference, proof.operation)?;
+    let [prefix_callee, mapper_operand] = proof.operands(program)?;
+    let prefix = program.arena.get(proof.prefix.0)?;
+    let bound = fun.bound.as_deref()?;
+    let ([mapper], [mapper_type]) = (bound.values.as_slice(), bound.types.as_slice()) else {
+        return None;
+    };
+    let whole = signature_with_prefix(&bound.types, signature);
+    let fits =
+        |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    (*operation == proof.operation
+        && matches!(fun.origin, CallableOrigin::None)
+        && *schema == program.instance_schema(declared)
+        && fits(&reference.ty, declared)
+        && fits(declared, &whole)
+        && fits(&program.node(prefix_callee).ty, &whole)
+        && fits(&program.node(mapper_operand).ty, mapper_type)
+        && fits(&prefix.ty, signature)
+        && fun
+            .instance
+            .as_ref()
+            .is_some_and(|earlier| fits(earlier, signature))
+        && plan.matches_row(input.query_row()?)
+        && proof.admits_signature(mapper_type, input, output)
+        && matches_empty_query_mapper(program, proof.mapper, mapper, mapper_type))
+    .then_some(())
 }
 
 pub(super) fn checked_native_prefix_result(
@@ -1333,6 +1427,10 @@ impl Machine<'_> {
         let call_site = &self.image.code.sites[site.0 as usize];
         let observer = call_site.empty_table_observer;
         let query_application = call_site.empty_query_application;
+        let mapper_prefix = matches!(
+            query_application,
+            Some(EmptyQueryApplication::MapperPrefix(_))
+        );
         if let Some(application) = query_application {
             if !equivalent_type(
                 input,
@@ -1372,8 +1470,15 @@ impl Machine<'_> {
                         .ok_or_else(invalid)?;
                     eval.record(Event::VmIndirectCall);
                     eval.begin_native_application(function, true, span)?;
-                    let step =
-                        super::query_demand::prepare_empty_query(eval, plan, row, proof, span)?;
+                    let step = super::query_demand::prepare_empty_query(
+                        eval,
+                        &self.image.code,
+                        CoreOp::QueryMaterialize,
+                        plan,
+                        row,
+                        proof,
+                        span,
+                    )?;
                     return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
                 }
                 EmptyQueryApplication::Limit { reference, prefix } => {
@@ -1390,6 +1495,25 @@ impl Machine<'_> {
                         &signature,
                         span,
                     )?;
+                }
+                EmptyQueryApplication::MapperPrefix(proof) => {
+                    check_reference()?;
+                    if !checked_empty_query_mapper_prefix(
+                        eval.p, proof, source, &argument, &signature,
+                    ) {
+                        return Err(invariant(
+                            span,
+                            "empty query lost its verified mapper argument",
+                        ));
+                    }
+                }
+                EmptyQueryApplication::Mapper(proof) => {
+                    checked_empty_query_mapper_saturation(
+                        eval.p, proof, &callable, &argument, &signature,
+                    )
+                    .ok_or_else(|| {
+                        invariant(span, "empty query lost its verified mapper prefix")
+                    })?;
                 }
                 EmptyQueryApplication::TupleLimit(_) => return Err(invalid()),
             }
@@ -1484,15 +1608,22 @@ impl Machine<'_> {
             | Function::Constructor(..)
             | Function::LinearSolver(_) => {
                 let partial = if checked_native {
-                    false
+                    mapper_prefix
                 } else if matches!(fun.code, Function::Core(..)) {
                     checked_native_core_callable(Some(eval.p), &callable, &signature, span)?
                 } else {
                     matches!(&fun.code, Function::Constructor(_, arity)
                         if fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 < *arity)
                 };
-                let table_types = if matches!(fun.code, Function::Core(CoreOp::TableFrom, ..)) {
-                    // HIR applies TableFrom with the authored result layout.
+                let authored_types = if matches!(fun.code, Function::Core(CoreOp::TableFrom, ..))
+                    || matches!(
+                        query_application,
+                        Some(
+                            EmptyQueryApplication::MapperPrefix(_)
+                                | EmptyQueryApplication::Mapper(_)
+                        )
+                    ) {
+                    // Use the authored argument and result layout.
                     // The retained reference can declare the same fields in
                     // another order, even at a fully concrete call.
                     let actual_input = eval.type_at(&eval.p.node(*operand).ty, self.active.env);
@@ -1521,7 +1652,7 @@ impl Machine<'_> {
                     eval.record(Event::VmNativeHostConstructorCall);
                 }
                 eval.record(Event::VmIndirectCall);
-                let (input, output) = match &table_types {
+                let (input, output) = match &authored_types {
                     Some((input, output)) => (input, output),
                     None => (input.as_ref(), output.as_ref()),
                 };
@@ -1536,6 +1667,9 @@ impl Machine<'_> {
                 let Evaluation::Value(value) = pending else {
                     return Err(invalid());
                 };
+                if mapper_prefix && !matches!(value, V::Fun(_)) {
+                    return Err(invalid());
+                }
                 if empty_materializer.is_some()
                     && !empty_extension::matches_materialized(TableValueKind::Empty, output, &value)
                 {

@@ -599,6 +599,13 @@ impl<'a> Verify<'a> {
             captura,
             constructor_scopes: None,
         };
+        let empty_query_callbacks = result.evidence_scopes.as_ref().map_or(
+            &[][..],
+            evidence_scope::EvidenceScopes::empty_query_callbacks,
+        );
+        if image.empty_query_callbacks != empty_query_callbacks {
+            return Err(invalid("unproved empty query callback links"));
+        }
         if image.generic_calls() {
             result.constructor_scopes = Some(
                 constructor_evidence::ConstructorScopes::derive(

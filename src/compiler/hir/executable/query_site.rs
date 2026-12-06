@@ -132,9 +132,6 @@ impl QuerySite {
         plan: EmptyQueryPlan,
     ) -> Option<Self> {
         let mut site = Self::admit_generic(source, origin)?;
-        if site.operation != CoreOp::QueryMaterialize {
-            return None;
-        }
         site.empty_plan = Some(plan);
         Some(site)
     }

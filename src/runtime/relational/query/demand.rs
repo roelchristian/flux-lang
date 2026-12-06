@@ -135,12 +135,17 @@ impl Ticket {
         source_span: Span,
         proof: EmptyQueryPlan,
         program: &crate::hir::HirProgram,
+        link: impl Fn(crate::hir::ExprId) -> Option<EmptyQueryCallbackStage>,
     ) -> Option<Self> {
         use crate::hir::executable::signature_instance_in;
 
         let depth = proof.depth;
         let extent = NonZeroUsize::new(depth)?;
-        let mut callback = proof.callback;
+        let checked_link = |origin| link(origin).filter(|stage| stage.origin == origin);
+        let mut callback = match proof.last_callback {
+            Some(origin) => Some(checked_link(origin)?),
+            None => None,
+        };
         let same_row = |left: &Type, right: &Type| {
             signature_instance_in(Some(program), left, right)
                 && signature_instance_in(Some(program), right, left)
@@ -153,8 +158,14 @@ impl Ticket {
         }
         let mut node = input;
         for remaining in (2..=depth).rev() {
-            let child = if callback.is_some_and(|stage| stage.depth == remaining) {
-                checked_empty_mapper(node, callback.take()?, program, same_row)?
+            let child = if let Some(stage) = callback.filter(|stage| stage.depth == remaining) {
+                callback = match stage.previous {
+                    Some(previous) => {
+                        Some(checked_link(previous).filter(|prior| prior.depth < remaining)?)
+                    }
+                    None => None,
+                };
+                checked_empty_mapper(node, stage, program, same_row)?
             } else {
                 let Plan::Limit(_, child) = &node.kind else {
                     return None;
@@ -237,16 +248,41 @@ fn checked_empty_mapper<'a>(
     same_row: impl Fn(&Type, &Type) -> bool,
 ) -> Option<&'a Child> {
     use crate::hir::{
-        executable::{signature_instance_in, EmptyQueryMapper},
+        executable::{signature_instance_in, EmptyQueryCallbackSource, EmptyQueryMapper},
         ExecutionIr, ExprKind, Target,
     };
     use crate::hir_eval::value::Function;
 
-    let call = ExecutionIr::from_prepared(program).kernel_call(stage.origin)?;
-    let [callback, _] = call.operands() else {
-        return None;
+    let owner = program.arena.get(stage.origin.0)?;
+    let (operation, callback) = match stage.source {
+        EmptyQueryCallbackSource::Direct => {
+            let call = ExecutionIr::from_prepared(program).kernel_call(stage.origin)?;
+            let [callback, _] = call.operands() else {
+                return None;
+            };
+            (call.operation(), *callback)
+        }
+        EmptyQueryCallbackSource::Staged { prefix, reference } => {
+            let ExprKind::Call(Target::Builtin(CoreOp::Apply), _) = &owner.kind else {
+                return None;
+            };
+            let ExprKind::Call(Target::Builtin(CoreOp::Apply), operands) =
+                &program.arena.get(prefix.0)?.kind
+            else {
+                return None;
+            };
+            let [_, callback] = operands.as_slice() else {
+                return None;
+            };
+            let ExprKind::Reference(Target::Builtin(operation)) =
+                program.arena.get(reference.0)?.kind
+            else {
+                return None;
+            };
+            (operation, *callback)
+        }
     };
-    let (mapper, child) = match (&node.kind, call.operation()) {
+    let (mapper, child) = match (&node.kind, operation) {
         (Plan::Project(mapper, child), CoreOp::QuerySelect)
             if schema_matches_row(program, &node.row, node.schema()) =>
         {
@@ -262,16 +298,17 @@ fn checked_empty_mapper<'a>(
     let (Type::Fun(input, output), V::Fun(function)) = (&mapper.ty, &mapper.callback) else {
         return None;
     };
-    let output_matches = match call.operation() {
+    let output_matches = match operation {
         CoreOp::QuerySelect => same_row(output, &node.row),
         CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
         _ => false,
     };
     let fits = |declared, actual| signature_instance_in(Some(program), declared, actual);
-    if call.span() != node.span
-        || call.lift().is_some()
-        || !fits(call.result().query_row()?, &node.row)
-        || !fits(&program.node(*callback).ty, &mapper.ty)
+    if owner.span != node.span
+        || owner.lift_mode.is_some()
+        || owner.callee_type.is_some()
+        || !fits(owner.ty.query_row()?, &node.row)
+        || !fits(&program.node(callback).ty, &mapper.ty)
         || !same_row(input, &child.row)
         || !output_matches
         || function.bound.is_some()

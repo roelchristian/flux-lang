@@ -605,6 +605,7 @@ impl EvidenceScopes {
             || self.empty_table_observers.retains(origin)
             || self.empty_queries.retains_query(origin)
             || self.empty_queries.retains_table(origin)
+            || self.empty_queries.retains_profile(origin)
             || self.empty_queries.retains_reference(origin)
     }
 
@@ -661,7 +662,11 @@ impl EvidenceScopes {
         &self,
         origin: ExprId,
     ) -> Option<empty_query::EmptyQueryPlan> {
-        self.empty_queries.run(origin)
+        self.empty_queries.terminal(origin)
+    }
+
+    pub(super) fn empty_query_callbacks(&self) -> &[EmptyQueryCallbackStage] {
+        self.empty_queries.callback_links()
     }
 
     pub(super) fn empty_query_application(
