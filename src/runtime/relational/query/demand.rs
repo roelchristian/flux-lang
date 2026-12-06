@@ -136,8 +136,7 @@ impl Ticket {
             signature_instance_in(Some(program), left, right)
                 && signature_instance_in(Some(program), right, left)
         };
-        if depth > OWNED_BARRIERS
-            || usize::from(input.depth) != depth
+        if usize::from(input.depth) != depth
             || input.depth > resources::limits().max_depth
             || !same_row(row, &input.row)
         {

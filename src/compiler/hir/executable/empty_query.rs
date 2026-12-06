@@ -276,27 +276,24 @@ fn trace(
     proved: &HashMap<ExprId, EmptyQueryPlan>,
     stages: &HashMap<ExprId, ExprId>,
 ) -> Option<EmptyQueryPlan> {
-    let mut aliases = 32usize;
     let mut limits = 0;
-    loop {
+    // Each step follows one immutable source edge. A finite source graph
+    // can prove every Limit even when construction later hits a host quota.
+    for _ in 0..source.arena.len() {
         if let Some(plan) = proved.get(&origin) {
-            let depth = plan.depth + limits;
-            return (depth <= QUERY_DEMAND_PLAN_LIMIT).then_some(EmptyQueryPlan {
+            return Some(EmptyQueryPlan {
                 source: plan.source,
-                depth,
+                depth: plan.depth.checked_add(limits)?,
             });
         }
         if let Some(input) = stages.get(&origin) {
             limits += 1;
-            if limits >= QUERY_DEMAND_PLAN_LIMIT {
-                return None;
-            }
             origin = *input;
-            continue;
+        } else {
+            origin = alias_input(source, bindings, origin)?;
         }
-        aliases = aliases.checked_sub(1)?;
-        origin = alias_input(source, bindings, origin)?;
     }
+    None
 }
 
 fn alias_input(
@@ -442,6 +439,39 @@ pub(super) fn constructor_kernel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write;
+
+    #[test]
+    fn callback_free_query_proves_every_stage_in_a_long_limit_chain() {
+        let mut source = r#"<< query
+empty(unit:()):#.{id:z,cell:~a} := #[]
+plan0 := query.from (empty ())
+"#
+        .to_owned();
+        for index in 1..=32 {
+            writeln!(
+                &mut source,
+                "plan{index} := query.limit 1n plan{}",
+                index - 1
+            )
+            .unwrap();
+        }
+        source.push_str("!^ =>\n    ! print (# (query.run plan32))\n");
+        let syntax = crate::parser::parse(&source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let image = ExecutableModule::admit_strict_actions(ir)
+            .unwrap()
+            .expect("verified finite query source and limit chain");
+        assert!(image.sites.iter().any(|call| matches!(
+            call.callee,
+            Callee::Query(QuerySite {
+                empty_plan: Some(EmptyQueryPlan { depth: 33, .. }),
+                ..
+            })
+        )));
+        verify::module(ir, &image).unwrap();
+    }
 
     #[test]
     fn first_class_empty_query_checks_the_reference_and_source_on_the_exact_application() {
