@@ -1143,6 +1143,60 @@ fn first_class_sequence_distinct_rejects_missing_equality_and_mismatched_result(
 }
 
 #[test]
+fn first_class_table_sets_preserve_live_layout_and_lexical_equality() {
+    compare_instances(
+        r#"
+<< df
+unique(rows:#.{a:~a,b:s}):#.{a:~a,b:s} | eq ~a := @ &df.distinct rows
+merge(left:#.{a:~a,b:s},right:#.{a:~a,b:s}):#.{a:~a,b:s} | eq ~a :=
+    @ (@ &df.union left) right
+saved := unique #[.{a := 2z,b := "y"} .{a := 2z,b := "y"}]
+!^ =>
+    ! print saved
+    left := #[.{b := "x",a := 1z} .{b := "x",a := 1z}]
+    right := #[.{a := 1z,b := "x"} .{a := 3z,b := "z"}]
+    ! print (merge left right)
+    ! print (@ &df.distinct #[(1z,"a") (1z,"a") (2z,"b")])
+    ! print (unique ([: 0n left))
+"#,
+        b"#[{a := 2; b := y}]\n#[{b := x; a := 1} {b := z; a := 3}]\n#[(1, a) (2, b)]\n#[]\n",
+    );
+}
+
+#[test]
+fn first_class_table_union_rejects_missing_schema_or_foreign_right_row() {
+    let syntax = parser::parse(
+        "<< df\nmerge(l:#.{id:~a},r:#.{id:~a}):#.{id:~a} | eq ~a := @@ &df.union (l,r)",
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let def = &source.groups[0][0];
+    let ExprKind::Call(_, operands) = &source.node(def.body).kind else {
+        panic!("expected a tuple application");
+    };
+    let reference = operands[0];
+    let admitted = |source: &HirProgram| {
+        let bindings = captura::CapturaBindings::new(source, true);
+        let scopes = evidence_scope::EvidenceScopes::derive(source, &bindings).unwrap();
+        map_site::leaf_reference(source, reference, true, None, Some((&scopes, def.body)))
+    };
+    assert!(admitted(source));
+    let mut forged = source.clone();
+    forged.arena[reference.0].table_schema = None;
+    assert!(!admitted(&forged));
+    let mut forged = source.clone();
+    let Type::Fun(_, tail) = &mut forged.arena[reference.0].ty else {
+        panic!("expected the left table signature");
+    };
+    let Type::Fun(right, _) = tail.as_mut() else {
+        panic!("expected the right table signature");
+    };
+    **right = Type::Table(Box::new(Type::Tuple(vec![Type::Prim(Prim::B)])));
+    assert!(!admitted(&forged));
+}
+
+#[test]
 fn generic_set_operations_use_lexical_equality() {
     let script = r#"
 << df

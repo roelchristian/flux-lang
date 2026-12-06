@@ -103,8 +103,11 @@ impl NativeCallableContract {
         if contract.effect != Effect::Pure {
             return None;
         }
-        if operation == CoreOp::Distinct {
-            let item = Self::sequence_distinct_item(signature)?;
+        if matches!(
+            operation,
+            CoreOp::Distinct | CoreOp::TableDistinct | CoreOp::TableUnion
+        ) {
+            let item = Self::set_reference_item(operation, signature)?;
             return (item.find_map(Type::variable_id).is_none()
                 && passive_input(output, false)
                 && program.map_or_else(
@@ -158,6 +161,9 @@ impl NativeCallableContract {
             }
             Self::DeferredConstructor | Self::LiftedMath => schema.is_none(),
             Self::Leaf if operation == CoreOp::Distinct => schema.is_none(),
+            Self::Leaf if matches!(operation, CoreOp::TableDistinct | CoreOp::TableUnion) => {
+                schema.is_some() && layout().as_deref() == schema
+            }
             Self::InertHostAction
                 if matches!(
                     operation,
@@ -179,14 +185,23 @@ impl NativeCallableContract {
         matches!(self, Self::DeferredConstructor | Self::ValueTransport)
     }
 
-    pub(super) fn sequence_distinct_item(signature: &Type) -> Option<&Type> {
+    pub(super) fn set_reference_item(operation: CoreOp, signature: &Type) -> Option<&Type> {
         let Type::Fun(input, output) = signature else {
             return None;
         };
-        let Type::Seq(item) = input.as_ref() else {
-            return None;
-        };
-        equivalent_type(input, output).then_some(item.as_ref())
+        match (operation, input.as_ref(), output.as_ref()) {
+            (CoreOp::Distinct, Type::Seq(item), _) => {
+                equivalent_type(input, output).then_some(item.as_ref())
+            }
+            (CoreOp::TableDistinct, Type::Table(row), _) => {
+                equivalent_type(input, output).then_some(row.as_ref())
+            }
+            (CoreOp::TableUnion, Type::Table(row), Type::Fun(right, result)) => {
+                (equivalent_type(input, right) && equivalent_type(input, result))
+                    .then_some(row.as_ref())
+            }
+            _ => None,
+        }
     }
 
     /// Recheck the signature of a scalar Mathesis template. At the source

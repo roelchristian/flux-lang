@@ -465,21 +465,30 @@ pub(super) fn leaf_reference(
         ExprKind::Reference(Target::Builtin(op)) if op.action_combinator() => {
             ContextSite::admit_reference(source, origin).is_some()
         }
-        ExprKind::Reference(Target::Builtin(CoreOp::Distinct)) => {
+        ExprKind::Reference(Target::Builtin(
+            op @ (CoreOp::Distinct | CoreOp::TableDistinct | CoreOp::TableUnion),
+        )) => {
+            let schema = node.table_schema.as_deref();
             complete_demand
-                && node.table_schema.is_none()
                 && (NativeCallableContract::admit_reference(
                     Some(source),
-                    CoreOp::Distinct,
+                    op,
                     &node.ty,
-                    None,
+                    schema,
                     false,
                 )
                 .is_some()
                     || lexical.is_some_and(|scope| {
-                        NativeCallableContract::sequence_distinct_item(&node.ty).is_some_and(
+                        NativeCallableContract::set_reference_item(op, &node.ty).is_some_and(
                             |item| {
+                                let layout_matches = if op == CoreOp::Distinct {
+                                    schema.is_none()
+                                } else {
+                                    schema.is_some()
+                                        && source.instance_schema(&node.ty).as_deref() == schema
+                                };
                                 item.find_map(Type::variable_id).is_some()
+                                    && layout_matches
                                     && scalar_evidence::structural_class_in(
                                         crate::types::Class::Eq,
                                         item,
