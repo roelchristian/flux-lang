@@ -1,3 +1,0 @@
-pack(rows:#.{id:z, | ~r}):?#.{id:z, | ~r} := ?1 rows
-retained := pack #[.{note := "kept", id := 1z}]
-collection := 2n
