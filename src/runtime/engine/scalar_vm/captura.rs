@@ -94,7 +94,12 @@ pub(super) fn instantiate_native_reference(
         .is_some_and(|contract| layout.is_none() || contract.admits_template_layout())
             || template
                 && layout.is_none()
-                && NativeCallableContract::numeric_math_template(*operation, signature, |_| true)
+                && (NativeCallableContract::numeric_math_template(*operation, signature, |_| true)
+                    || NativeCallableContract::numeric_reduction_template(
+                        *operation,
+                        signature,
+                        |_| true,
+                    ))
             || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
     };
     if fun.bound.is_some()
