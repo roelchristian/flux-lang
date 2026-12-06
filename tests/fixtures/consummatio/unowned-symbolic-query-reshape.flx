@@ -1,0 +1,15 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,value:~t} := #[]
+reshape(rows:#.{tag:s,value:~t}):#.{tag:s,value:~t} :=
+    =>
+        checked := // 1n 0n
+        rows
+limit := &query.limit
+initial := query.from (empty ())
+!^ =>
+    ! print "before"
+    ! print (df.schema (query.run (@@ limit (1n, initial))))
+    ! print "selected"
+    ! print (df.schema (query.run (@@ limit (0n, (query.reshape &reshape initial)))))
+    ! print "after"

@@ -29,6 +29,10 @@ pub(crate) enum TuplePlan {
 }
 
 impl TuplePlan {
+    pub(crate) fn is_dynamic_pair(self) -> bool {
+        matches!(self, Self::Dynamic { width: 2 })
+    }
+
     pub(crate) fn width(self) -> usize {
         match self {
             Self::Staged { width, .. } | Self::StreamFold { width, .. } => usize::from(width),

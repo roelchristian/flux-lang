@@ -1,0 +1,24 @@
+<< df
+issue ::
+    | rejected n
+attempt(flag:b):[.{tag:s,value:?~a,mark:?n}]^issue := ^ =>
+    ? flag [.{mark := ?1 7n, tag := "ready", value := ?0}] (^: rejected 13n)
+rows(flag:b):[.{tag:s,value:?~a,mark:?n}] :=
+    ^= (attempt flag) =>
+        rejected n : [.{value := ?0, tag := "recovered", mark := ?1 n} .{tag := "next", value := ?0, mark := ?0}]
+make(flag:b):#.{tag:s,value:?~a,mark:?n} := #: (rows flag)
+failed(unit:()):.{tag:[s],left:[~a],right:[~b]}^issue := ^ =>
+    ^: rejected 2n
+columns(unit:()):#.{tag:s,left:~a,right:~b} := #: (^= (failed unit) =>
+    rejected _ : .{right := [], tag := [], left := []}
+)
+eager := make 0b
+!^ =>
+    ! print "fallible layouts"
+    ! print (df.schema eager, .missing (df.describe eager), @ & # eager)
+    ! print eager
+    ready := make 1b
+    ! print (@ &df.schema ready, .mean (@ &df.describe ready), # ready)
+    empty := columns ()
+    ! print (df.schema empty, @ & # empty)
+    ! print "done"

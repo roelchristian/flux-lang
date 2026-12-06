@@ -303,9 +303,8 @@ pub(super) fn prepare_empty_query(
     if !valid_source || source.lift_mode.is_some() || source.callee_type.is_some() {
         return Err(invalid());
     }
-    let ticket =
-        Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof.depth, eval.p)
-            .ok_or_else(invalid)?;
+    let ticket = Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof, eval.p)
+        .ok_or_else(invalid)?;
     open_query_terminal(eval, CoreOp::QueryMaterialize, plan, ticket, span)
 }
 

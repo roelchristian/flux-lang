@@ -1,0 +1,14 @@
+<< df
+<< query
+empty(unit:()):#(s,?~a,~b,?~a) := #[]
+clip:n -> query[(s,?~a,~b,?~a)] -> query[(s,?~a,~b,?~a)] := &query.limit
+copy := clip
+initial := @ &query.from (empty ())
+first := @@ copy (1n, initial)
+retained := @ clip 2n
+!^ =>
+    ! print "before"
+    second := @ retained (query.limit 0n first)
+    final := @@ copy (3n, second)
+    ! print (df.schema (@ &query.run final), # (@ &query.run first))
+    ! print "after"

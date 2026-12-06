@@ -1,0 +1,19 @@
+<< df
+<< query
+empty(unit:()):#.{note:s,id:z,payload:~a} := #[]
+nested(unit:()):#.{id:z,field:.{note:s,payload:~a}} := #[]
+pick(row:.{note:s,id:z,payload:~a}):.{label:s,score:z} :=
+    .{score := // 1z (.id row), label := .note row}
+keep(row:.{note:s,id:z,payload:~a}):b := = (// 1z (.id row)) 1z
+source := query.from (empty ())
+filtered := query.limit 1n (query.filter &keep source)
+terminal := &query.run
+!^ =>
+    ! print "before"
+    selected := query.select &pick (query.limit 0n source)
+    ready := @ terminal (@@ &query.limit (2n, selected))
+    ! print (df.schema ready, # ready)
+    ! print (df.schema (query.run filtered))
+    ! print (df.schema (query.run (query.select &.field (query.from (nested ())))))
+    ! print (df.schema (query.run (query.select (\row -> (.note row, .payload row)) source)))
+    ! print "after"

@@ -49,7 +49,7 @@ impl ExecutableModule {
         caller: FunctionId,
         at: Pc,
         plan: TuplePlan,
-    ) -> Option<ReturnSite> {
+    ) -> Option<(ReturnSite, Option<EmptyQueryTupleLimit>)> {
         let owner = self.functions.get(caller.0 as usize)?;
         let resume = Pc(at.0.checked_add(1)?);
         if at.0 < owner.start.0 || resume.0 >= owner.end.0 {
@@ -65,6 +65,11 @@ impl ExecutableModule {
             return None;
         };
         let descriptor = self.sites.get(site.0 as usize)?;
+        let limit = match descriptor.empty_query_application {
+            None => None,
+            Some(EmptyQueryApplication::TupleLimit(proof)) if plan.is_dynamic_pair() => Some(proof),
+            _ => return None,
+        };
         let finish = self.code.get(resume.0 as usize)?;
         let transfer_matches = match plan {
             TuplePlan::StreamFold { .. } => transfer.is_none(),
@@ -76,11 +81,14 @@ impl ExecutableModule {
             && descriptor.operands.len() == 2
             && finish.source == call.source
             && finish.op == Instruction::Finish(dest))
-        .then_some(ReturnSite {
-            caller,
-            dest,
-            resume,
-        })
+        .then_some((
+            ReturnSite {
+                caller,
+                dest,
+                resume,
+            },
+            limit,
+        ))
     }
 
     pub(crate) fn indirect_demand_return_site(

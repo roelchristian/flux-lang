@@ -476,6 +476,26 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/recovered-table-operands.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/fallible-table-operands.flx"),
+                0,
+                include_str!("../fixtures/consummatio/fallible-table-operands.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/empty-query-mappers.flx"),
+                0,
+                include_str!("../fixtures/consummatio/empty-query-mappers.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-query-select.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-select.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/tuple-symbolic-query-limits.flx"),
+                0,
+                include_str!("../fixtures/consummatio/tuple-symbolic-query-limits.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/optional-empty-extension-columns.flx"),
                 0,
                 include_str!("../fixtures/consummatio/optional-empty-extension-columns.stdout"),
@@ -1228,8 +1248,8 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-symbolic-query-select",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-select.flx"),
+        "vm-only-symbolic-query-reshape",
+        include_str!("../fixtures/consummatio/unowned-symbolic-query-reshape.flx"),
         b"",
         "VM backend cannot own",
     );

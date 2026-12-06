@@ -2037,10 +2037,9 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
                     .flatten();
-                if (empty_table_observer.is_some()
-                    || empty_table_materializer.is_some()
-                    || empty_query_application.is_some())
+                if (empty_table_observer.is_some() || empty_table_materializer.is_some())
                     && !matches!(callee, Callee::Indirect)
+                    || empty_query_application.is_some_and(|site| !site.accepts_callee(callee))
                 {
                     return None;
                 }

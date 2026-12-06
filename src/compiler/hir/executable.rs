@@ -4,7 +4,10 @@ mod action;
 mod call_evidence;
 mod constructor_evidence;
 mod empty_query;
-pub(crate) use empty_query::{EmptyQueryApplication, EmptyQueryPlan};
+pub(crate) use empty_query::{
+    EmptyQueryApplication, EmptyQueryCallbackStage, EmptyQueryMapper, EmptyQueryPlan,
+    EmptyQueryTupleLimit,
+};
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;
 mod evidence_scope;

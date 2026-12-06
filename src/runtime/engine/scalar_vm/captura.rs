@@ -360,10 +360,17 @@ fn checked_unbound_native_reference<'a>(
     };
     let source = native_template_source(program, reference, expected)?;
     let fits = |pattern, actual| signature_instance_in(Some(program), pattern, actual);
+    // A generic Run reference can close its arrow without acquiring a
+    // layout. Its exact plan ticket checks the materialized layout instead.
+    let layout_matches = *schema == program.instance_schema(declared)
+        || expected == CoreOp::QueryMaterialize
+            && schema.is_none()
+            && source.table_schema.is_none()
+            && source.ty.find_map(Type::variable_id).is_some();
     (*operation == expected
         && matches!(fun.origin, CallableOrigin::None)
         && fun.bound.is_none()
-        && *schema == program.instance_schema(declared)
+        && layout_matches
         && fits(&source.ty, declared)
         && fits(declared, signature)
         && fun.instance.as_ref().is_none_or(|ty| fits(ty, signature)))
@@ -1384,6 +1391,7 @@ impl Machine<'_> {
                         span,
                     )?;
                 }
+                EmptyQueryApplication::TupleLimit(_) => return Err(invalid()),
             }
         }
         let empty_materializer = call_site.empty_table_materializer;

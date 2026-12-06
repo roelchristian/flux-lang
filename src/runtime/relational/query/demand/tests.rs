@@ -493,7 +493,12 @@ fn empty_plan_ticket_requires_the_original_empty_callback_free_source() {
     };
     let source = node(&row(2), schema.clone(), Plan::Source(table), 10);
     let prepare = |plan: &Rc<Query>, span, depth| {
-        Ticket::prepare_empty_plan(plan, &row(3), &row(4), span, depth, program)
+        let proof = EmptyQueryPlan {
+            source: crate::hir::ExprId(0),
+            depth,
+            callback: None,
+        };
+        Ticket::prepare_empty_plan(plan, &row(3), &row(4), span, proof, program)
     };
     assert!(prepare(&source, Span::new(10, 11), 1).is_some());
     assert!(prepare(&source, Span::new(11, 12), 1).is_none());

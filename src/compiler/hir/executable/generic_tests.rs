@@ -4231,6 +4231,40 @@ fn recovered_table_operands_preserve_result_layout_and_failure_order() {
 }
 
 #[test]
+fn authored_fallible_table_operands_preserve_local_raise_and_success_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/fallible-table-operands.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/fallible-table-operands.stdout"),
+    );
+}
+
+#[test]
+fn exact_empty_query_mappers_preserve_layout_and_live_callback_faults() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/empty-query-mappers.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/empty-query-mappers.stdout"),
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/empty-query-mapper-live-fault.flx"),
+        b"before\n[(score, z)]\nlive\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn tuple_symbolic_limits_preserve_bundle_order_and_layout() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/tuple-symbolic-query-limits.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/tuple-symbolic-query-limits.stdout"),
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/tuple-symbolic-query-limit-fault.flx"),
+        b"before\ncount\nsource\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn nested_optional_empty_extensions_retain_only_the_witnesses_they_use() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/optional-empty-extension-columns.flx"),
