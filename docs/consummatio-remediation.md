@@ -400,6 +400,12 @@ check used for direct calls. Eager bindings can retain polymorphic
 references, which specialize at each use. Tuple application, a retained
 fill prefix, and Map callbacks use the original native kernels.
 
+First-class `df.schema` and `df.describe` use the same signatures as
+direct inspection. A stored generic inspector specializes to the input
+row type at each call. `df.describe` retains its fixed result schema;
+both operations read the input's live column order, including empty
+named tables and positional rows.
+
 Verified table assembly also owns column-record construction with
 optional or structural cells, disjoint named extension, and collection
 concatenation. The site verifies each column-to-field type and the

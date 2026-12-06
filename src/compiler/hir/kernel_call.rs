@@ -926,8 +926,6 @@ impl NativeKernelSite {
         origin: ExprId,
         call: KernelCallDescriptor<'_>,
     ) -> Option<Self> {
-        use super::executable::equivalent_type;
-
         if call.lift().is_some()
             || call.source.callee_type.is_some()
             || !call.source_operation_matches(ir)
@@ -937,14 +935,11 @@ impl NativeKernelSite {
         let ty = |id| &ir.program().node(id).ty;
         let operation = call.operation();
         let valid = match (operation, call.operands(), call.result(), call.schema()) {
-            (CoreOp::TableSchemaInfo, [table], Type::Seq(result), None) => {
-                matches!(ty(*table), Type::Table(_))
-                    && matches!(result.as_ref(), Type::Tuple(fields)
-                        if fields == &[Type::Prim(Prim::S), Type::Prim(Prim::S)])
+            (CoreOp::TableSchemaInfo, [table], result, None) => {
+                table_inspector_signature(operation, &[ty(*table)], result)
             }
             (CoreOp::TableDescribeInfo, [table], result, Some(layout)) => {
-                matches!(ty(*table), Type::Table(_))
-                    && equivalent_type(result, &Type::table_description())
+                table_inspector_signature(operation, &[ty(*table)], result)
                     && ir.program().instance_schema(result).as_ref() == Some(layout)
             }
             (CoreOp::CrossJoin, [left, right], result, Some(layout)) => {
@@ -1650,6 +1645,26 @@ fn indexed_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type
         }
         (CoreOp::ArrayPermute, [Type::Seq(indices), input @ Type::Seq(_)], Type::Seq(_)) => {
             **indices == Type::Prim(Prim::N) && equivalent_type(input, output)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn table_inspector_signature(
+    operation: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    if !matches!(inputs, [Type::Table(_)]) {
+        return false;
+    }
+    match (operation, output) {
+        (CoreOp::TableSchemaInfo, Type::Seq(item)) => {
+            matches!(item.as_ref(), Type::Tuple(fields)
+                if fields == &[Type::Prim(Prim::S), Type::Prim(Prim::S)])
+        }
+        (CoreOp::TableDescribeInfo, _) => {
+            super::executable::equivalent_type(output, &Type::table_description())
         }
         _ => false,
     }

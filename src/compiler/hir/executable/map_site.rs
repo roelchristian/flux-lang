@@ -508,6 +508,8 @@ pub(super) fn leaf_reference(
                         | CoreOp::Flatten
                         | CoreOp::Fill
                         | CoreOp::PresentOnly
+                        | CoreOp::TableSchemaInfo
+                        | CoreOp::TableDescribeInfo
                 )
             {
                 return false;
