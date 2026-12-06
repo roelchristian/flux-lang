@@ -1777,3 +1777,11 @@ fn sequence_applicative_preserves_function_major_order_and_work() {
         b"[3 5 4 8]\n([], [])\n[4 3 5 4]\n[4 5 5 6]\n([], [])\n",
     );
 }
+
+#[test]
+fn sequence_traversal_preserves_choice_order_typed_stops_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/sequence-traversal.flx"),
+        b"[[1 2] [1 12] [11 2] [11 12]]\n[[]]\n[[3] [13]]\n?1 [4 6]\nok [5 7]\n([], ?0, err stop)\n",
+    );
+}

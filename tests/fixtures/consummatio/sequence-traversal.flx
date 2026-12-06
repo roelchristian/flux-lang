@@ -1,0 +1,22 @@
+<< opt
+<< res
+<< seq
+
+alternatives(x:z):[z] := [x (+ x 10z)]
+option_value(x:z):?z := ?1 (+ x 1z)
+result_value(x:z):z^s := ^1 (+ x 1z)
+empty : [z] := []
+choices(x:z):[z] := ? (= x 9z) empty [(// 32z x)]
+opt_stop(x:z):?z := ? (= x 9z) ?0 (?1 (// 32z x))
+res_stop(x:z):z^s := ? (= x 9z) (^0 "stop") (^1 (// 32z x))
+through(f:~a -> [~b], xs:[~a]):[[~b]] := seq.traverse f xs
+through_opt(f:~a -> ?~b, xs:[~a]):?[~b] := opt.traverse f xs
+through_res(f:~a -> ~b^s, xs:[~a]):[~b]^s := res.traverse f xs
+
+!^ =>
+    ! print (seq.traverse &alternatives [1z 2z])
+    ! print (@>/ &alternatives empty)
+    ! print (through &alternatives [3z])
+    ! print (through_opt &option_value [3z 5z])
+    ! print (through_res &result_value [4z 6z])
+    ! print (through &choices [2z 9z 0z], through_opt &opt_stop [2z 9z 0z], through_res &res_stop [2z 9z 0z])

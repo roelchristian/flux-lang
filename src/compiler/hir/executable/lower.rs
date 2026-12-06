@@ -1235,6 +1235,11 @@ impl<'a> Lower<'a> {
                             self.strict_action_claims,
                         )?)
                     }
+                    Target::Builtin(
+                        CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse,
+                    ) if self.strict_action_claims || self.image.complete_callables => {
+                        Callee::SequenceTraversal(SequenceTraversalSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::SeqAp | CoreOp::SeqLift2)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -2075,6 +2080,8 @@ impl<'a> Lower<'a> {
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())
                 || TraversalSite::supports(op)
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && SequenceTraversalSite::admit(self.source, body).is_some()
                 || SpectralSite::supports(op)
                 || ready_packed::body(self.source, origin, body)
                 || super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)

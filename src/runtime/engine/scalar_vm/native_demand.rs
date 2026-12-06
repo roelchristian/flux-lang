@@ -138,6 +138,7 @@ pub(super) enum NativePending {
     QueryRows(super::query_demand::QueryRowPending),
     QueryProfile(Box<super::query_demand::profile::ProfilePending>),
     Traversal(TraversalPending),
+    SequenceTraversal(super::traversal_demand::SequenceTraversalPending),
     Spectral(SpectralPending),
     Map(super::map_demand::MapPending),
     Sort(super::sort_demand::SortPending),
@@ -173,6 +174,7 @@ impl NativePending {
             Self::QueryRows(pending) => pending.accept(eval, value),
             Self::QueryProfile(pending) => pending.accept(eval, value),
             Self::Traversal(pending) => pending.accept(eval, value),
+            Self::SequenceTraversal(pending) => pending.accept(eval, value),
             Self::Spectral(pending) => pending.accept(eval, value),
             Self::Map(pending) => pending.accept(eval, value),
             Self::Sort(pending) => Ok(super::sort_demand::sort_step(pending.accept(eval, value)?)),
@@ -408,6 +410,7 @@ enum OriginalNativePending {
     Stream(OriginalCollectLayout),
     Query(crate::hir_eval::relational::query::demand::OriginalPendingQueryLayout),
     Traversal(TraversalPending),
+    SequenceTraversal(super::traversal_demand::SequenceTraversalPending),
     Spectral(SpectralPending),
 }
 
