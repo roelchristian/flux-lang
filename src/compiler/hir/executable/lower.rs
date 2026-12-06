@@ -1248,7 +1248,7 @@ impl<'a> Lower<'a> {
                         Callee::Filter(FilterSite::admit(
                             self.source,
                             id,
-                            self.strict_action_claims,
+                            self.strict_action_claims || self.image.complete_callables,
                         )?)
                     }
                     Target::Builtin(CoreOp::RecOver | CoreOp::RecOverSome)
@@ -1256,7 +1256,9 @@ impl<'a> Lower<'a> {
                     {
                         Callee::RecordUpdate(RecordUpdateSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(CoreOp::DistinctBy) if self.strict_action_claims => {
+                    Target::Builtin(CoreOp::DistinctBy)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
                         Callee::DistinctBy(DistinctBySite::admit(
                             self.source,
                             id,
@@ -1272,7 +1274,9 @@ impl<'a> Lower<'a> {
                             self.active_owner.as_ref().map(|(origin, _, _)| *origin),
                         )?)
                     }
-                    Target::Builtin(CoreOp::TableSelect) if self.strict_action_claims => {
+                    Target::Builtin(CoreOp::TableSelect)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
                         Callee::TableSelect(TableSelectSite::admit(self.source, id)?)
                     }
                     Target::Builtin(CoreOp::InclusiveScan) if self.image.generic_calls() => {
@@ -1985,12 +1989,18 @@ impl<'a> Lower<'a> {
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()
                 || self.image.generic_calls()
-                    && FilterSite::admit(self.source, body, self.strict_action_claims).is_some()
+                    && FilterSite::admit(
+                        self.source,
+                        body,
+                        self.strict_action_claims || self.image.complete_callables,
+                    )
+                    .is_some()
                 || self.image.generic_calls()
                     && InclusiveScanSite::admit(self.source, body).is_some()
                 || self.strict_action_claims
-                    && (RecordUpdateSite::admit(self.source, body).is_some()
-                        || TableSelectSite::admit(self.source, body).is_some()
+                    && RecordUpdateSite::admit(self.source, body).is_some()
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && (TableSelectSite::admit(self.source, body).is_some()
                         || DistinctBySite::admit(self.source, body, Some(origin)).is_some())
                 || (self.strict_action_claims || self.image.complete_callables)
                     && TableReshapeSite::admit(self.source, body, Some(origin)).is_some()

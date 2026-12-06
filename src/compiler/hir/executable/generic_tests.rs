@@ -660,6 +660,49 @@ empty:#.{x:?z,id:z} := #[]
 }
 
 #[test]
+fn eager_row_callbacks_own_complete_startup() {
+    let script = r#"
+<< df
+pick(row:.{id:z,x:?z}):?z := .x row
+keep(rows:#.{id:z,x:?z}):#.{id:z,x:?z} := df.dropna &pick rows
+unique(rows:#.{id:z,x:?z}):#.{id:z,x:?z} := =.[.id] rows
+project(row:.{id:z,x:?z}):.{copy:z} := .{copy := .id row}
+select(rows:#.{id:z,x:?z}):#.{copy:z} := df.select &project rows
+rows:#.{id:z,x:?z} := #[.{id := 1z, x := ?0} .{id := 2z, x := ?1 9z} .{id := 2z, x := ?1 8z}]
+empty:#.{id:z,x:?z} := #[]
+kept := keep rows
+first := unique kept
+selected := select first
+empty_selection := select (unique (keep empty))
+!^ =>
+    ! print first
+    ! print selected
+    ! print (df.schema empty_selection)
+"#;
+    let parsed = parser::parse(script).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let image = ExecutableModule::admit_complete_startup(prepared.execution_ir())
+        .unwrap()
+        .expect("eager row callbacks must have a complete startup image");
+    assert!(image.sites.iter().any(|site| matches!(
+        site.callee,
+        Callee::Filter(site) if site.mode == super::filter_site::FilterMode::DropNa
+    )));
+    assert!(image
+        .sites
+        .iter()
+        .any(|site| matches!(site.callee, Callee::DistinctBy(_))));
+    assert!(image
+        .sites
+        .iter()
+        .any(|site| matches!(site.callee, Callee::TableSelect(_))));
+    compare_instances(
+        script,
+        b"#[{id := 2; x := ?1 9}]\n#[{copy := 2}]\n[(copy, z)]\n",
+    );
+}
+
+#[test]
 fn optional_sequences_keep_order_payloads_and_work() {
     compare_instances(
         r#"
