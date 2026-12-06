@@ -103,6 +103,22 @@ impl NativeCallableContract {
         if contract.effect != Effect::Pure {
             return None;
         }
+        if operation == CoreOp::Distinct {
+            let item = Self::sequence_distinct_item(signature)?;
+            return (item.find_map(Type::variable_id).is_none()
+                && passive_input(output, false)
+                && program.map_or_else(
+                    || scalar_evidence::structural_class(crate::types::Class::Eq, item, None),
+                    |program| {
+                        super::super::validate::closed_capability(
+                            program,
+                            crate::types::Class::Eq,
+                            item,
+                        )
+                    },
+                ))
+            .then_some(Self::Leaf);
+        }
         let leaf = if operation == CoreOp::StructuralRows {
             super::super::kernel_call::structural_rows_signature(program, &inputs, output)
         } else if matches!(
@@ -141,6 +157,7 @@ impl NativeCallableContract {
                     && schema.is_none_or(|schema| expected.as_deref() == Some(schema))
             }
             Self::DeferredConstructor | Self::LiftedMath => schema.is_none(),
+            Self::Leaf if operation == CoreOp::Distinct => schema.is_none(),
             Self::InertHostAction
                 if matches!(
                     operation,
@@ -160,6 +177,16 @@ impl NativeCallableContract {
 
     pub(crate) fn admits_template_layout(self) -> bool {
         matches!(self, Self::DeferredConstructor | Self::ValueTransport)
+    }
+
+    pub(super) fn sequence_distinct_item(signature: &Type) -> Option<&Type> {
+        let Type::Fun(input, output) = signature else {
+            return None;
+        };
+        let Type::Seq(item) = input.as_ref() else {
+            return None;
+        };
+        equivalent_type(input, output).then_some(item.as_ref())
     }
 
     /// Recheck the signature of a scalar Mathesis template. At the source

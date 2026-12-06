@@ -1100,6 +1100,49 @@ unique : [.{id:z,label:s}] -> [.{id:z,label:s}] => =.[.id]
 }
 
 #[test]
+fn first_class_sequence_distinct_preserves_order_and_lexical_equality() {
+    compare_instances(
+        r#"
+unique(xs:[~a]):[~a] | eq ~a := @ &=. xs
+saved := unique [2z 1z 2z 3z 1z]
+!^ =>
+    ! print saved
+    ! print (unique ["first" "first" "last"])
+    ! print (unique [.{a := 1z,b := "x"} .{b := "x",a := 1z} .{a := 2z,b := "y"}])
+    ! print (@: &=. [[2z 2z 1z] [3z 4z 3z]])
+"#,
+        b"[2 1 3]\n[first last]\n[{a := 1; b := x} {a := 2; b := y}]\n[[2 1] [3 4]]\n",
+    );
+}
+
+#[test]
+fn first_class_sequence_distinct_rejects_missing_equality_and_mismatched_result() {
+    let syntax = parser::parse("unique(xs:[~a]):[~a] | eq ~a := @ &=. xs").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let body = source.groups[0][0].body;
+    let ExprKind::Call(_, operands) = &source.node(body).kind else {
+        panic!("expected a native reference application");
+    };
+    let reference = operands[0];
+    let admitted = |source: &HirProgram| {
+        let bindings = captura::CapturaBindings::new(source, true);
+        let scopes = evidence_scope::EvidenceScopes::derive(source, &bindings).unwrap();
+        map_site::leaf_reference(source, reference, true, None, Some((&scopes, body)))
+    };
+    assert!(admitted(source));
+    let mut forged = source.clone();
+    forged.groups[0][0].scheme.constraints.clear();
+    assert!(!admitted(&forged));
+    let mut forged = source.clone();
+    let Type::Fun(_, output) = &mut forged.arena[reference.0].ty else {
+        panic!("expected a unary reference signature");
+    };
+    **output = Type::Seq(Box::new(Type::Prim(Prim::B)));
+    assert!(!admitted(&forged));
+}
+
+#[test]
 fn generic_set_operations_use_lexical_equality() {
     let script = r#"
 << df
