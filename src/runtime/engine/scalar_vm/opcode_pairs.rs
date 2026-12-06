@@ -13,6 +13,7 @@ enum Opcode {
     Resolve,
     Call,
     BranchFalse,
+    OptionalDefault,
     TailArm,
     Move,
     Jump,
@@ -25,7 +26,7 @@ enum Opcode {
 }
 
 impl Opcode {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Enter,
         Self::Constant,
         Self::Read,
@@ -33,6 +34,7 @@ impl Opcode {
         Self::Resolve,
         Self::Call,
         Self::BranchFalse,
+        Self::OptionalDefault,
         Self::TailArm,
         Self::Move,
         Self::Jump,
@@ -50,6 +52,7 @@ impl Opcode {
             Self::Resolve
                 | Self::Call
                 | Self::BranchFalse
+                | Self::OptionalDefault
                 | Self::TailArm
                 | Self::Jump
                 | Self::Return
@@ -81,6 +84,7 @@ impl Site {
             Instruction::Resolve(_) => (O::Resolve, None),
             Instruction::Call { .. } => (O::Call, None),
             Instruction::BranchFalse { .. } => (O::BranchFalse, None),
+            Instruction::OptionalDefault { .. } => (O::OptionalDefault, None),
             Instruction::TailArm => (O::TailArm, None),
             Instruction::Move { .. } => (O::Move, None),
             Instruction::Jump(_) => (O::Jump, None),

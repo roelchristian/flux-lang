@@ -1,0 +1,22 @@
+bump(x:z):z := + x 1z
+bad(x:z):z := :z (/ x 0z)
+choose(value:?z):z := ?? 11z value
+choose_row(value:?.{n:z,tag:s}):.{n:z,tag:s} := ?? .{tag := "empty", n := 0z} value
+advance_row(r:.{n:z,tag:s}):.{n:z,tag:s} := .{n := + (.n r) 1z, tag := .tag r}
+initial := ?? (bad 1z) (?1 3z)
+advance := @** 4n &bump
+saved := @ advance initial
+identity := @** 0n &bad
+provided := ! =>
+    noticed := ! print "stored"
+    ?1 8z
+late := ! =>
+    noticed := ! print "fallback"
+    13z
+!^ =>
+    ! print (initial, saved, @ identity 19z)
+    ! print (choose (?0), choose (?1 2z))
+    ! print (?? (! late) (! provided))
+    ! print (?? (! late) (?0))
+    ! print (@ (@** 2n &advance_row) .{n := 7z, tag := "same"})
+    ! print (choose_row (?0))

@@ -85,9 +85,9 @@ impl Word8 {
             Instruction::Jump(next) => (JUMP, 0, 0, next.0),
             Instruction::Finish(reg) => (FINISH, 0, reg.0, 0),
             Instruction::Return(reg) => (RETURN, 0, reg.0, 0),
-            // This experiment deliberately does not encode structural,
-            // root/action or recovery instructions yet.
+            // This experiment encodes only the original scalar instructions.
             Instruction::Control(_)
+            | Instruction::OptionalDefault { .. }
             | Instruction::EnterRecoveryArm
             | Instruction::PrepareRootLocal { .. }
             | Instruction::StoreRootLocal { .. }

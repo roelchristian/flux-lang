@@ -80,6 +80,8 @@ mod record_update_site;
 pub(crate) use record_update_site::RecordUpdateSite;
 mod sequence_reduction_site;
 pub(crate) use sequence_reduction_site::SequenceReductionSite;
+mod iterate_site;
+pub(crate) use iterate_site::IterateSite;
 mod native_callable;
 pub(crate) use native_callable::NativeCallableContract;
 mod traversal_site;
@@ -344,6 +346,7 @@ pub(crate) enum Callee {
     Join(JoinSite),
     Filter(FilterSite),
     SequenceReduction(SequenceReductionSite),
+    Iterate(IterateSite),
     RecordUpdate(RecordUpdateSite),
     TableSelect(TableSelectSite),
     TableReshape(TableReshapeSite),
@@ -623,6 +626,12 @@ pub(crate) enum Instruction {
     BranchFalse {
         cond: Reg,
         next: Pc,
+    },
+    /// Complete the expression with its payload or continue to the authored default.
+    OptionalDefault {
+        stored: Reg,
+        dest: Reg,
+        join: Pc,
     },
     /// The selected arm is a tail transition, not an extra evaluation frame.
     TailArm,
@@ -1368,6 +1377,25 @@ fn scalar_result(ty: &Type) -> Option<Ty> {
 /// Both the emitter and verifier check the exact immutable source contract.
 /// Runtime invokes the original constructor kernel, not a weaker VM-specific
 /// Result representation or a new kind of lexical exception.
+fn checked_optional_default(source: &HirProgram, id: ExprId) -> Option<(ExprId, ExprId)> {
+    let node = source.node(id);
+    let ExprKind::Call(Target::Builtin(CoreOp::Default), args) = &node.kind else {
+        return None;
+    };
+    let &[fallback, stored] = args.as_slice() else {
+        return None;
+    };
+    let checked = |ty: &Type| *ty == Type::Never || equivalent_type(ty, &node.ty);
+    let stored_type = &source.node(stored).ty;
+    (node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && matches!(&node.evidence, Some(crate::core::operation::Operation::Builtin(name)) if name == "??")
+        && checked(&source.node(fallback).ty)
+        && (*stored_type == Type::Never
+            || matches!(stored_type, Type::Optional(payload) if equivalent_type(payload, &node.ty))))
+    .then_some((fallback, stored))
+}
+
 fn scalar_result_operand(source: &HirProgram, id: ExprId) -> Option<ExprId> {
     let node = source.node(id);
     let Ty::ScalarResult { success, failure } = scalar_result(&node.ty)? else {

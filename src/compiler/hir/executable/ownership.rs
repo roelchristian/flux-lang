@@ -200,6 +200,7 @@ impl CallClaim {
             | Callee::Join(_)
             | Callee::Filter(_)
             | Callee::SequenceReduction(_)
+            | Callee::Iterate(_)
             | Callee::DistinctBy(_)
             | Callee::GroupSummary(_)
             | Callee::Group(_)
