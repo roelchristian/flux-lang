@@ -1,3 +1,0 @@
-<< query
-step(rows:#~a):n := # (query.run (query.from rows))
-collection := step #[.{x := 1z} .{x := 2z}]
