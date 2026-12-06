@@ -223,6 +223,7 @@ impl EvidenceScopes {
             }
         }
         let mut aliases: HashMap<ExprId, Vec<ExprId>> = HashMap::new();
+        let mut symbolic_value_reads: HashMap<ExprId, Vec<ExprId>> = HashMap::new();
         let mut absences = Vec::new();
         let ir = ExecutionIr::from_prepared(source);
         for (index, node) in source.arena.iter().enumerate() {
@@ -328,11 +329,11 @@ impl EvidenceScopes {
                     }
                 }
                 ExprKind::Load(symbol) if node.ty.find_map(Type::variable_id).is_some() => {
-                    if let Some(body) = bindings
-                        .immutable_value(*symbol)
-                        .filter(|&body| source.node(body).ty == node.ty)
-                    {
-                        aliases.entry(body).or_default().push(origin);
+                    if let Some(body) = bindings.immutable_value(*symbol) {
+                        symbolic_value_reads.entry(body).or_default().push(origin);
+                        if source.node(body).ty == node.ty {
+                            aliases.entry(body).or_default().push(origin);
+                        }
                     }
                 }
                 ExprKind::Literal(_) | ExprKind::Load(_) | ExprKind::Reference(_) => {}
@@ -421,8 +422,13 @@ impl EvidenceScopes {
             &definitions,
             &generalized_values,
         );
-        let mut table_operands =
-            table_operand::TableOperandProof::new(source, bindings, &result, &definitions);
+        let mut table_operands = table_operand::TableOperandProof::new(
+            source,
+            bindings,
+            &result,
+            &definitions,
+            &symbolic_value_reads,
+        );
         let table_layouts = table_layouts::TableLayouts::derive(
             source,
             bindings,
@@ -587,9 +593,11 @@ impl EvidenceScopes {
             || self.native_prefixes.retains(origin)
             || self.verified_table_layout(origin).is_some()
             || self.table_operands.retains(origin)
+            || self.table_layouts.retains_reference(origin)
             || self.empty_table_observers.retains(origin)
             || self.empty_queries.retains_query(origin)
             || self.empty_queries.retains_table(origin)
+            || self.empty_queries.retains_reference(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
@@ -625,19 +633,38 @@ impl EvidenceScopes {
         self.verified_table_layout(origin) == Some(TableValueKind::Empty)
     }
 
-    pub(super) fn empty_query_source_kernel(
+    pub(super) fn empty_table_materializer(&self, origin: ExprId) -> Option<ExprId> {
+        self.table_layouts.materializer_application(origin)
+    }
+
+    pub(super) fn empty_table_materializer_reference(&self, origin: ExprId) -> bool {
+        self.table_layouts.materializer_reference(origin)
+    }
+
+    pub(super) fn empty_query_constructor(
         &self,
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<super::super::NativeKernelSite> {
-        self.empty_queries
-            .source(origin)
-            .then(|| empty_query::source_kernel(ir, origin))
-            .flatten()
+        empty_query::constructor_kernel(ir, origin, self.empty_queries.constructor(origin)?)
     }
 
-    pub(super) fn empty_query_terminal(&self, origin: ExprId) -> Option<ExprId> {
+    pub(super) fn empty_query_terminal(
+        &self,
+        origin: ExprId,
+    ) -> Option<empty_query::EmptyQueryPlan> {
         self.empty_queries.run(origin)
+    }
+
+    pub(super) fn empty_query_application(
+        &self,
+        origin: ExprId,
+    ) -> Option<empty_query::EmptyQueryApplication> {
+        self.empty_queries.application(origin)
+    }
+
+    pub(super) fn empty_query_reference(&self, origin: ExprId) -> bool {
+        self.empty_queries.reference(origin)
     }
 
     pub(super) fn table_layout_count(

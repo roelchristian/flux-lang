@@ -29,6 +29,7 @@ pub(super) struct TableOperandProof<'a> {
     source: &'a HirProgram,
     bindings: &'a captura::CapturaBindings,
     scopes: &'a evidence_scope::EvidenceScopes,
+    symbolic_value_reads: &'a HashMap<ExprId, Vec<ExprId>>,
     definitions: HashMap<ExprId, &'a Definition>,
     checked: HashMap<(ExprId, TableValueKind), Option<OperandValue>>,
     admitted: TableOperands,
@@ -40,11 +41,13 @@ impl<'a> TableOperandProof<'a> {
         bindings: &'a captura::CapturaBindings,
         scopes: &'a evidence_scope::EvidenceScopes,
         definitions: &[&'a Definition],
+        symbolic_value_reads: &'a HashMap<ExprId, Vec<ExprId>>,
     ) -> Self {
         Self {
             source,
             bindings,
             scopes,
+            symbolic_value_reads,
             definitions: definitions.iter().map(|&def| (def.body, def)).collect(),
             checked: HashMap::new(),
             admitted: TableOperands::default(),
@@ -85,21 +88,17 @@ impl<'a> TableOperandProof<'a> {
 
     /// Another reader of one of the symbolic operands can still require a
     /// concrete type. Only the proved materializer reads waive that need.
-    pub(super) fn protects_symbolic_uses(
-        &self,
-        origin: ExprId,
-        aliases: &HashMap<ExprId, Vec<ExprId>>,
-    ) -> bool {
+    pub(super) fn protects_symbolic_uses(&self, origin: ExprId, kind: TableValueKind) -> bool {
         let mut checked = HashSet::new();
         let mut pending = vec![origin];
         while let Some(id) = pending.pop() {
             if !checked.insert(id) {
                 continue;
             }
-            let Some(Some(proof)) = self.checked.get(&(id, TableValueKind::AbsentOptionals)) else {
+            let Some(Some(proof)) = self.checked.get(&(id, kind)) else {
                 return false;
             };
-            if aliases.get(&id).is_some_and(|reads| {
+            if self.symbolic_value_reads.get(&id).is_some_and(|reads| {
                 reads.iter().any(|&read| {
                     !self.admitted.retains(read)
                         && !self

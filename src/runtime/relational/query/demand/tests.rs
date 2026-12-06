@@ -481,7 +481,7 @@ fn generic_query_schema_relates_labels_rigidly_without_changing_actual_order() {
 }
 
 #[test]
-fn empty_source_ticket_requires_the_original_empty_callback_free_source() {
+fn empty_plan_ticket_requires_the_original_empty_callback_free_source() {
     let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
     let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
     let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
@@ -492,11 +492,21 @@ fn empty_source_ticket_requires_the_original_empty_callback_free_source() {
         unreachable!()
     };
     let source = node(&row(2), schema.clone(), Plan::Source(table), 10);
-    let prepare = |plan: &Rc<Query>, span| {
-        Ticket::prepare_empty_source(plan, &row(3), &row(4), span, program)
+    let prepare = |plan: &Rc<Query>, span, depth| {
+        Ticket::prepare_empty_plan(plan, &row(3), &row(4), span, depth, program)
     };
-    assert!(prepare(&source, Span::new(10, 11)).is_some());
-    assert!(prepare(&source, Span::new(11, 12)).is_none());
+    assert!(prepare(&source, Span::new(10, 11), 1).is_some());
+    assert!(prepare(&source, Span::new(11, 12), 1).is_none());
+
+    let limit = node(
+        &row(2),
+        schema.clone(),
+        Plan::Limit(exact_i128(1, Domain::Natural), source.clone()),
+        20,
+    );
+    assert!(prepare(&limit, Span::new(10, 11), 2).is_some());
+    assert!(prepare(&limit, Span::new(10, 11), 1).is_none());
+    assert!(prepare(&limit, Span::new(20, 21), 2).is_none());
 
     let filter = node(
         &row(2),
@@ -504,13 +514,13 @@ fn empty_source_ticket_requires_the_original_empty_callback_free_source() {
         Plan::Filter(mapper(row(2), Type::Prim(Prim::B)), source),
         10,
     );
-    assert!(prepare(&filter, Span::new(10, 11)).is_none());
+    assert!(prepare(&filter, Span::new(10, 11), 2).is_none());
 
     let V::Table(nonempty) = Table::from_rows(SharedValues::from([V::Unit]), schema.clone()) else {
         unreachable!()
     };
     let source = node(&row(2), schema, Plan::Source(nonempty), 10);
-    assert!(prepare(&source, Span::new(10, 11)).is_none());
+    assert!(prepare(&source, Span::new(10, 11), 1).is_none());
 }
 
 #[test]

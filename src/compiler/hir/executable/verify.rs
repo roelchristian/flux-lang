@@ -1243,13 +1243,13 @@ impl<'a> Verify<'a> {
     }
 
     fn query_site(&self, source: ExprId) -> Option<QuerySite> {
-        if let Some(producer) = self
+        if let Some(plan) = self
             .evidence_scopes
             .as_ref()
             .filter(|_| self.strict_action_claims || self.image.complete_callables)
             .and_then(|scopes| scopes.empty_query_terminal(source))
         {
-            return QuerySite::admit_empty_source(self.source, source, producer);
+            return QuerySite::admit_empty_plan(self.source, source, plan);
         }
         QuerySite::admit(
             self.source,
@@ -1487,10 +1487,11 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Reference(Target::Builtin(_))
                 if (self.strict_action_claims || self.image.complete_callables)
-                    && self
-                        .evidence_scopes
-                        .as_ref()
-                        .is_some_and(|scopes| scopes.empty_table_observer_reference(id)) =>
+                    && self.evidence_scopes.as_ref().is_some_and(|scopes| {
+                        scopes.empty_table_observer_reference(id)
+                            || scopes.empty_table_materializer_reference(id)
+                            || scopes.empty_query_reference(id)
+                    }) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
@@ -2080,6 +2081,25 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("empty table observer source differs"));
                 }
+                let empty_table_materializer = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_table_materializer(id))
+                    .flatten();
+                if call.empty_table_materializer != empty_table_materializer
+                    || empty_table_materializer.is_some()
+                        && !matches!(call.callee, Callee::Indirect)
+                {
+                    return Err(invalid("empty table materializer source differs"));
+                }
+                let empty_query_application = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
+                    .flatten();
+                if call.empty_query_application != empty_query_application
+                    || empty_query_application.is_some() && !matches!(call.callee, Callee::Indirect)
+                {
+                    return Err(invalid("empty query application source differs"));
+                }
                 let native_lift = (self.image.islands
                     && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
                 .then(|| {
@@ -2658,7 +2678,7 @@ impl<'a> Verify<'a> {
                                         let scopes = self.evidence_scopes.as_ref()?;
                                         scopes
                                             .table_layout_count(ir, id)
-                                            .or_else(|| scopes.empty_query_source_kernel(ir, id))
+                                            .or_else(|| scopes.empty_query_constructor(ir, id))
                                     })
                             } else {
                                 self.image

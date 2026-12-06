@@ -90,54 +90,17 @@ pub(super) fn admit_for_operand(
     operand: ExprId,
     kind: TableValueKind,
 ) -> Option<EmptyTableObserver> {
-    let application = source.node(call);
-    let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &application.kind else {
-        return None;
+    let checked = native_callable::checked_unary_core_reference(source, bindings, call)?;
+    let site = EmptyTableObserver {
+        reference: checked.reference,
+        operation: checked.operation,
+        kind,
     };
-    let &[callee, table] = args.as_slice() else {
-        return None;
-    };
-    if table != operand
-        || application.lift_mode.is_some()
-        || application.callee_type.is_some()
-        || !matches!(&application.evidence, Some(Operation::Builtin(name)) if name == "@")
-        || application.table_schema != source.instance_schema(&application.ty)
-    {
-        return None;
-    }
-    let signature = &source.node(callee).ty;
-    let Type::Fun(input, output) = signature else {
-        return None;
-    };
-    if input.find_map(Type::variable_id).is_none()
-        || has_residual_row(input)
-        || !equivalent_type(input, &source.node(operand).ty)
-        || !equivalent_type(output, &application.ty)
-    {
-        return None;
-    }
-    let mut reference = callee;
-    for _ in 0..32 {
-        let node = source.node(reference);
-        match node.kind {
-            ExprKind::Reference(Target::Builtin(operation)) => {
-                let site = EmptyTableObserver {
-                    reference,
-                    operation,
-                    kind,
-                };
-                return (site.admits_signature(input, output)
-                    && node.lift_mode.is_none()
-                    && node.callee_type.is_none()
-                    && signature_instance_in(Some(source), &node.ty, signature)
-                    && node.table_schema == source.instance_schema(&node.ty))
-                .then_some(site);
-            }
-            ExprKind::Load(symbol) => reference = bindings.immutable_value(symbol)?,
-            _ => return None,
-        }
-    }
-    None
+    (checked.operand == operand
+        && checked.input.find_map(Type::variable_id).is_some()
+        && !has_residual_row(checked.input)
+        && site.admits_signature(checked.input, checked.output))
+    .then_some(site)
 }
 
 #[cfg(test)]

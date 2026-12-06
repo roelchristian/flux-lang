@@ -362,7 +362,9 @@ fn materializer_signature(operation: CoreOp, input: &Type, output: &Type) -> boo
         return false;
     };
     match (operation, input, row) {
-        (CoreOp::TableRows | CoreOp::TableFrom, Type::Seq(item), _) => equivalent_type(item, row),
+        (CoreOp::TableRows | CoreOp::TableFrom, Type::Seq(item), _) => {
+            equivalent_type(item, row) && equivalent_type(row, item)
+        }
         (CoreOp::TableFrom, Type::Record(columns), Type::Record(row)) => {
             columns.fields.len() == row.fields.len()
                 && unique_field_labels(columns)
@@ -427,6 +429,10 @@ impl NativeKernelSite {
             materializer_signature(proof.operation, input, result)
                 && proof.accepts_layout(ir.program(), result)
         })
+    }
+
+    pub(crate) fn passive_empty_table_from_reference(input: &Type, result: &Type) -> bool {
+        matches!(input, Type::Seq(_)) && materializer_signature(CoreOp::TableFrom, input, result)
     }
 
     pub(in crate::compiler::hir) fn admit_absent_table(

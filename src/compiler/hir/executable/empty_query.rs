@@ -2,11 +2,35 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EmptyQueryPlan {
+    pub(crate) source: ExprId,
+    pub(crate) depth: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EmptyQueryApplication {
+    Source(ExprId),
+    Run(ExprId, EmptyQueryPlan),
+}
+
+impl EmptyQueryApplication {
+    pub(crate) fn reference(self) -> (ExprId, CoreOp) {
+        match self {
+            Self::Source(reference) => (reference, CoreOp::QueryFrom),
+            Self::Run(reference, _) => (reference, CoreOp::QueryMaterialize),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct EmptyQueries {
-    sources: HashSet<ExprId>,
-    runs: HashMap<ExprId, ExprId>,
-    values: HashSet<ExprId>,
+    constructors: HashMap<ExprId, CoreOp>,
+    runs: HashMap<ExprId, EmptyQueryPlan>,
+    applications: HashMap<ExprId, EmptyQueryApplication>,
+    references: HashSet<ExprId>,
+    reference_values: HashSet<ExprId>,
+    values: HashMap<ExprId, EmptyQueryPlan>,
     tables: HashSet<ExprId>,
     rejected: HashSet<ExprId>,
 }
@@ -22,49 +46,99 @@ impl EmptyQueries {
         let ir = ExecutionIr::from_prepared(source);
         let mut result = Self::default();
         for (index, node) in source.arena.iter().enumerate() {
-            let ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), args) = &node.kind else {
-                continue;
-            };
-            let [table] = args.as_slice() else {
-                continue;
-            };
             let origin = ExprId(index);
-            if verified_empty(*table) && admits_source(ir, origin, *table) {
-                result.sources.insert(origin);
+            let reference = match &node.kind {
+                ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), args) => {
+                    let [table] = args.as_slice() else {
+                        continue;
+                    };
+                    if !verified_empty(*table) || !admits_source(ir, origin, *table) {
+                        continue;
+                    }
+                    result.constructors.insert(origin, CoreOp::QueryFrom);
+                    None
+                }
+                ExprKind::Call(Target::Builtin(CoreOp::Apply), _) => {
+                    let Some(checked) = source_reference(source, bindings, origin) else {
+                        continue;
+                    };
+                    if !verified_empty(checked.operand) {
+                        continue;
+                    }
+                    Some(checked.reference)
+                }
+                _ => continue,
+            };
+            if let Some(reference) = reference {
+                result.references.insert(reference);
+                result
+                    .applications
+                    .insert(origin, EmptyQueryApplication::Source(reference));
             }
+            result.values.insert(
+                origin,
+                EmptyQueryPlan {
+                    source: origin,
+                    depth: 1,
+                },
+            );
         }
-        if result.sources.is_empty() {
+        if result.values.is_empty() {
             return result;
         }
+        let mut stages = HashMap::new();
         for (index, node) in source.arena.iter().enumerate() {
-            if node.ty.query_row().is_none() {
+            if !symbolic_query(&node.ty) {
                 continue;
             }
             let origin = ExprId(index);
-            if reaches(source, bindings, origin, &result.sources).is_some() {
-                result.values.insert(origin);
+            if let Some(child) = limit_input(ir, origin) {
+                stages.insert(origin, child);
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
-            let ExprKind::Call(Target::Builtin(CoreOp::QueryMaterialize), args) = &node.kind else {
+            if !symbolic_query(&node.ty) {
                 continue;
-            };
-            let [operand] = args.as_slice() else {
-                continue;
-            };
-            let origin = ExprId(index);
-            let Some(query) = reaches(source, bindings, *operand, &result.sources) else {
-                continue;
-            };
-            if QuerySite::admit_generic(source, origin).is_some()
-                && ir
-                    .kernel_call(origin)
-                    .is_some_and(|call| call.source_operation_matches(ir))
-                && node.table_schema == source.instance_schema(&node.ty)
-            {
-                result.runs.insert(origin, query);
-                result.tables.insert(origin);
             }
+            let origin = ExprId(index);
+            if let Some(plan) = trace(source, bindings, origin, &result.values, &stages) {
+                result.values.insert(origin, plan);
+                if stages.contains_key(&origin) {
+                    result.constructors.insert(origin, CoreOp::QueryLimit);
+                }
+            }
+        }
+        for (index, node) in source.arena.iter().enumerate() {
+            let origin = ExprId(index);
+            if let ExprKind::Call(Target::Builtin(CoreOp::QueryMaterialize), args) = &node.kind {
+                let [operand] = args.as_slice() else {
+                    continue;
+                };
+                let Some(query) = result.values.get(operand).copied() else {
+                    continue;
+                };
+                if QuerySite::admit_generic(source, origin).is_none()
+                    || !ir
+                        .kernel_call(origin)
+                        .is_some_and(|call| call.source_operation_matches(ir))
+                    || node.table_schema != source.instance_schema(&node.ty)
+                {
+                    continue;
+                }
+                result.runs.insert(origin, query);
+            } else {
+                let Some(checked) = run_reference(source, bindings, origin) else {
+                    continue;
+                };
+                let Some(query) = result.values.get(&checked.operand).copied() else {
+                    continue;
+                };
+                result.references.insert(checked.reference);
+                result
+                    .applications
+                    .insert(origin, EmptyQueryApplication::Run(checked.reference, query));
+            }
+            result.tables.insert(origin);
         }
         for (index, node) in source.arena.iter().enumerate() {
             if matches!(node.ty, Type::Table(_))
@@ -74,13 +148,19 @@ impl EmptyQueries {
             }
         }
         let stored = table_layouts::monomorphic_bindings(source, definitions);
-        for &origin in &result.values {
+        for &origin in result.values.keys() {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
-                result.runs.contains_key(&ExprId(parent))
-                    && matches!(&source.arena[parent].kind, ExprKind::Call(_, args)
-                        if args.as_slice() == [origin])
+                let direct = result.runs.contains_key(&ExprId(parent));
+                let reference = matches!(result.applications.get(&ExprId(parent)), Some(EmptyQueryApplication::Run(..)));
+                (direct || reference)
+                    && matches!(&source.arena[parent].kind, ExprKind::Call(_, args) if args.last() == Some(&origin))
             });
-            if !stored.contains(&origin) && !exact_terminal {
+            let exact_stage = scopes.parents[origin.0].is_some_and(|parent| {
+                let parent = ExprId(parent);
+                result.constructors.get(&parent) == Some(&CoreOp::QueryLimit)
+                    && stages.get(&parent) == Some(&origin)
+            });
+            if !stored.contains(&origin) && !exact_terminal && !exact_stage {
                 result.rejected.insert(origin);
             }
         }
@@ -99,19 +179,81 @@ impl EmptyQueries {
                 result.rejected.insert(origin);
             }
         }
+        result.check_reference_uses(source, bindings, scopes, definitions);
         result
     }
 
-    pub(super) fn source(&self, origin: ExprId) -> bool {
-        self.sources.contains(&origin)
+    fn check_reference_uses(
+        &mut self,
+        source: &HirProgram,
+        bindings: &captura::CapturaBindings,
+        scopes: &evidence_scope::EvidenceScopes,
+        definitions: &[&Definition],
+    ) {
+        if self.references.is_empty() {
+            return;
+        }
+        let stored: HashSet<_> = definitions
+            .iter()
+            .filter_map(|def| {
+                (def.formals.is_empty()
+                    && def.scheme.row_lacks.is_empty()
+                    && def.scheme.constraints.is_empty())
+                .then_some(def.body)
+            })
+            .collect();
+        for (index, node) in source.arena.iter().enumerate() {
+            if !matches!(node.ty, Type::Fun(..)) || node.ty.find_map(Type::variable_id).is_none() {
+                continue;
+            }
+            let origin = ExprId(index);
+            let mut reference = origin;
+            for _ in 0..32 {
+                if self.references.contains(&reference) {
+                    self.reference_values.insert(origin);
+                    let applied = scopes.parents[index].is_some_and(|parent| {
+                        self.applications.contains_key(&ExprId(parent))
+                            && matches!(&source.arena[parent].kind, ExprKind::Call(_, args)
+                                if args.first() == Some(&origin))
+                    });
+                    if !stored.contains(&origin) && !applied {
+                        self.rejected.insert(origin);
+                    }
+                    break;
+                }
+                let ExprKind::Load(symbol) = source.node(reference).kind else {
+                    break;
+                };
+                let Some(value) = bindings.immutable_value(symbol) else {
+                    break;
+                };
+                reference = value;
+            }
+        }
     }
 
-    pub(super) fn run(&self, origin: ExprId) -> Option<ExprId> {
+    pub(super) fn application(&self, origin: ExprId) -> Option<EmptyQueryApplication> {
+        self.applications.get(&origin).copied()
+    }
+
+    pub(super) fn reference(&self, origin: ExprId) -> bool {
+        self.references.contains(&origin)
+    }
+
+    pub(super) fn retains_reference(&self, origin: ExprId) -> bool {
+        self.reference_values.contains(&origin)
+    }
+
+    pub(super) fn constructor(&self, origin: ExprId) -> Option<CoreOp> {
+        self.constructors.get(&origin).copied()
+    }
+
+    pub(super) fn run(&self, origin: ExprId) -> Option<EmptyQueryPlan> {
         self.runs.get(&origin).copied()
     }
 
     pub(super) fn retains_query(&self, origin: ExprId) -> bool {
-        self.values.contains(&origin)
+        self.values.contains_key(&origin)
     }
 
     pub(super) fn retains_table(&self, origin: ExprId) -> bool {
@@ -121,6 +263,50 @@ impl EmptyQueries {
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
         self.rejected.contains(&origin)
     }
+}
+
+fn symbolic_query(ty: &Type) -> bool {
+    ty.query_row().is_some() && ty.find_map(Type::variable_id).is_some() && !has_residual_row(ty)
+}
+
+fn trace(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    mut origin: ExprId,
+    proved: &HashMap<ExprId, EmptyQueryPlan>,
+    stages: &HashMap<ExprId, ExprId>,
+) -> Option<EmptyQueryPlan> {
+    let mut limits = 0;
+    // Each step follows one immutable source edge. A finite source graph
+    // can prove every Limit even when construction later hits a host quota.
+    for _ in 0..source.arena.len() {
+        if let Some(plan) = proved.get(&origin) {
+            return Some(EmptyQueryPlan {
+                source: plan.source,
+                depth: plan.depth.checked_add(limits)?,
+            });
+        }
+        if let Some(input) = stages.get(&origin) {
+            limits += 1;
+            origin = *input;
+        } else {
+            origin = alias_input(source, bindings, origin)?;
+        }
+    }
+    None
+}
+
+fn alias_input(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<ExprId> {
+    let node = source.node(origin);
+    let ExprKind::Load(symbol) = node.kind else {
+        return None;
+    };
+    let next = bindings.immutable_value(symbol)?;
+    equivalent_type(&node.ty, &source.node(next).ty).then_some(next)
 }
 
 fn reaches(
@@ -133,20 +319,59 @@ fn reaches(
         if proved.contains(&origin) {
             return Some(origin);
         }
-        let node = source.node(origin);
-        let ExprKind::Load(symbol) = node.kind else {
-            return None;
-        };
-        let next = bindings.immutable_value(symbol)?;
-        if !equivalent_type(&node.ty, &source.node(next).ty) {
-            return None;
-        }
-        origin = next;
+        origin = alias_input(source, bindings, origin)?;
     }
     None
 }
 
-pub(super) fn admits_source(ir: ExecutionIr<'_>, origin: ExprId, table: ExprId) -> bool {
+pub(super) fn admits_source_operand(
+    ir: ExecutionIr<'_>,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+    table: ExprId,
+) -> bool {
+    admits_source(ir, origin, table)
+        || source_reference(ir.program(), bindings, origin)
+            .is_some_and(|checked| checked.operand == table)
+}
+
+fn source_reference<'a>(
+    source: &'a HirProgram,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<native_callable::UnaryCoreReference<'a>> {
+    let checked = native_callable::checked_unary_core_reference(source, bindings, origin)?;
+    let Type::Table(row) = checked.input else {
+        return None;
+    };
+    (checked.operation == CoreOp::QueryFrom
+        && symbolic_query(checked.output)
+        && checked
+            .output
+            .query_row()
+            .is_some_and(|output| equivalent_type(row, output)))
+    .then_some(checked)
+}
+
+fn run_reference<'a>(
+    source: &'a HirProgram,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<native_callable::UnaryCoreReference<'a>> {
+    let checked = native_callable::checked_unary_core_reference(source, bindings, origin)?;
+    let Type::Table(row) = checked.output else {
+        return None;
+    };
+    (checked.operation == CoreOp::QueryMaterialize
+        && symbolic_query(checked.input)
+        && checked
+            .input
+            .query_row()
+            .is_some_and(|input| equivalent_type(input, row)))
+    .then_some(checked)
+}
+
+fn admits_source(ir: ExecutionIr<'_>, origin: ExprId, table: ExprId) -> bool {
     let Some(call) = ir.kernel_call(origin) else {
         return false;
     };
@@ -159,8 +384,7 @@ pub(super) fn admits_source(ir: ExecutionIr<'_>, origin: ExprId, table: ExprId) 
         && call.lift().is_none()
         && node.callee_type.is_none()
         && call.source_operation_matches(ir)
-        && node.ty.find_map(Type::variable_id).is_some()
-        && !has_residual_row(&node.ty)
+        && symbolic_query(&node.ty)
         && node
             .ty
             .query_row()
@@ -171,17 +395,43 @@ pub(super) fn admits_source(ir: ExecutionIr<'_>, origin: ExprId, table: ExprId) 
             .is_none_or(|layout| ir.program().instance_schema(&node.ty).as_ref() == Some(layout))
 }
 
-pub(super) fn source_kernel(
-    ir: ExecutionIr<'_>,
-    origin: ExprId,
-) -> Option<super::super::NativeKernelSite> {
+fn limit_input(ir: ExecutionIr<'_>, origin: ExprId) -> Option<ExprId> {
     let call = ir.kernel_call(origin)?;
-    let [table] = call.operands() else {
+    let [count, child] = call.operands() else {
         return None;
     };
-    admits_source(ir, origin, *table).then_some(super::super::NativeKernelSite {
+    let source = ir.program();
+    let node = source.node(origin);
+    (call.operation() == CoreOp::QueryLimit
+        && call.lift().is_none()
+        && node.callee_type.is_none()
+        && call.source_operation_matches(ir)
+        && symbolic_query(&node.ty)
+        && source.node(*count).ty == Type::Prim(Prim::N)
+        && equivalent_type(&source.node(*child).ty, call.result())
+        && node.table_schema == source.instance_schema(&node.ty))
+    .then_some(*child)
+}
+
+pub(super) fn constructor_kernel(
+    ir: ExecutionIr<'_>,
+    origin: ExprId,
+    operation: CoreOp,
+) -> Option<super::super::NativeKernelSite> {
+    let valid = match operation {
+        CoreOp::QueryFrom => {
+            let call = ir.kernel_call(origin)?;
+            let [table] = call.operands() else {
+                return None;
+            };
+            admits_source(ir, origin, *table)
+        }
+        CoreOp::QueryLimit => limit_input(ir, origin).is_some(),
+        _ => false,
+    };
+    valid.then_some(super::super::NativeKernelSite {
         origin,
-        operation: CoreOp::QueryFrom,
+        operation,
         family: super::super::KernelFamily::DeferredConstructor,
     })
 }
@@ -189,6 +439,82 @@ pub(super) fn source_kernel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write;
+
+    #[test]
+    fn callback_free_query_proves_every_stage_in_a_long_limit_chain() {
+        let mut source = r#"<< query
+empty(unit:()):#.{id:z,cell:~a} := #[]
+plan0 := query.from (empty ())
+"#
+        .to_owned();
+        for index in 1..=32 {
+            writeln!(
+                &mut source,
+                "plan{index} := query.limit 1n plan{}",
+                index - 1
+            )
+            .unwrap();
+        }
+        source.push_str("resolved := query.run plan32\n!^ =>\n    ! print (# resolved)\n");
+        let syntax = crate::parser::parse(&source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .expect("verified finite query source and limit chain");
+        assert!(image.sites.iter().any(|call| matches!(
+            call.callee,
+            Callee::Query(QuerySite {
+                empty_plan: Some(EmptyQueryPlan { depth: 33, .. }),
+                ..
+            })
+        )));
+        verify::module(ir, &image).unwrap();
+    }
+
+    #[test]
+    fn first_class_empty_query_checks_the_reference_and_source_on_the_exact_application() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+<< query
+empty(unit:()):#.{id:z,cell:~a} := #[]
+from := &query.from
+run := &query.run
+plan := @ from (empty ())
+resolved := @ run (query.limit 2n plan)
+!^ =>
+    ! print (df.schema resolved)
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .expect("verified first-class query applications");
+        let (call, reference, proof) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match call.empty_query_application? {
+                EmptyQueryApplication::Run(reference, proof) => Some((index, reference, proof)),
+                EmptyQueryApplication::Source(_) => None,
+            })
+            .unwrap();
+        assert_eq!(proof.depth, 2);
+        image.sites[call].empty_query_application =
+            Some(EmptyQueryApplication::Run(proof.source, proof));
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[call].empty_query_application = Some(EmptyQueryApplication::Run(
+            reference,
+            EmptyQueryPlan {
+                source: reference,
+                ..proof
+            },
+        ));
+        assert!(verify::module(ir, &image).is_err());
+    }
 
     #[test]
     fn empty_query_run_requires_its_exact_source_and_declines_callback_plans() {
@@ -197,7 +523,7 @@ mod tests {
 empty(unit:()):#.{id:z,cell:~a} := #[]
 !^ =>
     ! print "before"
-    ! print (df.schema (query.run (query.from (empty ()))))
+    ! print (df.schema (query.run (query.limit 1n (query.from (empty ())))))
 "#;
         let syntax = crate::parser::parse(source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
@@ -208,20 +534,22 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         let terminal = image
             .sites
             .iter_mut()
-            .find(|call| matches!(call.callee, Callee::Query(site) if site.empty_source.is_some()))
+            .find(|call| matches!(call.callee, Callee::Query(site) if site.empty_plan.is_some()))
             .unwrap();
         let Callee::Query(site) = terminal.callee else {
             unreachable!("the selected call has a query terminal");
         };
+        let plan = site.empty_plan.unwrap();
+        assert_eq!(plan.depth, 2);
         terminal.callee = Callee::Query(QuerySite {
-            empty_source: None,
+            empty_plan: Some(EmptyQueryPlan { depth: 1, ..plan }),
             ..site
         });
         assert!(verify::module(ir, &image).is_err());
 
         let callback = source.replace(
-            "query.run (query.from (empty ()))",
-            "query.run (query.select (\\row -> .{key := .id row}) (query.from (empty ())))",
+            "query.run (query.limit 1n (query.from (empty ())))",
+            "query.run (query.select (\\row -> .{key := .id row}) (query.limit 1n (query.from (empty ()))))",
         );
         let syntax = crate::parser::parse(&callback).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();

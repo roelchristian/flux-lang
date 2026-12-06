@@ -1,0 +1,29 @@
+<< df
+<< query
+named(ignored:n):[.{label:s, payload:~a}] := []
+positional(ignored:n):[(z, ?~a, ?~a)] := []
+convert:[.{label:s,payload:~a}] -> #.{label:s,payload:~a} := & #:
+assemble:[(z, ?~a, ?~a)] -> #(z, ?~a, ?~a) := & #:
+concrete:[.{label:s,payload:?n}] -> #.{label:s,payload:?n} := & #:
+from := &query.from
+run := &query.run
+retained := convert
+prepared := @ retained (named 3n)
+alias := prepared
+seeded := @ from alias
+direct := #: (named 11n)
+!^ =>
+    ! print "tables"
+    ! print (@ &df.schema alias, @ & # prepared)
+    passed := @ run (query.limit 0n (query.limit 2n seeded))
+    ! print (df.schema passed, # passed)
+    ! print (df.schema direct, # direct)
+    local := assemble
+    assembled := @ local (positional 5n)
+    ! print (df.schema assembled, .missing (@ &df.describe assembled), # assembled)
+    contextual:#.{payload:?n,label:s} := @ retained (named 7n)
+    ! print (df.schema contextual, contextual)
+    live:#.{payload:?n,label:s} := @ concrete [.{label := "known", payload := ?1 7n} .{payload := ?0, label := "absent"}]
+    ! print (df.schema live, live, .payload live, .label live)
+    ! print (df.schema (@ retained (named 8n)))
+    ! print "done"

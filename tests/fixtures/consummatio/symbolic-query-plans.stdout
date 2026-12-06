@@ -1,0 +1,7 @@
+plans
+([(priority, n) (note, ?~t0) (retained, ?~t0) (extra, ~t1)], [0 0 0 0], 0)
+([(second, ~t3) (first, s)], 0)
+([(1, s) (2, .{mark:?~t9; enabled:b;}) (3, ~t10) (4, ~t10)], [0 0 0 0], 0)
+([(priority, n) (note, ?z) (retained, ?z) (extra, s)], 0)
+[(second, ~t3) (first, s)]
+done

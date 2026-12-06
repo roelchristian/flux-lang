@@ -1,0 +1,9 @@
+tables
+([(label, s) (payload, ~t22)], 0)
+([(label, s) (payload, ~t22)], 0)
+([(label, s) (payload, ~t30)], 0)
+([(1, z) (2, ?~t58) (3, ?~t58)], [0 0 0], 0)
+([(payload, ?n) (label, s)], #[])
+([(payload, ?n) (label, s)], #[{payload := ?1 7; label := known} {payload := ?0; label := absent}], [?1 7 ?0], [known absent])
+[(label, s) (payload, ~t82)]
+done

@@ -1,0 +1,26 @@
+<< df
+<< query
+named(ignored:n):#.{priority:n, note:?~a, retained:?~a, extra:~b} := #[]
+columns(ignored:n):.{second:[~a],first:[s]} := .{first := [], second := []}
+packed(ignored:n):#.{second:~a,first:s} := #: (columns ignored)
+positional(ignored:n):#(s, .{mark:?~a, enabled:b}, ~b, ~b) := #[]
+source := &query.from
+terminal := &query.run
+captured := query.limit 4n (query.limit 2n (query.from (named 1n)))
+eager := @ terminal (query.limit 1n (@ source (packed 3n)))
+!^ =>
+    ! print "plans"
+    direct := query.run (query.limit 0n captured)
+    ! print (@ &df.schema direct, .missing (df.describe direct), @ & # direct)
+    ! print (df.schema eager, # eager)
+    from := source
+    run := terminal
+    positions := @ from (positional 5n)
+    limited := query.limit 2n (query.limit 0n positions)
+    alias := limited
+    held := @ run alias
+    ! print (df.schema held, .rows (@ &df.describe held), @ & # held)
+    known:#.{priority:n,note:?z,retained:?z,extra:s} := @ run (query.limit 0n (@ from (named 7n)))
+    ! print (df.schema known, # known)
+    ! print (df.schema (@ &query.run (query.limit 2n (@ &query.from (packed 8n)))))
+    ! print "done"

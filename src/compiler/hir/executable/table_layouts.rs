@@ -12,6 +12,9 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct TableLayouts {
     extensions: HashSet<ExprId>,
     materializers: HashMap<ExprId, TableValueKind>,
+    materializer_applications: HashMap<ExprId, ExprId>,
+    materializer_references: HashSet<ExprId>,
+    reference_values: HashSet<ExprId>,
     extension_returns: HashMap<ExprId, ExprId>,
     materializer_returns: HashMap<ExprId, ExprId>,
     values: HashMap<ExprId, TableValueKind>,
@@ -47,44 +50,75 @@ impl TableLayouts {
         }
         let bindings_with_values = monomorphic_bindings(source, definitions);
         let mut inline = Vec::new();
-        let absent = TableValueKind::AbsentOptionals;
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
-            if !matches!(
-                node.kind,
-                ExprKind::Call(Target::Builtin(CoreOp::TableRows | CoreOp::TableFrom), _)
-            ) || result.materializers.contains_key(&origin)
-                || scopes.witnessed_native_operand(origin, &node.ty)
-            {
-                continue;
-            }
-            if let Some(proof) = TableMaterializer::at(ir, origin) {
-                if proof.has_optional_columns() && operands.prove_operand(proof.operand, absent) {
-                    operands.admit(proof.operand, absent);
-                    result.materializers.insert(origin, absent);
-                    inline.push((origin, proof.operand));
+            let (operand, kind) = match &node.kind {
+                ExprKind::Call(
+                    Target::Builtin(operation @ (CoreOp::TableRows | CoreOp::TableFrom)),
+                    _,
+                ) if !result.materializers.contains_key(&origin)
+                    && !scopes.witnessed_native_operand(origin, &node.ty) =>
+                {
+                    let Some(proof) = TableMaterializer::at(ir, origin) else {
+                        continue;
+                    };
+                    let kind = if *operation == CoreOp::TableFrom
+                        && matches!(source.node(proof.operand).ty, Type::Seq(_))
+                        && operands.prove_operand(proof.operand, TableValueKind::Empty)
+                    {
+                        TableValueKind::Empty
+                    } else if proof.has_optional_columns()
+                        && operands.prove_operand(proof.operand, TableValueKind::AbsentOptionals)
+                    {
+                        TableValueKind::AbsentOptionals
+                    } else {
+                        continue;
+                    };
+                    result.materializers.insert(origin, kind);
+                    (proof.operand, kind)
                 }
-            }
+                ExprKind::Call(Target::Builtin(CoreOp::Apply), _)
+                    if !scopes.witnessed_native_operand(origin, &node.ty) =>
+                {
+                    let Some(checked) = empty_materializer_reference(source, bindings, origin)
+                    else {
+                        continue;
+                    };
+                    if !operands.prove_operand(checked.operand, TableValueKind::Empty) {
+                        continue;
+                    }
+                    result
+                        .materializer_applications
+                        .insert(origin, checked.reference);
+                    result.materializer_references.insert(checked.reference);
+                    (checked.operand, TableValueKind::Empty)
+                }
+                _ => continue,
+            };
+            operands.admit(operand, kind);
+            inline.push((origin, operand, kind));
         }
         let concrete_only: HashSet<_> = producers
             .values()
             .filter_map(|producer| match &producer.layout {
-                ProducerLayout::Materializer(proof, TableValueKind::AbsentOptionals) => {
-                    Some((producer.origin, proof.operand))
-                }
+                ProducerLayout::Materializer(proof, TableValueKind::AbsentOptionals) => Some((
+                    producer.origin,
+                    proof.operand,
+                    TableValueKind::AbsentOptionals,
+                )),
                 _ => None,
             })
             .chain(inline.iter().copied())
-            .filter_map(|(origin, operand)| {
-                (!operands.protects_symbolic_uses(operand, aliases)).then_some(origin)
+            .filter_map(|(origin, operand, kind)| {
+                (!operands.protects_symbolic_uses(operand, kind)).then_some(origin)
             })
             .collect();
         let mut values = Vec::new();
-        for (origin, _) in inline {
+        for (origin, _, kind) in inline {
             if concrete_only.contains(&origin) {
                 result.rejected.insert(origin);
             } else {
-                values.push((origin, absent));
+                values.push((origin, kind));
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
@@ -148,19 +182,80 @@ impl TableLayouts {
             if let Some(reads) = aliases.get(&origin) {
                 values.extend(reads.iter().map(|&read| (read, kind)));
             }
-            if !bindings_with_values.contains(&origin)
-                && scopes.parents[origin.0].is_some_and(|parent| {
-                    let parent = ExprId(parent);
-                    let allowed = passive_observation(source, bindings, parent, origin, kind)
+            if bindings_with_values.contains(&origin) {
+                continue;
+            }
+            let allowed = match scopes.parents[origin.0].map(ExprId) {
+                Some(parent) => {
+                    passive_observation(source, bindings, parent, origin, kind)
                         || kind == TableValueKind::Empty
-                            && empty_query::admits_source(ir, parent, origin);
-                    !allowed
-                })
-            {
+                            && empty_query::admits_source_operand(ir, bindings, parent, origin)
+                }
+                // A direct function return still needs an independently
+                // verified producer and return site.
+                None => {
+                    let materialized_here = result.materializers.contains_key(&origin)
+                        || result.materializer_applications.contains_key(&origin);
+                    !(kind == TableValueKind::Empty && materialized_here)
+                }
+            };
+            if !allowed {
                 result.rejected.insert(origin);
             }
         }
+        result.check_reference_uses(source, bindings, scopes, definitions);
         result
+    }
+
+    fn check_reference_uses(
+        &mut self,
+        source: &HirProgram,
+        bindings: &captura::CapturaBindings,
+        scopes: &evidence_scope::EvidenceScopes,
+        definitions: &[&Definition],
+    ) {
+        if self.materializer_references.is_empty() {
+            return;
+        }
+        let stored: HashSet<_> = definitions
+            .iter()
+            .filter_map(|def| {
+                (def.formals.is_empty()
+                    && def.scheme.row_lacks.is_empty()
+                    && def.scheme.constraints.is_empty())
+                .then_some(def.body)
+            })
+            .collect();
+        for (index, node) in source.arena.iter().enumerate() {
+            let origin = ExprId(index);
+            if !matches!(node.ty, Type::Fun(..))
+                || scopes.witnessed_native_operand(origin, &node.ty)
+            {
+                continue;
+            }
+            let mut reference = origin;
+            for _ in 0..32 {
+                if self.materializer_references.contains(&reference) {
+                    self.reference_values.insert(origin);
+                    let applied = scopes.parents[index].is_some_and(|parent| {
+                        self.materializer_applications.get(&ExprId(parent)) == Some(&reference)
+                            && matches!(&source.arena[parent].kind, ExprKind::Call(_, args)
+                                if args.first() == Some(&origin))
+                    });
+                    if !stored.contains(&origin) && !applied {
+                        self.rejected.insert(origin);
+                    }
+                    break;
+                }
+                let ExprKind::Load(symbol) = source.node(reference).kind else {
+                    break;
+                };
+                let Some(value) = bindings.immutable_value(symbol) else {
+                    break;
+                };
+                reference = value;
+            }
+        }
     }
 
     pub(super) fn extension(&self, origin: ExprId) -> bool {
@@ -175,6 +270,18 @@ impl TableLayouts {
         self.values.get(&origin).copied()
     }
 
+    pub(super) fn materializer_application(&self, origin: ExprId) -> Option<ExprId> {
+        self.materializer_applications.get(&origin).copied()
+    }
+
+    pub(super) fn materializer_reference(&self, origin: ExprId) -> bool {
+        self.materializer_references.contains(&origin)
+    }
+
+    pub(super) fn retains_reference(&self, origin: ExprId) -> bool {
+        self.reference_values.contains(&origin)
+    }
+
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
         self.rejected.contains(&origin)
     }
@@ -186,6 +293,24 @@ impl TableLayouts {
     pub(super) fn materializer_return(&self, origin: ExprId) -> Option<ExprId> {
         self.materializer_returns.get(&origin).copied()
     }
+}
+
+fn empty_materializer_reference<'a>(
+    source: &'a HirProgram,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<native_callable::UnaryCoreReference<'a>> {
+    let checked = native_callable::checked_unary_core_reference(source, bindings, origin)?;
+    let reference = source.node(checked.reference);
+    let Type::Fun(input, output) = &reference.ty else {
+        return None;
+    };
+    let exact = super::super::NativeKernelSite::passive_empty_table_from_reference;
+    (checked.operation == CoreOp::TableFrom
+        && reference.evidence.is_none()
+        && exact(input, output)
+        && exact(checked.input, checked.output))
+    .then_some(checked)
 }
 
 pub(super) fn monomorphic_bindings(
@@ -433,9 +558,149 @@ total := # alias
 inline_total := # held_inline
 "#;
 
+    const FIRST_CLASS_EMPTY_MATERIALIZERS: &str = r#"<< df
+<< query
+nil(unit:()):[.{label:s, cell:~t}] := []
+nil_positional(unit:()):[(n, ~t)] := []
+convert:[.{label:s, cell:~t}] -> #.{label:s, cell:~t} := & #:
+assemble:[(n, ~t)] -> #(n, ~t) := & #:
+converter := convert
+rows := nil ()
+made := @ converter rows
+positioned := @ assemble (nil_positional ())
+direct := #: (nil ())
+!^ =>
+    ! print (df.schema made, # positioned, @ &df.schema direct)
+"#;
+
     fn scopes(source: &HirProgram) -> evidence_scope::EvidenceScopes {
         evidence_scope::EvidenceScopes::derive(source, &captura::CapturaBindings::new(source, true))
             .unwrap()
+    }
+
+    #[test]
+    fn unary_empty_materializers_require_the_exact_unbound_reference_and_operand() {
+        let syntax = crate::parser::parse(FIRST_CLASS_EMPTY_MATERIALIZERS).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let definitions: Vec<_> = source.groups.iter().flatten().collect();
+        let [_, _, convert, assemble, _, _, made, positioned, direct] = definitions.as_slice()
+        else {
+            panic!("unexpected materializer definitions");
+        };
+        let proof = scopes(source);
+        assert_eq!(
+            proof.empty_table_materializer(made.body),
+            Some(convert.body)
+        );
+        assert_eq!(
+            proof.empty_table_materializer(positioned.body),
+            Some(assemble.body)
+        );
+        assert_eq!(
+            proof.table_materializer_kind(direct.body),
+            Some(TableValueKind::Empty)
+        );
+        let mut image = lower::complete_startup(ir).expect("verified fixed-layout materializers");
+        verify::module(ir, &image).unwrap();
+        let site = image
+            .sites
+            .iter()
+            .position(|call| call.empty_table_materializer == Some(convert.body))
+            .unwrap();
+        for forged in [None, Some(assemble.body)] {
+            image.sites[site].empty_table_materializer = forged;
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[site].empty_table_materializer = Some(convert.body);
+        let mut wrong_schema = source.clone();
+        wrong_schema.arena[convert.body.0].table_schema = None;
+        assert!(scopes(&wrong_schema)
+            .empty_table_materializer(made.body)
+            .is_none());
+        assert!(verify::module(ExecutionIr::from_prepared(&wrong_schema), &image).is_err());
+        let mut duplicate_input = source.clone();
+        let Type::Fun(input, _) = &mut duplicate_input.arena[convert.body.0].ty else {
+            unreachable!();
+        };
+        let Type::Seq(row) = input.as_mut() else {
+            unreachable!();
+        };
+        let Type::Record(row) = row.as_mut() else {
+            unreachable!();
+        };
+        row.fields[1] = row.fields[0].clone();
+        assert!(scopes(&duplicate_input)
+            .empty_table_materializer(made.body)
+            .is_none());
+        assert!(verify::module(ExecutionIr::from_prepared(&duplicate_input), &image).is_err());
+        let mut wrong_application = source.clone();
+        wrong_application.arena[made.body.0].evidence = None;
+        assert!(scopes(&wrong_application)
+            .empty_table_materializer(made.body)
+            .is_none());
+        assert!(verify::module(ExecutionIr::from_prepared(&wrong_application), &image).is_err());
+    }
+
+    #[test]
+    fn new_empty_materializers_supply_existing_callback_free_queries() {
+        let text = FIRST_CLASS_EMPTY_MATERIALIZERS.to_owned()
+            + concat!(
+                "    ! print (df.schema (query.run (query.limit 2n (query.from direct))))\n",
+                "    ! print (df.schema (@ &query.run (query.limit 0n (@ &query.from made))))\n",
+            );
+        let syntax = crate::parser::parse(&text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let startup = ExecutableModule::admit_complete_startup_plan(ir)
+            .unwrap()
+            .expect("verified materializer startup");
+        let (_, selection) = startup.select(ir, None).unwrap();
+        let actions = ExecutableModule::admit_composed_actions(ir, selection.plan().unwrap())
+            .unwrap()
+            .expect("verified callback-free queries over the exact materializers");
+        assert!(actions.sites.iter().any(|call| {
+            matches!(call.callee, Callee::Query(query) if query.empty_plan.is_some())
+        }));
+        assert!(actions.sites.iter().any(|call| {
+            matches!(
+                call.empty_query_application,
+                Some(EmptyQueryApplication::Run(..))
+            )
+        }));
+    }
+
+    #[test]
+    fn new_empty_materializer_proofs_restrict_symbolic_operand_and_result_uses() {
+        let alternatives = [
+            FIRST_CLASS_EMPTY_MATERIALIZERS.replace(
+                "made := @ converter rows",
+                "unrelated := # rows\nmade := @ converter rows",
+            ),
+            FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "query.from made,"),
+            FIRST_CLASS_EMPTY_MATERIALIZERS
+                .replace("!^ =>", "eligible(row:.{label:s, cell:~t}):b := 1b\n!^ =>")
+                .replace(
+                    "df.schema made,",
+                    "df.schema (query.run (query.filter &eligible (query.from made))),",
+                ),
+            FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "converter,"),
+        ];
+        for text in alternatives {
+            let syntax = crate::parser::parse(&text).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let ir = prepared.execution_ir();
+            if let Some(startup) = ExecutableModule::admit_complete_startup_plan(ir).unwrap() {
+                let (_, selection) = startup.select(ir, None).unwrap();
+                assert!(
+                    ExecutableModule::admit_composed_actions(ir, selection.plan().unwrap())
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
     }
 
     #[test]
@@ -563,7 +828,10 @@ inline_total := # held_inline
         let alias = definitions[6].body;
         let total = definitions[9].body;
         let proof = scopes(source);
-        assert!(proof.verified_empty_table(alias));
+        assert_eq!(
+            proof.verified_table_layout(alias),
+            Some(TableValueKind::Empty)
+        );
         assert!(proof.table_layout_count(ir, total).is_some());
 
         let lower = || lower::complete_startup(ir).expect("verified empty table producers");
@@ -657,7 +925,6 @@ retained := build witness
             proof.verified_table_layout(alias),
             Some(TableValueKind::AbsentOptionals)
         );
-        assert!(!proof.verified_empty_table(alias));
         assert_eq!(
             proof.table_materializer_kind(inline),
             Some(TableValueKind::AbsentOptionals)

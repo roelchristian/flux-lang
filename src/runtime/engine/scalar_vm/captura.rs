@@ -8,13 +8,14 @@ use super::{
 use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
-        method_signature, AxisReductionSite, CollectionReference, EmptyTableObserver,
-        NativeCallableContract, NativePrefixSite, NominalStructureSite,
+        equivalent_type, method_signature, AxisReductionSite, CollectionReference,
+        EmptyQueryApplication, EmptyTableObserver, NativeCallableContract, NativePrefixSite,
+        NominalStructureSite, TableValueKind,
     },
     CoreOp, ExprNode,
 };
 use crate::hir_eval::relational::query::{checked_user_predicate, retained_filter_predicate};
-use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin};
+use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin, Fun};
 
 /// Resolve the live callable epoch and residual signature, not merely an
 /// equal source body number or a declared value tag. Both ordinary dynamic
@@ -321,6 +322,32 @@ fn check_empty_table_observer(
         return Err(invalid());
     }
     Ok(())
+}
+
+fn checked_unbound_native_reference<'a>(
+    program: &HirProgram,
+    (reference, expected): (ExprId, CoreOp),
+    callable: &'a V,
+    signature: &Type,
+) -> Option<&'a Rc<Fun>> {
+    use crate::hir::executable::signature_instance_in;
+
+    let V::Fun(fun) = callable else {
+        return None;
+    };
+    let Function::Core(operation, declared, schema) = &fun.code else {
+        return None;
+    };
+    let source = native_template_source(program, reference, expected)?;
+    let fits = |pattern, actual| signature_instance_in(Some(program), pattern, actual);
+    (*operation == expected
+        && matches!(fun.origin, CallableOrigin::None)
+        && fun.bound.is_none()
+        && *schema == program.instance_schema(declared)
+        && fits(&source.ty, declared)
+        && fits(declared, signature)
+        && fun.instance.as_ref().is_none_or(|ty| fits(ty, signature)))
+    .then_some(fun)
 }
 
 pub(super) fn checked_native_prefix_result(
@@ -1211,8 +1238,62 @@ impl Machine<'_> {
         let Type::Fun(input, output) = &signature else {
             return Err(invalid());
         };
-        let observer = self.image.code.sites[site.0 as usize].empty_table_observer;
-        let demand = if let Some(observer) = observer {
+        let call_site = &self.image.code.sites[site.0 as usize];
+        let observer = call_site.empty_table_observer;
+        let query_application = call_site.empty_query_application;
+        if let Some(application) = query_application {
+            let function = checked_unbound_native_reference(
+                eval.p,
+                application.reference(),
+                &callable,
+                &signature,
+            )
+            .ok_or_else(|| invariant(span, "empty query lost its verified reference"))?;
+            if !equivalent_type(
+                input,
+                &eval.type_at(&eval.p.node(*operand).ty, self.active.env),
+            ) {
+                return Err(invalid());
+            }
+            match application {
+                EmptyQueryApplication::Source(_) => {
+                    let (Type::Table(row), V::Table(table)) = (input.as_ref(), &argument) else {
+                        return Err(invalid());
+                    };
+                    if !table.matches_empty_schema(eval.p, row) {
+                        return Err(invalid());
+                    }
+                }
+                EmptyQueryApplication::Run(_, proof) => {
+                    let (Type::Table(row), V::Query(plan)) = (output.as_ref(), argument) else {
+                        return Err(invalid());
+                    };
+                    let owner = self
+                        .image
+                        .code
+                        .indirect_demand_return_site(self.active.function, at)
+                        .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
+                        .ok_or_else(invalid)?;
+                    eval.record(Event::VmIndirectCall);
+                    eval.begin_native_application(function, true, span)?;
+                    let step =
+                        super::query_demand::prepare_empty_query(eval, plan, row, proof, span)?;
+                    return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
+                }
+            }
+        }
+        let empty_materializer = call_site.empty_table_materializer;
+        if let Some(reference) = empty_materializer {
+            let invalid = || invariant(span, "empty table materializer lost its verified call");
+            checked_unbound_native_reference(
+                eval.p,
+                (reference, CoreOp::TableFrom),
+                &callable,
+                &signature,
+            )
+            .ok_or_else(invalid)?;
+        }
+        if let Some(observer) = observer {
             check_empty_table_observer(
                 eval.p,
                 observer,
@@ -1221,6 +1302,10 @@ impl Machine<'_> {
                 &eval.type_at(&eval.p.node(*operand).ty, self.active.env),
                 span,
             )?;
+        }
+        let checked_native =
+            observer.is_some() || query_application.is_some() || empty_materializer.is_some();
+        let demand = if checked_native {
             None
         } else {
             self.checked_core_demand(eval.p, &callable, &signature, span)?
@@ -1285,7 +1370,7 @@ impl Machine<'_> {
             | Function::Projection(..)
             | Function::Constructor(..)
             | Function::LinearSolver(_) => {
-                let partial = if observer.is_some() {
+                let partial = if checked_native {
                     false
                 } else if matches!(fun.code, Function::Core(..)) {
                     checked_native_core_callable(Some(eval.p), &callable, &signature, span)?
@@ -1293,21 +1378,59 @@ impl Machine<'_> {
                     matches!(&fun.code, Function::Constructor(_, arity)
                         if fun.bound.as_ref().map_or(0, |prefix| prefix.values.len()) + 1 < *arity)
                 };
+                let table_types = if matches!(fun.code, Function::Core(CoreOp::TableFrom, ..)) {
+                    // HIR applies TableFrom with the authored result layout.
+                    // The retained reference can declare the same fields in
+                    // another order, even at a fully concrete call.
+                    let actual_input = eval.type_at(&eval.p.node(*operand).ty, self.active.env);
+                    let actual_output = eval.type_at(&eval.p.node(source).ty, self.active.env);
+                    if !equivalent_type(input, &actual_input)
+                        || !equivalent_type(output, &actual_output)
+                    {
+                        return Err(invalid());
+                    }
+                    if empty_materializer.is_some()
+                        && (!crate::hir::NativeKernelSite::passive_empty_table_from_reference(
+                            &actual_input,
+                            &actual_output,
+                        ) || !empty_extension::matches_producer(&actual_input, &argument))
+                    {
+                        return Err(invariant(
+                            span,
+                            "empty table materializer lost its verified operand",
+                        ));
+                    }
+                    Some((actual_input, actual_output))
+                } else {
+                    None
+                };
                 if saturated_host_constructor(&callable) {
                     eval.record(Event::VmNativeHostConstructorCall);
                 }
                 eval.record(Event::VmIndirectCall);
+                let (input, output) = match &table_types {
+                    Some((input, output)) => (input, output),
+                    None => (input.as_ref(), output.as_ref()),
+                };
                 let pending = eval.prepare_apply(
                     callable,
                     CallArgs::unary(argument),
-                    Some(CallArgs::unary(input.as_ref().clone())),
-                    Some(output.as_ref().clone()),
+                    Some(CallArgs::unary(input.clone())),
+                    Some(output.clone()),
                     span,
                     Some(&mut mark),
                 )?;
                 let Evaluation::Value(value) = pending else {
                     return Err(invalid());
                 };
+                if empty_materializer.is_some()
+                    && !empty_extension::matches_materialized(TableValueKind::Empty, output, &value)
+                {
+                    return Err(invariant(
+                        span,
+                        "empty table materializer lost its verified schema",
+                    ));
+                }
                 if partial {
                     eval.record(Event::VmPartialCall);
                 }

@@ -4186,6 +4186,36 @@ fn empty_table_materializers_preserve_named_and_positional_layouts() {
 }
 
 #[test]
+fn symbolic_query_plans_preserve_layouts_through_limits_and_references() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/symbolic-query-plans.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/symbolic-query-plans.stdout"),
+    );
+}
+
+#[test]
+fn symbolic_query_plans_preserve_limit_and_source_fault_order() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/symbolic-query-count-fault.flx"),
+        b"before\nseed\n([(note, s) (payload, ~t0)], 0)\nselected\n",
+        "cannot unwrap ?0",
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/symbolic-query-source-fault.flx"),
+        b"before\ncount\nsource\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn symbolic_table_from_nil_preserves_named_and_positional_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/symbolic-table-from-nil.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/symbolic-table-from-nil.stdout"),
+    );
+}
+
+#[test]
 fn callback_free_empty_queries_preserve_layouts_through_aliases() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-query-materialization.flx"),
