@@ -415,6 +415,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/residual-native-prefixes.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/forced-native-table-inputs.flx"),
+                0,
+                include_str!("../fixtures/consummatio/forced-native-table-inputs.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/residual-slice-prefixes.flx"),
+                0,
+                include_str!("../fixtures/consummatio/residual-slice-prefixes.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/residual-optional-results.flx"),
                 0,
                 include_str!("../fixtures/consummatio/residual-optional-results.stdout"),
@@ -1050,6 +1060,22 @@ fn vm_only_qualification_retains_prefix_effects_before_the_late_extension_fault(
         include_str!("../fixtures/consummatio/residual-native-prefix-fault.flx"),
         b"before\ncolumns\n<function>\nsource\n",
         "extension column length does not match table height",
+    );
+}
+
+#[test]
+fn vm_only_qualification_forces_native_table_operands_before_saturation_faults() {
+    assert_vm_only_fault(
+        "vm-only-forced-native-table",
+        include_str!("../fixtures/consummatio/forced-native-table-fault.flx"),
+        b"before\ncolumns\n<function>\ntable\n",
+        "extension column length does not match table height",
+    );
+    assert_vm_only_fault(
+        "vm-only-residual-slice-prefix",
+        include_str!("../fixtures/consummatio/residual-slice-prefix-fault.flx"),
+        b"before\nstart\nsize\n<function>\ntable\n",
+        "slice start is one-based",
     );
 }
 

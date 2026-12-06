@@ -509,6 +509,15 @@ application to its authored reference. When a later call supplies the
 row, the VM checks the full signature and layout against that
 reference and the retained argument before invoking the kernel.
 
+The table section reference `&sect` can retain its start and width in
+separate applications or from one tuple while the table row is still
+unresolved. A tuple finishes evaluating both operands before either
+application. Section bounds are checked once the table arrives. A
+strict action can also supply an inline forced table as a native
+operand. The force destination verifies the same named fields and
+types when the checked record order differs, and the value keeps its
+live table layout.
+
 Optional and Result operations can retain and retrieve a checked
 payload with a residual row. Direct calls and stored references share
 the carrier and payload checks. A table keeps its live layout across

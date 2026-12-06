@@ -1,0 +1,13 @@
+before
+initial
+<function>
+later empty
+[(1, .{id:z; note:s;}) (2, .{tag:s; weight:n;})]
+first live
+second live
+#[({note := left; id := 1; label := one}, {weight := 1; tag := right}) ({id := 2; note := second; label := two}, {weight := 1; tag := right})]
+take source
+#[{note := left; id := 1}]
+extend empty
+[(active, b) (id, z) (label, s)]
+after
