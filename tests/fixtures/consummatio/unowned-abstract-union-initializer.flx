@@ -1,3 +1,0 @@
-<< df
-step(xs:#~a):n | eq ~a := # (@@ &df.union (xs,xs))
-collection := step #[.{id := 1z} .{id := 2z}]

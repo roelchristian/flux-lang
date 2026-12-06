@@ -1253,6 +1253,58 @@ fn first_class_optional_sequences_require_matching_payloads_and_absent_schema() 
 }
 
 #[test]
+fn abstract_row_table_sets_preserve_equality_and_live_layout() {
+    compare_instances(
+        r#"
+<< df
+unique(rows:#~a):#~a | eq ~a := @ &df.distinct rows
+merge(left:#~a,right:#~a):#~a | eq ~a := @ (@ &df.union left) right
+direct(rows:#~a):#~a | eq ~a := df.distinct rows
+retain(left:#~a):#~a -> #~a | eq ~a := \right -> @@ &df.union (left,right)
+left := #[.{b := "x",a := 1z} .{b := "x",a := 1z}]
+right := #[.{a := 1z,b := "x"} .{a := 3z,b := "z"}]
+saved := merge left right
+early := direct left
+!^ =>
+    ! print saved
+    ! print early
+    ! print (unique #[(1z,"a") (1z,"a") (2z,"b")])
+    ! print (@ (retain left) right)
+    ! print (df.schema (unique ([: 0n left)))
+"#,
+        b"#[{b := x; a := 1} {b := z; a := 3}]\n#[{b := x; a := 1}]\n#[(1, a) (2, b)]\n#[{b := x; a := 1} {b := z; a := 3}]\n[(b, s) (a, z)]\n",
+    );
+}
+
+#[test]
+fn abstract_row_table_set_references_require_lexical_equality_and_no_static_layout() {
+    let syntax =
+        parser::parse("<< df\nmerge(l:#~a,r:#~a):#~a | eq ~a := @@ &df.union (l,r)").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let body = source.groups[0][0].body;
+    let ExprKind::Call(_, operands) = &source.node(body).kind else {
+        panic!("expected a tuple application");
+    };
+    let reference = operands[0];
+    let admitted = |source: &HirProgram| {
+        let bindings = captura::CapturaBindings::new(source, true);
+        let scopes = evidence_scope::EvidenceScopes::derive(source, &bindings).unwrap();
+        map_site::leaf_reference(source, reference, true, None, Some((&scopes, body)))
+    };
+    assert!(admitted(source));
+    let mut forged = source.clone();
+    forged.groups[0][0].scheme.constraints.clear();
+    assert!(!admitted(&forged));
+    let mut forged = source.clone();
+    forged.arena[reference.0].table_schema =
+        Some(std::rc::Rc::new(crate::hir::TableSchema::Positional(vec![
+            Type::Prim(Prim::N),
+        ])));
+    assert!(!admitted(&forged));
+}
+
+#[test]
 fn generic_cross_join_references_specialize_rows_and_preserve_product_order() {
     compare_instances(
         r#"

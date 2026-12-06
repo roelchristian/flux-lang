@@ -395,6 +395,12 @@ its schema from the checked callable instance before invocation. The
 existing table kernels preserve the input schema for distinct and the
 left schema for union, including empty results.
 
+Table distinct and union also accept a row type supplied by lexical
+Eq evidence instead of a fixed record or tuple. A reference over an
+abstract row requires the same row type throughout its signature and
+acquires its concrete schema from the checked invocation. This also
+applies inside a closure that retains the caller's row evidence.
+
 First-class `df.fill` and `df.present` share the optional-sequence type
 check used for direct calls. Eager bindings can retain polymorphic
 references, which specialize at each use. Tuple application, a retained

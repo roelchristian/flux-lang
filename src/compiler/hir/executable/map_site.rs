@@ -481,12 +481,13 @@ pub(super) fn leaf_reference(
                     || lexical.is_some_and(|scope| {
                         NativeCallableContract::set_reference_item(op, &node.ty).is_some_and(
                             |item| {
-                                let layout_matches = if op == CoreOp::Distinct {
-                                    schema.is_none()
-                                } else {
-                                    schema.is_some()
-                                        && source.instance_schema(&node.ty).as_deref() == schema
-                                };
+                                let layout_matches =
+                                    if op == CoreOp::Distinct || matches!(item, Type::Var(_)) {
+                                        schema.is_none()
+                                    } else {
+                                        schema.is_some()
+                                            && source.instance_schema(&node.ty).as_deref() == schema
+                                    };
                                 item.find_map(Type::variable_id).is_some()
                                     && layout_matches
                                     && scalar_evidence::structural_class_in(

@@ -1005,10 +1005,15 @@ impl NativeKernelSite {
             }
             _ => return None,
         };
-        if matches!(result, Type::Table(_))
-            && program.instance_schema(result).as_ref() != Some(call.schema()?)
-        {
-            return None;
+        if let Type::Table(row) = result {
+            let layout_matches = if matches!(row.as_ref(), Type::Var(_)) {
+                call.schema().is_none()
+            } else {
+                program.instance_schema(result).as_ref() == Some(call.schema()?)
+            };
+            if !layout_matches {
+                return None;
+            }
         }
         checked_equality(item).then_some(Self {
             origin,
