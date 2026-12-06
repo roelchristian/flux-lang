@@ -1,0 +1,19 @@
+<< df
+<< query
+make(unit:()):#.{score:r,ghost:?~a,okay:b,label:s} :=
+    #: .{score := [1.5r 2.5r 7.0r],ghost := [?0 ?0 ?0],okay := [0b 1b 1b],label := ["first" "second" "third"]}
+rename(row:.{ghost:?~a,label:s,score:r,okay:b}):.{keep:b,measure:r,name:s} :=
+    .{keep := .okay row,measure := .score row,name := .label row}
+keep(row:.{keep:b,measure:r,name:s}):b := .keep row
+count(unit:()):!(n^ioerr) := !^ =>
+    ! print "count"
+    2n
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    selected := query.select &rename source
+    saved := query.limit (^? ! (count ())) (query.filter &keep selected)
+    ! print "demand"
+    ready := query.run saved
+    ! print (df.schema ready, # ready, ready)
+    ! print "after"

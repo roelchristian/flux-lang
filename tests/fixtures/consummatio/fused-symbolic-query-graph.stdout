@@ -1,0 +1,5 @@
+before
+count
+demand
+([(keep, b) (measure, r) (name, s)], 2, #[{keep := 1b; measure := 2.5; name := second} {keep := 1b; measure := 7; name := third}])
+after

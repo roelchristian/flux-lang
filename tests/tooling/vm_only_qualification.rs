@@ -551,6 +551,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-terminals.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-stage-graphs.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-stage-graphs.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/fused-symbolic-query-graph.flx"),
+                0,
+                include_str!("../fixtures/consummatio/fused-symbolic-query-graph.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.flx"),
                 0,
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.stdout"),
@@ -1328,6 +1338,12 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         include_str!("../fixtures/consummatio/absent-query-reshape-fault.flx"),
         b"before\n[(value, ~t0) (tag, s)]\nselected\n",
         "record columns have unequal lengths",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-graph-select-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-graph-select-fault.flx"),
+        b"before\ndemand\n",
+        "division by zero",
     );
     assert_vm_only_fault(
         "vm-only-opaque-symbolic-reshape",
