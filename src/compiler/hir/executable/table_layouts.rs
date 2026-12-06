@@ -653,10 +653,11 @@ direct := #: (nil ())
         let syntax = crate::parser::parse(&text).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();
-        assert!(ExecutableModule::admit_complete_startup(ir)
+        let startup = ExecutableModule::admit_complete_startup_plan(ir)
             .unwrap()
-            .is_some());
-        let actions = ExecutableModule::admit_strict_actions(ir)
+            .expect("verified materializer startup");
+        let (_, selection) = startup.select(ir, None).unwrap();
+        let actions = ExecutableModule::admit_composed_actions(ir, selection.plan().unwrap())
             .unwrap()
             .expect("verified callback-free queries over the exact materializers");
         assert!(actions.sites.iter().any(|call| {
@@ -691,12 +692,14 @@ direct := #: (nil ())
             let prepared =
                 crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
             let ir = prepared.execution_ir();
-            assert!(
-                lower::complete_startup(ir).is_none()
-                    || ExecutableModule::admit_strict_actions(ir)
+            if let Some(startup) = ExecutableModule::admit_complete_startup_plan(ir).unwrap() {
+                let (_, selection) = startup.select(ir, None).unwrap();
+                assert!(
+                    ExecutableModule::admit_composed_actions(ir, selection.plan().unwrap())
                         .unwrap()
                         .is_none()
-            );
+                );
+            }
         }
     }
 
