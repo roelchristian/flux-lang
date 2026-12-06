@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from transitus_ownership import AUDIT_PATHS, CASES, MAX_AUDIT_BYTES, expect_owner, outcome, read_witness, run_case
+from transitus_ownership import (AUDIT_PATHS, CASES, MAX_AUDIT_BYTES, expect_owner,
+                                  outcome, read_candidate_witness, read_witness, run_case)
 
 
 def witness(owner, route="cli", *, opt_in=True, paths=(), declined=0):
@@ -89,6 +90,26 @@ class OwnershipTests(unittest.TestCase):
         self.audit.unlink()
         with self.assertRaisesRegex(ValueError, "missing"):
             read_witness(self.audit, "cli")
+
+    def test_current_candidate_requires_complete_trace_and_single_case_witness(self):
+        case = CASES[0]
+        row = witness("vm", paths=case.paths) | {
+            "static_unsupported_entries": 0,
+            "runtime_unsupported_entries": 0,
+            "reference_eval_entries": 0,
+            "reference_reentries_refused": 0,
+            "reference_audit": "strict",
+            "reference_trace": {"version": 1, "limit": 256, "recorded": 0, "dropped": 0,
+                                "complete": True, "allocation_failed": False, "entries": []},
+        }
+        self.write(row)
+        self.assertEqual(read_candidate_witness(self.audit, case, "vm")["records"], [row])
+        self.write({key: value for key, value in row.items() if key != "reference_trace"})
+        with self.assertRaisesRegex(ValueError, "missing reference trace evidence"):
+            read_candidate_witness(self.audit, case, "vm")
+        self.audit.write_text((json.dumps(row) + "\n") * 2, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "expected 1 execution records"):
+            read_candidate_witness(self.audit, case, "vm")
 
     def test_phase_durations_are_not_observations(self):
         phases = next(case for case in CASES if case.route == "phases")

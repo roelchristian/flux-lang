@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Non-certifying, per-execution Transitus ownership checks."""
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256 as hash_bytes
 import json
 from pathlib import Path
@@ -13,7 +13,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from harness.common import process_env, run_cli, sha256
-from transitus import COUNTS, PHASES, reject_constant, unique_pairs
+from transitus import (COUNTS, PHASES, Witness, read_audit, reject_constant,
+                       unique_pairs, validate_reference_trace)
+from transitus_perf import ownership_record
 from transitus_routes import RESOURCES, metric_rows
 
 BENCH = Path(__file__).resolve().parents[1]
@@ -189,7 +191,39 @@ def outcome(case, result):
     return {}
 
 
-def run_case(binary, case, scratch):
+def candidate_case(case):
+    if case.name == "mixed-strict-fold":
+        return replace(case, name="owned-strict-fold", paths=ROOT + (
+            ("seeded_fold_published", 2), ("strict_fold_stage_resumes", 0),
+            ("strict_fold_vm_returns", 12),
+        ))
+    if case.name == "declined-sequence":
+        return replace(case, name="owned-sequence", paths=ROOT + (
+            ("host_leaf_entered", 1), ("host_leaf_returned", 1),
+        ))
+    if case.name == "repl-evaluation":
+        return replace(case, stdin=REPL_DECL + b"poly 6z\npoly 6z\n:quit\n",
+                       stdout=b"z\n42 : z\n42 : z\n")
+    return case
+
+
+def read_candidate_witness(audit, case, backend):
+    if case.route is None:
+        return read_witness(audit, None)
+    strict = backend == "vm"
+    contract = Witness(case.name, exact=case.paths)
+    witnesses = (contract, contract) if case.route == "repl" else (contract,)
+    proof = read_audit(audit, case.route, (), strict=strict,
+                       witnesses=witnesses if strict else (), include_records=True)
+    for row in proof["records"]:
+        ownership_record(row, case.route, backend, contract)
+        trace = validate_reference_trace(row)
+        if strict and trace:
+            raise ValueError("strict VM emitted reference trace entries")
+    return proof
+
+
+def run_case(binary, case, scratch, *, strict_candidate=False):
     data = (BENCH / case.fixture).read_bytes() if case.fixture else case.source
     argv = list(case.argv)
     name = None
@@ -200,16 +234,19 @@ def run_case(binary, case, scratch):
     for optimize in (0, 1):
         default_outcome = None
         for opt_in in (False, True):
-            state = f"{case.name}/optimize={optimize}/registrum={opt_in}"
+            backend = "vm" if opt_in else "hir"
+            selection = f"backend={backend}" if strict_candidate else f"registrum={opt_in}"
+            state = f"{case.name}/optimize={optimize}/{selection}"
             label = f"{optimize}-{int(opt_in)}"
             plain_dir = scratch / f"{label}-plain"
             audit_dir = scratch / f"{label}-audited"
             audit = audit_dir / "audit.jsonl"
             try:
                 env = process_env({"NO_COLOR": "1", "TERM": "dumb", "FLUX_OPTIMIZE": str(optimize)})
-                if opt_in:
+                if opt_in and not strict_candidate:
                     env["FLUX_REGISTRUM"] = "1"
-                command = [str(binary), *argv]
+                prefix = ["--backend", backend] if strict_candidate else []
+                command = [str(binary), *prefix, *argv]
 
                 def invoke(directory, settings):
                     directory.mkdir()
@@ -226,20 +263,28 @@ def run_case(binary, case, scratch):
                     return result
 
                 plain = outcome(case, invoke(plain_dir, env))
-                observed = outcome(case, invoke(audit_dir, {**env, "FLUX_BACKEND_AUDIT": str(audit)}))
+                audit_env = {**env, "FLUX_BACKEND_AUDIT": str(audit)}
+                if strict_candidate:
+                    audit_env["FLUX_BACKEND_AUDIT_REFERENCE"] = "strict" if opt_in else "observe"
+                    audit_env["FLUX_BACKEND_AUDIT_TRACE_LIMIT"] = "256"
+                observed = outcome(case, invoke(audit_dir, audit_env))
                 if observed != plain:
                     raise ValueError("audit changed logical work/I/O")
                 if not opt_in:
                     default_outcome = observed
                 elif observed != default_outcome:
-                    raise ValueError("opt-in changed logical work/I/O")
-                witness = read_witness(audit, case.route)
-                expect_owner(case, opt_in, witness)
+                    raise ValueError("execution modes disagree on logical work/I/O")
+                if strict_candidate:
+                    witness = read_candidate_witness(audit, case, backend)
+                else:
+                    witness = read_witness(audit, case.route)
+                    expect_owner(case, opt_in, witness)
             except (ValueError, OSError, subprocess.SubprocessError) as error:
                 raise ValueError(f"{state}: {error}") from error
             audited_runs.append({
                 "optimize": optimize,
-                "registrum": "opt-in" if opt_in else "unset",
+                **({"backend": backend, "argv": command[1:]} if strict_candidate else
+                   {"registrum": "opt-in" if opt_in else "unset"}),
                 "status": case.status,
                 "stdout_sha256": hash_bytes(case.stdout).hexdigest(),
                 "logical_resources": observed,
@@ -257,6 +302,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--binary-sha256", required=True, help="exact audited artifact identity")
+    parser.add_argument("--strict-candidate", action="store_true",
+                        help="sample current explicit HIR and strict VM executions")
     options = parser.parse_args()
     try:
         binary = options.binary.resolve(strict=True)
@@ -267,9 +314,11 @@ def main():
         with TemporaryDirectory(prefix="flux-ownership-gate-") as base:
             cases = []
             for case in CASES:
+                if options.strict_candidate:
+                    case = candidate_case(case)
                 scratch = Path(base) / case.name
                 scratch.mkdir()
-                cases.append(run_case(binary, case, scratch))
+                cases.append(run_case(binary, case, scratch, strict_candidate=options.strict_candidate))
         if sha256(binary) != options.binary_sha256:
             raise ValueError("binary changed during verification")
     except (ValueError, OSError) as error:
@@ -277,6 +326,7 @@ def main():
     print(json.dumps({
         "schema": 1,
         "kind": "sampled-per-case-ownership",
+        **({"selection": "explicit-hir-and-strict-vm"} if options.strict_candidate else {}),
         "runner_sha256": sha256(Path(__file__).resolve()),
         "binary_sha256": options.binary_sha256,
         "cutover_eligible": False,

@@ -32,7 +32,27 @@ but can report backend-independent packed matrix completion. The report records 
 actual invocation, input hashes, optimization and selection settings, and
 the individual witness.
 
-## What the matrix establishes
+## Current candidate collection
+
+Use the clean Rust 1.85.0 release artifact built with `--locked --release
+--features backend-audit`. Record the full source revision, toolchain, features
+and binary digest in its build receipt and use that digest below.
+
+```sh
+python3 -B benchmarks/qualification/transitus_ownership.py target/release/flux \
+  --strict-candidate --binary-sha256 EXPECTED_SHA256 > ownership.json
+```
+
+The candidate mode samples explicit HIR and explicit VM under both optimizer
+policies, with audit parity and fresh fixture snapshots. HIR must record
+reference execution. VM must supply a complete empty reference trace and the
+exact operation witnesses on each execution. The fold and sequence fixtures
+now require VM ownership. The REPL exercises two evaluations and checks each
+receipt independently. `check` and `:type` still require an absent sidecar.
+This report covers sampled CLI routes. The strict historical ingress gate
+also exercises public embedding.
+
+## What the historical matrix establishes
 
 | Cases | Default (flag unset) | Registrum opt-in | Narrow witness |
 | --- | --- | --- | --- |
