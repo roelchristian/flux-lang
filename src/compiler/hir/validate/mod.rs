@@ -33,6 +33,23 @@ use operations::{
 };
 use std::collections::{HashMap, HashSet};
 
+pub(super) fn deferred_signature(
+    program: Option<&HirProgram>,
+    operation: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    let span = Span::default();
+    if operation.lazy_stream() {
+        streams::signature(operation, inputs, output, span).is_ok()
+    } else {
+        operation.deferred_query()
+            && program.is_some_and(|program| {
+                structured_signature(program, operation, inputs, output, span).is_ok()
+            })
+    }
+}
+
 pub(super) fn checked_dense_binding(width: &super::ExprNode, source: &Type, output: &Type) -> bool {
     let count = match &width.kind {
         ExprKind::Literal(super::Literal::Numeric(raw)) => {
