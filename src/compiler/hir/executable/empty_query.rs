@@ -1508,11 +1508,24 @@ same(rows:#.{id:z}):#.{id:z} := rows
         let computed = source.replace("query.limit 0n", "query.limit (// 0n 1n)");
         let syntax = crate::parser::parse(&computed).unwrap();
         let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        assert!(
-            ExecutableModule::admit_strict_actions(checked.execution_ir())
-                .unwrap()
-                .is_none()
-        );
+        let ir = checked.execution_ir();
+        let image = lower::actions_with_seeded_choices(ir).expect("verified closed Reshape input");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let plan = image
+            .sites
+            .iter()
+            .find_map(|site| match site.empty_query_application {
+                Some(EmptyQueryApplication::Terminal { plan, .. }) => Some(plan),
+                _ => None,
+            })
+            .expect("verified closed Profile terminal");
+        let reshape = image
+            .empty_query_callback(plan.last_callback.unwrap())
+            .unwrap();
+        assert_eq!(plan.output_class, QueryTableClass::Closed);
+        assert_eq!(reshape.input_class, QueryTableClass::Closed);
+        assert_eq!(reshape.output_class, QueryTableClass::Closed);
+        assert_eq!(reshape.zero_limit_depth, None);
     }
 
     #[test]

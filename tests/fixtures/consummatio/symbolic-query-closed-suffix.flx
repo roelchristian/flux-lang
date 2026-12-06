@@ -1,0 +1,21 @@
+<< query
+make(unit:()):#.{id:z,value:?~t,label:s} :=
+    #[.{id := 3z, value := ?0, label := "third"}
+      .{label := "first", id := 1z, value := ?0}
+      .{value := ?0, id := 3z, label := "third"}
+      .{id := 2z, label := "second", value := ?0}]
+pick(row:.{id:z,value:?~t,label:s}):.{key:z,label:s} :=
+    .{label := .label row, key := .id row}
+key(row:.{key:z,label:s}):z := .key row
+scores(rows:#.{key:z,label:s}):[z] := .key rows
+eager := query.window &scores (query.distinct (query.sort &key 1b (query.select &pick (query.from (make ())))))
+!^ =>
+    ! print "before"
+    descending := @ &query.profile eager
+    ! print (.plan descending, .rows descending, .work descending)
+    ! print (.table descending)
+    closed := query.select &pick (query.from (make ()))
+    ascending := >: &.key closed
+    ! print (@ &query.run (query.distinct ascending))
+    ! print (@ &query.run (query.window &scores (query.limit 0n ascending)))
+    ! print "after"
