@@ -203,6 +203,15 @@ impl EvidenceScopes {
                 }
                 ExprKind::Match { value, arms } => {
                     child(*value)?;
+                    // A sole wildcard consumes the function value without
+                    // publishing or calling it. Keep its evaluation and
+                    // charges without requiring an invocation witness.
+                    if matches!(arms.as_slice(), [arm]
+                        if matches!(arm.pattern.kind, crate::hir::ValuePatternKind::Wildcard))
+                        && scalar_evidence::numeric_reference(source.node(*value), |_| true)
+                    {
+                        local_values.insert(*value, LocalValueTemplate::NumericReference);
+                    }
                     for arm in arms {
                         child(arm.body)?;
                     }
