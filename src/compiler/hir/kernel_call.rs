@@ -393,17 +393,31 @@ impl NativeKernelSite {
     /// particular, transporting a nominal/action/callable value does not
     /// authorize executing any operation belonging to that payload.
     pub(crate) fn admit_value_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        Self::value_transport(ir, origin, false)
+        Self::value_transport(ir, origin, false, Default::default())
     }
 
     pub(crate) fn admit_generic_value_transport(
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<Self> {
-        Self::value_transport(ir, origin, true)
+        Self::value_transport(ir, origin, true, Default::default())
     }
 
-    fn value_transport(ir: ExecutionIr<'_>, origin: ExprId, template: bool) -> Option<Self> {
+    pub(in crate::compiler::hir) fn admit_residual_value_transport(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        rows: super::executable::ResidualRowEvidence<'_>,
+    ) -> Option<Self> {
+        Self::value_transport(ir, origin, true, rows)
+    }
+
+    fn value_transport(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        template: bool,
+        rows: super::executable::ResidualRowEvidence<'_>,
+    ) -> Option<Self> {
+        use super::executable::NativeCallableContract;
         let call = ir.kernel_call(origin)?;
         if call.lift().is_some()
             || call.source.callee_type.is_some()
@@ -417,12 +431,16 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        super::executable::NativeCallableContract::value_transport(
-            call.operation(),
-            &inputs,
-            call.result(),
-            template,
-        )
+        let output = call.result();
+        (NativeCallableContract::value_transport(call.operation(), &inputs, output, template)
+            || template
+                && NativeCallableContract::residual_value_transport(
+                    call.operation(),
+                    &inputs,
+                    output,
+                    rows,
+                )
+                && call.schema() == ir.program().instance_schema(output).as_ref())
         .then_some(Self {
             origin,
             operation: call.operation(),
@@ -1771,7 +1789,7 @@ fn optional_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Typ
         Type::Optional(payload) if equivalent_type(payload, item)))
 }
 
-fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+pub(super) fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
     use super::executable::equivalent_type as same;
     use crate::core::operation::TraversalShape;
     use CoreOp::*;
@@ -2355,6 +2373,79 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
                     ResidualRowEvidence::from_definition(owner),
                 )
                 .is_none());
+            },
+        );
+    }
+
+    #[test]
+    fn residual_optional_unwrap_requires_the_exact_payload_and_layout() {
+        with_program(
+            "read(value:?#(.{id:z, | ~r}, n)):#(.{id:z, | ~r}, n) := ?! value\n",
+            |ir| {
+                let program = ir.program();
+                let def = &program.groups[0][0];
+                let origin = def.body;
+                let evidence = ResidualRowEvidence::from_definition(def);
+                let admit = |ir, evidence| {
+                    NativeKernelSite::admit_residual_value_transport(ir, origin, evidence)
+                };
+                let site = admit(ir, evidence).unwrap();
+                assert_eq!(site.operation, CoreOp::Unwrap);
+                assert_eq!(site.family, KernelFamily::ValueTransport);
+                assert!(admit(ir, Default::default()).is_none());
+
+                let mut forged = def.clone();
+                forged.scheme.row_lacks.values_mut().next().unwrap().clear();
+                assert!(admit(ir, ResidualRowEvidence::from_definition(&forged)).is_none());
+
+                let mut forged = program.clone();
+                assert!(forged.arena[origin.0].table_schema.take().is_some());
+                assert!(admit(ExecutionIr::from_prepared(&forged), evidence).is_none());
+
+                let mut forged = program.clone();
+                let call = ir.kernel_call(origin).unwrap();
+                let &[operand] = call.operands() else {
+                    unreachable!()
+                };
+                let Type::Optional(payload) = &mut forged.arena[operand.0].ty else {
+                    unreachable!()
+                };
+                let Type::Table(row) = payload.as_mut() else {
+                    unreachable!()
+                };
+                let Type::Tuple(items) = row.as_mut() else {
+                    unreachable!()
+                };
+                items[1] = Type::Prim(Prim::S);
+                assert!(admit(ExecutionIr::from_prepared(&forged), evidence).is_none());
+
+                let mut forged = program.clone();
+                forged.arena[origin.0].evidence = Some(Operation::Builtin("?+".into()));
+                assert!(admit(ExecutionIr::from_prepared(&forged), evidence).is_none());
+            },
+        );
+    }
+
+    #[test]
+    fn mixed_carrier_transport_checks_the_abstract_table_formal() {
+        with_program(
+            r#"pack(left:#.{id:z, | ~r}, right:#~a):?(#.{id:z, | ~r}, #~a) :=
+    ?1 (left, right)
+"#,
+            |ir| {
+                let def = &ir.program().groups[0][0];
+                let admit = |def: &crate::hir::Definition| {
+                    NativeKernelSite::admit_residual_value_transport(
+                        ir,
+                        def.body,
+                        ResidualRowEvidence::from_definition(def),
+                    )
+                };
+                assert_eq!(admit(def).unwrap().operation, CoreOp::Present);
+
+                let mut forged = def.clone();
+                forged.formals.pop().unwrap();
+                assert!(admit(&forged).is_none());
             },
         );
     }

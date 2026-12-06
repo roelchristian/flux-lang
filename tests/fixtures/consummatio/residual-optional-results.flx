@@ -1,0 +1,43 @@
+<< df
+<< opt
+<< res
+pack(rows:#.{id:z, | ~r}):?#.{id:z, | ~r} := ?1 rows
+unpack(value:?#.{id:z, | ~r}):#.{id:z, | ~r} := ?! value
+missing(layout:#.{id:z, | ~r}):?#.{id:z, | ~r} := ?0
+stored:#.{id:z, | ~r} -> ?#.{id:z, | ~r} := & ?1
+read:?#.{id:z, | ~r} -> #.{id:z, | ~r} := & ?!
+record_roundtrip(value:.{id:z, | ~r}):.{id:z, | ~r} := ?! (?1 value)
+capture(layout:#.{id:z, | ~r}):#.{value:~a, | ~s} -> (?#.{id:z, | ~r}, ?#.{value:~a, | ~s}) :=
+    \incoming -> =>
+        inject:#.{value:~a, | ~s} -> ?#.{value:~a, | ~s} := & ?1
+        (@ stored layout, @ inject incoming)
+fault(layout:#.{id:z, | ~r}):#.{id:z, | ~r} :=
+    =>
+        result := :z (/ 1z 0z)
+        layout
+prefer(value:?#.{id:z, | ~r}, fallback:#.{id:z, | ~r}):#.{id:z, | ~r} := ?? (fault fallback) value
+choose(value:?#.{id:z, | ~r}, fallback:#.{id:z, | ~r}):#.{id:z, | ~r} := ?? fallback value
+check(value:?#.{id:z, | ~r}):(#.{id:z, | ~r}^s, ?#.{id:z, | ~r}, b, b) :=
+    =>
+        result := opt.result "missing" value
+        (result, opt.join (?1 (res.optional result)), ?+ value, res.ok result)
+outcomes(layout:#.{id:z, | ~r}):(#.{id:z, | ~r}^s, #.{id:z, | ~r}^s) := (^1 layout, ^0 "rejected")
+collect(values:[?#.{id:z, | ~r}]):?[#.{id:z, | ~r}] := opt.collect values
+live := #[.{note := "kept", id := 2z}]
+blank:#.{active:b,id:z} := #[]
+blank_note:#.{note:s,id:z} := #[]
+ready := pack live
+empty := @ stored blank_note
+absent := missing blank
+returned := capture blank
+initial := outcomes live
+!^ =>
+    ! print initial
+    ! print (unpack ready, df.schema (@ read empty))
+    ! print (df.schema (prefer empty blank_note), df.schema (choose absent blank))
+    ! print (check ready)
+    ! print (check absent)
+    ! print (@ returned #[.{note := "new", value := ?1 5n}])
+    ! print (record_roundtrip .{tag := "open", id := 3z})
+    nil:[?#.{note:s,id:z}] := []
+    ! print (collect [ready empty], collect [empty (?0)], collect nil)

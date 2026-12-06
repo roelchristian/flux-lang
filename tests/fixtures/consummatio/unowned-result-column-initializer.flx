@@ -1,0 +1,5 @@
+<< df
+grow(rows:#.{id:z, | ~r}):#.{id:z,x:~a, | ~r} := df.extend .{x := []} rows
+empty:#.{id:z} := #[]
+retained := grow empty
+collection := 2n

@@ -1,0 +1,12 @@
+<< df
+extract(value:?#.{id:z, | ~r}):#.{id:z, | ~r} := ?! value
+absent_for(layout:#.{id:z, | ~r}):!(?#.{id:z, | ~r}^ioerr) := !^ =>
+    ! print "operand"
+    ?0
+blank:#.{active:b,id:z} := #[]
+!^ =>
+    ! print "before"
+    absent := ^? ! (absent_for blank)
+    ! print "unwrap"
+    ! print (extract absent)
+    ! print "after"

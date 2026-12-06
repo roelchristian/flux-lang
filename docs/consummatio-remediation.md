@@ -509,6 +509,13 @@ application to its authored reference. When a later call supplies the
 row, the VM checks the full signature and layout against that
 reference and the retained argument before invoking the kernel.
 
+Optional and Result operations can retain and retrieve a checked
+payload with a residual row. Direct calls and stored references share
+the carrier and payload checks. A table keeps its live layout across
+construction, conversion, and retrieval, including at height zero.
+Tuples and records can carry both a residual-row table and a table
+whose row type is supplied by a checked formal.
+
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic
 dense functions use the same signature proof. The verifier checks that

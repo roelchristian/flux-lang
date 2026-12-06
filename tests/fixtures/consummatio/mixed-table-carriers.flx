@@ -1,0 +1,30 @@
+<< df
+<< opt
+<< res
+pair(left:#.{id:z, | ~r}, right:#~a):(#.{id:z, | ~r}, #~a) := (left, right)
+retain(left:#.{id:z, | ~r}):#~a -> (#.{id:z, | ~r}, #~a) :=
+    \right -> (left, right)
+fields(left:#~a, right:#.{id:z, | ~r}):.{first:#~a, second:#.{id:z, | ~r}} :=
+    .{second := right, first := left}
+optional_pair(left:#.{id:z, | ~r}, right:#~a):?(#.{id:z, | ~r}, #~a) :=
+    opt.zip (?1 left) (?1 right)
+accepted(left:#.{id:z, | ~r}, right:#~a):(#.{id:z, | ~r}, #~a)^s :=
+    res.join (^1 (^1 (left, right)))
+partition(items:[(#.{id:z, | ~r}, #~a)^s]):([(#.{id:z, | ~r}, #~a)], [s]) :=
+    @ &res.partition items
+live := #[.{note := "kept", id := 4z}]
+blank:#.{active:b,id:z} := #[]
+whole:#.{stamp:?n, tag:s} := #[]
+tagged := #[.{rank := 7n, tag := "right"}]
+staged := pair live whole
+partial := @ &pair blank
+selected := retain live
+visible := fields tagged blank
+!^ =>
+    ! print (staged, df.schema (.1 staged), df.schema (.2 staged))
+    ! print (@ partial tagged)
+    ! print (@ selected whole)
+    ! print (visible, df.schema (.second visible))
+    ! print (optional_pair blank tagged)
+    ! print (accepted live whole)
+    ! print (partition [^0 "missing" (accepted live whole) ^0 "later"])

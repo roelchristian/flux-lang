@@ -1389,23 +1389,16 @@ pub(super) fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool
             // constructs or consumes it still proves its own schema.
             Type::Table(row)
                 if matches!(row.as_ref(), Type::Tuple(_) | Type::Record(_))
-                    || row.nominal_parts().is_some() =>
+                    || row.nominal_parts().is_some()
+                    || open_rows && matches!(row.as_ref(), Type::Var(_)) =>
             {
                 visit(row, actions, open_rows)
             }
             Type::Result(ok, err) => {
                 visit(ok, actions, open_rows) && visit(err, actions, open_rows)
             }
-            Type::Dict(key, value) => {
+            Type::Dict(key, value) | Type::Fun(key, value) => {
                 visit(key, actions, open_rows) && visit(value, actions, open_rows)
-            }
-            Type::Fun(input, output) => {
-                visit(input, actions, open_rows) && visit(output, actions, open_rows)
-                    // An aggregate can retain both a residual record prefix
-                    // and an independently representable whole-row template.
-                    || open_rows
-                        && native_prefix::abstract_future_row(ty)
-                        && generic_value_template(ty)
             }
             Type::Action(item) if actions => visit(item, actions, open_rows),
             // Callable admission independently checks that both the value
@@ -2329,9 +2322,17 @@ impl ExecutableModule {
             .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {
-                self.generic_calls()
-                    .then(|| super::NativeKernelSite::admit_generic_value_transport(ir, source))
-                    .flatten()
+                if strict || self.complete_callables {
+                    super::NativeKernelSite::admit_residual_value_transport(
+                        ir,
+                        source,
+                        residual_rows,
+                    )
+                } else {
+                    self.generic_calls()
+                        .then(|| super::NativeKernelSite::admit_generic_value_transport(ir, source))
+                        .flatten()
+                }
             })
             .or_else(|| {
                 super::NativeKernelSite::admit_host_constructor(ir, source).filter(|site| {

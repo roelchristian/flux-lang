@@ -1,0 +1,7 @@
+((#[{note := kept; id := 4}], #[]), [(note, s) (id, z)], [(stamp, ?n) (tag, s)])
+(#[], #[{rank := 7; tag := right}])
+(#[{note := kept; id := 4}], #[])
+({second := #[]; first := #[{rank := 7; tag := right}]}, [(active, b) (id, z)])
+?1 (#[], #[{rank := 7; tag := right}])
+ok (#[{note := kept; id := 4}], #[])
+([(#[{note := kept; id := 4}], #[])], [missing later])

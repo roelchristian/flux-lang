@@ -1,5 +1,0 @@
-pack(rows:#.{id:z, | ~r}):?#.{id:z, | ~r} := ?1 rows
-!^ =>
-    ! print "before"
-    retained := pack #[.{note := "kept", id := 1z}]
-    ! print 2n

@@ -1421,6 +1421,7 @@ impl<'a> Lower<'a> {
                     }
                     Target::Builtin(op)
                         if self.image.generic_calls()
+                            && (*op != CoreOp::Absent || !has_residual_row(&node.ty))
                             && ContextSite::supports(
                                 *op,
                                 self.strict_action_claims || self.image.complete_callables,
