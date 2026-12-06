@@ -53,78 +53,96 @@ impl EvidenceScopes {
         let mut parents = vec![None; source.arena.len()];
         let mut binders = Vec::new();
         binders.resize_with(source.arena.len(), || None);
-        let mut bind = |body: ExprId, declared: &Type, scheme: Option<&Scheme>, arity| {
-            let slot = binders.get_mut(body.0)?;
-            if slot.is_some() {
-                return None;
-            }
-            let scalar_classes = scheme
-                .filter(|scheme| scalar_evidence::signature_for(declared, scheme, arity))
-                .map_or_else(Vec::new, |scheme| {
-                    scheme
-                        .constraints
-                        .iter()
-                        .filter_map(|constraint| {
-                            let Type::Var(variable) = constraint.ty else {
+        let mut bind =
+            |body: ExprId,
+             declared: &Type,
+             scheme: Option<&Scheme>,
+             arity,
+             returned_extension: Option<&CheckedRowSignature<'_>>| {
+                let slot = binders.get_mut(body.0)?;
+                if slot.is_some() {
+                    return None;
+                }
+                let scalar_classes = scheme
+                    .filter(|scheme| scalar_evidence::signature_for(declared, scheme, arity))
+                    .map_or_else(Vec::new, |scheme| {
+                        scheme
+                            .constraints
+                            .iter()
+                            .filter_map(|constraint| {
+                                let Type::Var(variable) = constraint.ty else {
+                                    return None;
+                                };
+                                Some((variable, constraint.class))
+                            })
+                            .collect()
+                    });
+                let checked_rows = checked_row_scheme(declared, scheme, arity);
+                let checked_rows = returned_extension.or(checked_rows.as_ref());
+                let (formal_types, witnessed) =
+                    formal_type_evidence(declared, scheme, arity, checked_rows);
+                let rows = scheme
+                    .into_iter()
+                    .flat_map(|scheme| scheme.row_lacks.keys())
+                    .map(|&id| {
+                        (
+                            id,
+                            RowEvidence {
+                                excludes: checked_rows
+                                    .and_then(|checked| checked.scheme.row_lacks.get(&id))
+                                    .cloned(),
+                                witnessed: witnessed.contains_key(&id),
+                            },
+                        )
+                    })
+                    .collect();
+                let mut future_formals = Vec::new();
+                if scheme.is_none() && declared.find_map(Type::constructor_variable_id).is_none() {
+                    for input in formal_argument_types(declared, arity) {
+                        if let Some((id, excludes)) = returned_extension.and_then(|checked| {
+                            let id = formal_table_row(input)?.tail?;
+                            if !checked.extended_table_tails.contains(&id) {
                                 return None;
-                            };
-                            Some((variable, constraint.class))
-                        })
-                        .collect()
-                });
-            let (formal_types, witnessed) = formal_type_evidence(declared, scheme, arity);
-            let checked_rows = checked_row_scheme(declared, scheme, arity);
-            let rows = scheme
-                .into_iter()
-                .flat_map(|scheme| scheme.row_lacks.keys())
-                .map(|&id| {
-                    (
-                        id,
-                        RowEvidence {
-                            excludes: checked_rows
-                                .and_then(|scheme| scheme.row_lacks.get(&id))
-                                .cloned(),
-                            witnessed: witnessed.contains_key(&id),
-                        },
-                    )
-                })
-                .collect();
-            let mut future_formals = Vec::new();
-            if scheme.is_none() && declared.find_map(Type::constructor_variable_id).is_none() {
-                for input in formal_argument_types(declared, arity) {
-                    input.visit(|part| {
-                        if let Type::Record(row) = part {
-                            if let Some(id) = row.tail {
-                                let fields = row
-                                    .fields
-                                    .iter()
-                                    .map(|(name, _)| name.clone())
-                                    .collect::<BTreeSet<_>>();
-                                if fields.len() == row.fields.len() {
-                                    future_formals.push((id, fields));
+                            }
+                            Some((id, *witnessed.get(&id)?))
+                        }) {
+                            future_formals.push((id, excludes.clone()));
+                        }
+                        input.visit(|part| {
+                            if let Type::Record(row) = part {
+                                if let Some(id) = row.tail {
+                                    let fields = row
+                                        .fields
+                                        .iter()
+                                        .map(|(name, _)| name.clone())
+                                        .collect::<BTreeSet<_>>();
+                                    if fields.len() == row.fields.len() {
+                                        future_formals.push((id, fields));
+                                    }
                                 }
                             }
-                        }
-                    });
+                        });
+                    }
                 }
-            }
-            *slot = Some((
-                Scope {
-                    owner: body,
-                    variables: template_variables(declared),
-                    scalar_classes,
-                    formal_types,
-                    rows,
-                    parent: None,
-                },
-                scheme.map(|scheme| scheme.vars.clone()),
-                future_formals,
-            ));
-            Some(())
-        };
+                *slot = Some((
+                    Scope {
+                        owner: body,
+                        variables: template_variables(declared),
+                        scalar_classes,
+                        formal_types,
+                        rows,
+                        parent: None,
+                    },
+                    scheme.map(|scheme| scheme.vars.clone()),
+                    future_formals,
+                    scheme.is_none() && returned_extension.is_some(),
+                ));
+                Some(())
+            };
         let mut value_schemes = HashMap::new();
         let mut local_values = HashMap::new();
         let mut native_templates = HashSet::new();
+        let mut returned_extensions = HashMap::new();
         let local_definitions = source.arena.iter().flat_map(|node| {
             let steps = match &node.kind {
                 ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
@@ -177,12 +195,17 @@ impl EvidenceScopes {
                     value_schemes.insert(def.body, &def.scheme);
                 }
             } else {
+                let returned = checked_returned_table_signature(source, def);
                 bind(
                     def.body,
                     &def.scheme.ty,
                     Some(&def.scheme),
                     def.formals.len(),
+                    returned.as_ref(),
                 )?;
+                if let Some(returned) = returned {
+                    returned_extensions.insert(def.body, returned);
+                }
             }
         }
         let mut aliases: HashMap<ExprId, Vec<ExprId>> = HashMap::new();
@@ -242,6 +265,7 @@ impl EvidenceScopes {
                         &node.ty,
                         value_schemes.get(&ExprId(index)).copied(),
                         formals.len(),
+                        returned_extensions.get(&ExprId(index)),
                     )?;
                 }
                 ExprKind::Pipeline(stages) => {
@@ -308,45 +332,44 @@ impl EvidenceScopes {
             let parent = parents[index].and_then(|parent| active[parent]);
             let enclosing =
                 || std::iter::successors(parent, |&i| scopes[i].parent).map(|i| &scopes[i]);
-            let binder =
-                binders[index]
-                    .take()
-                    .and_then(|(mut scope, quantified, future_formals)| {
-                        // A declaration can fix a future row's exclusions without
-                        // proving its layout before an actual argument supplies it.
-                        let mut witnessed_future_formal = false;
-                        for (variable, fields) in future_formals {
-                            if enclosing()
-                                .find_map(|parent| parent.rows.get(&variable))
-                                .is_some_and(|row| {
-                                    !row.witnessed && row.excludes.as_ref() == Some(&fields)
-                                })
-                            {
-                                witnessed_future_formal = true;
-                                scope.rows.insert(
-                                    variable,
-                                    RowEvidence {
-                                        excludes: Some(fields),
-                                        witnessed: true,
-                                    },
-                                );
-                            }
+            let binder = binders[index].take().and_then(
+                |(mut scope, quantified, future_formals, returned_extension)| {
+                    // A declaration can fix a future row's exclusions without
+                    // proving its layout before an actual argument supplies it.
+                    let mut witnessed_future_formal = false;
+                    for (variable, fields) in future_formals {
+                        if enclosing()
+                            .find_map(|parent| parent.rows.get(&variable))
+                            .is_some_and(|row| {
+                                !row.witnessed && row.excludes.as_ref() == Some(&fields)
+                            })
+                        {
+                            witnessed_future_formal = true;
+                            scope.rows.insert(
+                                variable,
+                                RowEvidence {
+                                    excludes: Some(fields),
+                                    witnessed: true,
+                                },
+                            );
                         }
-                        scope.variables.retain(|variable| {
-                            enclosing()
-                                .find(|parent| parent.variables.contains(variable))
-                                .is_none_or(|parent| {
-                                    quantified
-                                        .as_ref()
-                                        .is_some_and(|own| own.contains(variable))
-                                        || (witnessed_future_formal
-                                            && scope.formal_types.contains(variable)
-                                            && !parent.formal_types.contains(variable))
-                                })
-                        });
-                        scope.parent = parent;
-                        (!scope.variables.is_empty() || !scope.rows.is_empty()).then_some(scope)
+                    }
+                    scope.variables.retain(|variable| {
+                        enclosing()
+                            .find(|parent| parent.variables.contains(variable))
+                            .is_none_or(|parent| {
+                                quantified
+                                    .as_ref()
+                                    .is_some_and(|own| own.contains(variable))
+                                    || ((witnessed_future_formal || returned_extension)
+                                        && scope.formal_types.contains(variable)
+                                        && !parent.formal_types.contains(variable))
+                            })
                     });
+                    scope.parent = parent;
+                    (!scope.variables.is_empty() || !scope.rows.is_empty()).then_some(scope)
+                },
+            );
             active[index] = match binder {
                 Some(scope) => {
                     let id = scopes.len();

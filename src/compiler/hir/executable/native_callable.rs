@@ -97,6 +97,11 @@ impl NativeCallableContract {
                         &inputs, output,
                     )
                 }
+                CoreOp::Extend => {
+                    super::super::kernel_call::tabular_transport::table_extension_signature(
+                        &inputs, output, true,
+                    )
+                }
                 CoreOp::Concat | CoreOp::Reverse | CoreOp::Take | CoreOp::Drop | CoreOp::Slice => {
                     matches!(output, Type::Table(_))
                 }
@@ -126,6 +131,7 @@ impl NativeCallableContract {
                 matches!((inputs.as_slice(), output), ([Type::Table(row)], Type::Seq(items))
                     if equivalent_type(row, items)),
             ),
+            CoreOp::Extend if residual_table => Some(true),
             CoreOp::Concat | CoreOp::Extend | CoreOp::Reverse => Some(
                 super::super::kernel_call::tabular_transport::collection_assembly_signature(
                     operation, &inputs, output,
@@ -228,6 +234,7 @@ impl NativeCallableContract {
                 | CoreOp::Count
                 | CoreOp::Rows
                 | CoreOp::Concat
+                | CoreOp::Extend
                 | CoreOp::Reverse
                 | CoreOp::Take
                 | CoreOp::Drop
@@ -250,7 +257,7 @@ impl NativeCallableContract {
         let Some(spec) = crate::builtins::for_operation(operation) else {
             return false;
         };
-        if (!def.formals.is_empty() && operation != CoreOp::TableFrom)
+        if (!def.formals.is_empty() && !matches!(operation, CoreOp::TableFrom | CoreOp::Extend))
             || def.scheme.row_lacks.is_empty()
             || !def.scheme.constraints.is_empty()
             || !has_residual_row(&node.ty)
@@ -329,7 +336,9 @@ impl NativeCallableContract {
             Self::Leaf if matches!(operation, CoreOp::TableDistinct | CoreOp::TableUnion) => {
                 schema.is_some() && layout().as_deref() == schema
             }
-            Self::ValueTransport if operation == CoreOp::TableFrom && residual() => {
+            Self::ValueTransport
+                if matches!(operation, CoreOp::TableFrom | CoreOp::Extend) && residual() =>
+            {
                 layout().as_deref() == schema
             }
             Self::ValueTransport

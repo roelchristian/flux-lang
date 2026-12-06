@@ -1179,42 +1179,114 @@ fn equivalent_row(a: &crate::types::Row, b: &crate::types::Row) -> bool {
         })
 }
 
-/// A row's fixed fields establish its exclusions. When different
-/// occurrences expose different fixed fields, a direct record formal
-/// must establish the entire exclusion set before the body can run.
-fn structural_row_contract(def: &Definition) -> bool {
-    structural_row_signature(&def.scheme, def.formals.len())
+struct CheckedRowSignature<'a> {
+    scheme: &'a crate::types::Scheme,
+    extended_table_tails: std::collections::BTreeSet<u32>,
 }
 
 fn structural_row_signature(scheme: &crate::types::Scheme, arity: usize) -> bool {
+    checked_structural_row_signature(scheme, arity).is_some()
+}
+
+fn row_matches_exclusions(
+    row: &crate::types::Row,
+    exclusions: &std::collections::BTreeSet<String>,
+) -> bool {
+    row.fields.len() == exclusions.len()
+        && row
+            .fields
+            .iter()
+            .map(|(name, _)| name)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .eq(exclusions)
+}
+
+fn formal_table_row(mut ty: &Type) -> Option<&crate::types::Row> {
+    while let Type::Action(value) | Type::Result(value, _) = ty {
+        ty = value;
+    }
+    super::kernel_call::tabular_transport::structural_table_row(ty)
+}
+
+/// Every exposed label must be excluded from the shared tail. A direct
+/// formal can exhibit the complete set. For table extension the checked
+/// result can expose extra labels on that same tail, while an actual table
+/// formal still supplies the row instance.
+fn checked_structural_row_signature(
+    scheme: &crate::types::Scheme,
+    arity: usize,
+) -> Option<CheckedRowSignature<'_>> {
+    use super::kernel_call::tabular_transport::{structural_table_row, table_extension_prefix};
+
     let mut fully_witnessed = std::collections::BTreeSet::new();
-    let mut signature = &scheme.ty;
+    let mut table_prefixes = Vec::new();
+    let mut result = &scheme.ty;
     for _ in 0..arity {
-        let Type::Fun(input, output) = signature else {
-            return false;
+        let Type::Fun(input, output) = result else {
+            return None;
         };
-        signature = output;
-        let Type::Record(row) = input.as_ref() else {
-            continue;
+        result = output;
+        let table = formal_table_row(input);
+        let row = match input.as_ref() {
+            Type::Record(row) => row,
+            _ => match table {
+                Some(row) => row,
+                None => continue,
+            },
         };
         let Some(id) = row.tail else {
             continue;
         };
-        if scheme.row_lacks.get(&id).is_some_and(|excluded| {
-            excluded.len() == row.fields.len()
-                && row.fields.iter().all(|(name, _)| excluded.contains(name))
-        }) {
+        if scheme
+            .row_lacks
+            .get(&id)
+            .is_some_and(|excluded| row_matches_exclusions(row, excluded))
+        {
             fully_witnessed.insert(id);
+        } else if table.is_some() {
+            table_prefixes.push(row);
         }
     }
-    scheme
+    let mut extended_table_tails = std::collections::BTreeSet::new();
+    if !table_prefixes.is_empty() {
+        let mut pending = vec![result];
+        while let Some(result) = pending.pop() {
+            match result {
+                Type::Action(value) | Type::Result(value, _) | Type::Fun(_, value) => {
+                    pending.push(value)
+                }
+                Type::Tuple(items) => pending.extend(items),
+                _ => {
+                    let Some((row, id)) =
+                        structural_table_row(result).and_then(|row| Some((row, row.tail?)))
+                    else {
+                        continue;
+                    };
+                    if scheme
+                        .row_lacks
+                        .get(&id)
+                        .is_some_and(|excludes| row_matches_exclusions(row, excludes))
+                        && table_prefixes
+                            .iter()
+                            .any(|prefix| table_extension_prefix(prefix, row))
+                    {
+                        extended_table_tails.insert(id);
+                    }
+                }
+            }
+        }
+    }
+    let valid = scheme
         .ty
         .find_map(|ty| {
             let Type::Record(row) = ty else { return None };
             let id = row.tail?;
             let covered = scheme.row_lacks.get(&id).is_some_and(|excluded| {
                 row.fields.iter().all(|(name, _)| excluded.contains(name))
-                    && (excluded.len() == row.fields.len() || fully_witnessed.contains(&id))
+                    && (row_matches_exclusions(row, excluded)
+                        || fully_witnessed.contains(&id)
+                        || extended_table_tails.contains(&id))
             });
             (!scheme.vars.contains(&id) || !covered).then_some(())
         })
@@ -1226,14 +1298,55 @@ fn structural_row_signature(scheme: &crate::types::Scheme, arity: usize) -> bool
                     matches!(ty, Type::Record(row) if row.tail == Some(*id)).then_some(())
                 })
                 .is_some()
-        })
+        });
+    valid.then_some(CheckedRowSignature {
+        scheme,
+        extended_table_tails,
+    })
+}
+
+/// A named factory can certify the exclusions on an exactly returned
+/// closure's future table formal. The enclosing activation may witness
+/// only the types in the formals it receives itself.
+fn checked_returned_table_signature<'a>(
+    source: &HirProgram,
+    def: &'a Definition,
+) -> Option<CheckedRowSignature<'a>> {
+    let node = source.node(def.body);
+    let ExprKind::Closure { formals, .. } = &node.kind else {
+        return None;
+    };
+    if def.formals.is_empty() || formals.is_empty() {
+        return None;
+    }
+    let mut remaining = &def.scheme.ty;
+    for _ in &def.formals {
+        let Type::Fun(_, result) = remaining else {
+            return None;
+        };
+        remaining = result;
+    }
+    if remaining != &node.ty {
+        return None;
+    }
+    checked_row_scheme(
+        &def.scheme.ty,
+        Some(&def.scheme),
+        def.formals.len() + formals.len(),
+    )
+    .filter(|checked| !checked.extended_table_tails.is_empty())
+}
+
+fn structural_row_contract(def: &Definition) -> bool {
+    structural_row_signature(&def.scheme, def.formals.len())
 }
 
 fn checked_row_contract(source: &HirProgram, def: &Definition) -> bool {
     let ir = ExecutionIr::from_prepared(source);
     structural_row_contract(def)
+        || checked_returned_table_signature(source, def).is_some()
+        || NativeCallableContract::open_reference(source, def)
         || super::NativeKernelSite::admit_record_prefix(ir, def).is_some()
-        || super::NativeKernelSite::admit_open_table_extend(ir, def).is_some()
 }
 
 fn structural_value_type(ty: &Type, actions: bool) -> bool {
@@ -1314,13 +1427,13 @@ fn checked_row_scheme<'a>(
     declared: &Type,
     scheme: Option<&'a crate::types::Scheme>,
     arity: usize,
-) -> Option<&'a crate::types::Scheme> {
-    scheme.filter(|scheme| {
+) -> Option<CheckedRowSignature<'a>> {
+    let scheme = scheme.filter(|scheme| {
         declared == &scheme.ty
             && !scheme.row_lacks.is_empty()
             && declared.find_map(Type::constructor_variable_id).is_none()
-            && structural_row_signature(scheme, arity)
-    })
+    })?;
+    checked_structural_row_signature(scheme, arity)
 }
 
 fn formal_argument_types(declared: &Type, arity: usize) -> impl Iterator<Item = &Type> {
@@ -1339,11 +1452,11 @@ fn formal_type_evidence<'a>(
     declared: &Type,
     scheme: Option<&'a crate::types::Scheme>,
     arity: usize,
+    checked: Option<&CheckedRowSignature<'a>>,
 ) -> (
     std::collections::BTreeSet<u32>,
     std::collections::BTreeMap<u32, &'a std::collections::BTreeSet<String>>,
 ) {
-    let row_scheme = checked_row_scheme(declared, scheme, arity);
     let mut rows = std::collections::BTreeMap::new();
     let mut types = std::collections::BTreeSet::new();
     for input in formal_argument_types(declared, arity) {
@@ -1354,17 +1467,23 @@ fn formal_type_evidence<'a>(
             Type::Record(row) => {
                 if let Some((id, excluded)) = row
                     .tail
-                    .and_then(|id| Some((id, row_scheme?.row_lacks.get(&id)?)))
-                    .filter(|(_, excluded)| {
-                        excluded.len() == row.fields.len()
-                            && row.fields.iter().all(|(name, _)| excluded.contains(name))
-                    })
+                    .and_then(|id| Some((id, checked?.scheme.row_lacks.get(&id)?)))
+                    .filter(|(_, excluded)| row_matches_exclusions(row, excluded))
                 {
                     rows.insert(id, excluded);
                 }
             }
             _ => {}
         });
+        if let Some((id, checked)) = checked.and_then(|checked| {
+            let id = formal_table_row(input)?.tail?;
+            checked
+                .extended_table_tails
+                .contains(&id)
+                .then_some((id, checked))
+        }) {
+            rows.insert(id, &checked.scheme.row_lacks[&id]);
+        }
     }
     (types, rows)
 }
@@ -1397,7 +1516,10 @@ impl ResidualRowEvidence<'_> {
             self.definition
                 .filter(|_| self.lexical.is_none())
                 .map(|(definition, arity)| {
-                    formal_type_evidence(&definition.scheme.ty, Some(&definition.scheme), arity)
+                    let declared = &definition.scheme.ty;
+                    let scheme = Some(&definition.scheme);
+                    let checked = checked_row_scheme(declared, scheme, arity);
+                    formal_type_evidence(declared, scheme, arity, checked.as_ref())
                 });
         types().all(|ty| {
             (value_transport_type(ty) || structural_value_type_in(ty, true, true))
@@ -2133,7 +2255,6 @@ impl ExecutableModule {
                 let def = owner.definition(ir.program())?;
                 if (strict || self.complete_callables) && def.body == source {
                     super::NativeKernelSite::admit_record_prefix(ir, def)
-                        .or_else(|| super::NativeKernelSite::admit_open_table_extend(ir, def))
                 } else {
                     None
                 }
@@ -2211,6 +2332,13 @@ impl ExecutableModule {
                             source,
                             residual_rows,
                         )
+                        .or_else(|| {
+                            super::NativeKernelSite::admit_residual_table_extend(
+                                ir,
+                                source,
+                                residual_rows,
+                            )
+                        })
                     })
                     .flatten()
             })
