@@ -96,6 +96,11 @@ impl NativeCallableContract {
                     operation, &inputs, output,
                 ),
             ),
+            CoreOp::TableFrom => Some(
+                super::super::kernel_call::tabular_transport::table_from_signature(
+                    program, &inputs, output,
+                ),
+            ),
             CoreOp::RecThen | CoreOp::RecGet | CoreOp::RecSet | CoreOp::RecPreview => Some(
                 record_transport_signature(program, operation, &inputs, output, template),
             ),
@@ -185,7 +190,10 @@ impl NativeCallableContract {
             Self::ValueTransport
                 if matches!(
                     operation,
-                    CoreOp::TableDescribeInfo | CoreOp::CrossJoin | CoreOp::Extend
+                    CoreOp::TableDescribeInfo
+                        | CoreOp::CrossJoin
+                        | CoreOp::Extend
+                        | CoreOp::TableFrom
                 ) =>
             {
                 schema.is_some() && layout().as_deref() == schema

@@ -513,6 +513,7 @@ pub(super) fn leaf_reference(
                         | CoreOp::TableDescribeInfo
                         | CoreOp::Concat
                         | CoreOp::Extend
+                        | CoreOp::TableFrom
                         | CoreOp::Reverse
                 )
             {

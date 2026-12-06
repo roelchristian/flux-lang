@@ -1279,6 +1279,43 @@ joined := @@ glue (rows, @ reverse_rows rows)
 }
 
 #[test]
+fn first_class_table_constructor_composes_with_extension_concat_and_reverse() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/first-class-table-assembly.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/first-class-table-assembly.stdout"),
+    );
+}
+
+#[test]
+fn first_class_column_constructor_rejects_mismatched_columns_and_layout() {
+    let syntax = parser::parse("make:.{id:[~a]} -> #.{id:~a} := & #:\n").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let reference = source.node(source.groups[0][0].body);
+    let admit = |signature: &Type, schema: Option<&crate::hir::TableSchema>| {
+        NativeCallableContract::admit_reference(
+            Some(source),
+            CoreOp::TableFrom,
+            signature,
+            schema,
+            true,
+        )
+    };
+    assert_eq!(
+        admit(&reference.ty, reference.table_schema.as_deref()),
+        Some(NativeCallableContract::ValueTransport)
+    );
+    assert!(admit(&reference.ty, None).is_none());
+    let foreign = crate::hir::TableSchema::Positional(vec![Type::Prim(Prim::S)]);
+    assert!(admit(&reference.ty, Some(&foreign)).is_none());
+    let Type::Fun(_, output) = &reference.ty else {
+        panic!("expected column-record callable");
+    };
+    let wrong = Type::Fun(Box::new(Type::Prim(Prim::S)), output.clone());
+    assert!(admit(&wrong, reference.table_schema.as_deref()).is_none());
+}
+
+#[test]
 fn first_class_table_assembly_preserves_length_and_live_layout_faults() {
     for (expression, expected) in [
         (
@@ -1289,6 +1326,7 @@ fn first_class_table_assembly_preserves_length_and_live_layout_faults() {
             "@@ &df.concat (#[.{a := 1z,b := \"x\"}], #[.{b := \"y\",a := 2z}])",
             "concatenation requires matching collection kinds and table schemas",
         ),
+        ("@ & #: .{id := [1z], label := [\"a\" \"b\"]}", "length"),
     ] {
         let script = format!("<< df\n!^ =>\n    ! print \"before\"\n    ! print ({expression})\n");
         let syntax = parser::parse(&script).unwrap();

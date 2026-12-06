@@ -1,0 +1,12 @@
+<< df
+build : .{id:[~a]} -> #.{id:~a} := & #:
+extend : .{label:[s]} -> #.{id:z} -> #.{id:z,label:s} := &df.extend
+reverse : #.{id:z,label:s} -> #.{id:z,label:s} := &rev
+concat : #.{id:z,label:s} -> #.{id:z,label:s} -> #.{id:z,label:s} := &df.concat
+numbers := @ build .{id := [2z 1z]}
+with_labels := @ extend .{label := ["two" "one"]}
+labeled := @ with_labels numbers
+!^ =>
+    ! print (@@ concat (labeled, @ reverse labeled))
+    ! print (@ build .{id := ["other"]})
+    ! print (df.schema (@@ extend (.{label := []}, [: 0n numbers)))

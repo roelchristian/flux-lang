@@ -1453,6 +1453,7 @@ impl Machine<'_> {
                                     | CoreOp::CrossJoin
                                     | CoreOp::Concat
                                     | CoreOp::Extend
+                                    | CoreOp::TableFrom
                                     | CoreOp::Reverse
                             ) || node.table_schema.is_some()
                                 && CollectionReference::admit(eval.p, *op, &signature, None, None)

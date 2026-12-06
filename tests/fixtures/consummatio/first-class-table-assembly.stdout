@@ -1,0 +1,3 @@
+#[{id := 2; label := two} {id := 1; label := one} {id := 1; label := one} {id := 2; label := two}]
+#[{id := other}]
+[(id, z) (label, s)]

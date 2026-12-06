@@ -96,6 +96,28 @@ pub(in crate::compiler::hir) fn collection_assembly_signature(
     }
 }
 
+pub(in crate::compiler::hir) fn table_from_signature(
+    program: Option<&HirProgram>,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    let ([input], Type::Table(output)) = (inputs, output) else {
+        return false;
+    };
+    match input {
+        Type::Seq(row) => {
+            equivalent_type(row, output)
+                && (table_row_type(output)
+                    || program.is_some_and(|program| program.nominal_layout(output).is_some()))
+        }
+        Type::Record(columns) => {
+            matches!(output.as_ref(), Type::Record(row)
+                if columns.fields.len() == row.fields.len() && columns_match(columns, row))
+        }
+        _ => false,
+    }
+}
+
 impl NativeKernelSite {
     /// A direct extension of a formal table preserves its residual row. The
     /// declaration excludes every retained and appended label from that row.
@@ -253,19 +275,9 @@ impl NativeKernelSite {
             (CoreOp::Concat | CoreOp::Extend, [left, right], _) => {
                 collection_assembly_signature(operation, &[ty(*left), ty(*right)], result)
             }
-            (CoreOp::TableFrom, [input], Type::Table(output)) => match ty(*input) {
-                Type::Seq(row) => {
-                    equivalent_type(row, output)
-                        && (table_row_type(output) || program.nominal_layout(output).is_some())
-                }
-                Type::Record(columns) => match output.as_ref() {
-                    Type::Record(row) => {
-                        columns.fields.len() == row.fields.len() && columns_match(columns, row)
-                    }
-                    _ => false,
-                },
-                _ => false,
-            },
+            (CoreOp::TableFrom, [input], _) => {
+                table_from_signature(Some(program), &[ty(*input)], result)
+            }
             _ => false,
         };
         let layout = program.instance_schema(result);
