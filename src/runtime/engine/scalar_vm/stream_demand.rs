@@ -8,11 +8,15 @@ use super::{
 };
 use crate::{
     hir::{executable::StreamSite, CoreOp},
-    hir_eval::streams::{
-        CollectArguments, CollectCursor, CollectStep, FoldSignature, GraphDemand, PendingCollect,
-        Plan, UnsupportedStreamSource,
+    hir_eval::{
+        resources,
+        streams::{
+            CollectArguments, CollectCursor, CollectStep, FoldSignature, GraphDemand,
+            PendingCollect, Plan, UnsupportedStreamSource,
+        },
     },
 };
+use std::borrow::Cow;
 
 pub(super) mod graph;
 
@@ -283,12 +287,27 @@ impl Machine<'_> {
             else {
                 return Err(invariant(span, "verified fold lost its operands"));
             };
+            let callback = call.operands()[1 - seed_position];
+            let signature = match eval.type_for_dispatch(&eval.p.node(callback).ty, self.active.env)
+            {
+                Cow::Borrowed(_) => FoldSignature::Source(callback),
+                Cow::Owned(ty) => {
+                    let bytes =
+                        super::super::type_heap_bytes(&ty).map_err(|why| error(span, why))?;
+                    let memory = resources::reserve(bytes).map_err(|why| error(span, why))?;
+                    FoldSignature::Applied {
+                        ty,
+                        _memory: memory,
+                        _tuple: None,
+                    }
+                }
+            };
             return self.start_stream_fold(
                 eval,
                 destination,
                 [first, second, plan],
                 seed_position,
-                FoldSignature::Source(call.operands()[1 - seed_position]),
+                signature,
                 span,
             );
         }

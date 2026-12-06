@@ -998,7 +998,8 @@ pub(crate) fn signature_instance_in(
             | (Type::Action(a), Type::Action(b)) => fit(source, a, b, bindings, heads, rows),
             (Type::Table(a), Type::Table(b)) => {
                 (!matches!(a.as_ref(), Type::Var(_))
-                    || matches!(b.as_ref(), Type::Record(_) | Type::Tuple(_) | Type::Var(_)))
+                    || matches!(b.as_ref(), Type::Record(_) | Type::Tuple(_) | Type::Var(_))
+                    || source.is_some_and(|program| program.nominal_row(b).is_some()))
                     && fit(source, a, b, bindings, heads, rows)
             }
             (Type::Fun(a, b), Type::Fun(c, d))
@@ -1850,20 +1851,15 @@ impl ExecutableModule {
     }
 
     pub(crate) fn admit_strict_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        // Establish the strict local-stream cohort before the additional
-        // callable-formal and reducer-choice claims. Preview uses admit_actions.
-        if let Some(image) = phase_detail::lowering(|| lower::actions_with_imports(ir, Vec::new()))
-        {
-            phase_detail::verification(|| verify::module_with_local_streams(ir, &image))?;
+        // The local image prefers independently verified reducer choices.
+        // Generic demand owns reductions that cannot use that specialization.
+        if let Some(image) = phase_detail::lowering(|| lower::actions_with_seeded_choices(ir)) {
+            phase_detail::verification(|| verify::module_with_seeded_choices(ir, &image))?;
             return Ok(Some(image));
         }
-        if let Some(image) = phase_detail::lowering(|| lower::actions_with_formals(ir)) {
-            phase_detail::verification(|| verify::module_with_formals(ir, &image))?;
-            return Ok(Some(image));
-        }
-        let image = phase_detail::lowering(|| lower::actions_with_seeded_choices(ir));
+        let image = phase_detail::lowering(|| lower::actions_with_formals(ir));
         if let Some(image) = &image {
-            phase_detail::verification(|| verify::module_with_seeded_choices(ir, image))?;
+            phase_detail::verification(|| verify::module_with_formals(ir, image))?;
         }
         Ok(image)
     }
@@ -1914,11 +1910,10 @@ impl ExecutableModule {
                 }
             })
             .or_else(|| {
-                if self.action_imports.is_empty() {
-                    None
-                } else {
-                    super::NativeKernelSite::admit_composed_rows(ir, source)
-                }
+                let complete = strict || self.complete_callables;
+                (complete || !self.action_imports.is_empty())
+                    .then(|| super::NativeKernelSite::admit_composed_rows(ir, source, complete))
+                    .flatten()
             })
             .or_else(|| {
                 strict

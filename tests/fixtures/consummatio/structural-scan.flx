@@ -1,0 +1,11 @@
+reduce(state: z): z -> z := \ item -> + state item
+never(state: z): z -> z := \ item -> // state (- item item)
+
+scan/3 : (z -> z -> z) -> z -> [z] -> [z] := &\:
+prefixes(f: ~s -> ~a -> ~s, seed: ~s, source: [~a]): [~s] := \: f seed source
+partial := @ scan &reduce
+started := @ partial 9z
+
+!^ =>
+    ! print (prefixes &reduce 9z [1z 2z 3z], @ started [1z 2z 3z])
+    ! print (prefixes &never 2z [], scan &never 2z [])
