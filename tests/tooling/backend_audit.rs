@@ -2167,3 +2167,42 @@ fn strict_collection_transport_preserves_kernel_faults() {
         }
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn sequence_products_preserve_length_and_cardinality_faults() {
+    for (expression, message) in [
+        (
+            "*.3 [1z] [2z] [3z 4z]",
+            "counted zip requires equal lengths",
+        ),
+        (
+            "*:3 (.. 1z 100z) (.. 1z 100z) (.. 1z 100z)",
+            "counted sequence product exceeds element limit",
+        ),
+    ] {
+        let source = format!("!^ =>\n    ! print ({expression})\n");
+        let dir = TempDir::with_script("sequence-product-audit", "main.flx", &source);
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&result.stderr).contains(message));
+            let mut rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            (result.stderr, rows.pop().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir, vm);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["reference_eval_entries"], 0);
+    }
+}

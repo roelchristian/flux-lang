@@ -122,6 +122,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[3 5 7 9]\n[3 7 5]\n[1 3 6]\n[6 5 3]\n[]\n[3 3]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/sequence-products.flx"),
+                0,
+                "[(1, a, 0b) (2, b, 1b)]\n[(1, a, 0b) (1, b, 0b) (2, a, 0b) (2, b, 0b)]\n[(1, t, 1b)]\n[(1, t, 1b)]\n[]\n[(x, 1) (y, 2)]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

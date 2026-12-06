@@ -138,6 +138,13 @@ impl CoreOp {
         )
     }
 
+    pub(crate) fn callback_free_sequence_product(self) -> bool {
+        matches!(
+            self,
+            Self::SequenceZipProduct | Self::SequenceCartesianProduct | Self::ComprehensionEntries
+        )
+    }
+
     /// These tensor kernels validate their layouts and consume values directly.
     /// None can invoke an authored callable.
     pub(crate) fn callback_free_tensor(self) -> bool {
@@ -163,6 +170,7 @@ fn callback_free(op: CoreOp) -> bool {
     use CoreOp::*;
     op.callback_free_tensor()
         || op.callback_free_indexed_sequence()
+        || op.callback_free_sequence_product()
         || matches!(
             op,
             Add | Sub
@@ -261,7 +269,6 @@ fn callback_free(op: CoreOp) -> bool {
             | Slice
             | Zip
             | Cartesian
-            | ComprehensionEntries
             | Present
             | Absent
             | Has
