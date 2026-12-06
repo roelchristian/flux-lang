@@ -2000,8 +2000,28 @@ fn discarded_numeric_references_preserve_root_and_startup_work() {
     for source in [ROOT, STARTUP] {
         compare_instances(source, b"before\n2\n");
     }
+    reject_refutable_pattern_for_discarded_reference(STARTUP);
+}
 
-    let parsed = parser::parse(STARTUP).unwrap();
+#[test]
+fn discarded_comparison_references_preserve_root_and_startup_work() {
+    const ROOT: &str = include_str!(
+        "../../../../tests/fixtures/consummatio/discarded-comparison-reference-root.flx"
+    );
+    const STARTUP: &str = concat!(
+        include_str!(
+            "../../../../tests/fixtures/consummatio/discarded-comparison-reference-initializers.flx"
+        ),
+        "!^ =>\n    ! print \"before\"\n    ! print collection\n",
+    );
+    for source in [ROOT, STARTUP] {
+        compare_instances(source, b"before\n2\n");
+    }
+    reject_refutable_pattern_for_discarded_reference(STARTUP);
+}
+
+fn reject_refutable_pattern_for_discarded_reference(source: &str) {
+    let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     let ir = prepared.execution_ir();
     let image = ExecutableModule::admit_complete_startup(ir)
