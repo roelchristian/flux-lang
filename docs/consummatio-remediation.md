@@ -181,6 +181,13 @@ first application, and callback returns use the verified tuple destination.
 A terminal authored application transfers the current VM frame when the
 return proof permits it and retains ordinary guarded-return semantics.
 
+Complete images use ordinary generic calls for declarations with checked
+constructor constraints. A returned closure retains its factory's lexical
+constructor evidence and uses it for contextual injection and forwarded
+calls. The contextual closure fixtures exercise Result and Sequence
+instantiations in both eager startup and action bodies. The narrower Preview
+witness path remains available for mixed execution.
+
 Lexically witnessed Action Functor mapping constructs an inert context
 plan with the verified map origin. Forcing it checks the retained callback
 against the active image, then uses the context cursor for the source

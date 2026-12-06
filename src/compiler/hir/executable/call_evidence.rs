@@ -48,13 +48,14 @@ impl CallEvidence {
         let mut lane = Self::default();
         for (group, defs) in source.groups.iter().enumerate() {
             for (slot, def) in defs.iter().enumerate() {
-                // Ordinary value polymorphism is fitted by the common user
-                // application protocol. Only actual constrained constructor
-                // witnesses belong to this separate guarded evidence lane.
+                // Complete images bind constructor authority through ordinary
+                // generic calls. Keep the specialized witness lane for Preview,
+                // where contextual injection is limited to native constructors.
                 if def.scheme.constraints.is_empty()
                     || strict
                         && (scalar_evidence::definition(def)
-                            || scalar_evidence::value_definition(source, def))
+                            || scalar_evidence::value_definition(source, def)
+                            || constructor_evidence::definition(def).is_some())
                 {
                     continue;
                 }

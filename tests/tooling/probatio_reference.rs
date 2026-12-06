@@ -10,7 +10,7 @@ const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
 const REPL_UNOWNED_EAGER: &[u8] = concat!(
-    include_str!("../fixtures/consummatio/unowned-contextual-closure-initializers.flx"),
+    include_str!("../fixtures/consummatio/unowned-equality-initializer.flx"),
     "collection\n:quit\n",
 )
 .as_bytes();
@@ -351,11 +351,12 @@ fn repl_distinguishes_owned_startup_from_unsupported_eager_work() {
         witnessed(&record, "repl", "strict");
         assert_eq!(record["reference_reentries_refused"], 0);
         assert_eq!(record["hir_root_action_entries"], 1);
-        assert_eq!(record["backend"], "mixed");
         if owned {
+            assert_eq!(record["backend"], "mixed");
             assert_eq!(record["reference_eval_entries"], 3);
         } else {
-            // Preview can enter verified bodies during HIR-owned startup.
+            // The constrained comparison has no executable body in Preview.
+            assert_eq!(record["backend"], "hir");
             assert!(record["reference_eval_entries"].as_u64().unwrap() > 3);
         }
         for stage in [

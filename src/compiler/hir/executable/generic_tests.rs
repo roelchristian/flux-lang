@@ -2221,6 +2221,44 @@ fn stored_numeric_reductions_require_num_on_the_retained_item() {
     assert!(!scalar_evidence::value_definition(source, &forged));
 }
 
+const CONTEXTUAL_CLOSURE_STARTUP: &str = concat!(
+    include_str!("../../../../tests/fixtures/consummatio/contextual-closure-initializers.flx"),
+    "!^ =>\n    ! print \"before\"\n    ! print collection\n",
+);
+
+#[test]
+fn contextual_closures_preserve_inherited_constructor_evidence_and_work() {
+    for source in [
+        include_str!("../../../../tests/fixtures/consummatio/contextual-closure-root.flx"),
+        CONTEXTUAL_CLOSURE_STARTUP,
+    ] {
+        compare_instances(source, b"before\n2\n");
+    }
+}
+
+#[test]
+fn contextual_injection_rejects_a_foreign_constructor_slot() {
+    let syntax = parser::parse(CONTEXTUAL_CLOSURE_STARTUP).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .expect("the closure must have a verified complete startup image");
+    let site = image
+        .sites
+        .iter_mut()
+        .find(|site| {
+            matches!(site.callee,
+            Callee::WitnessedContext(proof) if proof.operation == CoreOp::ContextPure)
+        })
+        .unwrap();
+    let Callee::WitnessedContext(ref mut proof) = site.callee else {
+        unreachable!()
+    };
+    proof.head ^= 1;
+    assert!(verify::module(ir, &image).is_err());
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
