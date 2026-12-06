@@ -1,2 +1,0 @@
-step(xs:[~a]):n | eq ~a := # (@ &=. xs)
-collection := step [1z 1z 2z]
