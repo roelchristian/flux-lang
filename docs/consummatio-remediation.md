@@ -467,6 +467,14 @@ the same checked operand variable and its lexical Eq capability.
 Ordering requires a checked specialization of the same operand type and
 uses the existing scalar ordering kernel.
 
+Generic minimum, maximum, and standard deviation use lexical Num evidence
+for both direct calls and first-class references. They share the type
+checks for sequence and dense reductions. Dense sum and product preserve
+the element type, and dense extrema wrap each result in an optional.
+Retained references specialize from a checked use before the native
+kernel runs. Qualification covers eager calls, empty inputs, and all five
+numeric domains.
+
 ## Rigid record-type equivalence — D-B12
 
 Checked closed record types compare rigidly by label, without binding

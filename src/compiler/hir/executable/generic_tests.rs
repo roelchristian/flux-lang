@@ -2804,6 +2804,67 @@ fn numeric_templates_require_lexical_num_and_the_exact_checked_result() {
     );
 }
 
+const NUMERIC_REDUCTION_INSTANCES: &str =
+    include_str!("../../../../tests/fixtures/consummatio/numeric-reduction-instances.flx");
+
+#[test]
+fn numeric_reduction_instances_preserve_results_and_work_across_carriers() {
+    compare_instances(
+        NUMERIC_REDUCTION_INSTANCES,
+        include_bytes!("../../../../tests/fixtures/consummatio/numeric-reduction-instances.stdout"),
+    );
+}
+
+#[test]
+fn numeric_reduction_instances_check_their_witness_and_result_carrier() {
+    use super::super::NativeKernelSite;
+
+    let syntax = parser::parse(NUMERIC_REDUCTION_INSTANCES).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let saved = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| {
+            matches!(
+                source.node(def.body).kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::Min))
+            )
+        })
+        .unwrap();
+    assert!(scalar_evidence::value_definition(source, saved));
+    let mut forged = saved.clone();
+    forged.scheme.constraints[0].class = crate::types::Class::Ord;
+    assert!(!scalar_evidence::value_definition(source, &forged));
+
+    let min = source.node(saved.body);
+    let Type::Fun(input, _) = &min.ty else {
+        panic!("expected a callable minimum");
+    };
+    let mut forged = min.clone();
+    forged.ty = Type::Fun(input.clone(), Box::new(Type::Prim(Prim::Z)));
+    assert!(!scalar_evidence::numeric_reference(&forged, |_| true));
+
+    let dense = Type::dense_array(Type::Prim(Prim::Z));
+    let optional = Type::Optional(Box::new(Type::Prim(Prim::Z)));
+    assert!(NativeKernelSite::passive_collection_signature(
+        CoreOp::Max,
+        &[&dense],
+        &Type::dense_array(optional.clone()),
+    ));
+    assert!(!NativeKernelSite::passive_collection_signature(
+        CoreOp::Max,
+        &[&dense],
+        &optional,
+    ));
+    assert!(!NativeKernelSite::passive_collection_signature(
+        CoreOp::StdDev,
+        &[&Type::Seq(Box::new(Type::Prim(Prim::S)))],
+        &Type::Optional(Box::new(Type::Prim(Prim::R))),
+    ));
+}
+
 #[test]
 fn stored_numeric_reductions_require_num_on_the_retained_item() {
     let syntax = parser::parse(include_str!(

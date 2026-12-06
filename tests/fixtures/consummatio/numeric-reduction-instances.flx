@@ -1,0 +1,28 @@
+saved_min := &</
+saved_max := &>/
+saved_sd := &sd
+low(xs:[~a]):?~a | num ~a := @ &</ xs
+high(xs:[~a]):?~a | num ~a := @ &>/ xs
+sd_of(xs:[~a]):?r | num ~a := @ &sd xs
+lowest(xs:[~a]):?~a | num ~a := </ xs
+spread(xs:[~a]):?r | num ~a := sd xs
+dense_low(xs:array[~a]):array[?~a] | num ~a := </ xs
+dense_high(xs:array[~a]):array[?~a] | num ~a := @ &>/ xs
+totals(xs:array[~a]):array[~a] | num ~a := +/ xs
+products(xs:array[~a]):array[~a] | num ~a := @ &*/ xs
+selected := high [3d 1d 2d]
+empty : [q] := []
+dense := form [2n 2n] [1z 4z 2z 3z]
+!^ =>
+    ! print selected
+    ! print (@ saved_min [2z 3z], @ saved_max [2r 3r], @ saved_sd [2n 3n])
+    ! print (dense_low (form [0n 2n] empty))
+    ! print (lowest [3q 1q 2q])
+    ! print (low [8n 7n])
+    ! print (high empty)
+    ! print (sd_of [1r 2r 3r])
+    ! print (spread empty)
+    ! print (dense_low dense)
+    ! print (dense_high dense)
+    ! print (totals dense)
+    ! print (products dense)

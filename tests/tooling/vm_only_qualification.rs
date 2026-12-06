@@ -135,6 +135,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "(8, -8, 1/8, 1.728, 8)\n(5, 5)\narray [1] [5]\n",
             ),
             (
+                include_str!("../fixtures/consummatio/numeric-reduction-instances.flx"),
+                0,
+                include_str!("../fixtures/consummatio/numeric-reduction-instances.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/constrained-reductions.flx"),
                 0,
                 include_str!("../fixtures/consummatio/constrained-reductions.stdout"),
