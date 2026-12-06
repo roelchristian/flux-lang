@@ -21,7 +21,7 @@ struct Scope {
 #[derive(Clone, Copy)]
 enum LocalValueTemplate {
     Value,
-    NumericReference,
+    NativeReference,
 }
 
 pub(super) struct EvidenceScopes {
@@ -85,7 +85,7 @@ impl EvidenceScopes {
                         def,
                         source.node(def.body),
                     ) {
-                        LocalValueTemplate::NumericReference
+                        LocalValueTemplate::NativeReference
                     } else {
                         LocalValueTemplate::Value
                     };
@@ -208,9 +208,9 @@ impl EvidenceScopes {
                     // charges without requiring an invocation witness.
                     if matches!(arms.as_slice(), [arm]
                         if matches!(arm.pattern.kind, crate::hir::ValuePatternKind::Wildcard))
-                        && scalar_evidence::numeric_reference(source.node(*value), |_| true)
+                        && scalar_evidence::discarded_scalar_reference(source.node(*value))
                     {
-                        local_values.insert(*value, LocalValueTemplate::NumericReference);
+                        local_values.insert(*value, LocalValueTemplate::NativeReference);
                     }
                     for arm in arms {
                         child(arm.body)?;
@@ -389,10 +389,10 @@ impl EvidenceScopes {
         self.local_values.contains_key(&origin)
     }
 
-    pub(super) fn local_numeric_reference(&self, origin: ExprId) -> bool {
+    pub(super) fn local_native_reference(&self, origin: ExprId) -> bool {
         matches!(
             self.local_values.get(&origin),
-            Some(LocalValueTemplate::NumericReference)
+            Some(LocalValueTemplate::NativeReference)
         )
     }
 

@@ -11,10 +11,11 @@ use std::{io, panic::catch_unwind, process::Output};
 
 const CLOSED: &str = "base := + 20n 21n\n! =>\n    + base 1n\n";
 const UNOWNED_STARTUP: &str = concat!(
-    include_str!("../fixtures/consummatio/unowned-comparison-lens-initializers.flx"),
+    include_str!("../fixtures/consummatio/unowned-contextual-closure-initializers.flx"),
     "!^ =>\n    ! print \"before\"\n    ! print collection\n",
 );
-const UNOWNED_ROOT: &str = include_str!("../fixtures/consummatio/unowned-comparison-lens-root.flx");
+const UNOWNED_ROOT: &str =
+    include_str!("../fixtures/consummatio/unowned-contextual-closure-root.flx");
 const GUARDED: &str =
     include_str!("../../benchmarks/qualification/transitus/actio-ii/guarded-pid.flx");
 
@@ -162,7 +163,7 @@ fn repl_runs_value_presentation_and_timing_in_the_selected_scope() {
     let rejected = piped_output(
         flux().env("FLUX_BACKEND", "vm"),
         concat!(
-            include_str!("../fixtures/consummatio/unowned-comparison-lens-initializers.flx"),
+            include_str!("../fixtures/consummatio/unowned-contextual-closure-initializers.flx"),
             ":type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
         )
         .as_bytes(),

@@ -1,0 +1,7 @@
+as_result(x:n):n^s := ^1 x
+via(anchor:~m[n], instrument:~m[n], x:n):n | applicative ~m := x
+make(anchor:~m[n]):(n->n) | applicative ~m := \ x -> via anchor (@1 x) x
+run(x:n):n := + (@ (make (as_result 1n)) x) (@ (make [1n]) x)
+!^ =>
+    ! print "before"
+    ! print (run 1n)

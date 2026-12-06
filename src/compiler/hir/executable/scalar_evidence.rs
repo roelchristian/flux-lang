@@ -129,6 +129,30 @@ pub(super) fn numeric_reference(
         }
 }
 
+pub(super) fn discarded_scalar_reference(node: &super::super::ExprNode) -> bool {
+    if numeric_reference(node, |_| true) {
+        return true;
+    }
+    matches!(
+        node.kind,
+        ExprKind::Reference(Target::Builtin(
+            CoreOp::Equal
+                | CoreOp::NotEqual
+                | CoreOp::EqualWhole
+                | CoreOp::Lt
+                | CoreOp::Le
+                | CoreOp::Gt
+                | CoreOp::Ge
+        ))
+    ) && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && node.table_schema.is_none()
+        && matches!(&node.ty, Type::Fun(first, residual)
+            if matches!(first.as_ref(), Type::Var(_))
+                && matches!(residual.as_ref(), Type::Fun(second, result)
+                    if first == second && **result == Type::Prim(Prim::B)))
+}
+
 pub(super) struct ClosureFactory<'a> {
     pub(super) returned: ExprId,
     pub(super) arguments: &'a [ExprId],
