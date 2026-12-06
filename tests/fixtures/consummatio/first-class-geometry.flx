@@ -1,0 +1,19 @@
+<< arr
+transpose_rows : [[~a]] -> [[~a]] := &|:
+transpose_dense : array[~a] -> array[~a] := &|:
+section := &arr.sect
+shape := &arr.shape
+ravel := &arr.ravel
+flip(input:array[~a]):array[~a] := |: input
+crop(input:array[~a]):array[~a] := arr.sect [1n 1n] [1n 2n] input
+source := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+transposed := @ transpose_dense source
+direct := crop (flip source)
+!^ =>
+    ! print (@ shape transposed)
+    window := @ (@ section [2n 1n]) [2n 2n]
+    ! print (@ ravel (@ window transposed))
+    ! print (@ transpose_rows [["a" "b" "c"] ["d" "e" "f"]])
+    ! print (@ ravel (@ transpose_dense (form [1n 3n] [1b 0b 1b])))
+    ! print (@ shape (@@ section ([1n 1n], [0n 2n], transposed)))
+    ! print (arr.ravel direct)

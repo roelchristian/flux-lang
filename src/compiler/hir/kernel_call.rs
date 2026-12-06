@@ -579,6 +579,7 @@ impl NativeKernelSite {
             operation,
             CoreOp::ArrayShape | CoreOp::ArrayRavel | CoreOp::Flatten
         );
+        let dense_view = matches!(operation, CoreOp::Transpose | CoreOp::ArraySection);
         let dense_lookup = operation == CoreOp::Lookup
             && call.lift().is_none()
             && call.schema().is_none()
@@ -588,6 +589,7 @@ impl NativeKernelSite {
             ));
         if variables.is_empty()
             || !(dense_read
+                || dense_view
                 || dense_lookup
                 || operation == CoreOp::Count
                 || matches!(
@@ -608,6 +610,18 @@ impl NativeKernelSite {
         }
         let mut site = if dense_read {
             Self::dense_read(ir, origin, true, true)
+        } else if dense_view {
+            let spec = crate::builtins::for_operation(operation)?;
+            (call.lift().is_none()
+                && call.source.callee_type.is_none()
+                && call.schema().is_none()
+                && call.result() == &call.source.ty
+                && dense_view_signature(ir, &call, spec, true))
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::Dense,
+            })
         } else if operation == CoreOp::ArrayForm {
             Self::dense_form(ir, origin, true, true)
         } else {
@@ -1190,6 +1204,9 @@ impl NativeKernelSite {
                 element.find_map(Type::variable_id).is_none()
                     && dense_read_signature(operation, element, output)
             }))
+        } else if matches!(operation, CoreOp::Transpose | CoreOp::ArraySection) {
+            matches!(output.array_element(), Some(Type::Prim(_)))
+                && geometry_signature(operation, inputs, output)
         } else if operation == CoreOp::ArrayForm {
             matches!(inputs, [dims, items] if form_signature(dims, items, output, true, false))
         } else if matches!(
@@ -1583,7 +1600,7 @@ impl NativeKernelSite {
             return None;
         }
         if matches!(operation, CoreOp::Transpose | CoreOp::ArraySection)
-            && !closed_dense_view(ir, &call, spec)
+            && !dense_view_signature(ir, &call, spec, false)
         {
             return None;
         }
@@ -1814,10 +1831,11 @@ fn closed_dense_spectrum(
 /// open/nominal payloads nor a fabricated numeric witness select this lane.
 /// The shared kernel still checks concrete rank, extents and offsets after
 /// all authored operands have been evaluated, in source order.
-fn closed_dense_view(
+fn dense_view_signature(
     ir: ExecutionIr<'_>,
     call: &KernelCallDescriptor<'_>,
     spec: &crate::builtins::Builtin,
+    template: bool,
 ) -> bool {
     use crate::builtins::{Availability, Effect};
     let source = call.source;
@@ -1830,7 +1848,10 @@ fn closed_dense_view(
         return false;
     }
     let ty = |id| &ir.program().node(id).ty;
-    if !matches!(source.ty.array_element(), Some(Type::Prim(_))) {
+    let Some(element) = source.ty.array_element() else {
+        return false;
+    };
+    if !(matches!(element, Type::Prim(_)) || template && matches!(element, Type::Var(_))) {
         return false;
     }
     match (call.operation(), call.operands()) {

@@ -436,6 +436,15 @@ four operations through a polymorphic column constructor, a retained
 extension prefix, and an empty table. Differential controls preserve
 column-length and live-schema mismatch diagnostics.
 
+Strict VM also owns first-class nested-sequence and dense transpose,
+dense section, shape, and ravel. Direct transpose and section in generic
+dense functions use the same signature proof. The verifier checks that
+views preserve the input element type and section bounds are natural
+sequences. The shared qualification fixture composes eager generic
+bindings, partial section application, and reads from strided and empty
+views. Differential controls preserve jagged-sequence and invalid-bound
+diagnostics.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,

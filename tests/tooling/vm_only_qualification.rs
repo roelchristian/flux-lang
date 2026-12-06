@@ -592,6 +592,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "[8 11 16]\n",
             ),
             (
+                include_str!("../fixtures/consummatio/first-class-geometry.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-geometry.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/first-class-table-assembly.flx"),
                 0,
                 include_str!("../fixtures/consummatio/first-class-table-assembly.stdout"),

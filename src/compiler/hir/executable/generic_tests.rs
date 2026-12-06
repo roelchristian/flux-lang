@@ -1253,6 +1253,14 @@ fn first_class_optional_sequences_require_matching_payloads_and_absent_schema() 
 }
 
 #[test]
+fn generic_geometry_composes_direct_and_first_class_views() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/first-class-geometry.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/first-class-geometry.stdout"),
+    );
+}
+
+#[test]
 fn first_class_geometry_preserves_rectangularity_and_section_faults() {
     for (expression, diagnostic) in [
         (
