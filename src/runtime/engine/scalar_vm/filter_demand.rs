@@ -39,7 +39,7 @@ pub(super) fn start_filter(
     start_row_filter(
         eval,
         predicate,
-        signature,
+        (signature, None),
         source,
         FilterMode::Predicate,
         span,
@@ -49,7 +49,7 @@ pub(super) fn start_filter(
 fn start_row_filter(
     eval: &mut Eval<'_>,
     predicate: V,
-    signature: Type,
+    (signature, signature_storage): (Type, Option<resources::MemoryReservation>),
     source: Collection,
     mode: FilterMode,
     span: Span,
@@ -60,7 +60,7 @@ fn start_row_filter(
         output: TrackedVec::new(),
         predicate,
         signature,
-        signature_storage: None,
+        signature_storage,
         next: 0,
         awaiting: None,
         span,
@@ -198,37 +198,53 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::Filter(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified filter destination"))?;
-        eval.tick(span)?;
-        let source = collection(source, span)?;
-        let family = if site.mode == FilterMode::DropNa {
-            if !matches!(source, Collection::Table(_)) {
-                return Err(invariant(span, "df.dropna lost its verified table operand"));
-            }
-            eval.record(Event::VmOwnedDropNa);
-            NativeFamily::DropNa
-        } else {
-            eval.record(Event::VmOwnedFilter);
-            NativeFamily::Filter
-        };
-        if site.mode == FilterMode::Mask {
-            let V::Sequence(mask) = predicate_value else {
-                return Err(invariant(span, "verified filter mask is not a sequence"));
-            };
-            self.put(dest, filter_mask(mask, source, span)?, span)?;
-            eval.record(Event::VmFilterPublication);
-            return Ok(());
-        }
-        let signature = eval.type_at(&eval.p.node(*predicate).ty, self.active.env);
-        let next = filter_step(start_row_filter(
+        let (family, next) = prepare_filter(
             eval,
-            predicate_value,
-            signature,
-            source,
             site.mode,
+            (predicate_value, source),
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(*predicate).ty, self.active.env),
+                    None,
+                )
+            },
             span,
-        )?);
+        )?;
         self.advance_native(eval, destination, family, next, None, span)
     }
+}
+
+pub(super) fn prepare_filter(
+    eval: &mut Eval<'_>,
+    mode: FilterMode,
+    (predicate, source): (V, V),
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<(NativeFamily, NativeStep)> {
+    eval.tick(span)?;
+    let source = collection(source, span)?;
+    let family = if mode == FilterMode::DropNa {
+        if !matches!(source, Collection::Table(_)) {
+            return Err(invariant(span, "df.dropna lost its verified table operand"));
+        }
+        eval.record(Event::VmOwnedDropNa);
+        NativeFamily::DropNa
+    } else {
+        eval.record(Event::VmOwnedFilter);
+        NativeFamily::Filter
+    };
+    let next = if mode == FilterMode::Mask {
+        let V::Sequence(mask) = predicate else {
+            return Err(invariant(span, "verified filter mask is not a sequence"));
+        };
+        NativeStep::Done(filter_mask(mask, source, span)?)
+    } else {
+        let signature = signature(eval);
+        filter_step(start_row_filter(
+            eval, predicate, signature, source, mode, span,
+        )?)
+    };
+    Ok((family, next))
 }
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod tests;

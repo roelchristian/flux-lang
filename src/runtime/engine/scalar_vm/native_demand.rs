@@ -616,7 +616,10 @@ impl Machine<'_> {
             let Type::Fun(input, output) = signature else {
                 return Err(invariant(span, "native callback has no unary signature"));
             };
-            if self.checked_core_demand(value, signature, span)?.is_none() {
+            if self
+                .checked_core_demand(eval.p, value, signature, span)?
+                .is_none()
+            {
                 self.check_native_leaf_callback(eval.p, value, input, output, span)?;
             }
             Ok(None)
@@ -789,6 +792,11 @@ impl Machine<'_> {
                                 | NativeFamily::AxisReduction
                                 | NativeFamily::SequenceReduce
                                 | NativeFamily::InclusiveScan
+                                | NativeFamily::Join
+                                | NativeFamily::Filter
+                                | NativeFamily::DropNa
+                                | NativeFamily::Sort
+                                | NativeFamily::Grade
                         ) {
                             wide::guard_embedded(value).map_err(|why| error(drive.span, why))?
                         } else {
@@ -914,7 +922,7 @@ impl Machine<'_> {
                                 continue;
                             }
                             if let Some(demand) =
-                                self.checked_core_demand(&callback, &signature, span)?
+                                self.checked_core_demand(eval.p, &callback, &signature, span)?
                             {
                                 let frame_free =
                                     Eval::application_frame_free(&callback, 1, Some(&output));

@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::hir::{
-    executable::{AxisReductionSite, ReductionReference},
+    executable::{AxisReductionSite, CollectionReference},
     CoreOp,
 };
 
@@ -66,6 +66,7 @@ pub(super) fn checked_user_callable(
 /// A startup template retains the declared type. A verified read supplies a
 /// concrete instance before the value can enter a native application.
 pub(super) fn instantiate_native_reference(
+    program: &HirProgram,
     value: V,
     instance: impl FnOnce() -> Option<Type>,
     span: Span,
@@ -75,16 +76,16 @@ pub(super) fn instantiate_native_reference(
     let V::Fun(fun) = &value else {
         return Ok(value);
     };
-    let Function::Core(operation, declared, None) = &fun.code else {
+    let Function::Core(operation, declared, schema) = &fun.code else {
         return Ok(value);
     };
-    let admissible = |signature: &Type, template| {
-        NativeCallableContract::admit(*operation, signature, template).is_some()
-            || ReductionReference::admit(*operation, signature).is_some()
+    let admissible = |signature: &Type, layout: Option<&crate::hir::TableSchema>, template| {
+        layout.is_none() && NativeCallableContract::admit(*operation, signature, template).is_some()
+            || CollectionReference::admit(program, *operation, signature, layout).is_some()
     };
     if fun.bound.is_some()
         || declared.find_map(Type::variable_id).is_none()
-        || !admissible(declared, true)
+        || !admissible(declared, schema.as_deref(), true)
     {
         return Ok(value);
     }
@@ -97,11 +98,21 @@ pub(super) fn instantiate_native_reference(
     if instance.find_map(Type::variable_id).is_some() {
         return Ok(value);
     }
+    let instance_schema = if schema.is_some() {
+        Some(program.instance_schema(&instance).ok_or_else(|| {
+            invariant(
+                span,
+                "native callable instance lost its verified table schema",
+            )
+        })?)
+    } else {
+        None
+    };
     if fun.instance.as_ref().is_some_and(|existing| {
         !crate::hir::executable::equivalent_type(existing, declared)
             && !crate::hir::executable::equivalent_type(existing, &instance)
     }) || !signature_instance_in(None, declared, &instance)
-        || !admissible(&instance, false)
+        || !admissible(&instance, instance_schema.as_deref(), false)
     {
         return Err(invariant(
             span,
@@ -109,7 +120,7 @@ pub(super) fn instantiate_native_reference(
         ));
     }
     Ok(crate::hir_eval::value::function_with_context(
-        Function::Core(*operation, instance, None),
+        Function::Core(*operation, instance, instance_schema),
         fun.context_origin,
     ))
 }
@@ -194,10 +205,11 @@ fn checked_core_callable(
             || *operation == CoreOp::ActionMap
                 && fun.context_origin.is_none()
                 && crate::hir::executable::action_map_reference(declared));
-    let verified_reduction = (partial || demand_continuation)
-        && schema.is_none()
+    let verified_collection = (partial || demand_continuation)
         && declared.find_map(Type::variable_id).is_none()
-        && ReductionReference::admit(*operation, declared).is_some();
+        && program.is_some_and(|program| {
+            CollectionReference::admit(program, *operation, declared, schema.as_deref()).is_some()
+        });
     if count >= spec.arity
         || *operation == CoreOp::CsvDecode
             && (schema.is_none()
@@ -207,7 +219,7 @@ fn checked_core_callable(
                     != schema.as_ref())
         || !verified_fold
             && !verified_map
-            && !verified_reduction
+            && !verified_collection
             && !NativeCallableContract::admit_in(program, *operation, declared, false).is_some_and(
                 |contract| {
                     contract != NativeCallableContract::InertContext
@@ -243,7 +255,7 @@ fn checked_core_callable(
 pub(super) enum CoreDemand {
     StreamFold,
     Map,
-    Reduction(ReductionReference),
+    Collection(CollectionReference),
 }
 
 /// Called only after checking the native contract, at an actual application.
@@ -277,6 +289,7 @@ pub(super) fn injection(eval: &Eval<'_>, head: u32, env: usize) -> Option<CoreOp
 impl Machine<'_> {
     pub(super) fn checked_core_demand(
         &self,
+        program: &HirProgram,
         callable: &V,
         signature: &Type,
         span: Span,
@@ -299,15 +312,15 @@ impl Machine<'_> {
             }
             return Ok(Some(CoreDemand::Map));
         }
-        if schema.is_none()
-            && fun.bound.as_ref().is_some_and(|bound| {
-                crate::builtins::for_operation(*operation)
-                    .is_some_and(|spec| bound.values.len() + 1 == spec.arity)
-            })
-        {
-            if let Some(reduction) = ReductionReference::admit(*operation, declared) {
-                checked_core_callable(None, callable, signature, true, span)?;
-                return Ok(Some(CoreDemand::Reduction(reduction)));
+        if fun.bound.as_ref().is_some_and(|bound| {
+            crate::builtins::for_operation(*operation)
+                .is_some_and(|spec| bound.values.len() + 1 == spec.arity)
+        }) {
+            if let Some(collection) =
+                CollectionReference::admit(program, *operation, declared, schema.as_deref())
+            {
+                checked_core_callable(Some(program), callable, signature, true, span)?;
+                return Ok(Some(CoreDemand::Collection(collection)));
             }
         }
         Ok(None)
@@ -341,10 +354,14 @@ impl Machine<'_> {
                 span,
             )
             .map(|step| (NativeFamily::Map, step)),
-            CoreDemand::Reduction(reduction) => {
-                let invalid = || invariant(span, "invalid verified reduction saturation");
-                let (V::Fun(fun), Type::Fun(input, _)) = (callable, signature) else {
+            CoreDemand::Collection(collection) => {
+                let invalid = || invariant(span, "invalid verified collection saturation");
+                let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
                     return Err(invalid());
+                };
+                let schema = match (&fun.code, collection) {
+                    (Function::Core(_, _, schema), CollectionReference::Join(_)) => schema.clone(),
+                    _ => None,
                 };
                 eval.record(Event::VmIndirectCall);
                 let crate::hir_eval::value::BoundArgs {
@@ -352,8 +369,8 @@ impl Machine<'_> {
                     mut types,
                     _memory,
                 } = eval.prepare_native_saturation(fun, argument, input, tail_target, span)?;
-                match reduction {
-                    ReductionReference::Sequence(operation) => {
+                match collection {
+                    CollectionReference::SequenceReduction(operation) => {
                         let [reducer, V::Sequence(source)] =
                             <[V; 2]>::try_from(values).map_err(|_| invalid())?
                         else {
@@ -368,7 +385,7 @@ impl Machine<'_> {
                             span,
                         )
                     }
-                    ReductionReference::Axis(operation) => {
+                    CollectionReference::AxisReduction(operation) => {
                         let input = types.pop().ok_or_else(invalid)?;
                         let callback = types
                             .into_iter()
@@ -383,6 +400,42 @@ impl Machine<'_> {
                             span,
                         )?;
                         Ok((NativeFamily::AxisReduction, step))
+                    }
+                    CollectionReference::Join(operation) => {
+                        let step = super::join_demand::prepare_join(
+                            eval,
+                            operation,
+                            values,
+                            &types,
+                            (output, schema.as_ref()),
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::Join, step))
+                    }
+                    CollectionReference::Filter(mode) => {
+                        let [predicate, source] =
+                            <[V; 2]>::try_from(values).map_err(|_| invalid())?;
+                        let callback = types.into_iter().next().ok_or_else(invalid)?;
+                        super::filter_demand::prepare_filter(
+                            eval,
+                            mode,
+                            (predicate, source),
+                            |_| (callback, Some(_memory)),
+                            span,
+                        )
+                    }
+                    CollectionReference::Sort(operation) => {
+                        let [selector, source] =
+                            <[V; 2]>::try_from(values).map_err(|_| invalid())?;
+                        let callback = types.into_iter().next().ok_or_else(invalid)?;
+                        super::sort_demand::prepare_sort(
+                            eval,
+                            operation,
+                            (selector, source),
+                            (callback, Some(_memory)),
+                            span,
+                        )
                     }
                 }
             }
@@ -415,7 +468,7 @@ impl Machine<'_> {
         let Type::Fun(input, output) = &signature else {
             return Err(invalid());
         };
-        if let Some(demand) = self.checked_core_demand(&callable, &signature, span)? {
+        if let Some(demand) = self.checked_core_demand(eval.p, &callable, &signature, span)? {
             let owner = self
                 .image
                 .code

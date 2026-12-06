@@ -52,6 +52,17 @@ pub(super) fn start_sort(
     descending: bool,
     span: Span,
 ) -> R<SortStep> {
+    start_row_sort(eval, selector, (signature, None), source, descending, span)
+}
+
+fn start_row_sort(
+    eval: &mut Eval<'_>,
+    selector: V,
+    (signature, signature_storage): (Type, Option<resources::MemoryReservation>),
+    source: V,
+    descending: bool,
+    span: Span,
+) -> R<SortStep> {
     let source = collection(source, span)?;
     if let Collection::Table(table) = &source {
         if let Some(result) =
@@ -66,7 +77,7 @@ pub(super) fn start_sort(
         pairs,
         selector,
         signature,
-        signature_storage: None,
+        signature_storage,
         next: 0,
         awaiting: None,
         descending,
@@ -195,39 +206,54 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified stable sort destination"))?;
         let signature = eval.type_at(&eval.p.node(*selector).ty, self.active.env);
-        // Match the native operation charge before collection admission or
-        // reserving the canonical full row/key buffer. Empty input still
-        // evaluates its selector expression, but never applies its value.
-        eval.tick(span)?;
-        if site.operation == CoreOp::ArrayGrade {
-            let V::Sequence(source) = source else {
-                return Err(invariant(span, "verified grade lost its sequence"));
-            };
-            let keys =
-                TrackedVec::try_with_capacity(source.len()).map_err(|why| error(span, why))?;
-            let next = GradePending {
-                source,
-                keys,
-                selector: selector_value,
-                signature,
-                signature_storage: None,
-                span,
-            }
-            .step(eval)?;
-            return self.advance_native(eval, destination, NativeFamily::Grade, next, None, span);
-        }
-        eval.record(Event::VmOwnedSort);
-        let descending = site.operation == CoreOp::SortDesc;
-        let next = sort_step(start_sort(
+        let (family, next) = prepare_sort(
             eval,
-            selector_value,
-            signature,
-            source,
-            descending,
+            site.operation,
+            (selector_value, source),
+            (signature, None),
             span,
-        )?);
-        self.advance_native(eval, destination, NativeFamily::Sort, next, None, span)
+        )?;
+        self.advance_native(eval, destination, family, next, None, span)
     }
+}
+
+pub(super) fn prepare_sort(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    (selector, source): (V, V),
+    (signature, signature_storage): (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<(NativeFamily, NativeStep)> {
+    // Charge before collection admission and the canonical row/key reserve.
+    // An empty collection never applies its selector.
+    eval.tick(span)?;
+    if operation == CoreOp::ArrayGrade {
+        let V::Sequence(source) = source else {
+            return Err(invariant(span, "verified grade lost its sequence"));
+        };
+        let keys = TrackedVec::try_with_capacity(source.len()).map_err(|why| error(span, why))?;
+        let next = GradePending {
+            source,
+            keys,
+            selector,
+            signature,
+            signature_storage,
+            span,
+        }
+        .step(eval)?;
+        return Ok((NativeFamily::Grade, next));
+    }
+    eval.record(Event::VmOwnedSort);
+    let descending = operation == CoreOp::SortDesc;
+    let next = sort_step(start_row_sort(
+        eval,
+        selector,
+        (signature, signature_storage),
+        source,
+        descending,
+        span,
+    )?);
+    Ok((NativeFamily::Sort, next))
 }
 
 #[cfg(all(test, not(feature = "vm-only-qualification")))]

@@ -33,52 +33,59 @@ impl JoinSite {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
-        let [left_key, right_key, rest @ ..] = call.operands() else {
-            return None;
-        };
-        let (left, right, tolerance) = match (operation, rest) {
-            (CoreOp::AsofJoin, [direction, tolerance, left, right])
-                if source.node(*direction).ty == Type::Prim(Prim::Z)
-                    && call.source_operation_matches(ir) =>
-            {
-                let Type::Optional(tolerance) = &source.node(*tolerance).ty else {
-                    return None;
-                };
-                (left, right, Some(tolerance))
-            }
-            (op, [left, right]) if op != CoreOp::AsofJoin => (left, right, None),
-            _ => return None,
-        };
-        let (
-            Type::Fun(left_in, left_out),
-            Type::Fun(right_in, right_out),
-            Type::Table(left),
-            Type::Table(right),
-            Type::Table(result),
-        ) = (
-            &source.node(*left_key).ty,
-            &source.node(*right_key).ty,
-            &source.node(*left).ty,
-            &source.node(*right).ty,
-            call.result(),
-        )
-        else {
-            return None;
-        };
         if !Self::supports(operation, true)
             || call.lift().is_some()
             || source.node(origin).callee_type.is_some()
-            || !equivalent_type(left_in, left)
-            || !equivalent_type(right_in, right)
-            || !equivalent_type(left_out, right_out)
-            || tolerance.is_some_and(|tolerance| {
-                !matches!(
-                    left_out.as_ref(),
-                    Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
-                ) || !equivalent_type(left_out, tolerance)
-            })
+            || operation == CoreOp::AsofJoin && !call.source_operation_matches(ir)
         {
             return None;
+        }
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        if !Self::checked_signature(operation, &inputs, call.result())
+            || !matches!(operation, CoreOp::SemiJoin | CoreOp::AntiJoin)
+                && call.schema() != source.instance_schema(call.result()).as_ref()
+        {
+            return None;
+        }
+        Some(Self { origin, operation })
+    }
+
+    pub(crate) fn checked_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+        if !Self::supports(operation, true) {
+            return false;
+        }
+        let (
+            [Type::Fun(left_in, left_out), Type::Fun(right_in, right_out), rest @ ..],
+            Type::Table(result),
+        ) = (inputs, output)
+        else {
+            return false;
+        };
+        let (left, right) = match (operation, rest) {
+            (
+                CoreOp::AsofJoin,
+                [Type::Prim(Prim::Z), Type::Optional(tolerance), Type::Table(left), Type::Table(right)],
+            ) if matches!(
+                left_out.as_ref(),
+                Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
+            ) && equivalent_type(left_out, tolerance) =>
+            {
+                (left, right)
+            }
+            (op, [Type::Table(left), Type::Table(right)]) if op != CoreOp::AsofJoin => {
+                (left, right)
+            }
+            _ => return false,
+        };
+        if !equivalent_type(left_in, left)
+            || !equivalent_type(right_in, right)
+            || !equivalent_type(left_out, right_out)
+        {
+            return false;
         }
         let row = if matches!(operation, CoreOp::SemiJoin | CoreOp::AntiJoin) {
             left.as_ref().clone()
@@ -98,15 +105,7 @@ impl JoinSite {
             };
             Type::Tuple(vec![left, right])
         };
-        if !equivalent_type(result, &row) {
-            return None;
-        }
-        if !matches!(operation, CoreOp::SemiJoin | CoreOp::AntiJoin)
-            && call.schema() != source.instance_schema(call.result()).as_ref()
-        {
-            return None;
-        }
-        Some(Self { origin, operation })
+        equivalent_type(result, &row)
     }
 }
 

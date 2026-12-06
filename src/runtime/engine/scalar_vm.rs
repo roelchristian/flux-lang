@@ -1252,6 +1252,7 @@ impl<'a> Machine<'a> {
             value = wide::guard_embedded(value).map_err(|why| error(span, why))?;
         }
         value = captura::instantiate_native_reference(
+            eval.p,
             value,
             || {
                 let ty = self.image.code.register_type(self.active.function, reg)?;

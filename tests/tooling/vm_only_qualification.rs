@@ -9,7 +9,7 @@ const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNOWNED: &str = r#"!^ =>
     ! print "before"
-    ! print (# [(@@ &?: ([1b], [1z])) (@@ &?: ([0b], [-2z]))])
+    ! print (# [(@@ &=: (&-:, [1z])) (@@ &=: (&-:, [-2z]))])
 "#;
 
 #[test]
@@ -106,6 +106,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/reduction-references.flx"),
                 0,
                 include_str!("../fixtures/consummatio/reduction-references.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/join-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/join-references.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/selection-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/selection-references.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/eager-control.flx"),

@@ -20,9 +20,34 @@ impl FilterSite {
         let [predicate, collection] = call.operands() else {
             return None;
         };
-        let collection = &source.node(*collection).ty;
-        let predicate = &source.node(*predicate).ty;
-        let mode = match (call.operation(), collection, predicate) {
+        if call.lift().is_some()
+            || source.node(origin).callee_type.is_some()
+            || call.operation() == CoreOp::DropNa
+                && (!strict
+                    || !matches!(&source.node(origin).evidence,
+                    Some(crate::core::operation::Operation::Builtin(name)) if name == "df.dropna"))
+        {
+            return None;
+        }
+        let mode = Self::checked_signature(
+            call.operation(),
+            &source.node(*predicate).ty,
+            &source.node(*collection).ty,
+            call.result(),
+        )?;
+        Some(Self { origin, mode })
+    }
+
+    pub(crate) fn checked_signature(
+        operation: CoreOp,
+        predicate: &Type,
+        collection: &Type,
+        result: &Type,
+    ) -> Option<FilterMode> {
+        if !equivalent_type(collection, result) {
+            return None;
+        }
+        let mode = match (operation, collection, predicate) {
             (CoreOp::Filter, Type::Seq(item) | Type::Table(item), Type::Fun(input, output))
                 if equivalent_type(input, item) && **output == Type::Prim(Prim::B) =>
             {
@@ -34,20 +59,13 @@ impl FilterSite {
                 FilterMode::Mask
             }
             (CoreOp::DropNa, Type::Table(row), Type::Fun(input, output))
-                if strict
-                    && equivalent_type(input, row)
-                    && matches!(output.as_ref(), Type::Optional(_))
-                    && matches!(&source.node(origin).evidence,
-                        Some(crate::core::operation::Operation::Builtin(name)) if name == "df.dropna") =>
+                if equivalent_type(input, row) && matches!(output.as_ref(), Type::Optional(_)) =>
             {
                 FilterMode::DropNa
             }
             _ => return None,
         };
-        (call.lift().is_none()
-            && source.node(origin).callee_type.is_none()
-            && equivalent_type(collection, call.result()))
-        .then_some(Self { origin, mode })
+        Some(mode)
     }
 
     pub(crate) fn operation(self) -> CoreOp {

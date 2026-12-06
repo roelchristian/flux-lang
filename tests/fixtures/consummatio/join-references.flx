@@ -1,0 +1,16 @@
+<< df
+left_key(row:.{t:z, left:s}):z := .t row
+right_key(row:.{right:s, t:z}):z := .t row
+left := #: .{t := [2z 4z], left := ["x" "y"]}
+right := #: .{right := ["a" "b" "c"], t := [1z 2z 2z]}
+inner := @ &*= &left_key
+left_mode := @ (@ &*? &left_key) &right_key
+paired := @@ inner (&right_key, left, right)
+!^ =>
+    ! print paired
+    ! print (@@ left_mode (left, right))
+    ! print (# (@@ &df.right (&left_key, &right_key, left, right)))
+    ! print (# (@@ &df.full (&left_key, &right_key, left, right)))
+    ! print (@@ &df.semi (&left_key, &right_key, left, right))
+    ! print (@@ &df.anti (&left_key, &right_key, left, right))
+    ! print (@@ &df.asof (&left_key, &right_key, -1z, ?1 1z, left, right))
