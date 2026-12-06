@@ -10,7 +10,7 @@ const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
 const REPL_UNOWNED_EAGER: &[u8] = concat!(
-    include_str!("../fixtures/consummatio/unowned-extend-initializer.flx"),
+    include_str!("../fixtures/consummatio/unowned-transpose-initializer.flx"),
     "collection\n:quit\n",
 )
 .as_bytes();
@@ -355,7 +355,7 @@ fn repl_distinguishes_owned_startup_from_unsupported_eager_work() {
             assert_eq!(record["backend"], "mixed");
             assert_eq!(record["reference_eval_entries"], 3);
         } else {
-            // First-class table extension has no executable body in Preview.
+            // First-class sequence transpose has no executable body in Preview.
             assert_eq!(record["backend"], "hir");
             assert!(record["reference_eval_entries"].as_u64().unwrap() > 3);
         }

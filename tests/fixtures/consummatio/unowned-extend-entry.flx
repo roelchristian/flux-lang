@@ -1,4 +1,0 @@
-<< df
-!^ =>
-    ! print "before"
-    ! print (# (@@ &df.extend (.{label := ["a" "b"]}, #[.{id := 1z} .{id := 2z}])))
