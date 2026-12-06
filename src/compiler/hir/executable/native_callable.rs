@@ -543,6 +543,88 @@ mod tests {
     use crate::types::NominalId;
 
     #[test]
+    fn stored_residual_table_constructor_requires_the_exact_declaration() {
+        let syntax =
+            crate::parser::parse("materialize:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:\n")
+                .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let definition = &program.groups[0][0];
+        assert!(NativeCallableContract::stored_open_reference(
+            program, definition
+        ));
+
+        let mut forged = definition.clone();
+        forged
+            .scheme
+            .row_lacks
+            .values_mut()
+            .next()
+            .unwrap()
+            .insert("other".into());
+        assert!(!NativeCallableContract::stored_open_reference(
+            program, &forged
+        ));
+
+        let mut forged = program.clone();
+        forged.arena[definition.body.0].table_schema = Some(std::rc::Rc::new(
+            crate::hir::TableSchema::Positional(vec![]),
+        ));
+        assert!(!NativeCallableContract::stored_open_reference(
+            &forged, definition
+        ));
+    }
+
+    #[test]
+    fn stored_residual_native_capture_cannot_be_substituted_with_an_ordinary_reference() {
+        let syntax = crate::parser::parse(
+            "materialize:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:\n\
+             !^ =>\n    ! print (@ materialize [.{id := 1z, note := \"a\"}])\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::complete_startup(ir).expect("stored open constructor startup");
+        verify::module(ir, &image).unwrap();
+        let capture = image
+            .code
+            .iter_mut()
+            .find(|located| {
+                matches!(
+                    located.op,
+                    Instruction::Capture(Capture::NativeTemplate { .. })
+                )
+            })
+            .unwrap();
+        let Instruction::Capture(Capture::NativeTemplate { dest }) = capture.op else {
+            unreachable!()
+        };
+        capture.op = Instruction::Capture(Capture::Native { dest });
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
+    fn returned_native_template_requires_independent_future_formals() {
+        for (signature, future) in [
+            ("[.{tag:s, | ~s}] -> #.{tag:s, | ~s}", true),
+            ("[.{id:z, | ~r}] -> #.{id:z, | ~r}", false),
+        ] {
+            let syntax = crate::parser::parse(&format!(
+                "builder(rows:#.{{id:z, | ~r}}):{signature} := & #:\n"
+            ))
+            .unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let program = prepared.hir();
+            let definition = &program.groups[0][0];
+            assert_eq!(
+                NativeCallableContract::open_reference(program, definition),
+                future
+            );
+        }
+    }
+
+    #[test]
     fn stored_lifted_math_requires_the_exact_output_carrier_and_leaf() {
         let real = Type::Prim(Prim::R);
         let values = Type::dense_array(real.clone());

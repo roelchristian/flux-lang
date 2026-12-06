@@ -797,4 +797,80 @@ unrelated(rows:#.{x:z, | ~r}):n -> n := \cap -> cap
             assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         }
     }
+
+    #[test]
+    fn a_future_row_is_captured_from_the_callee_that_receives_its_formal() {
+        let source = r#"<< df
+build(left:#.{x:z, | ~r}):#.{y:s, | ~s} -> n -> n :=
+    \incoming -> \cap -> # (@@ &df.cross (left, @ (@ &df.take cap) incoming))
+!^ =>
+    ! print (@ (@ (build #[.{x := 1z, note := "a"}]) #[.{y := "ok", flag := 1b}]) 1n)
+"#;
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let program = ir.program();
+        let definition = &program.groups[0][0];
+        let ExprKind::Closure { body: incoming, .. } = program.node(definition.body).kind else {
+            panic!("expected the future row's callable");
+        };
+        let ExprKind::Closure {
+            body: consuming, ..
+        } = program.node(incoming).kind
+        else {
+            panic!("expected the inner callable that consumes both rows");
+        };
+        let (&future, excludes) = definition
+            .scheme
+            .row_lacks
+            .iter()
+            .find(|(_, excludes)| excludes.contains("y"))
+            .unwrap();
+        let scopes = |program| {
+            EvidenceScopes::derive(program, &captura::CapturaBindings::new(program, true)).unwrap()
+        };
+        let evidence = scopes(program);
+        assert!(evidence.row_exclusions(definition.body, future).is_none());
+        assert_eq!(evidence.row_exclusions(incoming, future), Some(excludes));
+        let admit = || lower::actions_with_seeded_choices(ir).expect("future row is witnessed");
+        let image = admit();
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let index = image
+            .functions
+            .iter()
+            .position(|f| f.origin == Origin::Anonymous(incoming))
+            .unwrap();
+        let selected = image.functions[index]
+            .inherited
+            .iter()
+            .position(|capture| capture.variable == future)
+            .unwrap();
+        assert_eq!(
+            image.functions[index].inherited[selected],
+            TypeEvidenceCapture {
+                owner: incoming,
+                variable: future,
+                kind: TypeEvidenceKind::Row
+            },
+        );
+        assert!(evidence
+            .inherited(consuming, true, true)
+            .unwrap()
+            .iter()
+            .any(
+                |capture| capture.owner == definition.body && capture.kind == TypeEvidenceKind::Row
+            ));
+        let mut forged = admit();
+        forged.functions[index].inherited[selected].owner = definition.body;
+        assert!(verify::module_with_seeded_choices(ir, &forged).is_err());
+
+        let mut forged = program.clone();
+        forged.groups[0][0]
+            .scheme
+            .row_lacks
+            .get_mut(&future)
+            .unwrap()
+            .insert("unwitnessed".into());
+        assert!(scopes(&forged).row_exclusions(incoming, future).is_none());
+    }
 }

@@ -139,6 +139,117 @@ fn native_numeric_aliases_accept_renaming_and_reject_incompatible_instances() {
 }
 
 #[test]
+fn residual_native_template_requires_its_verified_origin_and_one_consistent_row() {
+    use super::{
+        captura::{checked_native_core_callable, instantiate_native_reference},
+        *,
+    };
+    use crate::{
+        hir::TableSchema,
+        hir_eval::value::{function, native_template, CallableOrigin},
+        types::Row,
+    };
+
+    let syntax = parser::parse(
+        "materialize:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:\n\
+         other:[.{tag:s, | ~r}] -> #.{tag:s, | ~r} := & #:\n\
+         !^ =>\n    ! print 0n\n",
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let program = prepared.hir();
+    let mut origins = program
+        .arena
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            matches!(
+                node.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::TableFrom))
+            )
+            .then_some(ExprId(index))
+        });
+    let origin = origins.next().unwrap();
+    let foreign = origins.next().unwrap();
+    let node = program.node(origin);
+    let z = Type::Prim(Prim::Z);
+    let s = Type::Prim(Prim::S);
+    let row = |fields: &[(&str, &Type)], tail| {
+        Type::Record(Row {
+            fields: fields
+                .iter()
+                .map(|(name, ty)| ((*name).into(), (*ty).clone()))
+                .collect(),
+            tail,
+        })
+    };
+    let signature = |input, output| {
+        Type::Fun(
+            Box::new(Type::Seq(Box::new(input))),
+            Box::new(Type::Table(Box::new(output))),
+        )
+    };
+    let retained_row = row(&[("id", &z), ("note", &s)], Some(u32::MAX - 1));
+    let retained = signature(retained_row.clone(), retained_row);
+    let concrete = signature(
+        row(&[("id", &z), ("note", &s)], None),
+        row(&[("note", &s), ("id", &z)], None),
+    );
+    let instantiate = |value, ty: &Type| {
+        instantiate_native_reference(program, value, || Some(ty.clone()), Span::default())
+    };
+    let template = |op, source, schema| native_template(op, node.ty.clone(), schema, source);
+    let value = template(CoreOp::TableFrom, origin, None);
+    let symbolic = instantiate(value.clone(), &retained)
+        .map_err(Control::into_error)
+        .unwrap();
+    assert!(matches!(&symbolic, V::Fun(fun) if matches!(fun.origin,
+        CallableOrigin::NativeTemplate(source) if source == origin)));
+    let alias = Eval::specialize_result(symbolic, retained);
+    let closed = instantiate(alias.clone(), &concrete)
+        .map_err(Control::into_error)
+        .unwrap();
+    let expected = TableSchema::Named(vec![("note".into(), s.clone()), ("id".into(), z.clone())]);
+    assert!(
+        matches!(&closed, V::Fun(fun) if matches!((&fun.origin, &fun.code),
+        (CallableOrigin::None, Function::Core(CoreOp::TableFrom, ty, Some(layout)))
+        if *ty == concrete && layout.as_ref() == &expected))
+    );
+    assert!(
+        checked_native_core_callable(Some(program), &closed, &concrete, Span::default()).is_ok()
+    );
+
+    for forged in [
+        template(CoreOp::TableFrom, foreign, None),
+        template(CoreOp::TableFrom, ExprId(usize::MAX), None),
+        template(CoreOp::Rows, origin, None),
+        template(CoreOp::TableFrom, origin, Some(Rc::new(expected))),
+    ] {
+        assert!(instantiate(forged, &concrete).is_err());
+    }
+    let repeated_mismatch = signature(
+        row(&[("id", &z), ("note", &s)], None),
+        row(&[("id", &z), ("other", &s)], None),
+    );
+    assert!(instantiate(value, &repeated_mismatch).is_err());
+    let missing_alias_field = row(&[("id", &z)], None);
+    assert!(instantiate(
+        alias,
+        &signature(missing_alias_field.clone(), missing_alias_field)
+    )
+    .is_err());
+
+    let unverified = function(Function::Core(CoreOp::TableFrom, node.ty.clone(), None));
+    let unverified = instantiate(unverified, &concrete)
+        .map_err(Control::into_error)
+        .unwrap();
+    assert!(
+        checked_native_core_callable(Some(program), &unverified, &concrete, Span::default())
+            .is_err()
+    );
+}
+
+#[test]
 fn native_math_reference_failures_keep_the_authored_scope_and_output() {
     for (source, expected, at) in [
         (
