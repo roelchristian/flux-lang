@@ -847,6 +847,63 @@ describe(table:#.{amount:?~a,label:s}) := df.describe table
 }
 
 #[test]
+fn first_class_table_inspectors_specialize_startup_templates() {
+    compare_instances(
+        r#"
+<< df
+schema_of := &df.schema
+describe := &df.describe
+rows := #[.{amount := ?1 2z,label := "left"} .{amount := ?0,label := "right"} .{amount := ?1 5z,label := "last"}]
+summary := @ describe rows
+empty:#.{note:?s} := #[]
+!^ =>
+    ! print summary
+    ! print (@ schema_of rows)
+    ! print (@ describe empty)
+    ! print (@: schema_of [#[(1z, "a")] #[(3z, "b")]])
+"#,
+        b"#[{column := amount; type := ?z; rows := 3; missing := 1; mean := ?1 7/2} {column := label; type := s; rows := 3; missing := 0; mean := ?0}]\n\
+[(amount, ?z) (label, s)]\n\
+#[{column := note; type := ?s; rows := 0; missing := 0; mean := ?0}]\n\
+[[(1, z) (2, s)] [(1, z) (2, s)]]\n",
+    );
+}
+
+#[test]
+fn first_class_table_inspectors_recheck_exact_results_and_schema() {
+    let syntax = parser::parse("<< df\ninspect := &df.schema\ndescribe := &df.describe\n").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let admits = |operation, signature: &Type, layout: Option<&crate::hir::TableSchema>| {
+        NativeCallableContract::admit_reference(Some(source), operation, signature, layout, true)
+            == Some(NativeCallableContract::ValueTransport)
+    };
+    let mut references = 0;
+    for node in &source.arena {
+        let ExprKind::Reference(Target::Builtin(
+            operation @ (CoreOp::TableDescribeInfo | CoreOp::TableSchemaInfo),
+        )) = node.kind
+        else {
+            continue;
+        };
+        references += 1;
+        let layout = node.table_schema.as_deref();
+        assert!(admits(operation, &node.ty, layout));
+        let Type::Fun(input, _) = &node.ty else {
+            panic!("expected a unary table inspector");
+        };
+        let wrong = Type::Fun(input.clone(), Box::new(Type::Prim(Prim::N)));
+        assert!(!admits(operation, &wrong, layout));
+        let foreign = crate::hir::TableSchema::Positional(vec![Type::Prim(Prim::S)]);
+        assert!(!admits(operation, &node.ty, Some(&foreign)));
+        if operation == CoreOp::TableDescribeInfo {
+            assert!(!admits(operation, &node.ty, None));
+        }
+    }
+    assert_eq!(references, 2);
+}
+
+#[test]
 fn table_describe_rejects_a_forged_result_or_schema() {
     let syntax =
         parser::parse("<< df\n!^ =>\n    ! print (df.describe #[.{amount := ?1 2z}])").unwrap();

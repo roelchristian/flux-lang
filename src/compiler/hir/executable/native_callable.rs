@@ -85,6 +85,9 @@ impl NativeCallableContract {
                     operation, &inputs, output,
                 ),
             ),
+            CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo => Some(
+                super::super::kernel_call::table_inspector_signature(operation, &inputs, output),
+            ),
             CoreOp::RecThen | CoreOp::RecGet | CoreOp::RecSet | CoreOp::RecPreview => Some(
                 record_transport_signature(program, operation, &inputs, output, template),
             ),
@@ -171,6 +174,10 @@ impl NativeCallableContract {
             Self::Leaf if matches!(operation, CoreOp::TableDistinct | CoreOp::TableUnion) => {
                 schema.is_some() && layout().as_deref() == schema
             }
+            Self::ValueTransport if operation == CoreOp::TableDescribeInfo => {
+                schema.is_some() && layout().as_deref() == schema
+            }
+            Self::ValueTransport if operation == CoreOp::TableSchemaInfo => schema.is_none(),
             Self::InertHostAction
                 if matches!(
                     operation,
