@@ -1,5 +1,0 @@
-<< df
-step(xs:#.{id:~a}):n := # (@@ &df.cross (xs, #[.{label := "a"} .{label := "b"}]))
-!^ =>
-    ! print "before"
-    ! print (step #[.{id := 1z}])

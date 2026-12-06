@@ -1,0 +1,5 @@
+<< df
+step(xs:#~a):n | eq ~a := # (@@ &df.union (xs,xs))
+!^ =>
+    ! print "before"
+    ! print (step #[.{id := 1z} .{id := 2z}])
