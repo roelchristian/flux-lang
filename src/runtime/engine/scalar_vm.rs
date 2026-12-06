@@ -341,16 +341,18 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
 pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option<Images>> {
     let ir = ExecutionIr::from_prepared(program);
     let root = ExecutableModule::admit(ir).map_err(Control::Fatal)?;
-    let scoped = program.arena.iter().any(|node| match &node.kind {
-        crate::hir::ExprKind::Closure { .. }
-        | crate::hir::ExprKind::Match { .. }
-        | crate::hir::ExprKind::Recover { .. } => true,
-        crate::hir::ExprKind::Block { steps, .. }
-        | crate::hir::ExprKind::Fallible { steps, .. } => steps
-            .iter()
-            .any(|step| matches!(step, crate::hir::Step::Define(def) if !def.formals.is_empty())),
-        _ => false,
-    });
+    let scoped = || {
+        program.arena.iter().any(|node| match &node.kind {
+            crate::hir::ExprKind::Closure { .. }
+            | crate::hir::ExprKind::Match { .. }
+            | crate::hir::ExprKind::Recover { .. } => true,
+            crate::hir::ExprKind::Block { steps, .. }
+            | crate::hir::ExprKind::Fallible { steps, .. } => steps.iter().any(
+                |step| matches!(step, crate::hir::Step::Define(def) if !def.formals.is_empty()),
+            ),
+            _ => false,
+        })
+    };
     let needs_startup = program
         .groups
         .iter()
@@ -359,12 +361,18 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
         && root
             .as_ref()
             .is_none_or(|image| !image.closed_scalar_startup());
-    let islands = if root.is_none() || scoped || needs_startup {
-        let explicit_startup = if needs_startup && backend == ExecutionBackend::Vm {
-            let complete = ExecutableModule::admit_complete_startup(ir).map_err(Control::Fatal)?;
-            if complete.is_some() {
-                complete
-            } else if let Some(stream) =
+    let explicit_startup = needs_startup && backend == ExecutionBackend::Vm;
+    let complete = if explicit_startup {
+        ExecutableModule::admit_complete_startup_plan(ir).map_err(Control::Fatal)?
+    } else {
+        None
+    };
+    let (islands, selection) = if let Some(complete) = complete {
+        let (image, selection) = complete.select(ir, root.as_ref()).map_err(Control::Fatal)?;
+        (Some(image), selection)
+    } else {
+        let islands = if explicit_startup {
+            if let Some(stream) =
                 ExecutableModule::admit_stream_startup_islands(ir).map_err(Control::Fatal)?
             {
                 Some(stream)
@@ -376,22 +384,22 @@ pub(super) fn admit(program: &HirProgram, backend: ExecutionBackend) -> R<Option
                 ExecutableModule::admit_closed_data_islands(ir).map_err(Control::Fatal)?
             {
                 Some(data)
-            } else {
+            } else if let Some(rows) =
                 ExecutableModule::admit_literal_rows_islands(ir).map_err(Control::Fatal)?
+            {
+                Some(rows)
+            } else {
+                ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
             }
+        } else if root.is_none() || needs_startup || scoped() {
+            ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
         } else {
             None
         };
-        if explicit_startup.is_some() {
-            explicit_startup
-        } else {
-            ExecutableModule::admit_islands(ir).map_err(Control::Fatal)?
-        }
-    } else {
-        None
+        let selection = ownership::select_startup(ir, [root.as_ref(), islands.as_ref()])
+            .map_err(Control::Fatal)?;
+        (islands, selection)
     };
-    let selection =
-        ownership::select_startup(ir, [root.as_ref(), islands.as_ref()]).map_err(Control::Fatal)?;
     let actions = if root
         .as_ref()
         .is_some_and(|image| image.closed_root_action().is_some())

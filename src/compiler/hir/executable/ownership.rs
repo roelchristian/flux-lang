@@ -627,6 +627,48 @@ impl OperandWindow {
     }
 }
 
+/// Retain the complete island with the schedule proved for that exact image.
+pub(crate) struct StartupIsland {
+    image: ExecutableModule,
+    plan: VerifiedStartup,
+}
+
+impl StartupIsland {
+    pub(super) fn checked(
+        ir: ExecutionIr<'_>,
+        image: ExecutableModule,
+    ) -> Result<Option<Self>, Error> {
+        Ok(VerifiedStartup::claim(ir, &image)?.map(|plan| Self { image, plan }))
+    }
+
+    pub(crate) fn select(
+        self,
+        ir: ExecutionIr<'_>,
+        full: Option<&ExecutableModule>,
+    ) -> Result<(ExecutableModule, StartupSelection), Error> {
+        let full_plan = match full {
+            Some(image) => VerifiedStartup::claim(ir, image)?,
+            None => None,
+        };
+        let (region, plan) = match full_plan {
+            Some(plan) => (Region::Full, plan),
+            None => (Region::Island, self.plan),
+        };
+        Ok((
+            self.image,
+            StartupSelection {
+                owner: StartupOwner::Verified(region),
+                plan: Some(plan),
+            },
+        ))
+    }
+
+    #[cfg(test)]
+    pub(super) fn into_image(self) -> ExecutableModule {
+        self.image
+    }
+}
+
 pub(crate) struct StartupSelection {
     owner: StartupOwner,
     plan: Option<VerifiedStartup>,
@@ -827,8 +869,8 @@ fn verify_ingress(
     let mut expected_startup = None;
     for region in Region::ORDER {
         if let Some(image) = images[region.slot()] {
-            if VerifiedStartup::claim(ir, image)?.is_some() {
-                expected_startup = Some(region);
+            if let Some(plan) = VerifiedStartup::claim(ir, image)? {
+                expected_startup = Some((region, plan));
                 break;
             }
         }
@@ -837,27 +879,26 @@ fn verify_ingress(
         StartupOwner::Verified(region) => Some(region),
         _ => None,
     };
-    if startup.is_some() != expected_startup.is_some() || claimed_startup != expected_startup {
+    if startup.is_some() != expected_startup.is_some()
+        || claimed_startup != expected_startup.as_ref().map(|(region, _)| *region)
+    {
         return Err(diagnose(
             Span::default(),
             "missing or ineligible startup claim",
         ));
     }
-    match (ingress.startup, startup, first_eager) {
+    match (ingress.startup, startup, first_eager, expected_startup) {
         (
-            StartupOwner::Verified(region @ (Region::Full | Region::Island)),
+            StartupOwner::Verified(Region::Full | Region::Island),
             Some(schedule),
             Some(_),
+            Some((_, expected)),
         )
-        | (StartupOwner::Verified(region @ Region::Action), Some(schedule), None) => {
-            schedule.verify_attachment(
-                ir,
-                images[region.slot()]
-                    .ok_or_else(|| diagnose(Span::default(), "missing startup image"))?,
-            )?;
+        | (StartupOwner::Verified(Region::Action), Some(schedule), None, Some((_, expected))) => {
+            schedule.verify_selected_plan(&expected)?;
         }
-        (StartupOwner::NoInitializers, None, None) => {}
-        (StartupOwner::Reference(source), None, Some(first)) if source == first.body => {}
+        (StartupOwner::NoInitializers, None, None, None) => {}
+        (StartupOwner::Reference(source), None, Some(first), None) if source == first.body => {}
         _ => return Err(diagnose(Span::default(), "incorrect startup region owner")),
     }
     Ok(())
@@ -914,6 +955,52 @@ last := step 5n
         let ir = prepared.execution_ir();
         let image = ExecutableModule::admit(ir).unwrap().expect("full image");
         run(ir, &image);
+    }
+
+    #[test]
+    fn complete_startup_retains_its_plan_and_respects_full_image_priority() {
+        with_scalar(|ir, full| {
+            let candidate = ExecutableModule::admit_complete_startup_plan(ir)
+                .unwrap()
+                .unwrap();
+            let (island, selection) = candidate.select(ir, Some(full)).unwrap();
+            let physical = [Some(full), Some(&island), None];
+            let selected = assemble_with_startup(ir, physical, selection).unwrap();
+            assert_eq!(
+                selected.ingress.startup,
+                StartupOwner::Verified(Region::Full)
+            );
+        });
+    }
+
+    #[test]
+    fn ingress_rejects_a_startup_plan_from_another_admission() {
+        with_scalar(|ir, _| {
+            let candidate = ExecutableModule::admit_complete_startup_plan(ir)
+                .unwrap()
+                .unwrap();
+            let (island, selection) = candidate.select(ir, None).unwrap();
+            let selected =
+                assemble_with_startup(ir, [None, Some(&island), None], selection).unwrap();
+            assert_eq!(
+                selected.ingress.startup,
+                StartupOwner::Verified(Region::Island)
+            );
+
+            let syntax = crate::parser::parse(SCALAR).unwrap();
+            let foreign = prepare(&syntax, Mode::Script).unwrap();
+            let foreign_ir = foreign.execution_ir();
+            let foreign_island = ExecutableModule::admit_complete_startup(foreign_ir)
+                .unwrap()
+                .unwrap();
+            assert!(verify_ingress(
+                foreign_ir,
+                &[None, Some(&foreign_island), None],
+                selected.ingress,
+                selected.startup.as_ref(),
+            )
+            .is_err());
+        });
     }
 
     #[test]
