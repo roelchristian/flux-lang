@@ -971,14 +971,7 @@ impl<'a> Verify<'a> {
             return None;
         }
         if self.image.generic_calls()
-            && signature_variables(ty).iter().any(|id| {
-                !frame.info.variables.contains(id)
-                    && !frame
-                        .info
-                        .inherited
-                        .iter()
-                        .any(|capture| capture.variable == *id)
-            })
+            && !available_signature_evidence(ty, &frame.info.variables, &frame.info.inherited)
             && !local_template
             && !startup::initializer_template_register(self.source, frame.owner.origin, ty)
         {
@@ -988,12 +981,11 @@ impl<'a> Verify<'a> {
             return scalar(ty).or_else(|| match ty {
                 Type::Never => Some(Ty::Never),
                 Type::Var(id)
-                    if frame.info.variables.contains(id)
-                        || frame
-                            .info
-                            .inherited
-                            .iter()
-                            .any(|capture| capture.variable == *id) =>
+                    if available_signature_evidence(
+                        ty,
+                        &frame.info.variables,
+                        &frame.info.inherited,
+                    ) =>
                 {
                     Some(Ty::Variable(*id))
                 }
@@ -1107,6 +1099,7 @@ impl<'a> Verify<'a> {
                             owner.origin,
                             Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
                         ),
+                        self.strict_action_claims || self.image.complete_callables,
                     )
                 })
                 .unwrap_or_else(|| Some(Vec::new()))
