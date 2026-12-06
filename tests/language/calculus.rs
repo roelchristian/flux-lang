@@ -271,19 +271,7 @@ fn delayed_division_does_not_move_its_runtime_failure_before_previous_effects() 
 
 #[test]
 fn tacit_composition_keeps_scalar_schemes_and_legacy_sequence_default() {
-    let source = r#"<< "math"
-square/1 => * . .
-cube/1 => * . square
-sumsq/1 => +/ (@: square)
-norm/1 => math.sqrt sumsq
-dense_sumsq/1 : array[r] -> array[r] => +/ (@: square)
-dense_norm/1 => math.sqrt dense_sumsq
-
-!^ =>
-    ! print (cube 2n, cube -2z, cube 0.5q, cube 1.2d, cube 2r)
-    ! print (norm [3z 4z], norm [3r 4r])
-    ! print dense_norm form [1n 2n] [3r 4r]
-"#;
+    let source = include_str!("../fixtures/consummatio/tacit-norm.flx");
     accepts(source, "(8, -8, 1/8, 1.728, 8)\n(5, 5)\narray [1] [5]\n");
 
     let parsed = flux_lang::parser::parse(source).unwrap();

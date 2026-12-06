@@ -1,0 +1,15 @@
+square/1 => * . .
+sumsq/1 => +/ (@: square)
+prod/1 => */
+factory(a: z): [z] -> z := \ xs -> + a (+/ xs)
+saved_sum := &+/
+saved_product := &*/
+exact_sum : [z] -> z := &+/
+
+!^ =>
+    blank: [q] := []
+    ! print (sumsq [2n 3n], sumsq [0.5q 0.25q], sumsq [1.2d -2d])
+    ! print (sumsq blank, prod blank, prod [-2z 4z 3z])
+    ! print (@ saved_sum [1z 2z], @ saved_sum [0.5q 0.25q])
+    ! print (@ saved_product [3n 4n], @ saved_product [0.5q 0.25q])
+    ! print (@ exact_sum [1z 2z 3z], @ (factory 5z) [1z 2z 3z])

@@ -1928,6 +1928,95 @@ fn dictionary_equality_checks_rigid_types_and_the_eq_capability() {
     .is_none());
 }
 
+#[test]
+fn constrained_reductions_keep_numeric_domains_across_calls_and_references() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/tacit-norm.flx"),
+        b"(8, -8, 1/8, 1.728, 8)\n(5, 5)\narray [1] [5]\n",
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/constrained-reductions.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/constrained-reductions.stdout"),
+    );
+}
+
+#[test]
+fn numeric_templates_require_lexical_num_and_the_exact_checked_result() {
+    use super::super::NativeKernelSite;
+    let syntax = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/tacit-norm.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let generic_sum = source
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(node.ty, Type::Var(_))
+                && matches!(node.kind, ExprKind::Call(Target::Builtin(CoreOp::Sum), _))
+        })
+        .map(ExprId)
+        .unwrap();
+    let generic_sqrt = source
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(&node.kind, ExprKind::Call(Target::Builtin(CoreOp::Sqrt), items)
+                if matches!(source.node(items[0]).ty, Type::Var(_)))
+        })
+        .map(ExprId)
+        .unwrap();
+
+    assert!(
+        NativeKernelSite::admit_numeric_reduction_template(ir, generic_sum, |_| true).is_some()
+    );
+    assert!(
+        NativeKernelSite::admit_numeric_reduction_template(ir, generic_sum, |_| false).is_none()
+    );
+    assert!(NativeKernelSite::admit_numeric_math_template(ir, generic_sqrt, |_| true).is_some());
+    assert!(NativeKernelSite::admit_numeric_math_template(ir, generic_sqrt, |_| false).is_none());
+
+    let mut forged = source.clone();
+    forged.arena[generic_sum.0].ty = Type::Prim(Prim::B);
+    forged.arena[generic_sqrt.0].ty = Type::Prim(Prim::B);
+    let forged = ExecutionIr::from_prepared(&forged);
+    assert!(
+        NativeKernelSite::admit_numeric_reduction_template(forged, generic_sum, |_| true).is_none()
+    );
+    assert!(
+        NativeKernelSite::admit_numeric_math_template(forged, generic_sqrt, |_| true).is_none()
+    );
+}
+
+#[test]
+fn stored_numeric_reductions_require_num_on_the_retained_item() {
+    let syntax = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/constrained-reductions.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let saved = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| {
+            def.formals.is_empty()
+                && !def.scheme.constraints.is_empty()
+                && matches!(
+                    source.node(def.body).kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::Sum))
+                )
+        })
+        .unwrap();
+    assert!(scalar_evidence::value_definition(source, saved));
+    let mut forged = saved.clone();
+    forged.scheme.constraints[0].class = crate::types::Class::Ord;
+    assert!(!scalar_evidence::value_definition(source, &forged));
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

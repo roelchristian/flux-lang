@@ -7,8 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str =
-    include_str!("../fixtures/consummatio/unowned-tacit-numeric-aggregation-root.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-shorthand-keyed-sort-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -114,6 +113,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/nominal-record-updates.flx"),
                 0,
                 "(4, 9, 10, kept)\n(12, 4)\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/tacit-norm.flx"),
+                0,
+                "(8, -8, 1/8, 1.728, 8)\n(5, 5)\narray [1] [5]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/constrained-reductions.flx"),
+                0,
+                include_str!("../fixtures/consummatio/constrained-reductions.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/action-stream-fold-callback.flx"),

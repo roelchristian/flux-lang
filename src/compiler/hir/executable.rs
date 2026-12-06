@@ -2005,9 +2005,11 @@ impl ExecutableModule {
             })
             .or_else(|| {
                 let (scopes, body) = lexical.filter(|_| strict || self.complete_callables)?;
-                super::NativeKernelSite::admit_dense_sum_template(ir, source, |head| {
-                    scopes.scalar_permits(body, head, crate::types::Class::Num)
-                })
+                let numeric = |head| scopes.scalar_permits(body, head, crate::types::Class::Num);
+                super::NativeKernelSite::admit_numeric_reduction_template(ir, source, numeric)
+                    .or_else(|| {
+                        super::NativeKernelSite::admit_numeric_math_template(ir, source, numeric)
+                    })
             })
             .or_else(|| {
                 if !(strict || self.complete_callables) {

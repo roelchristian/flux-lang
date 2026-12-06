@@ -615,19 +615,33 @@ impl NativeKernelSite {
         Some(site)
     }
 
-    pub(super) fn admit_dense_sum_template(
+    pub(super) fn admit_numeric_reduction_template(
         ir: ExecutionIr<'_>,
         origin: ExprId,
         numeric: impl FnOnce(u32) -> bool,
     ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
-        if !matches!(
-            call.operation(),
-            CoreOp::ArraySumAxis | CoreOp::ArraySumAxes
-        ) {
-            return None;
-        }
-        let Type::Var(element) = call.result().array_element()? else {
+        let element = match call.operation() {
+            CoreOp::ArraySumAxis | CoreOp::ArraySumAxes => call.result().array_element()?,
+            CoreOp::Sum | CoreOp::Product => {
+                let [input] = call.operands() else {
+                    return None;
+                };
+                let Type::Seq(item) = &ir.program().node(*input).ty else {
+                    return None;
+                };
+                if item.as_ref() != call.result()
+                    || call.lift().is_some()
+                    || call.schema().is_some()
+                    || !call.source_operation_matches(ir)
+                {
+                    return None;
+                }
+                item.as_ref()
+            }
+            _ => return None,
+        };
+        let Type::Var(element) = element else {
             return None;
         };
         if !numeric(*element) {
@@ -636,6 +650,52 @@ impl NativeKernelSite {
         let mut site = Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality)?;
         site.family = KernelFamily::CollectionTemplate;
         Some(site)
+    }
+
+    pub(super) fn admit_numeric_math_template(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        numeric: impl Fn(u32) -> bool,
+    ) -> Option<Self> {
+        use crate::builtins::{Availability, Effect, Shape};
+
+        let call = ir.kernel_call(origin)?;
+        let operation = call.operation();
+        let spec = crate::builtins::for_operation(operation)?;
+        if !spec.callback_free_math()
+            || spec.shape != Shape::Elementwise
+            || spec.availability != Availability::Runtime
+            || spec.effect != Effect::Pure
+            || spec.arity != call.operands().len()
+            || !matches!(call.lift(), None | Some(LiftMode::Scalar))
+            || call.source.callee_type.is_some()
+            || call.schema().is_some()
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let source = ir.program();
+        let inputs: Vec<_> = call
+            .operands()
+            .iter()
+            .map(|id| &source.node(*id).ty)
+            .collect();
+        if !inputs.iter().any(|ty| matches!(ty, Type::Var(_)))
+            || !inputs.iter().all(|ty| match ty {
+                Type::Var(id) => numeric(*id),
+                Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R) => true,
+                _ => false,
+            })
+        {
+            return None;
+        }
+        super::validate::mathesis_signature(spec, &inputs, call.result(), call.span())
+            .is_ok()
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::CollectionTemplate,
+            })
     }
 
     fn admit_leaf_in_domain(
@@ -1088,14 +1148,23 @@ impl NativeKernelSite {
                 .all(|input| Self::leaf_type_domain(input, template))
     }
 
-    /// Passive collection kernels only inspect the outer carriers and keep
-    /// their payloads intact, including nominal values supplied by a caller.
+    /// Check the concrete carriers of an instantiated collection kernel.
+    /// Numeric reductions also require the exact resolved scalar domain.
     pub(crate) fn passive_collection_signature(
         operation: CoreOp,
         inputs: &[&Type],
         output: &Type,
     ) -> bool {
         if operation == CoreOp::Count {
+            Self::leaf_signature_domain(operation, inputs, output, false)
+        } else if matches!(operation, CoreOp::Sum | CoreOp::Product) {
+            matches!(
+                output,
+                Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
+            ) && matches!(inputs, [Type::Seq(item)] if item.as_ref() == output)
+        } else if crate::builtins::for_operation(operation)
+            .is_some_and(|spec| spec.callback_free_math())
+        {
             Self::leaf_signature_domain(operation, inputs, output, false)
         } else if operation == CoreOp::Lookup {
             output.find_map(Type::variable_id).is_none()
