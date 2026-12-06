@@ -1235,6 +1235,14 @@ impl<'a> Lower<'a> {
                             self.strict_action_claims,
                         )?)
                     }
+                    Target::Builtin(CoreOp::SeqAp | CoreOp::SeqLift2)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        Callee::SequenceApplicative(SequenceApplicativeSite::admit(
+                            self.source,
+                            id,
+                        )?)
+                    }
                     Target::Builtin(op)
                         if PartialContextSite::supports(*op)
                             && (self.strict_action_claims || self.image.complete_callables) =>
@@ -2037,7 +2045,8 @@ impl<'a> Lower<'a> {
                         .is_some()
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)
-                    && PartialContextSite::admit(self.source, body).is_some()
+                    && (PartialContextSite::admit(self.source, body).is_some()
+                        || SequenceApplicativeSite::admit(self.source, body).is_some())
                 || self.strict_action_claims && WindowMapSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()

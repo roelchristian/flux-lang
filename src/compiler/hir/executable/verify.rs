@@ -360,6 +360,7 @@ fn module_with_policy(
                         | Callee::Sort(_)
                         | Callee::WindowMap(_)
                         | Callee::PartialContext(_)
+                        | Callee::SequenceApplicative(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
                         | Callee::Filter(_)
@@ -1992,6 +1993,14 @@ impl<'a> Verify<'a> {
                             id,
                             self.strict_action_claims,
                         ) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(CoreOp::SeqAp | CoreOp::SeqLift2),
+                        Callee::SequenceApplicative(actual),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && SequenceApplicativeSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

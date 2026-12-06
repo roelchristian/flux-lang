@@ -1,0 +1,15 @@
+<< seq
+
+inc(x:z):z := + x 1z
+double(x:z):z := * x 2z
+sub(a:z,b:z):z := - a b
+capture(x:z):z -> z := \y -> + x y
+empty : [z] := []
+no_functions : [z -> z] := []
+
+!^ =>
+    ! print (@:: [&inc &double] [2z 4z])
+    ! print (seq.ap no_functions [2z], seq.ap [&inc] empty)
+    ! print (seq.lift2 &sub [8z 9z] [4z 5z])
+    ! print (seq.lift2 &capture [1z 2z] [3z 4z])
+    ! print (seq.lift2 &sub [1z 2z] empty, seq.lift2 &sub empty [3z 4z])

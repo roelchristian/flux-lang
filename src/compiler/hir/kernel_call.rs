@@ -101,6 +101,7 @@ impl<'hir> KernelCallDescriptor<'hir> {
                 (CoreOp::ContextBind, Some(Type::Result(..))) => CoreOp::ResBind,
                 (CoreOp::ContextApply, Some(Type::Optional(_))) => CoreOp::OptAp,
                 (CoreOp::ContextApply, Some(Type::Result(..))) => CoreOp::ResAp,
+                (CoreOp::ContextApply, Some(Type::Seq(_))) => CoreOp::SeqAp,
                 _ => surface,
             };
             return self.operation == selected;

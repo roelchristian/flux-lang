@@ -44,10 +44,12 @@ pub(crate) use multi_input_site::MultiInputSite;
 mod pairwise_site;
 pub(crate) use cell_map_site::CellMapSite;
 mod partial_context_site;
+mod sequence_applicative_site;
 mod sort_site;
 mod window_map_site;
 pub(crate) use pairwise_site::PairwiseSite;
 pub(crate) use partial_context_site::PartialContextSite;
+pub(crate) use sequence_applicative_site::SequenceApplicativeSite;
 pub(crate) use sort_site::SortSite;
 pub(crate) use window_map_site::WindowMapSite;
 mod seq_bind_site;
@@ -317,6 +319,7 @@ pub(crate) enum Callee {
     Sort(SortSite),
     WindowMap(WindowMapSite),
     PartialContext(PartialContextSite),
+    SequenceApplicative(SequenceApplicativeSite),
     Pairwise(PairwiseSite),
     CellMap(CellMapSite),
     AxisReduction(AxisReductionSite),
