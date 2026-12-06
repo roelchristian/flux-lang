@@ -338,10 +338,10 @@ fn host_reentry_is_independent_even_when_the_nested_execution_has_no_audit() {
 
 #[test]
 fn static_unsupported_receipt_cannot_claim_execution_ingress_or_runtime_events() {
-    let source = r#"<< rec
+    let source = r#"<< seq
 !^ =>
     ! print "before"
-    ! print (# [(@@ &rec.set (rec.path &.x, 1z, .{x := 2z})) (@@ &rec.set (rec.path &.x, 3z, .{x := 4z}))])
+    ! print (# [(@@ &seq.bind (&.r, [.{r := [1z]}])) (@@ &seq.bind (&.r, [.{r := [-2z]}]))])
 "#;
     for optimize in [false, true] {
         let syntax = parser::parse(source).unwrap();

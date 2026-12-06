@@ -87,9 +87,8 @@ pub(super) fn instantiate_native_reference(
             layout,
             template,
         )
-        .is_some_and(|contract| {
-            layout.is_none() || contract == NativeCallableContract::DeferredConstructor
-        }) || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
+        .is_some_and(|contract| layout.is_none() || contract.admits_template_layout())
+            || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
     };
     if fun.bound.is_some()
         || declared.find_map(Type::variable_id).is_none()

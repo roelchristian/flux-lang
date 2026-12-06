@@ -1,0 +1,27 @@
+<< rec
+card[~a] ::
+    label : s
+    value : ~a
+wrapper ::
+    payload : card[n]
+outer : lens[wrapper, card[n]] := rec.path &.payload
+inner : lens[card[n], n] := rec.path &.value
+combine := &rec.then
+path := @@ combine (outer, inner)
+fetch := &rec.get
+write := @ &rec.set path
+peek := @ &rec.preview path
+ptr := wrapper {payload := card {label := "keep", value := 4n}}
+numbers : #card[n] := #[card {label := "a", value := 2n} card {label := "b", value := 5n}]
+labels : #card[s] := #[card {label := "c", value := "red"} card {label := "d", value := "blue"}]
+take_rows : n -> #card[~a] -> #card[~a] := &[:
+drop_rows : n -> #card[n] -> #card[n] := & :]
+slice_rows : n -> n -> #card[n] -> #card[n] := &sect
+take_text : n -> s -> s := &[:
+!^ =>
+    ! print (@@ fetch (path, ptr), @@ fetch (outer, ptr))
+    ! print (@@ fetch (path, @@ write (7n, ptr)))
+    ! print (@ peek ?0, @ peek (?1 ptr))
+    ! print (.value (@@ take_rows (1n, numbers)), .value (@@ take_rows (1n, labels)))
+    ! print (.value (@@ drop_rows (1n, numbers)), .value (@@ slice_rows (2n, 1n, numbers)))
+    ! print (@@ take_text (1n, "éλ"))
