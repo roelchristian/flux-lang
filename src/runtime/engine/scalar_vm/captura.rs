@@ -1391,6 +1391,7 @@ impl Machine<'_> {
                         span,
                     )?;
                 }
+                EmptyQueryApplication::TupleLimit(_) => return Err(invalid()),
             }
         }
         let empty_materializer = call_site.empty_table_materializer;

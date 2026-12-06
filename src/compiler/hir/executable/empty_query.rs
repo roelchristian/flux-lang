@@ -2,6 +2,9 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+mod tuple_limit;
+pub(crate) use tuple_limit::EmptyQueryTupleLimit;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EmptyQueryPlan {
     pub(crate) source: ExprId,
@@ -27,6 +30,7 @@ pub(crate) enum EmptyQueryApplication {
     Source(ExprId),
     Run(ExprId, EmptyQueryPlan),
     Limit { reference: ExprId, prefix: ExprId },
+    TupleLimit(EmptyQueryTupleLimit),
 }
 
 impl EmptyQueryApplication {
@@ -35,6 +39,7 @@ impl EmptyQueryApplication {
             Self::Source(reference) => (reference, CoreOp::QueryFrom),
             Self::Run(reference, _) => (reference, CoreOp::QueryMaterialize),
             Self::Limit { reference, .. } => (reference, CoreOp::QueryLimit),
+            Self::TupleLimit(proof) => (proof.reference, CoreOp::QueryLimit),
         }
     }
 }
@@ -48,6 +53,7 @@ struct QueryStage {
 enum QueryStageKind {
     Limit,
     StagedLimit(NativePrefixSite),
+    TupleLimit(EmptyQueryTupleLimit),
     Callback {
         operation: CoreOp,
         mapper: EmptyQueryMapper,
@@ -135,6 +141,13 @@ impl EmptyQueries {
                     kind: QueryStageKind::Limit,
                 })
                 .or_else(|| staged_limit(source, bindings, origin))
+                .or_else(|| {
+                    let proof = tuple_limit::admit(source, bindings, origin)?;
+                    Some(QueryStage {
+                        input: proof.input,
+                        kind: QueryStageKind::TupleLimit(proof),
+                    })
+                })
                 .or_else(|| callback_stage(ir, bindings, origin));
             if let Some(stage) = stage {
                 stages.insert(origin, stage);
@@ -162,6 +175,13 @@ impl EmptyQueries {
                                     prefix: prefix.origin,
                                 },
                             );
+                        }
+                        QueryStageKind::TupleLimit(proof) => {
+                            result.limit_references.insert(proof.reference);
+                            result.reference_values.insert(proof.bundle);
+                            result
+                                .applications
+                                .insert(origin, EmptyQueryApplication::TupleLimit(proof));
                         }
                         QueryStageKind::Callback {
                             operation,
@@ -232,7 +252,14 @@ impl EmptyQueries {
                         .get(&parent)
                         .is_some_and(|stage| stage.input == origin)
             });
-            if !stored.contains(&origin) && !exact_terminal && !exact_stage {
+            let exact_tuple = scopes.parents[origin.0].is_some_and(|bundle| {
+                scopes.parents[bundle].is_some_and(|parent| {
+                    matches!(result.applications.get(&ExprId(parent)),
+                        Some(EmptyQueryApplication::TupleLimit(proof))
+                            if proof.bundle == ExprId(bundle) && proof.input == origin)
+                })
+            });
+            if !stored.contains(&origin) && !exact_terminal && !exact_stage && !exact_tuple {
                 result.rejected.insert(origin);
             }
         }
@@ -305,7 +332,10 @@ impl EmptyQueries {
                             return self
                                 .limit_prefixes
                                 .get(&parent)
-                                .is_some_and(|site| site.template == reference);
+                                .is_some_and(|site| site.template == reference)
+                                || matches!(self.applications.get(&parent),
+                                    Some(EmptyQueryApplication::TupleLimit(proof))
+                                        if proof.reference == reference);
                         }
                         let Some(application) = self.applications.get(&parent) else {
                             return false;
@@ -804,7 +834,9 @@ resolved := @ run (query.limit 2n plan)
             .enumerate()
             .find_map(|(index, call)| match call.empty_query_application? {
                 EmptyQueryApplication::Run(reference, proof) => Some((index, reference, proof)),
-                EmptyQueryApplication::Source(_) | EmptyQueryApplication::Limit { .. } => None,
+                EmptyQueryApplication::Source(_)
+                | EmptyQueryApplication::Limit { .. }
+                | EmptyQueryApplication::TupleLimit(_) => None,
             })
             .unwrap();
         assert_eq!(proof.depth, 2);

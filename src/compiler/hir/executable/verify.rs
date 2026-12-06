@@ -2110,7 +2110,7 @@ impl<'a> Verify<'a> {
                     .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
                     .flatten();
                 if call.empty_query_application != empty_query_application
-                    || empty_query_application.is_some() && !matches!(call.callee, Callee::Indirect)
+                    || empty_query_application.is_some_and(|site| !site.accepts_callee(call.callee))
                 {
                     return Err(invalid("empty query application source differs"));
                 }

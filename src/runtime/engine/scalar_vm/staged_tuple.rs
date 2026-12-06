@@ -6,8 +6,8 @@ use super::{
     *,
 };
 use crate::{
-    hir::executable::{equivalent_type, TuplePlan},
-    hir_eval::resources,
+    hir::executable::{equivalent_type, signature_instance_in, EmptyQueryTupleLimit, TuplePlan},
+    hir_eval::{resources, value::CallableOrigin},
 };
 
 #[derive(Clone, Copy)]
@@ -135,7 +135,7 @@ impl Machine<'_> {
         args: CallArgs<V>,
         span: Span,
     ) -> R<()> {
-        let owner = self
+        let (owner, limit) = self
             .image
             .code
             .tuple_stage_site(self.active.function, at, plan)
@@ -162,6 +162,9 @@ impl Machine<'_> {
             source: self.image.code.code[at.0 as usize].source,
             span,
         };
+        if let Some(limit) = limit {
+            return self.apply_query_limit_tuple(eval, site, limit, values, callable);
+        }
         if let TuplePlan::StreamFold {
             operation, prefix, ..
         } = plan
@@ -173,6 +176,125 @@ impl Machine<'_> {
             return self.advance_native(eval, owner, NativeFamily::Tuple, step, None, span);
         }
         self.advance_tuple_application(eval, site, Bundle { values, next: 0 }, callable, None)
+    }
+
+    fn apply_query_limit_tuple(
+        &mut self,
+        eval: &mut Eval<'_>,
+        site: Site,
+        proof: EmptyQueryTupleLimit,
+        values: resources::SharedValues<V>,
+        callable: V,
+    ) -> R<()> {
+        let span = site.span;
+        let invalid = || invariant(span, "empty tuple Limit lost its checked operands");
+        let source = eval.p.node(site.source);
+        let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &source.kind else {
+            return Err(invalid());
+        };
+        let [callee, bundle] = operands.as_slice() else {
+            return Err(invalid());
+        };
+        let tuple = eval.p.node(*bundle);
+        let ExprKind::Tuple(items) = &tuple.kind else {
+            return Err(invalid());
+        };
+        let [_, input] = items.as_slice() else {
+            return Err(invalid());
+        };
+        if (*bundle, *input) != (proof.bundle, proof.input) {
+            return Err(invalid());
+        }
+        let [count, plan @ V::Query(_)] = &values[..] else {
+            return Err(invalid());
+        };
+        let env = self.active.env;
+        let Type::Tuple(types) = eval.type_at(&tuple.ty, env) else {
+            return Err(invalid());
+        };
+        let [count_type, plan_type] = types.try_into().map_err(|_| invalid())?;
+        let signature = eval.type_at(&eval.p.node(*callee).ty, env);
+        let Type::Fun(count_formal, residual) = &signature else {
+            return Err(invalid());
+        };
+        let Type::Fun(expected_plan, expected_output) = residual.as_ref() else {
+            return Err(invalid());
+        };
+        let output = eval.type_at(&source.ty, env);
+        if count_type != Type::Prim(Prim::N)
+            || count_formal.as_ref() != &count_type
+            || !equivalent_type(expected_plan, &plan_type)
+            || !equivalent_type(expected_plan, expected_output)
+            || !equivalent_type(expected_output, &output)
+        {
+            return Err(invalid());
+        }
+        let reference = eval.p.arena.get(proof.reference.0).ok_or_else(invalid)?;
+        let V::Fun(fun) = &callable else {
+            return Err(invalid());
+        };
+        let Function::Core(CoreOp::QueryLimit, declared, schema) = &fun.code else {
+            return Err(invalid());
+        };
+        if fun.bound.is_some()
+            || !matches!(
+                reference.kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::QueryLimit))
+            )
+            || reference.callee_type.is_some()
+            || reference.lift_mode.is_some()
+            || !signature_instance_in(Some(eval.p), &reference.ty, &signature)
+        {
+            return Err(invalid());
+        }
+        match fun.origin {
+            CallableOrigin::NativeTemplate(origin)
+                if origin == proof.reference
+                    && *declared == reference.ty
+                    && *schema == reference.table_schema
+                    && fun.instance.as_ref().is_some_and(|actual| {
+                        signature_instance_in(Some(eval.p), actual, &signature)
+                    }) => {}
+            CallableOrigin::None
+                if signature.find_map(Type::variable_id).is_none()
+                    && super::captura::checked_native_core_callable(
+                        Some(eval.p),
+                        &callable,
+                        &signature,
+                        span,
+                    )? => {}
+            _ => return Err(invalid()),
+        }
+        // Keep the ordinary unary buffer and checkpoint for the first stage
+        // after the tuple and both of its operands have been evaluated.
+        eval.record(Event::VmIndirectCall);
+        eval.record(Event::UnaryValueBuffer);
+        let Evaluation::Value(pending @ V::Fun(_)) = eval.prepare_apply(
+            callable,
+            CallArgs::Owned(vec![count.clone()]),
+            Some(CallArgs::unary(count_type)),
+            Some(residual.as_ref().clone()),
+            span,
+            None,
+        )?
+        else {
+            return Err(invalid());
+        };
+        eval.record(Event::VmPartialCall);
+        eval.record(Event::VmIndirectCall);
+        let mut mark = self.scopes.last().ok_or_else(invalid)?.mark;
+        let Evaluation::Value(result @ V::Query(_)) = eval.prepare_apply(
+            pending,
+            CallArgs::unary(plan.clone()),
+            Some(CallArgs::unary(plan_type)),
+            Some(output),
+            span,
+            Some(&mut mark),
+        )?
+        else {
+            return Err(invalid());
+        };
+        self.put(site.owner.dest, result, span)
     }
 
     fn apply_fold_tuple(
