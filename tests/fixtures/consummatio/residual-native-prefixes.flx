@@ -1,0 +1,41 @@
+<< df
+<< query
+limit:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+cross:#.{id:z, | ~r} -> #.{tag:s, | ~s} -> #(.{id:z, | ~r}, .{tag:s, | ~s}) := &df.cross
+extend:.{label:[s]} -> #.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := &df.extend
+take:n -> #.{id:z, | ~r} -> #.{id:z, | ~r} := &df.take
+drop:n -> #.{id:z, | ~r} -> #.{id:z, | ~r} := &df.drop
+abstract_take:n -> #~a -> #~a := &df.take
+hold(rows:#.{id:z, | ~r}):#.{tag:s, | ~s} -> #(.{id:z, | ~r}, .{tag:s, | ~s}) :=
+    =>
+        kept := @ cross rows
+        kept
+abstract_cap:n -> query[~a] -> query[~a] := &query.limit
+prepare_limit(cap:n):query[~a] -> query[~a] := @ abstract_cap cap
+prepare_take(cap:n):#~a -> #~a := @ abstract_take cap
+decorate(labels:[s]):#.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := @ extend .{label := labels}
+count_for(unit:()):!(n^ioerr) := !^ =>
+    ! print "limit argument"
+    1n
+live := #[.{note := "first", id := 1z}]
+blank:#.{active:b,id:z} := #[]
+tagged:#.{weight:?n,tag:s} := #[]
+unused := @ limit 0n
+displayed := (hold live, @ abstract_cap 2n, @ take 1n, prepare_take 0n)
+prepared := decorate ["later"]
+ready := @ prepared live
+!^ =>
+    ! print "before"
+    ! print displayed
+    ! print ready
+    limited := @ limit (^? ! (count_for ()))
+    skipped := @ drop 1n
+    ! print (limited, skipped)
+    empty := decorate []
+    ! print (df.schema (@ empty blank))
+    ! print (df.schema (@ (hold live) tagged))
+    final_limit := prepare_limit 1n
+    ! print (df.schema (query.run (@ final_limit (query.from blank))))
+    trim := prepare_take 1n
+    window := @ trim (@ (@ drop 1n) blank)
+    ! print (# window, df.schema window)

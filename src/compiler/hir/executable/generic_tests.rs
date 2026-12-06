@@ -4098,37 +4098,82 @@ fn residual_extension_callables_bind_fresh_rows_and_column_types() {
 }
 
 #[test]
+fn residual_native_prefixes_retain_unspecialized_callables_and_saturate_later() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-native-prefixes.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/residual-native-prefixes.stdout"),
+    );
+}
+
+#[test]
+fn residual_native_prefixes_cannot_claim_quantified_expansive_values() {
+    for source in [
+        r#"<< query
+limit:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+claimed:query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ limit 1n
+"#,
+        r#"<< df
+cross:#.{id:z, | ~r} -> #.{tag:s, | ~s} -> #(.{id:z, | ~r}, .{tag:s, | ~s}) := &df.cross
+left := #[.{id := 1z}]
+claimed:#.{tag:s, | ~s} -> #(.{id:z}, .{tag:s, | ~s}) := @ cross left
+"#,
+        r#"<< df
+extend:.{label:[s]} -> #.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := &df.extend
+claimed:#.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := @ extend .{label := ["one"]}
+"#,
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let error = prepare(&syntax, Mode::Script).unwrap_err();
+        assert!(
+            error.message.starts_with("E0200:") && error.message.contains("value restriction"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn residual_table_extension_forces_both_operands_before_the_length_fault() {
-    let source =
-        include_str!("../../../../tests/fixtures/consummatio/residual-table-extension-fault.flx");
-    let syntax = parser::parse(source).unwrap();
-    let prepared = prepare(&syntax, Mode::Script).unwrap();
-    for optimize in [false, true] {
-        let run = |backend: ExecutionBackend| {
-            let mut output = Vec::new();
-            let error = backend
-                .during(|| {
-                    prepared.run_with_host_options(
-                        &mut FsInput,
-                        &mut std::io::empty(),
-                        &[],
-                        &mut output,
-                        RuntimeOptions {
-                            optimize,
-                            ..RuntimeOptions::default()
-                        },
-                    )
-                })
-                .unwrap_err();
-            (error, output)
-        };
-        let hir = run(ExecutionBackend::Hir);
-        assert_eq!(hir.1, b"before\ncolumns\nsource\n");
-        assert!(hir
-            .0
-            .message
-            .contains("extension column length does not match table height"));
-        assert_eq!(run(ExecutionBackend::Vm), hir);
+    for (source, expected) in [
+        (
+            include_str!(
+                "../../../../tests/fixtures/consummatio/residual-table-extension-fault.flx"
+            ),
+            b"before\ncolumns\nsource\n".as_slice(),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/residual-native-prefix-fault.flx"),
+            b"before\ncolumns\n<function>\nsource\n".as_slice(),
+        ),
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let error = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                        )
+                    })
+                    .unwrap_err();
+                (error, output)
+            };
+            let hir = run(ExecutionBackend::Hir);
+            assert_eq!(hir.1, expected);
+            assert!(hir
+                .0
+                .message
+                .contains("extension column length does not match table height"));
+            assert_eq!(run(ExecutionBackend::Vm), hir);
+        }
     }
 }
 
