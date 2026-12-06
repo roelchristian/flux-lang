@@ -33,7 +33,15 @@ use operations::{
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn checked_tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> bool {
-    if matches!(op, CoreOp::ArraySumAxis | CoreOp::ArraySumAxes) {
+    if matches!(
+        op,
+        CoreOp::ArraySumAxis
+            | CoreOp::ArraySumAxes
+            | CoreOp::ArrayAt
+            | CoreOp::ArrayAxes
+            | CoreOp::ArrayDiag
+            | CoreOp::ArrayReshape
+    ) {
         return *output != Type::Never
             && operations::dense_signature(op, inputs, output, Span::default()).is_ok();
     }

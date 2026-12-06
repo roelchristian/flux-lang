@@ -97,6 +97,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "array [] [?1 1324]\narray [] [1234]\narray [2] [1b 1b]\narray [2] [?0 ?0]\narray [2] [7 7]\narray [0] []\narray [] [10]\narray [2] [4 6]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/dense-geometry.flx"),
+                0,
+                "array [2] [1 5]\n?1 2\n?0\n?0\n6\narray [3 2] [1 4 2 5 3 6]\narray [0 2] []\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

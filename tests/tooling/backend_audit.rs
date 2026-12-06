@@ -1553,6 +1553,44 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn dense_geometry_preserves_shape_faults_without_reference_dispatch() {
+    for expression in [
+        "arr.reshape [3n] [1z]",
+        "arr.diag (form [3n] [1z 2z 3z])",
+        "arr.stack [1n] (arr.rankmap 1n &keep (form [1n 2n] [1z 2z]))",
+    ] {
+        let source = format!(
+            "<< arr\nkeep(cell:array[z]):array[z] := cell\n!^ =>\n    ! print ({expression})\n"
+        );
+        let dir = TempDir::with_script("dense-geometry-audit", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                let rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                assert_eq!(result.status.code(), Some(1));
+                assert!(result.stdout.is_empty());
+                (result, rows.into_iter().next().unwrap())
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir.stderr, vm.stderr);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn dense_axis_reductions_preserve_first_fault_and_discard_partial_lanes() {
     for (axes, entered, returned) in [("[1n 1n]", 0, 0), ("[2n]", 2, 1)] {
         let source = format!(
