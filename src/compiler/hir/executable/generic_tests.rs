@@ -4030,6 +4030,14 @@ fn terminal_references_preserve_nested_demand_and_work() {
 }
 
 #[test]
+fn generic_stream_construction_preserves_deferred_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/generic-stream-construction.stdout"),
+    );
+}
+
+#[test]
 fn deferred_plan_references_preserve_inert_construction_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/deferred-plan-references.flx"),

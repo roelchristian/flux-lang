@@ -7,7 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-stream-zip-entry.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-query-row-entry.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -363,6 +363,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/terminal-references.flx"),
                 0,
                 include_str!("../fixtures/consummatio/terminal-references.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/generic-stream-construction.flx"),
+                0,
+                include_str!("../fixtures/consummatio/generic-stream-construction.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/deferred-plan-references.flx"),
