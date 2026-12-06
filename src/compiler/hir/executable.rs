@@ -43,19 +43,19 @@ mod multi_input_site;
 pub(crate) use multi_input_site::MultiInputSite;
 mod pairwise_site;
 pub(crate) use cell_map_site::CellMapSite;
+mod context_traversal_site;
 mod dictionary_site;
 mod numerical_site;
 mod partial_context_site;
 mod sequence_applicative_site;
-mod sequence_traversal_site;
 mod sort_site;
 mod window_map_site;
+pub(crate) use context_traversal_site::ContextTraversalSite;
 pub(crate) use dictionary_site::DictionarySite;
 pub(crate) use numerical_site::NumericalSite;
 pub(crate) use pairwise_site::PairwiseSite;
 pub(crate) use partial_context_site::PartialContextSite;
 pub(crate) use sequence_applicative_site::SequenceApplicativeSite;
-pub(crate) use sequence_traversal_site::SequenceTraversalSite;
 pub(crate) use sort_site::SortSite;
 pub(crate) use window_map_site::WindowMapSite;
 mod window_column_site;
@@ -339,7 +339,7 @@ pub(crate) enum Callee {
     PartialContext(PartialContextSite),
     SequenceApplicative(SequenceApplicativeSite),
     DictionaryComprehension(DictionarySite),
-    SequenceTraversal(SequenceTraversalSite),
+    ContextTraversal(ContextTraversalSite),
     Numerical(NumericalSite),
     Pairwise(PairwiseSite),
     CellMap(CellMapSite),

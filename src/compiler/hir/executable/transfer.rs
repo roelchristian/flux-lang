@@ -148,7 +148,7 @@ impl ExecutableModule {
                 ..
             }) => (origin, 3),
             Callee::Traversal(site) => (site.origin, 2),
-            Callee::SequenceTraversal(site) => (site.origin, 2),
+            Callee::ContextTraversal(site) => (site.origin, 2),
             Callee::Numerical(site) => (site.origin, site.arity()),
             Callee::Map(site) => (site.origin, 2),
             Callee::WitnessedContext(site) => (site.origin, site.arity()),

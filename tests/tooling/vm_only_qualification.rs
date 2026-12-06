@@ -7,7 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-traversal-root.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-array-arithmetic-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -263,6 +263,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/sequence-traversal.flx"),
                 0,
                 "[[1 2] [1 12] [11 2] [11 12]]\n[[]]\n[[3] [13]]\n?1 [4 6]\nok [5 7]\n([], ?0, err stop)\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/native-structural-traversal.flx"),
+                0,
+                include_str!("../fixtures/consummatio/native-structural-traversal.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/witnessed-traversal.flx"),
+                0,
+                include_str!("../fixtures/consummatio/witnessed-traversal.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/scalar-math.flx"),

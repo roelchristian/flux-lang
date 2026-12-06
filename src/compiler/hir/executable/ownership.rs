@@ -195,7 +195,7 @@ impl CallClaim {
             | Callee::PartialContext(_)
             | Callee::SequenceApplicative(_)
             | Callee::DictionaryComprehension(_)
-            | Callee::SequenceTraversal(_)
+            | Callee::ContextTraversal(_)
             | Callee::Numerical(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)

@@ -1,14 +1,14 @@
 //! Ordinary eager collection mapping. Source types establish the protocol;
 //! the complete image and live callable epoch establish callback ownership.
 use super::*;
-use crate::core::operation::{ContextForm, ContextMethod};
+use crate::core::operation::{ContextForm, ContextMethod, TraversalShape};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct WitnessedContextSite {
     pub(crate) origin: ExprId,
     pub(crate) operation: CoreOp,
     pub(crate) head: u32,
-    pub(crate) role: ContextMethod,
+    pub(crate) form: ContextForm,
 }
 
 impl WitnessedContextSite {
@@ -20,16 +20,16 @@ impl WitnessedContextSite {
         let ExprKind::Call(Target::Contextual(operation, head), operands) = &node.kind else {
             return None;
         };
-        let role = ContextMethod::from_form(ContextForm::evidence_form(*operation)?)?;
-        if operands.len() != role.arity() || node.lift_mode.is_some() || node.callee_type.is_some()
-        {
+        let arity = crate::builtins::for_operation(*operation)?.arity;
+        if operands.len() != arity || node.lift_mode.is_some() || node.callee_type.is_some() {
             return None;
         }
         let mut inputs = [&node.ty; 2];
-        let inputs = inputs.get_mut(..operands.len())?;
+        let inputs = inputs.get_mut(..arity)?;
         for (input, operand) in inputs.iter_mut().zip(operands) {
             *input = &source.arena.get(operand.0)?.ty;
         }
+        let form = lexical_context_form(source, *operation, inputs.last()?)?;
         let capability = super::super::validate::abstract_contextual_signature(
             *operation, *head, inputs, &node.ty, node.span,
         )
@@ -39,15 +39,40 @@ impl WitnessedContextSite {
                 origin,
                 operation: *operation,
                 head: *head,
-                role,
+                form,
             },
             capability,
         ))
     }
 
     pub(crate) fn arity(self) -> usize {
-        self.role.arity()
+        if self.operation.contextual_unary_alias() {
+            1
+        } else {
+            2
+        }
     }
+}
+
+fn lexical_context_form(
+    source: &HirProgram,
+    operation: CoreOp,
+    input: &Type,
+) -> Option<ContextForm> {
+    let form = ContextForm::evidence_form(operation)?;
+    let supported = if form.collects() {
+        // The same lexical definition may be instantiated with any
+        // admitted effect in this image. Nominal ordered adapters have a
+        // separate invocation protocol.
+        source.ordered_effects.is_empty()
+            && matches!(
+                TraversalShape::of(input),
+                Some(TraversalShape::Sequence | TraversalShape::Optional | TraversalShape::Result)
+            )
+    } else {
+        ContextMethod::from_form(form).is_some()
+    };
+    supported.then_some(form)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -229,6 +254,7 @@ pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
 }
 
 pub(super) fn lexical_method_reference(
+    source: &HirProgram,
     node: &crate::hir::ExprNode,
     head: u32,
 ) -> Option<crate::types::Class> {
@@ -238,10 +264,10 @@ pub(super) fn lexical_method_reference(
     if selected != head || node.lift_mode.is_some() || node.callee_type.is_some() {
         return None;
     }
-    let role = ContextMethod::from_form(ContextForm::evidence_form(operation)?)?;
+    let arity = crate::builtins::for_operation(operation)?.arity;
     let mut output = &node.ty;
     let mut inputs = [&node.ty; 2];
-    let inputs = inputs.get_mut(..role.arity())?;
+    let inputs = inputs.get_mut(..arity)?;
     for input in inputs.iter_mut() {
         let Type::Fun(argument, next) = output else {
             return None;
@@ -249,6 +275,7 @@ pub(super) fn lexical_method_reference(
         *input = argument;
         output = next;
     }
+    lexical_context_form(source, operation, inputs.last()?)?;
     super::super::validate::abstract_contextual_signature(
         operation, head, inputs, output, node.span,
     )
@@ -528,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn witnessed_call_rejects_a_foreign_head_role_or_return_edge() {
+    fn witnessed_call_rejects_a_foreign_head_form_or_return_edge() {
         let source =
             include_str!("../../../../tests/fixtures/consummatio/witnessed-method-calls.flx");
         let syntax = crate::parser::parse(source).unwrap();
@@ -542,7 +569,7 @@ mod tests {
             .iter()
             .enumerate()
             .find_map(|(index, site)| match site.callee {
-                Callee::WitnessedContext(call) if call.role == ContextMethod::Bind => {
+                Callee::WitnessedContext(call) if call.form == ContextForm::Bind => {
                     Some((index, call))
                 }
                 _ => None,
@@ -554,7 +581,7 @@ mod tests {
                 ..call
             },
             WitnessedContextSite {
-                role: ContextMethod::Apply,
+                form: ContextForm::Apply,
                 ..call
             },
         ] {
