@@ -250,6 +250,22 @@ impl NativeCallableContract {
 
     /// Recheck the signature of a scalar Mathesis template. At the source
     /// reference, `numeric` resolves each variable in its lexical scope.
+    pub(crate) fn numeric_reduction_template(
+        operation: CoreOp,
+        signature: &Type,
+        numeric: impl FnOnce(u32) -> bool,
+    ) -> bool {
+        let Type::Fun(input, output) = signature else {
+            return false;
+        };
+        super::super::kernel_call::numeric_values::reduction_signature(
+            operation,
+            input,
+            output,
+            |ty| matches!(ty, Type::Var(id) if numeric(*id)),
+        )
+    }
+
     pub(crate) fn numeric_math_template(
         operation: CoreOp,
         signature: &Type,
