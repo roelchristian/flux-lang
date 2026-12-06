@@ -1855,6 +1855,7 @@ impl ExecutableModule {
                 };
                 super::NativeKernelSite::admit_collection_template(ir, source, variables)
             })
+            .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {
                 self.generic_calls()
@@ -1876,13 +1877,15 @@ impl ExecutableModule {
         // Preserve pre-existing named packed forks and their ordinary
         // suffix. The new pure leaf is not evidence of a ready candidate,
         // and the legacy island compiler does not enroll it.
-        ready_packed::replay_site(ir.program(), owner, body, source).or_else(|| {
-            if self.general_actions() {
-                super::NativeKernelSite::admit_dense_negate(ir, source)
-            } else {
-                None
-            }
-        })
+        ready_packed::replay_site(ir.program(), owner, body, source)
+            .or_else(|| {
+                if self.general_actions() {
+                    super::NativeKernelSite::admit_dense_negate(ir, source)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
     }
 
     pub(crate) fn admit_composed_actions(

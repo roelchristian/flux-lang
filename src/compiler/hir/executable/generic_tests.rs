@@ -1812,3 +1812,29 @@ fn scalar_math_rejects_forged_operand_and_checked_outcome_types() {
         false,
     ));
 }
+
+#[test]
+fn lifted_math_preserves_broadcast_sequence_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/lifted-math.flx"),
+        b"([4 2], [4 2])\n([4 5], [0 0], [])\narray [2 2] [0 4 3 5]\n(array [2 1] [4 5], array [1 2] [3 5])\n[6 24 120]\n",
+    );
+}
+
+#[test]
+fn lifted_math_rejects_forged_lift_plan_and_output_element() {
+    let syntax = parser::parse("<< math\nvalue := math.gcd [-12z 18z] 8z\n").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let origin = source.groups[0][0].body;
+    let admit = |program: &HirProgram| {
+        crate::hir::NativeKernelSite::admit_lifted_math(ExecutionIr::from_prepared(program), origin)
+    };
+    assert!(admit(source).is_some());
+    let mut forged = source.clone();
+    forged.arena[origin.0].lift_mode = Some(LiftMode::RightSequence);
+    assert!(admit(&forged).is_none());
+    forged.arena[origin.0].lift_mode = Some(LiftMode::LeftSequence);
+    forged.arena[origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+    assert!(admit(&forged).is_none());
+}
