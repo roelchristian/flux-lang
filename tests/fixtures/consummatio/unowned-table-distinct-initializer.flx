@@ -1,3 +1,0 @@
-<< df
-step(xs:#.{id:~a}):n | eq ~a := # (@ &df.distinct xs)
-collection := step #[.{id := 1z} .{id := 1z} .{id := 2z}]
