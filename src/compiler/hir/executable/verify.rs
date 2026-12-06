@@ -1489,6 +1489,7 @@ impl<'a> Verify<'a> {
                 if (self.strict_action_claims || self.image.complete_callables)
                     && self.evidence_scopes.as_ref().is_some_and(|scopes| {
                         scopes.empty_table_observer_reference(id)
+                            || scopes.empty_table_materializer_reference(id)
                             || scopes.empty_query_reference(id)
                     }) =>
             {
@@ -2079,6 +2080,16 @@ impl<'a> Verify<'a> {
                     || empty_table_observer.is_some() && !matches!(call.callee, Callee::Indirect)
                 {
                     return Err(invalid("empty table observer source differs"));
+                }
+                let empty_table_materializer = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_table_materializer(id))
+                    .flatten();
+                if call.empty_table_materializer != empty_table_materializer
+                    || empty_table_materializer.is_some()
+                        && !matches!(call.callee, Callee::Indirect)
+                {
+                    return Err(invalid("empty table materializer source differs"));
                 }
                 let empty_query_application = (self.strict_action_claims
                     || self.image.complete_callables)

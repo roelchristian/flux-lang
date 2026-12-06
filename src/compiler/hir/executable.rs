@@ -752,6 +752,7 @@ pub(crate) struct CallSite {
     pub(crate) lift: Option<LiftMode>,
     pub(crate) evidence: Option<Operation>,
     pub(crate) empty_table_observer: Option<EmptyTableObserver>,
+    pub(crate) empty_table_materializer: Option<ExprId>,
     pub(crate) empty_query_application: Option<EmptyQueryApplication>,
     native_prefix_return: Option<ExprId>,
     empty_extension_return: Option<ExprId>,

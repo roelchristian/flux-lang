@@ -777,6 +777,7 @@ impl<'a> Lower<'a> {
                 if (self.strict_action_claims || self.image.complete_callables)
                     && self.evidence_scopes.as_ref().is_some_and(|scopes| {
                         scopes.empty_table_observer_reference(id)
+                            || scopes.empty_table_materializer_reference(id)
                             || scopes.empty_query_reference(id)
                     }) =>
             {
@@ -2012,11 +2013,17 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_table_observer(id))
                     .flatten();
+                let empty_table_materializer = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_table_materializer(id))
+                    .flatten();
                 let empty_query_application = (self.strict_action_claims
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
                     .flatten();
-                if (empty_table_observer.is_some() || empty_query_application.is_some())
+                if (empty_table_observer.is_some()
+                    || empty_table_materializer.is_some()
+                    || empty_query_application.is_some())
                     && !matches!(callee, Callee::Indirect)
                 {
                     return None;
@@ -2027,6 +2034,7 @@ impl<'a> Lower<'a> {
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
                     empty_table_observer,
+                    empty_table_materializer,
                     empty_query_application,
                     native_prefix_return,
                     empty_extension_return,
