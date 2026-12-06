@@ -337,9 +337,17 @@ pub(super) fn passive_observation(
     operand: ExprId,
     kind: TableValueKind,
 ) -> bool {
-    matches!(&source.node(parent).kind,
-        ExprKind::Call(Target::Builtin(CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::Count), args)
-            if args.as_slice() == [operand])
+    let direct = match &source.node(parent).kind {
+        ExprKind::Call(Target::Builtin(operation), args) if args.as_slice() == [operand] => {
+            match operation {
+                CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::Count => true,
+                CoreOp::IoPrint => ContextSite::leaf_source(source, parent),
+                _ => false,
+            }
+        }
+        _ => false,
+    };
+    direct
         || empty_table_observer::admit_for_operand(source, bindings, parent, operand, kind)
             .is_some()
 }
