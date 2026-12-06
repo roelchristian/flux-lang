@@ -1,4 +1,0 @@
-<< df
-!^ =>
-    ! print "before"
-    ! print (# (@ &df.schema #[.{id := 1z, label := "a"}]))
