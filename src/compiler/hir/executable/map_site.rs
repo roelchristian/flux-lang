@@ -529,12 +529,15 @@ pub(super) fn leaf_reference(
                 && matches!(op, CoreOp::Add | CoreOp::Sub | CoreOp::Mul)
                 && matches!(&node.ty, Type::Fun(input, _) if matches!(input.as_ref(), Type::Var(_)));
             !numeric_template
-                && NativeCallableContract::admit_reference(
+                && NativeCallableContract::reference_contract(
                     Some(source),
                     op,
                     &node.ty,
                     node.table_schema.as_deref(),
                     true,
+                    owner
+                        .filter(|_| complete_demand)
+                        .and_then(|owner| owner.definition(source)),
                 )
                 .is_some_and(|contract| {
                     complete_demand || contract != NativeCallableContract::LiftedMath
@@ -574,6 +577,31 @@ mod tests {
     use super::*;
 
     const SOURCE: &str = "inc(x:z):z := + x 1z\n!^ =>\n    ! print (@: &inc [1z])\n    ! print (@: &inc [2z])\n    ! print (@: &-: [1z])\n";
+
+    #[test]
+    fn residual_query_reference_requires_the_owning_callable_and_complete_demand() {
+        let syntax = crate::parser::parse(
+            "<< query\nsource(rows:#.{x:z, | ~r}):query[.{x:z, | ~r}] := @ &query.from rows\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let origin = program
+            .arena
+            .iter()
+            .position(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::QueryFrom))
+                )
+            })
+            .map(ExprId)
+            .unwrap();
+        let owner = Some(Origin::Named { group: 0, slot: 0 });
+        assert!(leaf_reference(program, origin, true, owner, None));
+        assert!(!leaf_reference(program, origin, false, owner, None));
+        assert!(!leaf_reference(program, origin, true, None, None));
+    }
 
     #[test]
     fn map_protocol_rejects_foreign_origin_operands_return_and_callable_reference() {

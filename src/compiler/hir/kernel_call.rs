@@ -434,14 +434,23 @@ impl NativeKernelSite {
     /// not invoking it: consumers must independently own every reached demand
     /// callback, regardless of where this plan was constructed or stored.
     pub(crate) fn admit_deferred_constructor(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        Self::deferred_constructor(ir, origin, false)
+        Self::deferred_constructor(ir, origin, false, None)
     }
 
-    pub(super) fn admit_typed_deferred(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        Self::deferred_constructor(ir, origin, true)
+    pub(super) fn admit_typed_deferred(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        row_owner: Option<&super::Definition>,
+    ) -> Option<Self> {
+        Self::deferred_constructor(ir, origin, true, row_owner)
     }
 
-    fn deferred_constructor(ir: ExecutionIr<'_>, origin: ExprId, structural: bool) -> Option<Self> {
+    fn deferred_constructor(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        structural: bool,
+        row_owner: Option<&super::Definition>,
+    ) -> Option<Self> {
         use crate::{
             builtins::{Availability, Effect},
             core::semantics::CallbackBehavior,
@@ -469,21 +478,29 @@ impl NativeKernelSite {
             .collect();
         let query = call.operation().deferred_query();
         let representation = if structural {
+            let residual = query
+                && row_owner.is_some_and(|owner| {
+                    super::executable::residual_row_types(owner, &inputs, call.result())
+                });
             let layout = if query {
                 match ir.program().instance_schema(call.result()) {
                     Some(expected) => call.schema() == Some(&expected),
                     None => {
                         call.schema().is_none()
-                            && matches!(call.result().query_row(), Some(Type::Var(_)))
+                            && (matches!(call.result().query_row(), Some(Type::Var(_)))
+                                || residual
+                                    && matches!(call.result().query_row(),
+                                        Some(Type::Record(row)) if row.tail.is_some()))
                     }
                 }
             } else {
                 call.schema().is_none()
             };
             (call.operation().lazy_stream() || query)
-                && std::iter::once(call.result())
-                    .chain(inputs.iter().copied())
-                    .all(super::executable::value_transport_type)
+                && (residual
+                    || std::iter::once(call.result())
+                        .chain(inputs.iter().copied())
+                        .all(super::executable::value_transport_type))
                 && layout
                 && super::validate::deferred_signature(
                     Some(ir.program()),
@@ -580,6 +597,7 @@ impl NativeKernelSite {
         ir: ExecutionIr<'_>,
         origin: ExprId,
         variables: &[u32],
+        row_owner: Option<&super::Definition>,
     ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
@@ -633,7 +651,29 @@ impl NativeKernelSite {
         } else if operation == CoreOp::ArrayForm {
             Self::dense_form(ir, origin, true, true)
         } else {
-            Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality)
+            Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality).or_else(|| {
+                let [input] = call.operands() else {
+                    return None;
+                };
+                let input = &ir.program().node(*input).ty;
+                let output = call.result();
+                (operation == CoreOp::Count
+                    && matches!(input, Type::Table(row)
+                        if matches!(row.as_ref(), Type::Record(row) if row.tail.is_some()))
+                    && *output == Type::Prim(Prim::N)
+                    && call.lift().is_none()
+                    && call.source.callee_type.is_none()
+                    && call.schema().is_none()
+                    && call.source_operation_matches(ir)
+                    && row_owner.is_some_and(|owner| {
+                        super::executable::residual_row_types(owner, &[input], output)
+                    }))
+                .then_some(Self {
+                    origin,
+                    operation,
+                    family: KernelFamily::CollectionTemplate,
+                })
+            })
         }?;
         site.family = KernelFamily::CollectionTemplate;
         Some(site)
@@ -2188,12 +2228,13 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
                     })
                     .unwrap();
                 assert!(NativeKernelSite::admit_deferred_constructor(ir, origin).is_none());
-                assert!(NativeKernelSite::admit_typed_deferred(ir, origin).is_some());
+                assert!(NativeKernelSite::admit_typed_deferred(ir, origin, None).is_some());
 
                 let rejects = |program| {
                     assert!(NativeKernelSite::admit_typed_deferred(
                         ExecutionIr::from_prepared(program),
                         origin,
+                        None,
                     )
                     .is_none());
                 };
@@ -2214,12 +2255,13 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
             |ir| {
                 let origin = ir.program().groups[0][0].body;
                 assert!(NativeKernelSite::admit_deferred_constructor(ir, origin).is_none());
-                assert!(NativeKernelSite::admit_typed_deferred(ir, origin).is_some());
+                assert!(NativeKernelSite::admit_typed_deferred(ir, origin, None).is_some());
 
                 let rejects = |program| {
                     assert!(NativeKernelSite::admit_typed_deferred(
                         ExecutionIr::from_prepared(program),
                         origin,
+                        None,
                     )
                     .is_none());
                 };
@@ -2236,6 +2278,97 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
     }
 
     #[test]
+    fn residual_query_constructor_requires_a_row_witness_from_a_formal() {
+        with_program(
+            "<< query\nsource(rows:#.{x:z, | ~r}):query[.{x:z, | ~r}] := query.from rows\n",
+            |ir| {
+                let owner = &ir.program().groups[0][0];
+                let origin = owner.body;
+                assert!(NativeKernelSite::admit_typed_deferred(ir, origin, None).is_none());
+                assert!(NativeKernelSite::admit_typed_deferred(ir, origin, Some(owner)).is_some());
+
+                let mut unwitnessed = owner.clone();
+                let Type::Fun(input, _) = &mut unwitnessed.scheme.ty else {
+                    panic!("expected a callable's declared signature");
+                };
+                **input = Type::Prim(Prim::Z);
+                assert!(
+                    NativeKernelSite::admit_typed_deferred(ir, origin, Some(&unwitnessed))
+                        .is_none()
+                );
+
+                let mut wrong_exclusions = owner.clone();
+                wrong_exclusions.scheme.row_lacks.clear();
+                assert!(NativeKernelSite::admit_typed_deferred(
+                    ir,
+                    origin,
+                    Some(&wrong_exclusions)
+                )
+                .is_none());
+
+                let mut wrong_layout = ir.program().clone();
+                wrong_layout.arena[origin.0].table_schema = Some(Rc::new(TableSchema::Named(
+                    vec![("x".into(), Type::Prim(Prim::Z))],
+                )));
+                assert!(NativeKernelSite::admit_typed_deferred(
+                    ExecutionIr::from_prepared(&wrong_layout),
+                    origin,
+                    Some(owner),
+                )
+                .is_none());
+
+                let mut unwitnessed_type = ir.program().clone();
+                let operand = ir.kernel_call(origin).unwrap().operands()[0];
+                let Type::Table(row) = &unwitnessed_type.arena[operand.0].ty else {
+                    panic!("expected a table operand");
+                };
+                let Type::Record(mut row) = row.as_ref().clone() else {
+                    panic!("expected a record row");
+                };
+                row.fields[0].1 = Type::Var(u32::MAX);
+                unwitnessed_type.arena[operand.0].ty =
+                    Type::Table(Box::new(Type::Record(row.clone())));
+                unwitnessed_type.arena[origin.0].ty = Type::query(Type::Record(row));
+                assert!(NativeKernelSite::admit_typed_deferred(
+                    ExecutionIr::from_prepared(&unwitnessed_type),
+                    origin,
+                    Some(owner),
+                )
+                .is_none());
+            },
+        );
+    }
+
+    #[test]
+    fn residual_table_count_requires_witnessed_rows_and_a_natural_result() {
+        with_program("size(rows:#.{x:z, | ~r}):n := # rows\n", |ir| {
+            let owner = &ir.program().groups[0][0];
+            let origin = owner.body;
+            let variables = &owner.scheme.vars;
+            assert!(
+                NativeKernelSite::admit_collection_template(ir, origin, variables, None).is_none()
+            );
+            assert!(NativeKernelSite::admit_collection_template(
+                ir,
+                origin,
+                variables,
+                Some(owner),
+            )
+            .is_some());
+
+            let mut forged = ir.program().clone();
+            forged.arena[origin.0].ty = Type::Prim(Prim::Z);
+            assert!(NativeKernelSite::admit_collection_template(
+                ExecutionIr::from_prepared(&forged),
+                origin,
+                variables,
+                Some(owner),
+            )
+            .is_none());
+        });
+    }
+
+    #[test]
     fn nominal_deferred_queries_require_the_exact_attached_layout() {
         with_program(
             include_str!("../../../examples/tables/deferred-observations.flx"),
@@ -2249,13 +2382,14 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
                         })
                         .unwrap();
                     assert!(NativeKernelSite::admit_deferred_constructor(ir, origin).is_none());
-                    assert!(NativeKernelSite::admit_typed_deferred(ir, origin).is_some());
+                    assert!(NativeKernelSite::admit_typed_deferred(ir, origin, None).is_some());
                     for layout in [None, Some(Rc::new(TableSchema::Named(vec![])))] {
                         let mut forged = ir.program().clone();
                         forged.arena[origin.0].table_schema = layout;
                         assert!(NativeKernelSite::admit_typed_deferred(
                             ExecutionIr::from_prepared(&forged),
-                            origin
+                            origin,
+                            None,
                         )
                         .is_none());
                     }
