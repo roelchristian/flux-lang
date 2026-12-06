@@ -1,0 +1,8 @@
+(7, 5, 6)
+(?1 tagged fixed 5, ?1 tagged fixed 5, ?1 tagged fixed 5)
+(err stop, [tagged fixed 4 tagged fixed 5], ok tagged fixed 4)
+(?1 tagged left 5, ?0, [?1 tagged left 5 ?0])
+constructed
+(observe, 4)
+(observe, 6)
+(?1 tagged fixed 5, ?1 tagged collect 7)

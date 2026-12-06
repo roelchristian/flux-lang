@@ -322,7 +322,7 @@ image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
-image.Callee	vm-calls	Direct Indirect NominalMethod
+image.Callee	vm-calls	Direct Indirect NominalMethod NominalStructure
 image.Callee	functor-evidence	WitnessedContext
 image.Callee	captura-flow	CapturedIndirect CapturedChoice
 image.Callee	staged-tuple	StagedTuple
@@ -358,13 +358,13 @@ native_callable.NativeCallableContract	action-applicatives-owned	InertContext
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	deferred-reference	DeferredConstructor
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold DataFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan SequenceReduce Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream DataFold Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter SequenceReduction Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pivot ContextTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold DataFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan SequenceReduce Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension NominalStructure
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream DataFold Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter SequenceReduction Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pivot ContextTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension NominalStructure
 sequence_reduction.ReductionOutput	sequence-reduction-owned	Last Prefix
 dyadic_demand.DyadicStage	native-demand-edge	Prefix Item
 dyadic_demand.DyadicReturn	native-demand-edge	Request Value
 native_demand.NativeStep	native-demand-edge	Done Call
-native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic
+native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic NominalStructure
 join_demand.JoinStep	join-owned	Done Call
 join_demand.Stage	join-owned	RightIndex RightKeys LeftIndex LeftProbe Done
 image.Instruction	exceptio-edge	Control

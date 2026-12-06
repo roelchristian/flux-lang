@@ -719,9 +719,9 @@ impl<'a> Lower<'a> {
                 if (self.strict_action_claims || self.image.complete_callables)
                     && map_site::lexical_method_reference(self.source, node, *head)
                         .is_some_and(|required| {
-                            self.active_constructors.iter().any(|entry| {
-                                entry.head == *head && entry.capability.entails(required)
-                            })
+                            self.active_constructors
+                                .iter()
+                                .any(|entry| entry.head == *head && entry.entails(required))
                         }) =>
             {
                 self.emit(
@@ -1108,7 +1108,18 @@ impl<'a> Lower<'a> {
                 } else {
                     None
                 };
+                let structure = (self.strict_action_claims || self.image.complete_callables)
+                    .then(|| {
+                        NominalStructureSite::admit(self.source, id, |method| {
+                            let target = *self.symbols.get(&method)?;
+                            Some((self.decls.get(target.0 as usize)?.origin, target))
+                        })
+                    })
+                    .flatten();
                 let callee = match target {
+                    Target::Builtin(_) if structure.is_some() => {
+                        Callee::NominalStructure(structure?)
+                    }
                     Target::Builtin(op)
                         if scalar_kernel(*op)
                             && (scalar(&node.ty).is_some()
@@ -1239,16 +1250,22 @@ impl<'a> Lower<'a> {
                             ) =>
                     {
                         Callee::Context(
-                            ContextSite::admit(self.source, id, &self.captura, |body| {
-                                // An eager plan survives into another image.
-                                if self.image.complete_callables {
-                                    return None;
-                                }
-                                let function = *self.bodies.get(&body)?;
-                                let decl = self.decls.get(function.0 as usize)?;
-                                (decl.formals.len() == 1 && decl.variables.is_empty())
-                                    .then_some(function)
-                            })
+                            ContextSite::admit(
+                                self.source,
+                                id,
+                                &self.captura,
+                                self.strict_action_claims || self.image.complete_callables,
+                                |body| {
+                                    // An eager plan survives into another image.
+                                    if self.image.complete_callables {
+                                        return None;
+                                    }
+                                    let function = *self.bodies.get(&body)?;
+                                    let decl = self.decls.get(function.0 as usize)?;
+                                    (decl.formals.len() == 1 && decl.variables.is_empty())
+                                        .then_some(function)
+                                },
+                            )
                             .or_else(|| {
                                 (self.strict_action_claims || self.image.complete_callables)
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
@@ -1282,8 +1299,7 @@ impl<'a> Lower<'a> {
                     Target::Contextual(CoreOp::Map, head)
                         if self.image.generic_calls()
                             && self.active_constructors.iter().any(|entry| {
-                                entry.head == *head
-                                    && entry.capability.entails(crate::types::Class::Functor)
+                                entry.head == *head && entry.entails(crate::types::Class::Functor)
                             }) =>
                     {
                         Callee::Map(MapSite::admit_with_witness(
@@ -1298,9 +1314,11 @@ impl<'a> Lower<'a> {
                             && (self.strict_action_claims || self.image.complete_callables) =>
                     {
                         let (site, capability) = WitnessedContextSite::admit(self.source, id)?;
-                        if !self.active_constructors.iter().any(|entry| {
-                            entry.head == *head && entry.capability.entails(capability)
-                        }) {
+                        if !self
+                            .active_constructors
+                            .iter()
+                            .any(|entry| entry.head == *head && entry.entails(capability))
+                        {
                             return None;
                         }
                         Callee::WitnessedContext(site)
@@ -1746,7 +1764,9 @@ impl<'a> Lower<'a> {
                                         .is_some())
                     }
                     Callee::Map(site) => site.method.is_some() || site.nominal_witness,
-                    Callee::NominalMethod(_) | Callee::WitnessedContext(_) => true,
+                    Callee::NominalMethod(_)
+                    | Callee::NominalStructure(_)
+                    | Callee::WitnessedContext(_) => true,
                     Callee::StagedTuple(plan) => plan.transfers_call(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
                     Callee::Indirect => self.image.generic_calls() || matches!(ty, Ty::Scalar(_)),
@@ -2212,6 +2232,8 @@ impl<'a> Lower<'a> {
                     && MapSite::admit_with_witness(self.source, body, self.strict_action_claims)
                         .is_some()
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && NominalStructureSite::supports(self.source, body)
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (PartialContextSite::admit(self.source, body).is_some()
                         || SequenceApplicativeSite::admit(self.source, body).is_some()

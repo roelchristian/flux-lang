@@ -89,6 +89,7 @@ pub(super) enum NativeFamily {
     DataFold,
     Query,
     Traversal,
+    NominalStructure,
     Numerical,
     Spectral,
     Map,
@@ -126,6 +127,7 @@ impl NativeFamily {
             Self::DataFold => Event::VmDataFoldCallbackEnter,
             Self::Query => Event::VmQueryCallbackEnter,
             Self::Traversal => Event::VmTraversalCallbackEnter,
+            Self::NominalStructure => Event::VmNominalStructureEnter,
             Self::Numerical => Event::VmNumericalCallbackEnter,
             Self::Spectral => Event::VmSpectralCallbackEnter,
             Self::Map => Event::VmMapCallbackEnter,
@@ -162,6 +164,7 @@ impl NativeFamily {
             Self::DataFold => Event::VmDataFoldCallbackReturn,
             Self::Query => Event::VmQueryCallbackReturn,
             Self::Traversal => Event::VmTraversalCallbackReturn,
+            Self::NominalStructure => Event::VmNominalStructureReturn,
             Self::Numerical => Event::VmNumericalCallbackReturn,
             Self::Spectral => Event::VmSpectralCallbackReturn,
             Self::Map => Event::VmMapCallbackReturn,
@@ -199,6 +202,7 @@ impl NativeFamily {
             Self::DataFold => Event::VmDataFoldPublication,
             Self::Query => Event::VmQueryPublication,
             Self::Traversal => Event::VmTraversalPublication,
+            Self::NominalStructure => Event::VmNominalStructurePublication,
             Self::Numerical => Event::VmNumericalPublication,
             Self::Spectral => Event::VmSpectralPublication,
             Self::Map => Event::VmMapPublication,
@@ -242,6 +246,7 @@ pub(super) enum NativePending {
     QueryRows(super::query_demand::QueryRowPending),
     QueryProfile(Box<super::query_demand::profile::ProfilePending>),
     Traversal(TraversalPending),
+    NominalStructure(Option<resources::MemoryReservation>),
     Numerical(super::numerical_demand::SolverPending),
     Bootstrap(super::numerical_demand::BootstrapPending),
     ContextTraversal(super::traversal_demand::ContextTraversalPending),
@@ -290,6 +295,7 @@ impl NativePending {
             Self::QueryRows(pending) => pending.accept(eval, value),
             Self::QueryProfile(pending) => pending.accept(eval, value),
             Self::Traversal(pending) => pending.accept(eval, value),
+            Self::NominalStructure(_argument_storage) => Ok(NativeStep::Done(value)),
             Self::Numerical(pending) => pending.accept(eval, value),
             Self::Bootstrap(pending) => pending.accept(eval, value),
             Self::ContextTraversal(pending) => pending.accept(eval, value),
@@ -342,6 +348,13 @@ enum NativeCallable {
         input: Type,
         output: Type,
     },
+    NominalStructure {
+        callback: V,
+        target: FunctionId,
+        prefix: Vec<V>,
+        inputs: Vec<Type>,
+        output: Type,
+    },
     ScalarDyadic {
         callback: V,
         first: Type,
@@ -374,6 +387,34 @@ pub(super) struct NativeRequest {
 }
 
 impl NativeRequest {
+    pub(super) fn nominal_structure(
+        (callback, target): (V, FunctionId),
+        mut args: Vec<V>,
+        inputs: Vec<Type>,
+        output: Type,
+        argument_storage: Option<resources::MemoryReservation>,
+        span: Span,
+    ) -> R<NativeStep> {
+        let argument = args
+            .pop()
+            .ok_or_else(|| invariant(span, "missing verified nominal structural source"))?;
+        Ok(NativeStep::Call(
+            Self {
+                callable: NativeCallable::NominalStructure {
+                    callback,
+                    target,
+                    prefix: args,
+                    inputs,
+                    output,
+                },
+                argument,
+                span,
+                mode: ApplicationMode::Callback,
+            },
+            NativePending::NominalStructure(argument_storage),
+        ))
+    }
+
     pub(super) fn checked_scalar_dyadic(
         callback: &V,
         signature: &Type,
@@ -558,6 +599,7 @@ impl NativeReturn {
             NativeFamily::Query => "query_demand",
             NativeFamily::Numerical => "numerical",
             NativeFamily::Traversal => "sequence_traversal",
+            NativeFamily::NominalStructure => "nominal_structure",
             NativeFamily::Spectral => "spectral_operator",
             NativeFamily::Map => "sequence_map",
             NativeFamily::Sort => "collection_sort",
@@ -1090,51 +1132,53 @@ impl Machine<'_> {
                                     )
                                     .map(|()| None);
                             }
-                            let (body, env) = match pending {
-                                Evaluation::Value(value) => {
-                                    if partial {
-                                        eval.record(Event::VmPartialCall);
-                                    }
-                                    eval.finish_frame_scope(mark, &value, |_| frame_free);
-                                    eval.record(drive.family.entered());
-                                    eval.record(drive.family.returned());
-                                    step = token.accept(self, eval, value)?;
-                                    // Immediate native leaves and partial prefixes
-                                    // resume this loop, never the Rust call stack.
-                                    continue;
+                            if let Evaluation::Value(value) = pending {
+                                if partial {
+                                    eval.record(Event::VmPartialCall);
                                 }
-                                Evaluation::Next(body, env) | Evaluation::Guarded(body, env) => {
-                                    (body, env)
-                                }
-                                Evaluation::ShapeReturn(body, env, guard) => {
-                                    self.hold_shape_return(self.returns.depth() + 1, guard)?;
-                                    eval.record(Event::VmShapeCall);
-                                    (body, env)
-                                }
-                                Evaluation::SelectedArm { .. } => {
-                                    return Err(invariant(
-                                        span,
-                                        "native callback preparation selected a foreign arm",
-                                    ))
-                                }
-                            };
-                            let actual_output = eval.type_at(&eval.p.node(body).ty, env);
-                            if !crate::hir::executable::equivalent_type(
-                                &actual_output,
-                                &expected_output,
-                            ) || actual_output.find_map(Type::variable_id).is_some()
-                            {
-                                return Err(invariant(
-                                    span,
-                                    "native callback return changed its checked type instance",
-                                ));
+                                eval.finish_frame_scope(mark, &value, |_| frame_free);
+                                eval.record(drive.family.entered());
+                                eval.record(drive.family.returned());
+                                step = token.accept(self, eval, value)?;
+                                // Immediate native leaves and partial prefixes
+                                // resume this loop, never the Rust call stack.
+                                continue;
                             }
+                            let (body, env) =
+                                self.native_body(eval, pending, &expected_output, span)?;
                             let target = target.ok_or_else(|| {
                                 invariant(
                                     span,
                                     "callback-free native leaf attempted authored execution",
                                 )
                             })?;
+                            (target, body, env, frame_free, true)
+                        }
+                        NativeCallable::NominalStructure {
+                            callback,
+                            target,
+                            mut prefix,
+                            inputs,
+                            output,
+                        } => {
+                            // The checked core wrapper has already paid for its
+                            // saturation. Apply the registered method at full arity.
+                            prefix.push(argument);
+                            let frame_free = Eval::application_frame_free(
+                                &callback,
+                                prefix.len(),
+                                Some(&output),
+                            );
+                            eval.record(Event::VmDirectCall);
+                            let pending = eval.prepare_apply(
+                                callback,
+                                CallArgs::Owned(prefix),
+                                Some(CallArgs::Owned(inputs)),
+                                Some(output.clone()),
+                                span,
+                                None,
+                            )?;
+                            let (body, env) = self.native_body(eval, pending, &output, span)?;
                             (target, body, env, frame_free, true)
                         }
                         NativeCallable::ScalarDyadic {
@@ -1270,6 +1314,39 @@ impl Machine<'_> {
                 }
             }
         }
+    }
+
+    fn native_body(
+        &mut self,
+        eval: &Eval<'_>,
+        pending: Evaluation,
+        expected_output: &Type,
+        span: Span,
+    ) -> R<(ExprId, usize)> {
+        let (body, env) = match pending {
+            Evaluation::Next(body, env) | Evaluation::Guarded(body, env) => (body, env),
+            Evaluation::ShapeReturn(body, env, guard) => {
+                self.hold_shape_return(self.returns.depth() + 1, guard)?;
+                eval.record(Event::VmShapeCall);
+                (body, env)
+            }
+            Evaluation::Value(_) | Evaluation::SelectedArm { .. } => {
+                return Err(invariant(
+                    span,
+                    "native callback lost its verified authored body",
+                ));
+            }
+        };
+        let actual_output = eval.type_at(&eval.p.node(body).ty, env);
+        if !crate::hir::executable::equivalent_type(&actual_output, expected_output)
+            || actual_output.find_map(Type::variable_id).is_some()
+        {
+            return Err(invariant(
+                span,
+                "native callback return changed its checked type instance",
+            ));
+        }
+        Ok((body, env))
     }
 
     fn dynamic_tuple_tail_site(

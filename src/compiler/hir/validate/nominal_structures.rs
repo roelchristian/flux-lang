@@ -3,7 +3,55 @@ use super::{
     capabilities::CheckedCapabilities, invalid, operations::relational_same, Error, Span, Type,
 };
 use crate::core::operation::{ContextCapability, ContextForm, ContextKind, ContextMethod, CoreOp};
+use crate::resolve::SymbolId;
 use crate::types::checked_nominal_payload;
+
+pub(in crate::compiler::hir) fn authored_structure_method<'a>(
+    program: &super::HirProgram,
+    op: CoreOp,
+    inputs: &[&'a Type],
+    output: &Type,
+) -> Option<(ContextMethod, SymbolId, Option<&'a Type>)> {
+    if op != CoreOp::Fold
+        && !op
+            .context_signature()
+            .is_some_and(|sig| sig.form.collects())
+    {
+        return None;
+    }
+    let selected = checked_signature(program, op, None, inputs, output).ok()??;
+    Some((selected.role, selected.symbol, selected.identity_item))
+}
+
+pub(in crate::compiler::hir) fn authored_structure_arrow(
+    program: &super::HirProgram,
+    role: ContextMethod,
+    method: SymbolId,
+    mut arrow: &Type,
+) -> bool {
+    let mut inputs = [arrow; 3];
+    let Some(inputs) = inputs.get_mut(..role.arity()) else {
+        return false;
+    };
+    for input in inputs.iter_mut() {
+        let Type::Fun(operand, output) = arrow else {
+            return false;
+        };
+        *input = operand;
+        arrow = output;
+    }
+    let selected = match role {
+        ContextMethod::Fold => Some(CoreOp::Fold),
+        ContextMethod::Traverse => {
+            ContextKind::outer(arrow).and_then(|kind| ContextForm::Traverse.builtin_kernel(kind))
+        }
+        _ => None,
+    };
+    selected.is_some_and(|operation| {
+        authored_structure_method(program, operation, inputs, arrow)
+            .is_some_and(|selected| selected == (role, method, None))
+    })
+}
 
 pub(super) fn signature(
     capabilities: &CheckedCapabilities<'_>,
@@ -13,6 +61,37 @@ pub(super) fn signature(
     output: &Type,
     at: Span,
 ) -> Result<bool, Error> {
+    let bad = || invalid(at, "invalid checked nominal structural signature");
+    let Some(selected) =
+        checked_signature(capabilities.program, op, abstract_effect, inputs, output)
+            .map_err(|()| bad())?
+    else {
+        return Ok(false);
+    };
+    let source = inputs.last().copied().ok_or_else(bad)?;
+    let (owner, arguments) = source.nominal_parts().ok_or_else(bad)?;
+    if capabilities.nominal_arity(owner) != Some(arguments.len()) {
+        return Err(bad());
+    }
+    if *output != Type::Never || !inputs.contains(&&Type::Never) {
+        capabilities.require_nominal_role(selected.role, source, at)?;
+    }
+    Ok(true)
+}
+
+struct StructuralMethod<'a> {
+    role: ContextMethod,
+    symbol: SymbolId,
+    identity_item: Option<&'a Type>,
+}
+
+fn checked_signature<'a>(
+    program: &super::HirProgram,
+    op: CoreOp,
+    abstract_effect: Option<u32>,
+    inputs: &[&'a Type],
+    output: &Type,
+) -> Result<Option<StructuralMethod<'a>>, ()> {
     let (role, traversal) = if op == CoreOp::Fold {
         (ContextMethod::Fold, None)
     } else if let Some(form) = ContextForm::alias(op)
@@ -21,28 +100,29 @@ pub(super) fn signature(
     {
         (ContextMethod::Traverse, Some(form))
     } else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(source) = inputs.last().copied() else {
-        return Ok(false);
+        return Ok(None);
     };
     if source.array_element().is_some() {
-        return Ok(false);
+        return Ok(None);
     }
     let Some((owner, arguments)) = source.nominal_parts() else {
-        return Ok(false);
+        return Ok(None);
     };
-    let p = capabilities.program;
-    let bad = || invalid(at, "invalid checked nominal structural signature");
-    let position = *p.nominal_payload_positions.get(owner).ok_or_else(bad)?;
-    let item = arguments.get(position).ok_or_else(bad)?;
-    if capabilities.nominal_arity(owner) != Some(arguments.len())
-        || !p.contextual_methods.contains_key(&(owner.clone(), role))
-    {
-        return Err(bad());
-    }
+    let position = *program.nominal_payload_positions.get(owner).ok_or(())?;
+    let item = arguments.get(position).ok_or(())?;
+    let selected = StructuralMethod {
+        role,
+        symbol: *program
+            .contextual_methods
+            .get(&(owner.clone(), role))
+            .ok_or(())?,
+        identity_item: (traversal == Some(ContextForm::Collect)).then_some(item),
+    };
     if *output == Type::Never && inputs.contains(&&Type::Never) {
-        return Ok(true);
+        return Ok(Some(selected));
     }
     let valid = match (traversal, inputs) {
         (None, [Type::Fun(acc, tail), seed, _]) => match tail.as_ref() {
@@ -59,18 +139,15 @@ pub(super) fn signature(
                 (ContextForm::Traverse, [Type::Fun(input, result), _])
                     if relational_same(input, item) =>
                 {
-                    effect_payload(capabilities, op, abstract_effect, result.as_ref())
+                    effect_payload(program, op, abstract_effect, result.as_ref())
                 }
-                (ContextForm::Collect, [_]) => {
-                    effect_payload(capabilities, op, abstract_effect, item)
-                }
+                (ContextForm::Collect, [_]) => effect_payload(program, op, abstract_effect, item),
                 _ => None,
             };
-            let (Some((inner, fixed_in)), Some((shape, fixed_out))) = (
-                inner,
-                effect_payload(capabilities, op, abstract_effect, output),
-            ) else {
-                return Err(bad());
+            let (Some((inner, fixed_in)), Some((shape, fixed_out))) =
+                (inner, effect_payload(program, op, abstract_effect, output))
+            else {
+                return Err(());
             };
             let fixed = match (fixed_in, fixed_out) {
                 (None, None) => true,
@@ -83,13 +160,11 @@ pub(super) fn signature(
         }
         _ => false,
     };
-    valid.then_some(()).ok_or_else(bad)?;
-    capabilities.require_nominal_role(role, source, at)?;
-    Ok(true)
+    valid.then_some(Some(selected)).ok_or(())
 }
 
 fn effect_payload<'a>(
-    capabilities: &CheckedCapabilities<'_>,
+    program: &super::HirProgram,
     op: CoreOp,
     head: Option<u32>,
     ty: &'a Type,
@@ -101,8 +176,7 @@ fn effect_payload<'a>(
         (None, ty) if matches!(op, CoreOp::ContextTraverse | CoreOp::ContextCollect) => {
             let (owner, args) = ty.nominal_parts()?;
             let [item] = args else { return None };
-            capabilities
-                .program
+            program
                 .ordered_effects
                 .contains_key(owner)
                 .then_some((item, None))

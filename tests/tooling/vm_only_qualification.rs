@@ -270,6 +270,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/native-structural-traversal.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/nominal-structure-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/nominal-structure-references.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/witnessed-traversal.flx"),
                 0,
                 include_str!("../fixtures/consummatio/witnessed-traversal.stdout"),
@@ -544,6 +549,37 @@ fn vm_only_qualification_cli_and_profiles_execute_without_hir_dispatch() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn vm_only_qualification_owns_imported_tree_traversal() {
+    let directory = TempDir::with_script(
+        "vm-only-tree-traversal",
+        "main.flx",
+        include_str!("../fixtures/consummatio/imported-tree-traversal.flx"),
+    );
+    directory.write(
+        "tree.flx",
+        include_str!("../../examples/modules/traversal/tree.flx"),
+    );
+    directory.write(
+        "ordered.flx",
+        include_str!("../../examples/modules/traversal/ordered.flx"),
+    );
+    for generic in [false, true] {
+        let mut command = flux();
+        configure_execution(&mut command, generic, &[]);
+        let output = command
+            .current_dir(directory.path())
+            .args(["--backend", "vm", "main.flx"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(output.stdout, b"(1b, 1b)\n(1b, 1b)\n1b\n");
     }
 }
 

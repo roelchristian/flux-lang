@@ -355,6 +355,9 @@ pub(crate) fn nominal_method_arrow(
     method: SymbolId,
     signature: &Type,
 ) -> bool {
+    if matches!(role, ContextMethod::Fold | ContextMethod::Traverse) {
+        return super::super::validate::authored_structure_arrow(source, role, method, signature);
+    }
     if role != ContextMethod::Map {
         return role.form().is_some()
             && super::super::validate::nominal_method_arrow(source, role, method, signature);

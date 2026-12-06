@@ -1,0 +1,24 @@
+<< "./tree.flx" : t
+
+id(x:z):?z := ?1 x
+inc(x:z):z := + x 1z
+visit_inc(x:z):?z := ?1 (inc x)
+select(x:z):?z := ? (> x 0z) (?1 (inc x)) ?0
+success(x:~a):~a^s := ^1 x
+to_result(x:?~a):~a^s := ?? (^0 "absent") (@: &success x)
+select_result(x:z):z^s := to_result (select x)
+render(seed:s, x:z):s := $"{seed}{x},"
+ordered(x:t.tree[z]):s := /: &render "" x
+positive := t.node (t.leaf 2z) (t.node (t.leaf 5z) (t.leaf 7z))
+missing := t.node (t.leaf 2z) (t.leaf -5z)
+identity : ?t.tree[z] := @>/ &id positive
+mapped : ?t.tree[z] := @>/ &visit_inc positive
+kept : t.tree[z]^s := to_result (@>/ &select positive)
+kept_natural : t.tree[z]^s := @>/ &select_result positive
+absent : t.tree[z]^s := to_result (@>/ &select missing)
+absent_natural : t.tree[z]^s := @>/ &select_result missing
+
+!^ =>
+    ! print (== (ordered (?! identity)) (ordered positive), == (ordered (?! mapped)) (ordered (@: &inc positive)))
+    ! print (== (@: &ordered kept) (@: &ordered kept_natural), == (/: &+ 0z (?! mapped)) 17z)
+    ! print (== (@: &ordered absent) (@: &ordered absent_natural))

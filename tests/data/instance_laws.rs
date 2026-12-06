@@ -11,12 +11,12 @@ fn assert_in_every_runtime(source: &str, expected: &str) {
         "ordered.flx",
         include_str!("../../examples/modules/traversal/ordered.flx"),
     );
-    for mode in [None, Some("run-hir")] {
+    for args in [&[][..], &["run-hir"], &["--backend", "vm"]] {
         for generic in [false, true] {
             let mut command = canonical_flux();
             command
                 .current_dir(fixture.path())
-                .args(mode)
+                .args(args)
                 .arg("main.flx");
             configure_execution(&mut command, generic, &[]);
             let out = command
@@ -25,12 +25,12 @@ fn assert_in_every_runtime(source: &str, expected: &str) {
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
                 out.status.success() && stderr.is_empty(),
-                "{mode:?} generic={generic}: {stderr}"
+                "{args:?} generic={generic}: {stderr}"
             );
             assert_eq!(
                 out.stdout,
                 expected.as_bytes(),
-                "{mode:?} generic={generic}"
+                "{args:?} generic={generic}"
             );
         }
     }
@@ -134,32 +134,7 @@ six : box[z] := unit 6z
 #[test]
 fn nominal_traversal_agrees_with_mapping_folding_and_optional_to_result() {
     assert_in_every_runtime(
-        r#"
-<< "./tree.flx" : t
-
-id(x:z):?z := ?1 x
-inc(x:z):z := + x 1z
-visit_inc(x:z):?z := ?1 (inc x)
-select(x:z):?z := ? (> x 0z) (?1 (inc x)) ?0
-success(x:~a):~a^s := ^1 x
-to_result(x:?~a):~a^s := ?? (^0 "absent") (@: &success x)
-select_result(x:z):z^s := to_result (select x)
-render(seed:s, x:z):s := $"{seed}{x},"
-ordered(x:t.tree[z]):s := /: &render "" x
-positive := t.node (t.leaf 2z) (t.node (t.leaf 5z) (t.leaf 7z))
-missing := t.node (t.leaf 2z) (t.leaf -5z)
-identity : ?t.tree[z] := @>/ &id positive
-mapped : ?t.tree[z] := @>/ &visit_inc positive
-kept : t.tree[z]^s := to_result (@>/ &select positive)
-kept_natural : t.tree[z]^s := @>/ &select_result positive
-absent : t.tree[z]^s := to_result (@>/ &select missing)
-absent_natural : t.tree[z]^s := @>/ &select_result missing
-
-!^ =>
-    ! print (== (ordered (?! identity)) (ordered positive), == (ordered (?! mapped)) (ordered (@: &inc positive)))
-    ! print (== (@: &ordered kept) (@: &ordered kept_natural), == (/: &+ 0z (?! mapped)) 17z)
-    ! print (== (@: &ordered absent) (@: &ordered absent_natural))
-"#,
+        include_str!("../fixtures/consummatio/imported-tree-traversal.flx"),
         "(1b, 1b)\n(1b, 1b)\n1b\n",
     );
 }

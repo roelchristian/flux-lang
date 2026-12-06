@@ -358,6 +358,7 @@ fn module_with_policy(
                         | Callee::Traversal(_)
                         | Callee::Map(_)
                         | Callee::NominalMethod(_)
+                        | Callee::NominalStructure(_)
                         | Callee::WitnessedContext(_)
                         | Callee::Sort(_)
                         | Callee::WindowMap(_)
@@ -1426,7 +1427,7 @@ impl<'a> Verify<'a> {
                             frame
                                 .info
                                 .constructor(*head)
-                                .is_some_and(|entry| entry.capability.entails(required))
+                                .is_some_and(|entry| entry.entails(required))
                         }) =>
             {
                 self.expect(
@@ -1990,18 +1991,24 @@ impl<'a> Verify<'a> {
                                 *op,
                                 self.strict_action_claims || self.image.complete_callables,
                             )
-                            && ContextSite::admit(self.source, id, &self.captura, |body| {
-                                // An eager plan survives into another image.
-                                if self.image.complete_callables {
-                                    return None;
-                                }
-                                let function = *self.bodies.get(&body)?;
-                                let code = self.image.functions.get(function.0 as usize)?;
-                                (code.arity == 1
-                                    && code.variables.is_empty()
-                                    && self.image.capture_heads(function).next().is_none())
-                                .then_some(function)
-                            })
+                            && ContextSite::admit(
+                                self.source,
+                                id,
+                                &self.captura,
+                                self.strict_action_claims || self.image.complete_callables,
+                                |body| {
+                                    // An eager plan survives into another image.
+                                    if self.image.complete_callables {
+                                        return None;
+                                    }
+                                    let function = *self.bodies.get(&body)?;
+                                    let code = self.image.functions.get(function.0 as usize)?;
+                                    (code.arity == 1
+                                        && code.variables.is_empty()
+                                        && self.image.capture_heads(function).next().is_none())
+                                    .then_some(function)
+                                },
+                            )
                             .or_else(|| {
                                 (self.strict_action_claims || self.image.complete_callables)
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
@@ -2034,6 +2041,15 @@ impl<'a> Verify<'a> {
                         }
                         true
                     }
+                    (Target::Builtin(_), Callee::NominalStructure(actual))
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && NominalStructureSite::admit(self.source, id, |method| {
+                                let target = *self.callables.get(&method)?;
+                                Some((self.owners.get(target.0 as usize)?.origin, target))
+                            }) == Some(actual) =>
+                    {
+                        true
+                    }
                     (Target::NominalContext(role, method), Callee::NominalMethod(function))
                         if (self.strict_action_claims || self.image.complete_callables)
                             && role.form().is_some()
@@ -2050,7 +2066,7 @@ impl<'a> Verify<'a> {
                         if self.image.generic_calls()
                             && actual.head == Some(*head)
                             && frame.info.constructor(*head).is_some_and(|entry| {
-                                entry.capability.entails(crate::types::Class::Functor)
+                                entry.entails(crate::types::Class::Functor)
                             })
                             && MapSite::admit_with_witness(
                                 self.source,
@@ -2067,9 +2083,10 @@ impl<'a> Verify<'a> {
                             && WitnessedContextSite::admit(self.source, id).is_some_and(
                                 |(expected, capability)| {
                                     expected == actual
-                                        && frame.info.constructor(*head).is_some_and(|entry| {
-                                            entry.capability.entails(capability)
-                                        })
+                                        && frame
+                                            .info
+                                            .constructor(*head)
+                                            .is_some_and(|entry| entry.entails(capability))
                                 },
                             ) =>
                     {

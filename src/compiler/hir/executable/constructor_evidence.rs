@@ -1,5 +1,4 @@
-//! Source-scoped Functor authority. A symbolic carrier representation does
-//! not confer a constructor method or select a runtime instance.
+//! Source-scoped constructor representations and capability grants.
 use super::*;
 use crate::types::{Class, ConstructorHead};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,7 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct ConstructorEvidence {
     pub(crate) owner: ExprId,
     pub(crate) head: u32,
-    pub(crate) capability: Class,
+    pub(crate) capability: Option<Class>,
+}
+
+impl ConstructorEvidence {
+    pub(super) fn entails(self, required: Class) -> bool {
+        self.capability.is_some_and(|class| class.entails(required))
+    }
 }
 
 pub(super) fn heads(ty: &Type) -> Vec<u32> {
@@ -22,6 +27,7 @@ pub(super) fn heads(ty: &Type) -> Vec<u32> {
 }
 
 pub(super) fn definition(def: &Definition) -> Option<Vec<ConstructorEvidence>> {
+    let heads = heads(&def.scheme.ty);
     let mut granted: BTreeMap<u32, Class> = BTreeMap::new();
     for constraint in &def.scheme.constraints {
         let Type::ApplyCtor(head, payload) = &constraint.ty else {
@@ -30,7 +36,7 @@ pub(super) fn definition(def: &Definition) -> Option<Vec<ConstructorEvidence>> {
         if !constraint.class.entails(Class::Functor)
             || **payload != Type::Prim(Prim::Unit)
             || !def.scheme.vars.contains(head)
-            || !heads(&def.scheme.ty).contains(head)
+            || !heads.contains(head)
         {
             return None;
         }
@@ -44,12 +50,13 @@ pub(super) fn definition(def: &Definition) -> Option<Vec<ConstructorEvidence>> {
             .or_insert(constraint.class);
     }
     Some(
-        granted
+        heads
             .into_iter()
-            .map(|(head, capability)| ConstructorEvidence {
+            .filter(|head| def.scheme.vars.contains(head))
+            .map(|head| ConstructorEvidence {
                 owner: def.body,
                 head,
-                capability,
+                capability: granted.get(&head).copied(),
             })
             .collect(),
     )
@@ -360,7 +367,7 @@ outer(seed:~m[z]):n | functor ~m := =>
             match alteration {
                 0 => function.constructors[0].head = u32::MAX,
                 1 => function.constructors[0].owner = foreign.owner,
-                2 => function.constructors[0].capability = Class::Applicative,
+                2 => function.constructors[0].capability = Some(Class::Applicative),
                 3 => function.constructors = Box::new([]),
                 4 => function.constructor_variables = Box::new([]),
                 5 => function.constructors[0] = foreign,

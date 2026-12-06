@@ -1,0 +1,61 @@
+<< actopt
+
+tag[~label, ~a] ::
+    | tagged ~label ~a
+
+map_tag(f: ~a -> ~b, source: tag[~label, ~a]): tag[~label, ~b] := ?= source =>
+    tagged label item : tagged label (@ f item)
+
+fold_tag(f: ~b -> ~a -> ~b, seed: ~b, source: tag[~label, ~a]): ~b := ?= source =>
+    tagged _ item : @ (@ f seed) item
+
+traverse_tag(f: ~a -> ~m[~b], source: tag[~label, ~a]): ~m[tag[~label, ~b]] | traversal ~m := ?= source =>
+    tagged label item : @: (\ value -> tagged label value) (@ f item)
+
+functor tag[2] ::
+    map := &map_tag
+
+foldable tag[2] ::
+    fold := &fold_tag
+
+traversable tag[2] ::
+    traverse := &traverse_tag
+
+hold[~a] ::
+    | held ~a
+
+unhold(source: hold[~a]): ~a := ?= source =>
+    held value : value
+
+inspect(read: ~t[~a] -> ~a, source: ~t[~a]): ~a :=
+    read_here := \ input -> @ read input
+    @ read_here source
+
+success(x: ~a): ~a^s := ^1 x
+next(x: z): ?z := ?1 (+ x 1z)
+reject(x: z): z^s := ^0 "stop"
+choose(x: z): [z] := [x (+ x 1z)]
+visit_direct(x: tag[s, z]): ?tag[s, z] := @>/ &next x
+folded: (z -> z -> z) -> z -> tag[s, z] -> z := &/:
+visitor: (z -> ?z) -> tag[s, z] -> ?tag[s, z] := &@>/
+collected: tag[s, ?z] -> ?tag[s, z] := &@//
+with_next := @ visitor &next
+with_seed := @ (@ folded &+) 2z
+initial := tagged "fixed" 4z
+present: tag[s, ?z] := tagged "left" (?1 5z)
+absent: tag[s, ?z] := tagged "right" ?0
+
+observe_action(x:z):!?z := ! =>
+    printed := ! print ("observe", x)
+    ?1 (+ x 1z)
+observe(x:z):actopt[z] := actopt.wrap (observe_action x)
+delayed := @>/ &observe initial
+collected_action := @// (tagged "collect" (observe 6z))
+
+!^ =>
+    ! print (inspect &unhold (held 7z), /: &+ 1z initial, @ with_seed initial)
+    ! print (visit_direct initial, @ with_next initial, @@ visitor (&next, initial))
+    ! print (@>/ &reject initial, @>/ &choose initial, success initial)
+    ! print (@// present, @ collected absent, @: collected [present absent])
+    ! print "constructed"
+    ! print (! (actopt.unwrap delayed), ! (actopt.unwrap collected_action))
