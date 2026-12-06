@@ -475,6 +475,16 @@ four operations through a polymorphic column constructor, a retained
 extension prefix, and an empty table. Differential controls preserve
 column-length and live-schema mismatch diagnostics.
 
+Direct and first-class `df.extend` calls can extend a table with a
+residual row. The verifier checks that the added columns are disjoint
+from the existing fields and that the checked result preserves the
+same residual row. A sibling formal or the checked result can establish
+the full exclusion set. A returned closure can receive its own row or
+retain a row from an enclosing call. A returned native reference
+specializes when its checked arguments determine the row. The shared
+kernel retains the source table's live field order and appends the new
+fields in the checked order, including for typed empty tables.
+
 A direct table-to-rows-to-table round trip with no attached result layout
 evaluates the original table once and passes through the live table.
 The VM verifier rederives that exact source expression and evaluation

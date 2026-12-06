@@ -4080,6 +4080,59 @@ fn residual_callable_templates_specialize_fresh_and_retained_rows() {
 }
 
 #[test]
+fn residual_table_extension_preserves_live_and_checked_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-table-extension.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/residual-table-extension.stdout"),
+    );
+}
+
+#[test]
+fn residual_extension_callables_bind_fresh_rows_and_column_types() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-extension-callables.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/residual-extension-callables.stdout"
+        ),
+    );
+}
+
+#[test]
+fn residual_table_extension_forces_both_operands_before_the_length_fault() {
+    let source =
+        include_str!("../../../../tests/fixtures/consummatio/residual-table-extension-fault.flx");
+    let syntax = parser::parse(source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let mut output = Vec::new();
+            let error = backend
+                .during(|| {
+                    prepared.run_with_host_options(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                    )
+                })
+                .unwrap_err();
+            (error, output)
+        };
+        let hir = run(ExecutionBackend::Hir);
+        assert_eq!(hir.1, b"before\ncolumns\nsource\n");
+        assert!(hir
+            .0
+            .message
+            .contains("extension column length does not match table height"));
+        assert_eq!(run(ExecutionBackend::Vm), hir);
+    }
+}
+
+#[test]
 fn generic_stream_construction_preserves_deferred_order_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),

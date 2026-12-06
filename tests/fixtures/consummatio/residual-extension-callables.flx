@@ -1,0 +1,22 @@
+<< df
+labels_for(labels:[s]):#.{id:z, | ~r} -> #.{id:z, label:s, | ~r} :=
+    \rows -> df.extend .{label := labels} (df.take 2n rows)
+column_for(rows:#.{id:z, | ~r}):[~a] -> #.{id:z, column:~a, | ~r} :=
+    \values -> @@ &df.extend (.{column := values}, df.drop 0n rows)
+extension(unit:()):.{label:[s]} -> #.{id:z, | ~r} -> #.{id:z, label:s, | ~r} :=
+    &df.extend
+live := #[.{note := "source", id := 2z}]
+blank:#.{active:b,id:z} := #[]
+empty_values:[?n] := []
+ready := @ (labels_for ["fresh"]) live
+blank_labels := labels_for []
+inherited := column_for live
+native_ready := @@ (extension ()) (.{label := ["returned"]}, live)
+native_blank := extension ()
+!^ =>
+    ! print (ready, df.schema ready)
+    ! print (df.schema (@ blank_labels blank))
+    ! print (@ inherited ["value"])
+    ! print (df.schema (@ (column_for blank) empty_values))
+    ! print native_ready
+    ! print (df.schema (@@ native_blank (.{label := []}, blank)))

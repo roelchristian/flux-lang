@@ -41,7 +41,7 @@ use crate::{
     core::semantics::CallbackBehavior,
     hir::{
         executable::{equivalent_type, table_row_type, value_transport_type},
-        Definition, KernelFamily,
+        KernelFamily,
     },
 };
 
@@ -128,12 +128,67 @@ pub(in crate::compiler::hir) fn collection_assembly_signature(
             // Live table schemas can differ in order even for equivalent rows.
             equivalent_type(left, output) && equivalent_type(right, output)
         }
-        (CoreOp::Extend, [Type::Record(columns), Type::Table(input)], Type::Table(output)) => {
-            matches!((input.as_ref(), output.as_ref()), (Type::Record(input), Type::Record(output))
-                if input.tail.is_none() && extension_signature(columns, input, output))
-        }
+        (CoreOp::Extend, _, _) => table_extension_signature(inputs, output, false),
         _ => false,
     }
+}
+
+pub(in crate::compiler::hir) fn structural_table_row(ty: &Type) -> Option<&crate::types::Row> {
+    let Type::Table(row) = ty else {
+        return None;
+    };
+    match row.as_ref() {
+        Type::Record(row) => Some(row),
+        _ => None,
+    }
+}
+
+pub(in crate::compiler::hir) fn table_extension_prefix(
+    input: &crate::types::Row,
+    output: &crate::types::Row,
+) -> bool {
+    input.tail == output.tail
+        && input.fields.len() < output.fields.len()
+        && unique_field_labels(input)
+        && input.fields.iter().all(|(name, field)| {
+            output
+                .fields
+                .iter()
+                .any(|(other, actual)| name == other && equivalent_type(field, actual))
+        })
+}
+
+pub(in crate::compiler::hir) fn table_extension_signature(
+    inputs: &[&Type],
+    output: &Type,
+    residual: bool,
+) -> bool {
+    let [Type::Record(columns), input] = inputs else {
+        return false;
+    };
+    let (Some(input), Some(output)) = (structural_table_row(input), structural_table_row(output))
+    else {
+        return false;
+    };
+    input.tail.is_some() == residual
+        && table_extension_prefix(input, output)
+        && input.fields.len() + columns.fields.len() == output.fields.len()
+        && unique_field_labels(columns)
+        && unique_field_labels(output)
+        && columns
+            .fields
+            .iter()
+            .all(|(name, _)| !input.fields.iter().any(|(existing, _)| name == existing))
+        && columns_match_fields(columns, output)
+}
+
+fn unique_field_labels(row: &crate::types::Row) -> bool {
+    row.fields
+        .iter()
+        .map(|(name, _)| name)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == row.fields.len()
 }
 
 pub(in crate::compiler::hir) fn table_from_signature(
@@ -198,55 +253,31 @@ impl NativeKernelSite {
         })
     }
 
-    /// A direct extension of a formal table preserves its residual row. The
-    /// declaration excludes every retained and appended label from that row.
-    pub(crate) fn admit_open_table_extend(
+    /// Verify a residual extension after its ordinary operand schedule.
+    pub(in crate::compiler::hir) fn admit_residual_table_extend(
         ir: ExecutionIr<'_>,
-        definition: &Definition,
+        origin: ExprId,
+        evidence: super::super::executable::ResidualRowEvidence<'_>,
     ) -> Option<Self> {
-        let [formal] = definition.formals.as_slice() else {
+        let call = ir.kernel_call(origin)?;
+        let [columns, source] = call.operands() else {
             return None;
         };
-        let Type::Fun(input_type, output_type) = &definition.scheme.ty else {
-            return None;
-        };
-        let (Type::Table(input), Type::Table(output)) = (input_type.as_ref(), output_type.as_ref())
-        else {
-            return None;
-        };
-        let (Type::Record(input), Type::Record(output)) = (input.as_ref(), output.as_ref()) else {
-            return None;
-        };
-        let tail = input.tail?;
-        let excludes = definition.scheme.row_lacks.get(&tail)?;
-        let call = ir.kernel_call(definition.body)?;
-        let &[columns, source] = call.operands() else {
-            return None;
-        };
-        let node = ir.program().node(source);
-        let Type::Record(columns) = &ir.program().node(columns).ty else {
-            return None;
-        };
+        let program = ir.program();
+        let output = call.result();
+        let inputs = [&program.node(*columns).ty, &program.node(*source).ty];
         (call.operation() == CoreOp::Extend
             && call.lift().is_none()
             && call.schema().is_none()
             && call.source.callee_type.is_none()
+            && output == &call.source.ty
             && call.source_operation_matches(ir)
-            && matches!(node.kind, ExprKind::Load(symbol) if symbol == *formal)
-            && equivalent_type(&node.ty, input_type)
-            && equivalent_type(call.result(), output_type)
-            && definition.scheme.vars.contains(&tail)
-            && definition.scheme.row_lacks.len() == 1
-            && excludes.len() == output.fields.len()
-            && output
-                .fields
-                .iter()
-                .all(|(label, _)| excludes.contains(label))
-            && extension_signature(columns, input, output))
+            && table_extension_signature(&inputs, output, true)
+            && evidence.proves(&inputs, output))
         .then_some(Self {
-            origin: definition.body,
+            origin,
             operation: CoreOp::Extend,
-            family: KernelFamily::Leaf,
+            family: KernelFamily::CollectionTemplate,
         })
     }
 
@@ -368,23 +399,6 @@ fn columns_match(columns: &crate::types::Row, output: &crate::types::Row) -> boo
     output.tail.is_none() && columns_match_fields(columns, output)
 }
 
-fn extension_signature(
-    columns: &crate::types::Row,
-    input: &crate::types::Row,
-    output: &crate::types::Row,
-) -> bool {
-    input.tail == output.tail
-        && input.fields.len() + columns.fields.len() == output.fields.len()
-        && input.fields.iter().all(|(name, field)| {
-            !columns.fields.iter().any(|(other, _)| name == other)
-                && output
-                    .fields
-                    .iter()
-                    .any(|(other, actual)| name == other && equivalent_type(field, actual))
-        })
-        && columns_match_fields(columns, output)
-}
-
 fn columns_match_fields(columns: &crate::types::Row, output: &crate::types::Row) -> bool {
     columns.tail.is_none()
         && !columns.fields.is_empty()
@@ -478,28 +492,169 @@ mod tests {
     }
 
     #[test]
-    fn open_table_extension_requires_the_formal_and_the_appended_label_exclusion() {
-        let syntax =
-            crate::parser::parse(include_str!("../../../../examples/tables/open-rows.flx"))
-                .unwrap();
+    fn residual_table_extension_checks_composed_operands_and_exclusions() {
+        use crate::hir::executable::ResidualRowEvidence;
+
+        let syntax = crate::parser::parse(
+            r#"<< df
+grow(rows:#.{id:z, | ~r}):#.{id:z, label:s, | ~r} :=
+    df.extend .{label := ["a"]} (df.take 1n rows)
+"#,
+        )
+        .unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        let source = prepared.hir();
-        let ir = ExecutionIr::from_prepared(source);
-        let definition = source
-            .groups
-            .iter()
-            .flatten()
-            .find(|definition| NativeKernelSite::admit_open_table_extend(ir, definition).is_some())
-            .unwrap();
-        let mut forged = definition.clone();
-        let excluded = forged.scheme.row_lacks.values_mut().next().unwrap();
-        assert!(excluded.remove("squared"));
-        excluded.insert("station".into());
-        assert!(NativeKernelSite::admit_open_table_extend(ir, &forged).is_none());
+        let program = prepared.hir();
+        let definition = &program.groups[0][0];
+        let origin = definition.body;
+        let ir = ExecutionIr::from_prepared(program);
+        let admit = |ir, definition| {
+            NativeKernelSite::admit_residual_table_extend(
+                ir,
+                origin,
+                ResidualRowEvidence::from_definition(definition),
+            )
+        };
+        assert!(admit(ir, definition).is_some());
+        assert!(
+            NativeKernelSite::admit_residual_table_extend(ir, origin, Default::default()).is_none()
+        );
 
         let mut forged = definition.clone();
-        forged.formals[0] = definition.symbol;
-        assert!(NativeKernelSite::admit_open_table_extend(ir, &forged).is_none());
+        let excludes = forged.scheme.row_lacks.values_mut().next().unwrap();
+        assert!(excludes.remove("label"));
+        excludes.insert("another".into());
+        assert!(admit(ir, &forged).is_none());
+
+        let mut forged = definition.clone();
+        forged.formals.clear();
+        assert!(admit(ir, &forged).is_none());
+
+        let call = ir.kernel_call(origin).unwrap();
+        let &[columns, source] = call.operands() else {
+            unreachable!()
+        };
+        let mut forged = program.clone();
+        let Type::Table(row) = &mut forged.arena[source.0].ty else {
+            unreachable!()
+        };
+        let Type::Record(row) = row.as_mut() else {
+            unreachable!()
+        };
+        row.tail = Some(u32::MAX);
+        assert!(admit(ExecutionIr::from_prepared(&forged), definition).is_none());
+
+        let mut forged = program.clone();
+        let Type::Record(row) = &mut forged.arena[columns.0].ty else {
+            unreachable!()
+        };
+        row.fields[0].1 = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(admit(ExecutionIr::from_prepared(&forged), definition).is_none());
+
+        let mut forged = program.clone();
+        forged.arena[origin.0].table_schema = Some(Rc::new(TableSchema::Named(vec![])));
+        assert!(admit(ExecutionIr::from_prepared(&forged), definition).is_none());
+    }
+
+    #[test]
+    fn concrete_extension_rejects_duplicate_or_overlapping_labels() {
+        use crate::types::Row;
+
+        fn fields(items: &[(&str, Type)]) -> Type {
+            Type::Record(Row {
+                fields: items
+                    .iter()
+                    .map(|(label, ty)| (label.to_string(), ty.clone()))
+                    .collect(),
+                tail: None,
+            })
+        }
+
+        fn table(items: &[(&str, Type)]) -> Type {
+            Type::Table(Box::new(fields(items)))
+        }
+
+        let integer = Type::Prim(Prim::Z);
+        let text = Type::Prim(Prim::S);
+        let columns = fields(&[("label", Type::Seq(Box::new(text.clone())))]);
+        let input = table(&[("id", integer.clone())]);
+        let output = table(&[("id", integer.clone()), ("label", text.clone())]);
+        let extends = |input: &Type, output: &Type| {
+            NativeKernelSite::passive_collection_signature(
+                CoreOp::Extend,
+                &[&columns, input],
+                output,
+            )
+        };
+        assert!(extends(&input, &output));
+        assert!(!extends(
+            &output,
+            &table(&[
+                ("id", integer.clone()),
+                ("label", text.clone()),
+                ("label", text.clone())
+            ])
+        ));
+        let item = Type::Seq(Box::new(text.clone()));
+        let duplicate_columns = fields(&[("label", item.clone()), ("label", item)]);
+        assert!(!NativeKernelSite::passive_collection_signature(
+            CoreOp::Extend,
+            &[&duplicate_columns, &input],
+            &table(&[("id", integer), ("label", text.clone()), ("label", text)]),
+        ));
+    }
+
+    #[test]
+    fn residual_extension_requires_the_sibling_table_on_the_same_tail() {
+        use crate::hir::executable::ResidualRowEvidence;
+
+        let syntax = crate::parser::parse(
+            r#"<< df
+size(rows:#.{id:z, | ~r}, witness:#.{id:z, label:s, | ~r}):n :=
+    # (df.extend .{label := ["added"]} rows)
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let definition = &program.groups[0][0];
+        let origin = program
+            .arena
+            .iter()
+            .position(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::Extend), _)
+                )
+            })
+            .map(ExprId)
+            .unwrap();
+        let admit = |definition| {
+            NativeKernelSite::admit_residual_table_extend(
+                prepared.execution_ir(),
+                origin,
+                ResidualRowEvidence::from_definition(definition),
+            )
+        };
+        assert!(admit(definition).is_some());
+
+        let mut forged = definition.clone();
+        let Type::Fun(_, remaining) = &mut forged.scheme.ty else {
+            unreachable!()
+        };
+        let Type::Fun(witness, _) = remaining.as_mut() else {
+            unreachable!()
+        };
+        let Type::Table(row) = witness.as_mut() else {
+            unreachable!()
+        };
+        let Type::Record(row) = row.as_mut() else {
+            unreachable!()
+        };
+        let old = row.tail.replace(u32::MAX).unwrap();
+        let labels = forged.scheme.row_lacks[&old].clone();
+        forged.scheme.vars.push(u32::MAX);
+        forged.scheme.row_lacks.insert(u32::MAX, labels);
+        assert!(admit(&forged).is_none());
     }
 
     #[test]
