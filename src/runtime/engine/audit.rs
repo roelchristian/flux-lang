@@ -510,6 +510,19 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
             metrics.vm_distinct_by_callback_returns,
         ),
         ("distinct_by_published", metrics.vm_distinct_by_publications),
+        ("group_summary_owned", metrics.vm_group_summary_owned),
+        (
+            "group_summary_callback_entered",
+            metrics.vm_group_summary_callback_entries,
+        ),
+        (
+            "group_summary_callback_returned",
+            metrics.vm_group_summary_callback_returns,
+        ),
+        (
+            "group_summary_published",
+            metrics.vm_group_summary_publications,
+        ),
         ("table_select_owned", metrics.vm_table_select_owned),
         (
             "pairwise_callback_entered",

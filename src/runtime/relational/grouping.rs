@@ -13,7 +13,7 @@ pub(in crate::hir_eval) use aggregate_cursor::{
 };
 
 mod native;
-pub(in crate::hir_eval) use native::apply_native;
+pub(in crate::hir_eval) use native::{apply_native, SummaryCursor, SummaryStep};
 
 struct Tracked<T> {
     items: Vec<T>,
@@ -626,68 +626,14 @@ summ(k:d,rs:#.{key:d, id:z}) :=
 
     #[test]
     fn grouped_reducers_preserve_order_exact_domains_and_empty_schema() {
-        let p = checked(
-            r#"
-<< "df"
-t := rev (#: .{
-    key := ["b" "a" "b" "a" "c"],
-    x := [1.20d 2.00d 3.20d 4.00d 5.00d],
-    y := [2.40d 4.00d 6.40d 8.00d 10.00d],
-    flag := [1b 0b 0b 0b 1b]
-})
-!^ =>
-    ct := df.countby &.key t
-    ! print (.key ct)
-    ! print (.value ct)
-    ! print (.value (df.ndistinctby &.key &.flag t))
-    ! print (.value (df.sumby &.key &.x t))
-    ! print (.value (df.prodby &.key &.x t))
-    ! print (.value (df.meanby &.key &.x t))
-    ! print (.value (df.medianby &.key &.x t))
-    ! print (.value (df.quantileby 0.25q &.key &.x t))
-    ! print (.value (df.varby &.key &.x t))
-    ! print (.value (df.sdby &.key &.x t))
-    ! print (.value (df.minby &.key &.x t))
-    ! print (.value (df.maxby &.key &.x t))
-    ! print (.value (df.firstby &.key &.x t))
-    ! print (.value (df.lastby &.key &.x t))
-    ! print (.value (df.allby &.key &.flag t))
-    ! print (.value (df.anyby &.key &.flag t))
-    ! print (.value (df.covby &.key &.x &.y t))
-    ! print (.value (df.corby &.key &.x &.y t))
-    ! print (.value (df.meanby &.key &.x ([: 0n t)))
-"#,
-        );
+        let p = checked(include_str!(
+            "../../../tests/fixtures/consummatio/grouped-summaries.flx"
+        ));
         let resources = ResourcePolicy::default();
         let oracle = result(&p, resources, false).unwrap();
         assert_eq!(
             oracle,
-            concat!(
-                "[c a b]
-[1 2 2]
-[1 1 2]
-[5.00 6.00 4.40]
-[5.00 8.0000 3.8400]
-",
-                "[?1 5 ?1 3 ?1 11/5]
-[?1 5 ?1 3 ?1 11/5]
-[?1 5 ?1 5/2 ?1 17/10]
-",
-                "[?1 0 ?1 1 ?1 1]
-[?1 0 ?1 1 ?1 1]
-[5.00 2.00 1.20]
-[5.00 4.00 3.20]
-",
-                "[5.00 4.00 3.20]
-[5.00 2.00 1.20]
-[1b 0b 0b]
-[1b 0b 1b]
-",
-                "[?1 0 ?1 2 ?1 2]
-[?0 ?1 1 ?1 1]
-[]
-",
-            )
+            include_str!("../../../tests/fixtures/consummatio/grouped-summaries.stdout")
         );
         assert_eq!(result(&p, resources, true).unwrap(), oracle);
     }
@@ -727,11 +673,54 @@ b(r:row):r := (? =>
     ! print (df.covby &.key &a &b t)
 "#,
         );
-        let resources = ResourcePolicy::default();
-        for p in [&fold, &pair] {
-            let baseline = result(p, resources, false).unwrap_err();
-            assert!(baseline.contains("division by zero"), "{baseline:?}");
-            assert_eq!(result(p, resources, true).unwrap_err(), baseline);
+        let keys = checked(
+            r#"
+<< df
+<< math
+t := #: .{id:=[1z 2z], x:=[-1r -2r]}
+key(row:.{id:z,x:r}):z := // 1z (- 2z (.id row))
+value(row:.{id:z,x:r}):r := math.sqrt (.x row)
+!^ =>
+    ! print (df.sumby &key &value t)
+"#,
+        );
+        let empty_quantile = checked(
+            r#"
+<< df
+t:#.{key:z,x:r} := #[]
+!^ =>
+    ! print (df.quantileby 1.5r &.key &.x t)
+"#,
+        );
+        let fault = |p, backend: crate::ExecutionBackend, optimize| {
+            let err = backend
+                .during(|| {
+                    run_with_options(
+                        p,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                    )
+                })
+                .unwrap_err();
+            (err.structured().unwrap().primary, err.message)
+        };
+        for (p, diagnostic) in [
+            (&fold, "division by zero"),
+            (&pair, "division by zero"),
+            (&keys, "division by zero"),
+            (
+                &empty_quantile,
+                "statistical probability must be between 0 and 1",
+            ),
+        ] {
+            let baseline = fault(p, crate::ExecutionBackend::Hir, false);
+            assert!(baseline.1.contains(diagnostic), "{baseline:?}");
+            for optimize in [false, true] {
+                assert_eq!(fault(p, crate::ExecutionBackend::Hir, optimize), baseline);
+                assert_eq!(fault(p, crate::ExecutionBackend::Vm, optimize), baseline);
+            }
         }
     }
 

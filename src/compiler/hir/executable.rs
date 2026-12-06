@@ -66,6 +66,8 @@ mod filter_site;
 pub(crate) use filter_site::{FilterMode, FilterSite};
 mod distinct_by_site;
 pub(crate) use distinct_by_site::DistinctBySite;
+mod group_summary_site;
+pub(crate) use group_summary_site::GroupSummarySite;
 mod table_reshape_site;
 pub(crate) use table_reshape_site::TableReshapeSite;
 mod table_select_site;
@@ -342,6 +344,7 @@ pub(crate) enum Callee {
     TableSelect(TableSelectSite),
     TableReshape(TableReshapeSite),
     DistinctBy(DistinctBySite),
+    GroupSummary(GroupSummarySite),
     Spectral(SpectralSite),
     Direct(FunctionId),
     Shaped(ShapeSite),

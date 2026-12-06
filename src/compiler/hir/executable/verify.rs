@@ -369,6 +369,7 @@ fn module_with_policy(
                         | Callee::Filter(_)
                         | Callee::InclusiveScan(_)
                         | Callee::DistinctBy(_)
+                        | Callee::GroupSummary(_)
                         | Callee::TableSelect(_)
                         | Callee::TableReshape(_)
                         | Callee::Pairwise(_)
@@ -2132,6 +2133,17 @@ impl<'a> Verify<'a> {
                         Callee::DerivedContraction(site),
                     ) if (self.strict_action_claims || self.image.complete_callables)
                         && DerivedContractionSite::admit(self.source, id) == Some(site) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(op), Callee::GroupSummary(actual))
+                        if op.grouped_summary()
+                            && (self.strict_action_claims || self.image.complete_callables)
+                            && GroupSummarySite::admit(
+                                self.source,
+                                id,
+                                Some(frame.owner.origin),
+                            ) == Some(actual) =>
                     {
                         false
                     }

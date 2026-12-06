@@ -243,6 +243,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "ready\n4\n5\n9\n2\n7\n9\n2\n7\n[3 1]\ntyped\nok 8\n?1 7\n",
             ),
             (CLOSED, 42, ""),
+            (
+                include_str!("../fixtures/consummatio/grouped-summaries.flx"),
+                0,
+                include_str!("../fixtures/consummatio/grouped-summaries.stdout"),
+            ),
             (SUSPENSION, 42, ""),
             (
                 include_str!("../../benchmarks/workloads/composite/reconciliation.flx"),

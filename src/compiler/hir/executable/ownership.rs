@@ -201,6 +201,7 @@ impl CallClaim {
             | Callee::Filter(_)
             | Callee::InclusiveScan(_)
             | Callee::DistinctBy(_)
+            | Callee::GroupSummary(_)
             | Callee::TableSelect(_)
             | Callee::TableReshape(_)
             | Callee::Pairwise(_)

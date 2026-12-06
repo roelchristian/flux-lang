@@ -1,0 +1,28 @@
+<< "df"
+t := rev (#: .{
+    key := ["b" "a" "b" "a" "c"],
+    x := [1.20d 2.00d 3.20d 4.00d 5.00d],
+    y := [2.40d 4.00d 6.40d 8.00d 10.00d],
+    flag := [1b 0b 0b 0b 1b]
+})
+ct := df.countby &.key t
+!^ =>
+    ! print (.key ct)
+    ! print (.value ct)
+    ! print (.value (df.ndistinctby &.key &.flag t))
+    ! print (.value (df.sumby &.key &.x t))
+    ! print (.value (df.prodby &.key &.x t))
+    ! print (.value (df.meanby &.key &.x t))
+    ! print (.value (df.medianby &.key &.x t))
+    ! print (.value (df.quantileby 0.25q &.key &.x t))
+    ! print (.value (df.varby &.key &.x t))
+    ! print (.value (df.sdby &.key &.x t))
+    ! print (.value (df.minby &.key &.x t))
+    ! print (.value (df.maxby &.key &.x t))
+    ! print (.value (df.firstby &.key &.x t))
+    ! print (.value (df.lastby &.key &.x t))
+    ! print (.value (df.allby &.key &.flag t))
+    ! print (.value (df.anyby &.key &.flag t))
+    ! print (.value (df.covby &.key &.x &.y t))
+    ! print (.value (df.corby &.key &.x &.y t))
+    ! print (.value (df.meanby &.key &.x ([: 0n t)))

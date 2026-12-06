@@ -166,6 +166,7 @@ impl ExecutableModule {
             Callee::Filter(site) => (site.origin, 2),
             Callee::InclusiveScan(site) => (site.origin, 2),
             Callee::DistinctBy(site) => (site.origin, 2),
+            Callee::GroupSummary(site) => (site.origin, site.arity()),
             Callee::TableSelect(site) => (site.origin, 2),
             Callee::TableReshape(site) => (site.origin, site.arity()),
             Callee::RecordUpdate(site) => (site.origin, 3),
