@@ -10,19 +10,11 @@ use flux_lang::{
 use std::{io, panic::catch_unwind, process::Output};
 
 const CLOSED: &str = "base := + 20n 21n\n! =>\n    + base 1n\n";
-const UNOWNED_STARTUP: &str = r#"<< lin
-opts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}
-collection := # [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))]
-!^ =>
-    ! print "before"
-    ! print collection
-"#;
-const UNOWNED_ROOT: &str = r#"<< lin
-!^ =>
-    opts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}
-    ! print "before"
-    ! print (# [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))])
-"#;
+const UNOWNED_STARTUP: &str = concat!(
+    include_str!("../fixtures/consummatio/unowned-traversal-initializers.flx"),
+    "!^ =>\n    ! print \"before\"\n    ! print collection\n",
+);
+const UNOWNED_ROOT: &str = include_str!("../fixtures/consummatio/unowned-traversal-root.flx");
 const GUARDED: &str =
     include_str!("../../benchmarks/qualification/transitus/actio-ii/guarded-pid.flx");
 
@@ -169,7 +161,11 @@ fn repl_runs_value_presentation_and_timing_in_the_selected_scope() {
 
     let rejected = piped_output(
         flux().env("FLUX_BACKEND", "vm"),
-        b"<< lin\nopts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}\ncollection := # [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))]\n:type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
+        concat!(
+            include_str!("../fixtures/consummatio/unowned-traversal-initializers.flx"),
+            ":type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
+        )
+        .as_bytes(),
     );
     assert!(rejected.status.success(), "{rejected:?}");
     assert!(stderr(&rejected).contains("VM backend cannot own an eager initializer"));

@@ -1330,6 +1330,26 @@ impl<'a> Lower<'a> {
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::Numerical(NumericalSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(CoreOp::LinEigshApply)
+                        if self.image.islands
+                            && (initializer.is_none()
+                                || self.strict_action_claims
+                                || self.image.complete_callables) =>
+                    {
+                        let owner = |body| {
+                            let function = *self.bodies.get(&body)?;
+                            let decl = self.decls.get(function.0 as usize)?;
+                            (decl.formals.len() == 1 && decl.variables.is_empty())
+                                .then_some(function)
+                        };
+                        Callee::Spectral(SpectralSite::admit(
+                            self.source,
+                            id,
+                            &self.captura,
+                            self.strict_action_claims || self.image.complete_callables,
+                            owner,
+                        )?)
+                    }
                     Target::Builtin(CoreOp::ComprehensionDictionary)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -1577,10 +1597,6 @@ impl<'a> Lower<'a> {
                             TraversalSite::admit(self.source, id, &self.captura, owner)
                         {
                             Callee::Traversal(site)
-                        } else if let Some(site) =
-                            SpectralSite::admit(self.source, id, &self.captura, owner)
-                        {
-                            Callee::Spectral(site)
                         } else {
                             Callee::Native(
                                 self.image

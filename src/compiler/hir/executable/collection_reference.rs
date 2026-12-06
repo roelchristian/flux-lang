@@ -11,6 +11,7 @@ pub(crate) enum CollectionReference {
     SequenceTraversal(CoreOp),
     PartialContext(CoreOp),
     Numerical(CoreOp),
+    Spectral,
     SequenceReduction(CoreOp),
     AxisReduction(CoreOp),
     Pairwise(CoreOp),
@@ -69,6 +70,7 @@ impl CollectionReference {
             )
             && !PartialContextSite::supports(operation)
             && !NumericalSite::supports(operation)
+            && !SpectralSite::supports(operation)
             && !AxisReductionSite::supports(operation, None)
             && !JoinSite::supports(operation, true)
             && !GroupSite::supports(operation)
@@ -106,6 +108,9 @@ impl CollectionReference {
             output = residual;
         }
         match (operation, operands) {
+            (CoreOp::LinEigshApply, operands) if schema.is_none() => {
+                SpectralSite::checked_signature(operands, output).then_some(Self::Spectral)
+            }
             (CoreOp::StreamCollect, [input]) => {
                 StreamSite::collect_signature(input, output).then_some(Self::StreamCollect)
             }

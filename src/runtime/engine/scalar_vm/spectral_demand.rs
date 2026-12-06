@@ -7,26 +7,58 @@ use super::{
 };
 use crate::{
     hir::executable::SpectralSite,
-    hir_eval::math::linear::{start_operator, OperatorPending, OperatorStep},
+    hir_eval::{
+        math::linear::{start_operator, OperatorPending, OperatorStep},
+        resources::MemoryReservation,
+    },
 };
 
-pub(super) struct SpectralPending(OperatorPending);
+pub(super) struct SpectralPending {
+    operator: OperatorPending,
+    arguments: Option<MemoryReservation>,
+}
 
 impl SpectralPending {
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
-        step(self.0.accept(eval, value)?, eval.backend)
+        step(
+            self.operator.accept(eval, value)?,
+            self.arguments,
+            eval.backend,
+        )
     }
 }
 
-fn step(next: OperatorStep, backend: ExecutionBackend) -> R<NativeStep> {
+fn step(
+    next: OperatorStep,
+    arguments: Option<MemoryReservation>,
+    backend: ExecutionBackend,
+) -> R<NativeStep> {
     Ok(match next {
         OperatorStep::Done(value) => NativeStep::Done(value),
         OperatorStep::Call { argument, pending } => {
             let (callback, signature, span) = pending.callback();
             let request = NativeRequest::checked(callback, signature, argument, span, backend)?;
-            NativeStep::Call(request, NativePending::Spectral(SpectralPending(pending)))
+            NativeStep::Call(
+                request,
+                NativePending::Spectral(SpectralPending {
+                    operator: pending,
+                    arguments,
+                }),
+            )
         }
     })
+}
+
+pub(super) fn prepare_spectral(
+    eval: &mut Eval<'_>,
+    args: &[V],
+    arguments: Option<MemoryReservation>,
+    span: Span,
+) -> R<NativeStep> {
+    // Match witnessed linear algebra's single entry charge after operands.
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedSpectral);
+    step(start_operator(args, eval, span)?, arguments, eval.backend)
 }
 
 impl Machine<'_> {
@@ -49,12 +81,14 @@ impl Machine<'_> {
         let ([_, _, callback, _], [_, _, value, _]) = (call.operands(), &*args) else {
             return Err(invariant(span, "verified spectral origin has no callback"));
         };
-        let signature = &eval.p.node(*callback).ty;
-        if self.native_callback(value, signature, span)? != site.callback {
-            return Err(invariant(
-                span,
-                "verified spectral site has a foreign callback",
-            ));
+        if let Some(expected) = site.callback {
+            let signature = &eval.p.node(*callback).ty;
+            if self.native_callback(value, signature, span)? != expected {
+                return Err(invariant(
+                    span,
+                    "verified spectral site has a foreign callback",
+                ));
+            }
         }
         let destination = self
             .image
@@ -62,12 +96,7 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::Spectral(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified spectral return owner"))?;
-        // The common witnessed linear algebra dispatch ticks exactly once
-        // after evaluating all operands; no callback or resource work occurs
-        // before that native entry charge.
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedSpectral);
-        let next = step(start_operator(&args, eval, span)?, eval.backend)?;
+        let next = prepare_spectral(eval, &args, None, span)?;
         self.advance_native(eval, destination, NativeFamily::Spectral, next, None, span)
     }
 }
@@ -77,7 +106,7 @@ mod tests {
     use super::super::{constructio::watch, with_registrum};
     use crate::{
         hir_eval::cancellation::during_poll_countdown, parser, semantic, CancellationToken,
-        FsInput, RuntimeOptions,
+        ExecutionBackend, FsInput, RuntimeOptions,
     };
 
     const SOURCE: &str = r#"
@@ -164,10 +193,21 @@ solve(n:n):.{ values:array[r], vectors:array[r], residuals:array[r], iterations:
 
     #[test]
     fn matrix_free_native_demand_preserves_work_cancellation_and_callback_fault() {
+        let stored = SOURCE
+            .replace(
+                "lin.eigsh_apply n 1n &matvec .{",
+                "@@ &lin.eigsh_apply (n, 1n, &matvec, .{",
+            )
+            .replace("1e-10r }\n", "1e-10r })\n");
+        check_matrix_free_cutoffs(SOURCE, ExecutionBackend::Preview);
+        check_matrix_free_cutoffs(&stored, ExecutionBackend::Vm);
+    }
+
+    fn check_matrix_free_cutoffs(source: &str, candidate: ExecutionBackend) {
         for source in [
-            SOURCE.to_owned(),
-            SOURCE.replace("arr.axes [1n] v", "matrix"),
-            SOURCE.replace("arr.axes [1n] v", "? (= (// 1n 0n) 0n) v v"),
+            source.to_owned(),
+            source.replace("arr.axes [1n] v", "matrix"),
+            source.replace("arr.axes [1n] v", "? (= (// 1n 0n) 0n) v v"),
         ] {
             let syntax = parser::parse(&source).unwrap();
             let checked = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
@@ -176,8 +216,8 @@ solve(n:n):.{ values:array[r], vectors:array[r], residuals:array[r], iterations:
                     optimize,
                     ..RuntimeOptions::default()
                 };
-                let run = |vm, work, poll| {
-                    with_registrum(vm, || {
+                let run = |backend: ExecutionBackend, work, poll| {
+                    backend.during(|| {
                         watch::during(|| {
                             let mut output = Vec::new();
                             let mut options = options;
@@ -205,7 +245,7 @@ solve(n:n):.{ values:array[r], vectors:array[r], residuals:array[r], iterations:
                     })
                 };
                 let max = options.resources.max_work;
-                let expected = run(false, max, None);
+                let expected = run(ExecutionBackend::Hir, max, None);
                 if source.contains("// 1n 0n") {
                     let error = expected.0.as_ref().unwrap_err();
                     assert!(error.message.contains("division by zero"), "{error:?}");
@@ -215,11 +255,11 @@ solve(n:n):.{ values:array[r], vectors:array[r], residuals:array[r], iterations:
                 } else {
                     assert!(expected.1.starts_with(b"ok "), "{expected:?}");
                 }
-                assert_eq!(run(true, max, None), expected);
+                assert_eq!(run(candidate, max, None), expected);
                 let mut closed = false;
                 for cutoff in 1..512 {
-                    let reference = run(false, cutoff, None);
-                    assert_eq!(run(true, cutoff, None), reference, "work {cutoff}");
+                    let reference = run(ExecutionBackend::Hir, cutoff, None);
+                    assert_eq!(run(candidate, cutoff, None), reference, "work {cutoff}");
                     if reference == expected {
                         closed = true;
                         break;
@@ -228,8 +268,12 @@ solve(n:n):.{ values:array[r], vectors:array[r], residuals:array[r], iterations:
                 assert!(closed);
                 let mut closed = false;
                 for cutoff in 0..512 {
-                    let reference = run(false, max, Some(cutoff));
-                    assert_eq!(run(true, max, Some(cutoff)), reference, "poll {cutoff}");
+                    let reference = run(ExecutionBackend::Hir, max, Some(cutoff));
+                    assert_eq!(
+                        run(candidate, max, Some(cutoff)),
+                        reference,
+                        "poll {cutoff}"
+                    );
                     if reference == expected {
                         closed = true;
                         break;

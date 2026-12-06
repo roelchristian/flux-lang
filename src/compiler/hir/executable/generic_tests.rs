@@ -2145,6 +2145,14 @@ fn numerical_references_preserve_samples_failures_and_work() {
 }
 
 #[test]
+fn spectral_references_preserve_callback_results_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/spectral-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/spectral-references.stdout"),
+    );
+}
+
+#[test]
 fn adaptive_sampling_preserves_work_and_rng_replay() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/adaptive-sampling.flx"),

@@ -404,6 +404,15 @@ impl Machine<'_> {
                     CollectionReference::StreamCollect | CollectionReference::QueryTerminal(_) => {
                         Err(invalid())
                     }
+                    CollectionReference::Spectral => {
+                        let step = super::spectral_demand::prepare_spectral(
+                            eval,
+                            &values,
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::Spectral, step))
+                    }
                     CollectionReference::SeqBind => {
                         let [callback, V::Sequence(source)] =
                             <[V; 2]>::try_from(values).map_err(|_| invalid())?

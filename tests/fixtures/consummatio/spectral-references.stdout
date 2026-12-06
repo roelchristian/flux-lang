@@ -1,0 +1,5 @@
+ok {values := array [1] [1]; vectors := array [1 1] [1]; residuals := array [1] [0]; iterations := 2}
+ok {values := array [1] [-1]; vectors := array [1 1] [1]; residuals := array [1] [0]; iterations := 2}
+ok {values := array [1] [-1]; vectors := array [1 1] [1]; residuals := array [1] [0]; iterations := 2}
+[ok {values := array [1] [1]; vectors := array [1 1] [1]; residuals := array [1] [0]; iterations := 2} err badrange]
+(err badshape, err badrange)

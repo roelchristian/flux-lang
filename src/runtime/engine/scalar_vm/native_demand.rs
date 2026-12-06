@@ -871,6 +871,7 @@ impl Machine<'_> {
                                 | NativeFamily::Traversal
                                 | NativeFamily::PartialContext
                                 | NativeFamily::Numerical
+                                | NativeFamily::Spectral
                                 | NativeFamily::AxisReduction
                                 | NativeFamily::SequenceReduce
                                 | NativeFamily::InclusiveScan

@@ -2314,15 +2314,24 @@ impl<'a> Verify<'a> {
                     }
                     (Target::Builtin(op), Callee::Spectral(actual))
                         if self.image.islands
+                            && (!initializer
+                                || self.strict_action_claims
+                                || self.image.complete_callables)
                             && SpectralSite::supports(*op)
-                            && SpectralSite::admit(self.source, id, &self.captura, |body| {
-                                let function = *self.bodies.get(&body)?;
-                                let code = self.image.functions.get(function.0 as usize)?;
-                                (code.arity == 1
-                                    && code.variables.is_empty()
-                                    && self.image.capture_heads(function).next().is_none())
-                                .then_some(function)
-                            }) == Some(actual) =>
+                            && SpectralSite::admit(
+                                self.source,
+                                id,
+                                &self.captura,
+                                self.strict_action_claims || self.image.complete_callables,
+                                |body| {
+                                    let function = *self.bodies.get(&body)?;
+                                    let code = self.image.functions.get(function.0 as usize)?;
+                                    (code.arity == 1
+                                        && code.variables.is_empty()
+                                        && self.image.capture_heads(function).next().is_none())
+                                    .then_some(function)
+                                },
+                            ) == Some(actual) =>
                     {
                         false
                     }
