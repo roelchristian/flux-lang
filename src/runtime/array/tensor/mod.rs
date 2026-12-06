@@ -1,5 +1,5 @@
 //! Checked rank, cell, frame, and axis operations.
-use super::{dense, element, invariant, rankmap, CoreOp, Eval, Span, Type, R, V};
+use super::{dense, element, invariant, rankmap, CoreOp, Dense, Eval, Rc, Span, Type, R, V};
 
 mod contract;
 mod index;
@@ -8,6 +8,21 @@ mod ordered;
 mod rank;
 mod reduce;
 mod window;
+
+/// The window view appends one cell dimension per validated axis.
+pub(in crate::hir_eval) fn window_cells(
+    axes: &V,
+    widths: &V,
+    source: &V,
+    span: Span,
+) -> R<(Rc<Dense>, usize)> {
+    let input = dense(source, span)?;
+    let V::Dense(view) = window::window(axes, widths, input, span)? else {
+        return Err(invariant(span, "window kernel lost its dense view"));
+    };
+    let rank = view.shape().len() - input.shape().len();
+    Ok((view, rank))
+}
 
 pub(super) fn handles(op: CoreOp) -> bool {
     use CoreOp::*;
@@ -46,13 +61,7 @@ pub(super) fn apply(
         let [_, _, _, t] = types else {
             return Err(invariant(span, "missing checked tensor window-map inputs"));
         };
-        let input = dense(&a, span)?;
-        let view = window::window(&axes, &widths, input, span)?;
-        // The validated window view appends one cell dimension per
-        // supplied axis, in axis-list order. Rank mapping uses the
-        // remaining dimensions as its logical row-major frame.
-        let view = dense(&view, span)?;
-        let rank = view.shape().len() - input.shape().len();
+        let (view, rank) = window_cells(&axes, &widths, &a, span)?;
         // The view retains shared backing, not the consumed argument
         // wrappers or the now-unused axis and width sequences.
         drop((axes, widths, a));
@@ -60,7 +69,7 @@ pub(super) fn apply(
         // dispatch and kernel entry, after successful window admission.
         eval.tick(span)?;
         eval.tick(span)?;
-        return rankmap(rank, &f, view, t, element(output, span)?, eval, span);
+        return rankmap(rank, &f, &view, t, element(output, span)?, eval, span);
     }
     match (op, args.as_slice(), types) {
         (ArrayRankPair, [ranks, f, a, b], [_, _, ta, tb]) => rank::rank2(

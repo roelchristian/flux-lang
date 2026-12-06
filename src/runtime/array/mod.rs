@@ -14,9 +14,12 @@ pub(in crate::hir_eval) use diagonal::Diagonal;
 pub(super) mod packed;
 mod pairwise;
 pub(in crate::hir_eval) use pairwise::Pairwise;
+mod rank_cells;
 pub(super) mod sequence;
+pub(in crate::hir_eval) use rank_cells::RankCells;
 mod storage;
 mod tensor;
+pub(in crate::hir_eval) use tensor::window_cells;
 
 pub(in crate::hir_eval) use algebra::ordered_matrix_product;
 use algebra::{axis, last_axis, LaneOp};
@@ -251,36 +254,11 @@ fn rankmap(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let split = input
-        .shape
-        .len()
-        .checked_sub(rank)
-        .ok_or_else(|| error(span, "requested cell rank exceeds array rank"))?;
-    let frame: Rc<[usize]> = Rc::from(&input.shape[..split]);
-    let n = volume(&frame, span)?;
-    let reservation = resources::reserve_for::<V>(n).map_err(|message| error(span, message))?;
-    let mut out = Vec::with_capacity(n);
-    if n != 0 {
-        let cell_shape: Rc<[usize]> = Rc::from(&input.shape[split..]);
-        let cell_len = volume(&cell_shape, span)?;
-        let cell_strides: Rc<[usize]> = Rc::from(&input.strides[split..]);
-        for i in 0..n {
-            let offset = if cell_len == 0 {
-                0
-            } else {
-                input.logical_offset(i * cell_len)
-            };
-            let dense = input.view(cell_shape.clone(), cell_strides.clone(), offset, span)?;
-            out.push(eval.apply_unary(
-                f.clone(),
-                dense,
-                in_type.clone(),
-                out_type.clone(),
-                span,
-            )?);
-        }
+    let mut cells = RankCells::new(rank, input, span)?;
+    while let Some(cell) = cells.next(input, span)? {
+        cells.push(eval.apply_unary(f.clone(), cell, in_type.clone(), out_type.clone(), span)?);
     }
-    Dense::pack_values_reserved(frame, out, reservation, span)
+    cells.finish(span)
 }
 
 /// Position of the collection argument for operations overloaded on checked

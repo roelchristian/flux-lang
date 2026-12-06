@@ -1,0 +1,12 @@
+<< arr
+size(cell:array[z]):n := # cell
+keep(cell:array[z]):array[z] := cell
+sizes(rows:array[z]):array[n] := arr.rankmap 1n &size rows
+matrix := #* [2n 3n] [1z 2z 3z 4z 5z 6z]
+ranked := sizes matrix
+!^ =>
+    ! print ranked
+    ! print (arr.@[] [2n] [2n] &keep matrix)
+    ! print (arr.rankmap 1n &keep matrix)
+    ! print (arr.rankmap 1n &size (#* [2n 0n] []))
+    ! print (arr.@[] [2n] [4n] &size matrix)
