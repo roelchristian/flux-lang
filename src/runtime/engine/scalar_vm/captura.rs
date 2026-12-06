@@ -1448,7 +1448,12 @@ impl Machine<'_> {
                         let schema = if node.ty != signature
                             && (matches!(
                                 op,
-                                CoreOp::TableDistinct | CoreOp::TableUnion | CoreOp::CrossJoin
+                                CoreOp::TableDistinct
+                                    | CoreOp::TableUnion
+                                    | CoreOp::CrossJoin
+                                    | CoreOp::Concat
+                                    | CoreOp::Extend
+                                    | CoreOp::Reverse
                             ) || node.table_schema.is_some()
                                 && CollectionReference::admit(eval.p, *op, &signature, None, None)
                                     .is_some())

@@ -75,6 +75,27 @@ pub(in crate::compiler::hir) fn flatten_signature(input: &Type, output: &Type) -
     matches!(output, Type::Seq(output) if item.is_some_and(|item| equivalent_type(item, output)))
 }
 
+pub(in crate::compiler::hir) fn collection_assembly_signature(
+    operation: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    match (operation, inputs, output) {
+        (CoreOp::Reverse, [input], Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S)) => {
+            equivalent_type(input, output)
+        }
+        (CoreOp::Concat, [left, right], Type::Seq(_) | Type::Table(_)) => {
+            // Live table schemas can differ in order even for equivalent rows.
+            equivalent_type(left, output) && equivalent_type(right, output)
+        }
+        (CoreOp::Extend, [Type::Record(columns), Type::Table(input)], Type::Table(output)) => {
+            matches!((input.as_ref(), output.as_ref()), (Type::Record(input), Type::Record(output))
+                if input.tail.is_none() && extension_signature(columns, input, output))
+        }
+        _ => false,
+    }
+}
+
 impl NativeKernelSite {
     /// A direct extension of a formal table preserves its residual row. The
     /// declaration excludes every retained and appended label from that row.
@@ -218,8 +239,8 @@ impl NativeKernelSite {
             (CoreOp::Slice, [start, count, input], Type::Table(_)) => {
                 window_signature(operation, &[ty(*start), ty(*count), ty(*input)], result)
             }
-            (CoreOp::Reverse, [input], Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S)) => {
-                equivalent_type(ty(*input), result)
+            (CoreOp::Reverse, [input], _) => {
+                collection_assembly_signature(operation, &[ty(*input)], result)
             }
             (CoreOp::Flatten, [input], Type::Seq(_)) => {
                 matches!(ty(*input), Type::Seq(_)) && flatten_signature(ty(*input), result)
@@ -229,10 +250,8 @@ impl NativeKernelSite {
             {
                 equivalent_type(ty(*input), result)
             }
-            (CoreOp::Concat, [left, right], Type::Seq(_) | Type::Table(_)) => {
-                // The kernel checks live table schemas before joining rows.
-                // Labels can agree by type while their live order differs.
-                equivalent_type(ty(*left), result) && equivalent_type(ty(*right), result)
+            (CoreOp::Concat | CoreOp::Extend, [left, right], _) => {
+                collection_assembly_signature(operation, &[ty(*left), ty(*right)], result)
             }
             (CoreOp::TableFrom, [input], Type::Table(output)) => match ty(*input) {
                 Type::Seq(row) => {
@@ -247,17 +266,6 @@ impl NativeKernelSite {
                 },
                 _ => false,
             },
-            (CoreOp::Extend, [columns, input], Type::Table(output)) => {
-                let (Type::Record(columns), Type::Table(input), Type::Record(output)) =
-                    (ty(*columns), ty(*input), output.as_ref())
-                else {
-                    return None;
-                };
-                let Type::Record(input) = input.as_ref() else {
-                    return None;
-                };
-                input.tail.is_none() && extension_signature(columns, input, output)
-            }
             _ => false,
         };
         let layout = program.instance_schema(result);
