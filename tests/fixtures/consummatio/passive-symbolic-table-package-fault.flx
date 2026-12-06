@@ -1,0 +1,9 @@
+make(unit:()):#.{item:?~t,id:z} := #[.{id := 7z, item := ?0}]
+mark(unit:()):!(n^ioerr) := !^ =>
+    ! print "later"
+    0n
+!^ =>
+    ! print "before"
+    saved := make ()
+    ! print (saved, // 1n (^? ! (mark ())))
+    ! print "after"

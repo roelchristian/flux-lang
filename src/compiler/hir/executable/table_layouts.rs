@@ -22,6 +22,7 @@ pub(super) struct TableLayouts {
     materializer_returns: HashMap<ExprId, ExprId>,
     values: HashMap<ExprId, TableValueKind>,
     rejected: HashSet<ExprId>,
+    rejected_passive_uses: HashSet<ExprId>,
     deferred: deferred::DeferredExtensions,
     unused_formals: HashMap<ExprId, HashSet<u32>>,
 }
@@ -223,7 +224,11 @@ impl TableLayouts {
                 }
             };
             if !allowed {
-                result.rejected.insert(origin);
+                if scopes.parents[origin.0].is_some() {
+                    result.rejected_passive_uses.insert(origin);
+                } else {
+                    result.rejected.insert(origin);
+                }
             }
         }
         result.check_reference_uses(source, bindings, scopes, definitions);
@@ -313,6 +318,10 @@ impl TableLayouts {
 
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
         self.rejected.contains(&origin) || self.deferred.rejects(origin)
+    }
+
+    pub(super) fn rejects_passive_use(&self, origin: ExprId) -> bool {
+        self.rejected_passive_uses.contains(&origin)
     }
 
     pub(super) fn deferred_extension(&self, origin: ExprId) -> Option<DeferredExtensionSite> {

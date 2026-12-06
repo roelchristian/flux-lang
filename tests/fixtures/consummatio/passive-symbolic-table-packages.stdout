@@ -1,0 +1,4 @@
+before
+{entries := [(stored, #[{item := ?0; id := 7}]) (again, #[{item := ?0; id := 7}])]; known := #[{item := ?0; id := 7}]}
+([(item, ?~t3) (label, s)], {actual := #[{item := ?0; label := live}]; zero := #[]; absent := ?0})
+after

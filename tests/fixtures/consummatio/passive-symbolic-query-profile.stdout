@@ -1,0 +1,4 @@
+before
+{plan := Filter <- Source; rows := 1; work := 14; table := #[{tag := kept; id := 3; value := ?0}]}
+({plan := Filter <- Source; rows := 1; work := 14; table := #[{tag := kept; id := 3; value := ?0}]}, {payload := #[{tag := kept; id := 3; value := ?0}]; kept := 1})
+after

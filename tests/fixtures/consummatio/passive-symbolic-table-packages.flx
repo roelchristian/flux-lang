@@ -1,0 +1,17 @@
+<< df
+<< query
+make(unit:()):#.{item:?~t,id:z} := #[.{id := 7z, item := ?0}]
+input(unit:()):#.{tag:s,cell:~a} := #[]
+fill(rows:#.{tag:s,cell:~a}):#.{label:s,item:?~a} :=
+    #: .{item := [?0], label := ["live"]}
+held := make ()
+known:#.{item:?n,id:z} := make ()
+bundle := .{entries := [("stored", held) ("again", held)], known := known}
+alias := bundle
+!^ =>
+    ! print "before"
+    copy := alias
+    ! print copy
+    result := query.run (query.limit 1n (query.reshape &fill (query.from (input ()))))
+    ! print (df.schema result, .{actual := result, zero := input (), absent := ?0})
+    ! print "after"

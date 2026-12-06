@@ -4,6 +4,7 @@ mod action;
 mod call_evidence;
 mod constructor_evidence;
 mod empty_query;
+mod passive_print;
 pub(crate) use empty_query::{
     EmptyQueryApplication, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryMapper,
     EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryReturn, EmptyQueryTupleLimit,

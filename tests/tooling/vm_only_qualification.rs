@@ -561,6 +561,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-named-flow.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/passive-symbolic-query-profile.flx"),
+                0,
+                include_str!("../fixtures/consummatio/passive-symbolic-query-profile.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/passive-symbolic-table-packages.flx"),
+                0,
+                include_str!("../fixtures/consummatio/passive-symbolic-table-packages.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/fused-symbolic-query-graph.flx"),
                 0,
                 include_str!("../fixtures/consummatio/fused-symbolic-query-graph.stdout"),
@@ -1371,6 +1381,18 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         include_str!("../fixtures/consummatio/symbolic-query-graph-select-fault.flx"),
         b"before\ndemand\n",
         "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-passive-symbolic-table-package-fault",
+        include_str!("../fixtures/consummatio/passive-symbolic-table-package-fault.flx"),
+        b"before\nlater\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-package-read",
+        include_str!("../fixtures/consummatio/unowned-symbolic-package-read.flx"),
+        b"",
+        "VM backend cannot own",
     );
     assert_vm_only_fault(
         "vm-only-symbolic-query-live-reshape-input",

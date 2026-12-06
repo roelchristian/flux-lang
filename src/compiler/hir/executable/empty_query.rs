@@ -180,6 +180,7 @@ pub(super) struct EmptyQueries {
     tables: HashMap<ExprId, TableValueKind>,
     profiles: HashMap<ExprId, TableValueKind>,
     rejected: HashSet<ExprId>,
+    rejected_passive_uses: HashSet<ExprId>,
 }
 
 impl EmptyQueries {
@@ -538,7 +539,11 @@ impl EmptyQueries {
             let projected = scopes.parents[origin.0]
                 .is_some_and(|parent| checked_profile_projection(source, ExprId(parent), origin));
             if !stored.contains(&origin) && !projected {
-                result.rejected.insert(origin);
+                if scopes.parents[origin.0].is_some() {
+                    result.rejected_passive_uses.insert(origin);
+                } else {
+                    result.rejected.insert(origin);
+                }
             }
         }
         for (&origin, &kind) in &result.tables {
@@ -553,7 +558,7 @@ impl EmptyQueries {
                     )
                 })
             {
-                result.rejected.insert(origin);
+                result.rejected_passive_uses.insert(origin);
             }
         }
         result.check_reference_uses(source, bindings, scopes, definitions, &stored);
@@ -740,6 +745,10 @@ impl EmptyQueries {
 
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
         self.rejected.contains(&origin)
+    }
+
+    pub(super) fn rejects_passive_use(&self, origin: ExprId) -> bool {
+        self.rejected_passive_uses.contains(&origin)
     }
 }
 
@@ -1645,18 +1654,22 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
             image.empty_query_callbacks[last_slot] = EmptyQueryCallbackStage { previous, ..last };
             assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         }
-        for unsupported_use in ["alias", ".cell (.table alias)"] {
-            let alternative = source.replace(
-                "(.plan alias, .rows alias, .work alias, df.schema (.table alias))",
-                &format!("({unsupported_use})"),
-            );
-            let syntax = crate::parser::parse(&alternative).unwrap();
-            let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-            assert!(
-                ExecutableModule::admit_strict_actions(checked.execution_ir())
-                    .unwrap()
-                    .is_none()
-            );
-        }
+        let printed = "(.plan alias, .rows alias, .work alias, df.schema (.table alias))";
+        let direct = source.replace(printed, "alias");
+        let syntax = crate::parser::parse(&direct).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_strict_actions(checked.execution_ir())
+                .unwrap()
+                .is_some()
+        );
+        let opaque = source.replace(printed, "(.cell (.table alias))");
+        let syntax = crate::parser::parse(&opaque).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_strict_actions(checked.execution_ir())
+                .unwrap()
+                .is_none()
+        );
     }
 }
