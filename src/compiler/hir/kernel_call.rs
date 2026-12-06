@@ -470,9 +470,13 @@ impl NativeKernelSite {
         let query = call.operation().deferred_query();
         let representation = if structural {
             let layout = if query {
-                call.schema().is_some_and(|layout| {
-                    ir.program().instance_schema(call.result()).as_ref() == Some(layout)
-                })
+                match ir.program().instance_schema(call.result()) {
+                    Some(expected) => call.schema() == Some(&expected),
+                    None => {
+                        call.schema().is_none()
+                            && matches!(call.result().query_row(), Some(Type::Var(_)))
+                    }
+                }
             } else {
                 call.schema().is_none()
             };
@@ -2201,6 +2205,34 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
                 rejects(&forged);
             }
         });
+    }
+
+    #[test]
+    fn abstract_query_constructor_requires_the_same_payload_and_no_attached_layout() {
+        with_program(
+            "<< query\nsource(rows:#~a):query[~a] := query.from rows\n",
+            |ir| {
+                let origin = ir.program().groups[0][0].body;
+                assert!(NativeKernelSite::admit_deferred_constructor(ir, origin).is_none());
+                assert!(NativeKernelSite::admit_typed_deferred(ir, origin).is_some());
+
+                let rejects = |program| {
+                    assert!(NativeKernelSite::admit_typed_deferred(
+                        ExecutionIr::from_prepared(program),
+                        origin,
+                    )
+                    .is_none());
+                };
+                let mut forged = ir.program().clone();
+                forged.arena[origin.0].table_schema = Some(Rc::new(TableSchema::Named(vec![])));
+                rejects(&forged);
+
+                let mut forged = ir.program().clone();
+                let operand = ir.kernel_call(origin).unwrap().operands()[0];
+                forged.arena[operand.0].ty = Type::Table(Box::new(Type::Tuple(vec![])));
+                rejects(&forged);
+            },
+        );
     }
 
     #[test]

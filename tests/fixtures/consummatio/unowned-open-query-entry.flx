@@ -1,0 +1,5 @@
+<< query
+step(rows:#.{x:z, | ~r}):n := # (query.run (query.from rows))
+!^ =>
+    ! print "before"
+    ! print (step #[.{x := 1z, note := "a"} .{x := 2z, note := "b"}])
