@@ -25,12 +25,33 @@ use crate::{
 use crate::{core::operation::Operation, resolve::SymbolId};
 use contextual::{abstract_contextual_signature, contextual_signature, uses_contextual_signature};
 use lexical::validate_lexical_ownership;
-pub(super) use operations::{algebra_signature, mathesis_signature};
+pub(super) use operations::{algebra_signature, dense_signature, mathesis_signature};
 use operations::{
-    complex_arithmetic_signature, dense_signature, is_complex_arithmetic, is_new_dense_operation,
-    layout_matches, relational_same, structured_signature, text_monoid_signature,
+    complex_arithmetic_signature, is_complex_arithmetic, is_new_dense_operation, layout_matches,
+    relational_same, structured_signature, text_monoid_signature,
 };
 use std::collections::{HashMap, HashSet};
+
+pub(super) fn checked_dense_binding(width: &super::ExprNode, source: &Type, output: &Type) -> bool {
+    let count = match &width.kind {
+        ExprKind::Literal(super::Literal::Numeric(raw)) => {
+            raw.strip_suffix('n').and_then(|n| n.parse::<usize>().ok())
+        }
+        _ => None,
+    };
+    width.ty == Type::Prim(Prim::N)
+        && count.is_some_and(|n| crate::core::shape::VECTOR_BIND_WIDTH.contains(&n))
+        && match (output, source) {
+            (Type::Never, Type::Never) => true,
+            (Type::Tuple(fields), input) => {
+                Some(fields.len()) == count
+                    && input
+                        .array_element()
+                        .is_some_and(|item| fields.iter().all(|cell| relational_same(cell, item)))
+            }
+            _ => false,
+        }
+}
 
 pub(super) fn checked_tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> bool {
     if matches!(
@@ -1099,31 +1120,7 @@ pub fn validate(p: &HirProgram) -> Result<(), Error> {
                         let [width, source] = ids.as_slice() else {
                             return Err(invalid(at, "invalid HIR dense binding arity"));
                         };
-                        let width = p.node(*width);
-                        let source = &p.node(*source).ty;
-                        let count = match &width.kind {
-                            ExprKind::Literal(crate::hir::Literal::Numeric(raw)) => {
-                                raw.strip_suffix('n').and_then(|n| n.parse::<usize>().ok())
-                            }
-                            _ => None,
-                        };
-                        let good = width.ty == Type::Prim(Prim::N)
-                            && count.is_some_and(|n| {
-                                crate::core::shape::VECTOR_BIND_WIDTH.contains(&n)
-                            })
-                            && match (&node.ty, source) {
-                                (Type::Never, Type::Never) => true,
-                                (Type::Tuple(fields), input) => {
-                                    Some(fields.len()) == count
-                                        && input.array_element().is_some_and(|item| {
-                                            fields
-                                                .iter()
-                                                .all(|cell| operations::relational_same(cell, item))
-                                        })
-                                }
-                                _ => false,
-                            };
-                        if !good {
+                        if !checked_dense_binding(p.node(*width), &p.node(*source).ty, &node.ty) {
                             return Err(invalid(
                                 at,
                                 "HIR dense binding disagrees with its checked signature",

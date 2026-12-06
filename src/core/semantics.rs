@@ -332,6 +332,9 @@ fn callback_free(op: CoreOp) -> bool {
             | Count
             | Lookup
             | ArrayGet
+            | ArrayBindVector
+            | StructuralRows
+            | CrossJoin
             | Take
             | Drop
             | Slice

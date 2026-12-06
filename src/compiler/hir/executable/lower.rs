@@ -945,6 +945,7 @@ impl<'a> Lower<'a> {
                     return None;
                 };
                 let field_slot = structural_projection(
+                    Some(self.source),
                     &self.source.node(child).ty,
                     field,
                     &node.ty,
@@ -1249,6 +1250,11 @@ impl<'a> Lower<'a> {
                         | CoreOp::InferBootstrap,
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::Numerical(NumericalSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(CoreOp::ComprehensionDictionary)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        Callee::DictionaryComprehension(DictionarySite::admit(self.source, id)?)
                     }
                     Target::Builtin(CoreOp::SeqAp | CoreOp::SeqLift2)
                         if self.strict_action_claims || self.image.complete_callables =>
@@ -2061,7 +2067,8 @@ impl<'a> Lower<'a> {
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (PartialContextSite::admit(self.source, body).is_some()
-                        || SequenceApplicativeSite::admit(self.source, body).is_some())
+                        || SequenceApplicativeSite::admit(self.source, body).is_some()
+                        || DictionarySite::admit(self.source, body).is_some())
                 || self.strict_action_claims && WindowMapSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()

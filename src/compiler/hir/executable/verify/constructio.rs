@@ -125,11 +125,7 @@ impl Verify<'_> {
         let invalid = |message| diagnose(node.span, message);
         let (kind, count) = match (&node.kind, &node.ty) {
             (ExprKind::Sequence(items), Type::Seq(_)) => (Aggregate::Sequence, items.len()),
-            (ExprKind::Record(fields), Type::Record(row))
-                if row.tail.is_none() && fields.len() == row.fields.len() =>
-            {
-                (Aggregate::Record, fields.len())
-            }
+            (ExprKind::Record(fields), _) => (Aggregate::Record, fields.len()),
             (ExprKind::Dictionary(entries), Type::Dict(..)) => {
                 (Aggregate::Dictionary, entries.len())
             }
@@ -168,7 +164,10 @@ impl Verify<'_> {
                     check(self, index, Part::Value, item, expected)?;
                 }
             }
-            (ExprKind::Record(fields), Type::Record(row)) => {
+            (ExprKind::Record(fields), ty) => {
+                let row = record_layout(self.source, ty)
+                    .filter(|row| row.tail.is_none() && fields.len() == row.fields.len())
+                    .ok_or_else(|| invalid("invalid checked record layout"))?;
                 // HIR stores fields in authored order, while its row may be
                 // canonicalized. Match each field's identity, not its offset.
                 for (index, (label, child)) in (0..width).zip(fields) {

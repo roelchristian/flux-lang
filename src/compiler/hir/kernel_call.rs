@@ -50,6 +50,7 @@ mod numeric_values;
 mod seeded;
 mod tabular_transport;
 pub(crate) use seeded::{SeededMode, SeededSite};
+pub(super) use tabular_transport::structural_rows_signature;
 
 /// The call metadata shared by a source evaluator and a verified executable
 /// call site. The operation, signature, schema, evidence and source origin
@@ -381,7 +382,9 @@ impl NativeKernelSite {
     pub(crate) fn admit_result_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         match call.operation() {
-            CoreOp::ResOptional | CoreOp::ResOk => Self::value_transport(ir, origin, true),
+            CoreOp::ResOptional | CoreOp::ResOk | CoreOp::ResultFailure => {
+                Self::value_transport(ir, origin, true)
+            }
             _ => None,
         }
     }
@@ -568,6 +571,7 @@ impl NativeKernelSite {
                 | CoreOp::TableDescribeInfo
                 | CoreOp::Fill
                 | CoreOp::PresentOnly
+                | CoreOp::CrossJoin
         ) {
             return Self::admit_relational_leaf(ir, origin, call);
         }
@@ -587,6 +591,9 @@ impl NativeKernelSite {
                 | CoreOp::Transpose
         ) {
             return Self::admit_collection_transport(ir, origin, call);
+        }
+        if matches!(operation, CoreOp::ArrayGet | CoreOp::ArrayBindVector) {
+            return Self::admit_dense_access(ir, origin, call, template);
         }
         let spec = crate::builtins::for_operation(operation)?;
         // These constructors need their own source/schema certificates.
@@ -675,6 +682,46 @@ impl NativeKernelSite {
             })
     }
 
+    fn admit_dense_access(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        call: KernelCallDescriptor<'_>,
+        template: bool,
+    ) -> Option<Self> {
+        use super::executable::value_transport_type;
+        let [first, source] = call.operands() else {
+            return None;
+        };
+        let first = ir.program().node(*first);
+        let input = &ir.program().node(*source).ty;
+        let output = call.result();
+        if call.lift().is_some()
+            || call.schema() != ir.program().instance_schema(output).as_ref()
+            || call.source.callee_type.is_some()
+            || output != &call.source.ty
+            || !call.source_operation_matches(ir)
+            || ![input, output].into_iter().all(|ty| {
+                *ty == Type::Never
+                    || value_transport_type(ty)
+                        && (template || ty.find_map(Type::variable_id).is_none())
+            })
+        {
+            return None;
+        }
+        let operation = call.operation();
+        let valid = if operation == CoreOp::ArrayBindVector {
+            super::validate::checked_dense_binding(first, input, output)
+        } else {
+            super::validate::dense_signature(operation, &[&first.ty, input], output, call.span())
+                .is_ok()
+        };
+        valid.then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::Leaf,
+        })
+    }
+
     fn admit_relational_leaf(
         ir: ExecutionIr<'_>,
         origin: ExprId,
@@ -706,6 +753,10 @@ impl NativeKernelSite {
             (CoreOp::TableDescribeInfo, [table], result, Some(layout)) => {
                 matches!(ty(*table), Type::Table(_))
                     && equivalent_type(result, &Type::table_description())
+                    && ir.program().instance_schema(result).as_ref() == Some(layout)
+            }
+            (CoreOp::CrossJoin, [left, right], result, Some(layout)) => {
+                tabular_transport::cross_join_signature(&[ty(*left), ty(*right)], result)
                     && ir.program().instance_schema(result).as_ref() == Some(layout)
             }
             (CoreOp::Fill, [replacement, source], Type::Seq(result), None) => {
@@ -781,6 +832,23 @@ impl NativeKernelSite {
             CoreOp::CsvDecode | CoreOp::CsvEncode | CoreOp::JsonDecode | CoreOp::JsonEncode
         ) {
             return codec_signature(None, operation, inputs, output);
+        }
+        if operation == CoreOp::Count {
+            if *output == Type::Never {
+                return inputs == [&Type::Never];
+            }
+            return *output == Type::Prim(Prim::N)
+                && matches!(inputs, [input] if
+                    (matches!(input, Type::Seq(_) | Type::Table(_) | Type::Dict(..) | Type::Prim(Prim::S))
+                        || input.array_element().is_some())
+                    && super::executable::value_transport_type(input)
+                    && (template || input.find_map(Type::variable_id).is_none()));
+        }
+        if operation == CoreOp::CrossJoin {
+            return !std::iter::once(output)
+                .chain(inputs.iter().copied())
+                .any(|ty| ty.find_map(Type::variable_id).is_some())
+                && tabular_transport::cross_join_signature(inputs, output);
         }
         if operation.callback_free_household() {
             return household_signature(operation, inputs, output);
@@ -1284,7 +1352,9 @@ fn closed_sequence_form(
     let p = ir.program();
     matches!(&p.node(dims).ty, Type::Seq(item) if **item == Type::Prim(Prim::N))
         && matches!(&p.node(items).ty, Type::Seq(item)
-            if matches!(**item, Type::Prim(_)) && call.source.ty.array_element() == Some(item))
+            if super::executable::value_transport_type(item)
+                && item.find_map(Type::variable_id).is_none()
+                && call.source.ty.array_element() == Some(item))
         && !matches!(
             p.node(items).kind,
             ExprKind::Call(Target::Builtin(CoreOp::Range), _)

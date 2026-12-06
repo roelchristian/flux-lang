@@ -361,6 +361,7 @@ fn module_with_policy(
                         | Callee::WindowMap(_)
                         | Callee::PartialContext(_)
                         | Callee::SequenceApplicative(_)
+                        | Callee::DictionaryComprehension(_)
                         | Callee::SequenceTraversal(_)
                         | Callee::Numerical(_)
                         | Callee::SeqBind(_)
@@ -1700,6 +1701,7 @@ impl<'a> Verify<'a> {
                     return Err(invalid("invalid structural projection arity"));
                 };
                 let field_slot = structural_projection(
+                    Some(self.source),
                     &self.source.node(child).ty,
                     field,
                     &node.ty,
@@ -1995,6 +1997,14 @@ impl<'a> Verify<'a> {
                             id,
                             self.strict_action_claims,
                         ) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(CoreOp::ComprehensionDictionary),
+                        Callee::DictionaryComprehension(actual),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && DictionarySite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

@@ -2,6 +2,40 @@
 //! The source's exact schema remains authoritative; this does not lower or
 //! execute a row producer, join selector, or deferred query.
 use super::*;
+
+pub(in crate::compiler::hir) fn structural_rows_signature(
+    program: Option<&HirProgram>,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    let ([input @ Type::Table(from)], Type::Table(to)) = (inputs, output) else {
+        return false;
+    };
+    if !matches!(to.as_ref(), Type::Record(row) if row.tail.is_none()) {
+        return false;
+    }
+    if matches!(from.as_ref(), Type::Record(row) if row.tail.is_none()) {
+        return from == to && table_row_type(to);
+    }
+    let Some(program) = program else {
+        return false;
+    };
+    let (Some(input), Some(output)) = (
+        program.instance_schema(input),
+        program.instance_schema(output),
+    ) else {
+        return false;
+    };
+    input == output
+}
+
+pub(super) fn cross_join_signature(inputs: &[&Type], output: &Type) -> bool {
+    let ([Type::Table(left), Type::Table(right)], Type::Table(row)) = (inputs, output) else {
+        return false;
+    };
+    matches!(row.as_ref(), Type::Tuple(items) if matches!(items.as_slice(), [a, b]
+        if equivalent_type(left, a) && equivalent_type(right, b)))
+}
 use crate::{
     builtins::{Availability, Effect},
     core::semantics::CallbackBehavior,
@@ -20,9 +54,36 @@ impl NativeKernelSite {
         let input = &ir.program().node(*input).ty;
         let operation = call.operation();
         let spec = crate::builtins::for_operation(operation)?;
+        let program = ir.program();
+        let spec_ok = spec.arity == 1
+            && spec.availability == Availability::Runtime
+            && spec.effect == Effect::Pure
+            && call.lift().is_none()
+            && call.source.callee_type.is_none()
+            && call.result() == &call.source.ty
+            && call.source_operation_matches(ir);
+        if !spec_ok {
+            return None;
+        }
+        let contract = spec.execution_contract(&[input], call.result(), call.lift());
+        if contract.callbacks != CallbackBehavior::NoCallbacks {
+            return None;
+        }
+        if operation == CoreOp::StructuralRows {
+            return (structural_rows_signature(Some(program), &[input], call.result())
+                && call.schema().is_some()
+                && program.instance_schema(call.result()).as_ref() == call.schema())
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::ValueTransport,
+            });
+        }
         let (from, to) = match (operation, input, call.result()) {
             (CoreOp::TableRows, Type::Seq(from), Type::Table(to))
-                if schema_matches_row(call.schema()?.as_ref(), to) =>
+                if schema_matches_row(call.schema()?.as_ref(), to)
+                    || to.nominal_parts().is_some()
+                        && program.instance_schema(call.result()).as_ref() == call.schema() =>
             {
                 (from, to)
             }
@@ -38,24 +99,17 @@ impl NativeKernelSite {
             }
             _ => return None,
         };
-        let contract = spec.execution_contract(&[input], call.result(), call.lift());
         let sequence_identity =
             operation == CoreOp::ComprehensionRows && matches!(input, Type::Seq(_));
-        (crate::hir::executable::equivalent_type(from, to)
-            && (table_row_type(from) || sequence_identity && value_transport_type(from))
-            && spec.arity == 1
-            && spec.availability == Availability::Runtime
-            && spec.effect == Effect::Pure
-            && call.lift().is_none()
-            && call.source.callee_type.is_none()
-            && call.result() == &call.source.ty
-            && call.source_operation_matches(ir)
-            && contract.callbacks == CallbackBehavior::NoCallbacks)
-            .then_some(Self {
-                origin,
-                operation,
-                family: KernelFamily::ValueTransport,
-            })
+        (equivalent_type(from, to)
+            && (table_row_type(from)
+                || from.nominal_parts().is_some() && program.nominal_layout(from).is_some()
+                || sequence_identity && value_transport_type(from)))
+        .then_some(Self {
+            origin,
+            operation,
+            family: KernelFamily::ValueTransport,
+        })
     }
 
     pub(super) fn admit_collection_transport(
@@ -94,7 +148,10 @@ impl NativeKernelSite {
                 equivalent_type(ty(*left), result) && equivalent_type(ty(*right), result)
             }
             (CoreOp::TableFrom, [input], Type::Table(output)) => match ty(*input) {
-                Type::Seq(row) => equivalent_type(row, output) && table_row_type(output),
+                Type::Seq(row) => {
+                    equivalent_type(row, output)
+                        && (table_row_type(output) || program.nominal_layout(output).is_some())
+                }
                 Type::Record(columns) => match output.as_ref() {
                     Type::Record(row) => {
                         columns.fields.len() == row.fields.len() && columns_match(columns, row)

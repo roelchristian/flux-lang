@@ -43,12 +43,14 @@ mod multi_input_site;
 pub(crate) use multi_input_site::MultiInputSite;
 mod pairwise_site;
 pub(crate) use cell_map_site::CellMapSite;
+mod dictionary_site;
 mod numerical_site;
 mod partial_context_site;
 mod sequence_applicative_site;
 mod sequence_traversal_site;
 mod sort_site;
 mod window_map_site;
+pub(crate) use dictionary_site::DictionarySite;
 pub(crate) use numerical_site::NumericalSite;
 pub(crate) use pairwise_site::PairwiseSite;
 pub(crate) use partial_context_site::PartialContextSite;
@@ -324,6 +326,7 @@ pub(crate) enum Callee {
     WindowMap(WindowMapSite),
     PartialContext(PartialContextSite),
     SequenceApplicative(SequenceApplicativeSite),
+    DictionaryComprehension(DictionarySite),
     SequenceTraversal(SequenceTraversalSite),
     Numerical(NumericalSite),
     Pairwise(PairwiseSite),
@@ -1242,7 +1245,23 @@ pub(crate) fn constructor_reference_arity(
 /// Use the admitted field identity, not the shape of a sampled value. A
 /// record's declaration-derived index is only a hint for the shared runtime
 /// accessor: old clients can supply the same closed row in another order.
-fn structural_projection(input: &Type, field: &str, result: &Type, open_rows: bool) -> Option<u8> {
+fn record_layout<'a>(
+    source: &HirProgram,
+    ty: &'a Type,
+) -> Option<std::borrow::Cow<'a, crate::types::Row>> {
+    match ty {
+        Type::Record(row) => Some(std::borrow::Cow::Borrowed(row)),
+        _ => source.nominal_row(ty).map(std::borrow::Cow::Owned),
+    }
+}
+
+fn structural_projection(
+    source: Option<&HirProgram>,
+    input: &Type,
+    field: &str,
+    result: &Type,
+    open_rows: bool,
+) -> Option<u8> {
     if !crate::types::admissible_owned_type(input) || !crate::types::admissible_owned_type(result) {
         return None;
     }
@@ -1251,31 +1270,33 @@ fn structural_projection(input: &Type, field: &str, result: &Type, open_rows: bo
         input = row;
         result = output;
     }
-    if !(structural_type(input)
+    let structural = structural_type(input)
         || open_rows
             && matches!(input, Type::Record(_))
-            && structural_value_type_in(input, true, true))
-    {
-        return None;
+            && structural_value_type_in(input, true, true);
+    if let Type::Tuple(items) = input {
+        let slot = field.parse::<usize>().ok()?.checked_sub(1)?;
+        return (structural && items.get(slot)? == result)
+            .then(|| u8::try_from(slot).unwrap_or(u8::MAX));
     }
-    let (slot, item) = match input {
-        Type::Tuple(items) => {
-            let slot = field.parse::<usize>().ok()?.checked_sub(1)?;
-            (slot, items.get(slot)?)
-        }
-        Type::Record(row) => {
-            let (slot, (_, item)) = row
-                .fields
-                .iter()
-                .enumerate()
-                .find(|(_, (name, _))| name == field)?;
-            (if row.tail.is_some() { usize::MAX } else { slot }, item)
-        }
-        _ => unreachable!("structural input kind"),
+    let row = match input {
+        Type::Record(row) if structural => std::borrow::Cow::Borrowed(row),
+        ty => std::borrow::Cow::Owned(source?.nominal_row(ty)?),
     };
-    // 255 denotes an absent compact hint, not an unsupported field. The
-    // shared accessor still checks the authored label before using any hint.
-    (item == result).then(|| u8::try_from(slot).unwrap_or(u8::MAX))
+    let (slot, (_, item)) = row
+        .fields
+        .iter()
+        .enumerate()
+        .find(|(_, (name, _))| name == field)?;
+    // 255 denotes an absent compact hint. The accessor checks the authored
+    // label before using a hint, including reordered nominal record literals.
+    (item == result).then(|| {
+        if row.tail.is_some() {
+            u8::MAX
+        } else {
+            u8::try_from(slot).unwrap_or(u8::MAX)
+        }
+    })
 }
 
 fn scalar(ty: &crate::types::Type) -> Option<Ty> {

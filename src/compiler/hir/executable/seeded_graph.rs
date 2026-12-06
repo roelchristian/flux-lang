@@ -144,6 +144,7 @@ impl SeededGraph {
             | Callee::WindowMap(_)
             | Callee::PartialContext(_)
             | Callee::SequenceApplicative(_)
+            | Callee::DictionaryComprehension(_)
             | Callee::SequenceTraversal(_)
             | Callee::Numerical(_)
             | Callee::SeqBind(_)
