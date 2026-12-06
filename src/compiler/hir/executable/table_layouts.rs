@@ -153,7 +153,7 @@ impl TableLayouts {
                     let parent = ExprId(parent);
                     let allowed = passive_observation(source, bindings, parent, origin, kind)
                         || kind == TableValueKind::Empty
-                            && empty_query::admits_source(ir, parent, origin);
+                            && empty_query::admits_source_operand(ir, bindings, parent, origin);
                     !allowed
                 })
             {

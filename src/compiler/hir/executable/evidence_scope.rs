@@ -590,6 +590,7 @@ impl EvidenceScopes {
             || self.empty_table_observers.retains(origin)
             || self.empty_queries.retains_query(origin)
             || self.empty_queries.retains_table(origin)
+            || self.empty_queries.retains_reference(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
@@ -638,6 +639,17 @@ impl EvidenceScopes {
         origin: ExprId,
     ) -> Option<empty_query::EmptyQueryPlan> {
         self.empty_queries.run(origin)
+    }
+
+    pub(super) fn empty_query_application(
+        &self,
+        origin: ExprId,
+    ) -> Option<empty_query::EmptyQueryApplication> {
+        self.empty_queries.application(origin)
+    }
+
+    pub(super) fn empty_query_reference(&self, origin: ExprId) -> bool {
+        self.empty_queries.reference(origin)
     }
 
     pub(super) fn table_layout_count(

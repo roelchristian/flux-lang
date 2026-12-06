@@ -4,6 +4,7 @@ mod action;
 mod call_evidence;
 mod constructor_evidence;
 mod empty_query;
+pub(crate) use empty_query::{EmptyQueryApplication, EmptyQueryPlan};
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;
 mod evidence_scope;
@@ -751,6 +752,7 @@ pub(crate) struct CallSite {
     pub(crate) lift: Option<LiftMode>,
     pub(crate) evidence: Option<Operation>,
     pub(crate) empty_table_observer: Option<EmptyTableObserver>,
+    pub(crate) empty_query_application: Option<EmptyQueryApplication>,
     native_prefix_return: Option<ExprId>,
     empty_extension_return: Option<ExprId>,
     table_materializer_return: Option<ExprId>,

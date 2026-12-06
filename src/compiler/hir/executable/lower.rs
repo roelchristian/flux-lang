@@ -775,10 +775,10 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Reference(Target::Builtin(_))
                 if (self.strict_action_claims || self.image.complete_callables)
-                    && self
-                        .evidence_scopes
-                        .as_ref()
-                        .is_some_and(|scopes| scopes.empty_table_observer_reference(id)) =>
+                    && self.evidence_scopes.as_ref().is_some_and(|scopes| {
+                        scopes.empty_table_observer_reference(id)
+                            || scopes.empty_query_reference(id)
+                    }) =>
             {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
@@ -2012,7 +2012,13 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_table_observer(id))
                     .flatten();
-                if empty_table_observer.is_some() && !matches!(callee, Callee::Indirect) {
+                let empty_query_application = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
+                    .flatten();
+                if (empty_table_observer.is_some() || empty_query_application.is_some())
+                    && !matches!(callee, Callee::Indirect)
+                {
                     return None;
                 }
                 self.image.sites.push(CallSite {
@@ -2021,6 +2027,7 @@ impl<'a> Lower<'a> {
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
                     empty_table_observer,
+                    empty_query_application,
                     native_prefix_return,
                     empty_extension_return,
                     table_materializer_return,

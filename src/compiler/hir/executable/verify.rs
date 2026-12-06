@@ -1487,10 +1487,10 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Reference(Target::Builtin(_))
                 if (self.strict_action_claims || self.image.complete_callables)
-                    && self
-                        .evidence_scopes
-                        .as_ref()
-                        .is_some_and(|scopes| scopes.empty_table_observer_reference(id)) =>
+                    && self.evidence_scopes.as_ref().is_some_and(|scopes| {
+                        scopes.empty_table_observer_reference(id)
+                            || scopes.empty_query_reference(id)
+                    }) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
@@ -2079,6 +2079,15 @@ impl<'a> Verify<'a> {
                     || empty_table_observer.is_some() && !matches!(call.callee, Callee::Indirect)
                 {
                     return Err(invalid("empty table observer source differs"));
+                }
+                let empty_query_application = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
+                    .flatten();
+                if call.empty_query_application != empty_query_application
+                    || empty_query_application.is_some() && !matches!(call.callee, Callee::Indirect)
+                {
+                    return Err(invalid("empty query application source differs"));
                 }
                 let native_lift = (self.image.islands
                     && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))

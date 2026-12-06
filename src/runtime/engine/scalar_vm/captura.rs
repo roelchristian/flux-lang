@@ -8,13 +8,13 @@ use super::{
 use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
-        method_signature, AxisReductionSite, CollectionReference, EmptyTableObserver,
-        NativeCallableContract, NativePrefixSite, NominalStructureSite,
+        method_signature, AxisReductionSite, CollectionReference, EmptyQueryApplication,
+        EmptyTableObserver, NativeCallableContract, NativePrefixSite, NominalStructureSite,
     },
     CoreOp, ExprNode,
 };
 use crate::hir_eval::relational::query::{checked_user_predicate, retained_filter_predicate};
-use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin};
+use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin, Fun};
 
 /// Resolve the live callable epoch and residual signature, not merely an
 /// equal source body number or a declared value tag. Both ordinary dynamic
@@ -321,6 +321,38 @@ fn check_empty_table_observer(
         return Err(invalid());
     }
     Ok(())
+}
+
+fn check_empty_query_reference<'a>(
+    program: &HirProgram,
+    application: EmptyQueryApplication,
+    callable: &'a V,
+    signature: &Type,
+    span: Span,
+) -> R<&'a Rc<Fun>> {
+    use crate::hir::executable::signature_instance_in;
+
+    let invalid = || invariant(span, "empty query lost its verified reference");
+    let V::Fun(fun) = callable else {
+        return Err(invalid());
+    };
+    let Function::Core(operation, declared, schema) = &fun.code else {
+        return Err(invalid());
+    };
+    let (reference, expected) = application.reference();
+    let source = native_template_source(program, reference, expected).ok_or_else(invalid)?;
+    let fits = |pattern, actual| signature_instance_in(Some(program), pattern, actual);
+    if *operation != expected
+        || !matches!(fun.origin, CallableOrigin::None)
+        || fun.bound.is_some()
+        || *schema != program.instance_schema(declared)
+        || !fits(&source.ty, declared)
+        || !fits(declared, signature)
+        || fun.instance.as_ref().is_some_and(|ty| !fits(ty, signature))
+    {
+        return Err(invalid());
+    }
+    Ok(fun)
 }
 
 pub(super) fn checked_native_prefix_result(
@@ -1211,7 +1243,47 @@ impl Machine<'_> {
         let Type::Fun(input, output) = &signature else {
             return Err(invalid());
         };
-        let observer = self.image.code.sites[site.0 as usize].empty_table_observer;
+        let call_site = &self.image.code.sites[site.0 as usize];
+        let observer = call_site.empty_table_observer;
+        let query_application = call_site.empty_query_application;
+        if let Some(application) = query_application {
+            use crate::hir::executable::equivalent_type;
+
+            let function =
+                check_empty_query_reference(eval.p, application, &callable, &signature, span)?;
+            if !equivalent_type(
+                input,
+                &eval.type_at(&eval.p.node(*operand).ty, self.active.env),
+            ) {
+                return Err(invalid());
+            }
+            match application {
+                EmptyQueryApplication::Source(_) => {
+                    let (Type::Table(row), V::Table(table)) = (input.as_ref(), &argument) else {
+                        return Err(invalid());
+                    };
+                    if !table.matches_empty_schema(eval.p, row) {
+                        return Err(invalid());
+                    }
+                }
+                EmptyQueryApplication::Run(_, proof) => {
+                    let (Type::Table(row), V::Query(plan)) = (output.as_ref(), argument) else {
+                        return Err(invalid());
+                    };
+                    let owner = self
+                        .image
+                        .code
+                        .indirect_demand_return_site(self.active.function, at)
+                        .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
+                        .ok_or_else(invalid)?;
+                    eval.record(Event::VmIndirectCall);
+                    eval.begin_native_application(function, true, span)?;
+                    let step =
+                        super::query_demand::prepare_empty_query(eval, plan, row, proof, span)?;
+                    return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
+                }
+            }
+        }
         let demand = if let Some(observer) = observer {
             check_empty_table_observer(
                 eval.p,
@@ -1221,6 +1293,8 @@ impl Machine<'_> {
                 &eval.type_at(&eval.p.node(*operand).ty, self.active.env),
                 span,
             )?;
+            None
+        } else if query_application.is_some() {
             None
         } else {
             self.checked_core_demand(eval.p, &callable, &signature, span)?
@@ -1285,7 +1359,7 @@ impl Machine<'_> {
             | Function::Projection(..)
             | Function::Constructor(..)
             | Function::LinearSolver(_) => {
-                let partial = if observer.is_some() {
+                let partial = if observer.is_some() || query_application.is_some() {
                     false
                 } else if matches!(fun.code, Function::Core(..)) {
                     checked_native_core_callable(Some(eval.p), &callable, &signature, span)?

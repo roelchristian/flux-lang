@@ -10,7 +10,7 @@ use super::*;
 use crate::hir_eval::{relational::query::demand::RowResume, resources, value::collection};
 use crate::{
     hir::{
-        executable::{query_window_signature, QuerySite},
+        executable::{query_window_signature, EmptyQueryPlan, QuerySite},
         CoreOp,
     },
     hir_eval::{
@@ -203,21 +203,7 @@ impl Machine<'_> {
                 {
                     return Err(invalid());
                 }
-                let source = ExecutionIr::from_prepared(eval.p)
-                    .kernel_call(proof.source)
-                    .filter(|source| source.operation() == CoreOp::QueryFrom)
-                    .ok_or_else(invalid)?;
-                let authored_row = source.result().query_row().ok_or_else(invalid)?;
-                let ticket = Ticket::prepare_empty_plan(
-                    &plan,
-                    &row,
-                    authored_row,
-                    source.span(),
-                    proof.depth,
-                    eval.p,
-                )
-                .ok_or_else(invalid)?;
-                open_query_terminal(eval, site.operation, plan, ticket, span)?
+                prepare_empty_query(eval, plan, &row, proof, span)?
             } else {
                 self.prepare_generic_query(eval, site.operation, plan, &row, span)?
             };
@@ -288,6 +274,39 @@ impl Machine<'_> {
         .ok_or_else(|| invariant(span, "verified query materialization lost its closed plan"))?;
         open_query_terminal(eval, operation, plan, ticket, span)
     }
+}
+
+pub(super) fn prepare_empty_query(
+    eval: &mut Eval<'_>,
+    plan: Rc<Query>,
+    row: &Type,
+    proof: EmptyQueryPlan,
+    span: Span,
+) -> R<NativeStep> {
+    use crate::hir::{executable::equivalent_type, ExprKind, Target};
+
+    let invalid = || invariant(span, "verified empty query lost its source plan");
+    let source = eval.p.arena.get(proof.source.0).ok_or_else(invalid)?;
+    let authored_row = source.ty.query_row().ok_or_else(invalid)?;
+    let valid_source = match &source.kind {
+        ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), _) => ExecutionIr::from_prepared(eval.p)
+            .kernel_call(proof.source)
+            .is_some_and(|call| {
+                call.operation() == CoreOp::QueryFrom && call.operands().len() == 1
+            }),
+        ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
+            matches!(args.as_slice(), [_, table] if matches!(&eval.p.node(*table).ty,
+                Type::Table(row) if equivalent_type(row, authored_row)))
+        }
+        _ => false,
+    };
+    if !valid_source || source.lift_mode.is_some() || source.callee_type.is_some() {
+        return Err(invalid());
+    }
+    let ticket =
+        Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof.depth, eval.p)
+            .ok_or_else(invalid)?;
+    open_query_terminal(eval, CoreOp::QueryMaterialize, plan, ticket, span)
 }
 
 fn open_query_terminal(
