@@ -1,0 +1,9 @@
+#[{note := a; rank := 1} {note := c; rank := 3}]
+3
+#[{note := a; rank := 1} {note := c; rank := 3}]
+#[{rank := 4; enabled := 0b} {rank := 2; enabled := 1b}]
+#[{kept := 3} {kept := 2}]
+[(spare, s) (rank, z)]
+#[({note := a; rank := 1}, {rank := 1; enabled := 1b}) ({note := b; rank := 2}, {rank := 2; enabled := 1b})]
+#[{note := a; rank := 1} {note := b; rank := 2}]
+#[{rank := text; extra := ?1 9}]

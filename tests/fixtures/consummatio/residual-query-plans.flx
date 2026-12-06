@@ -1,0 +1,34 @@
+<< query
+<< df
+source := &query.from
+read(rows:#.{rank:z, | ~r}):query[.{rank:z, | ~r}] := query.from rows
+direct(rows:#.{rank:z, | ~r}):#.{rank:z, | ~r} := query.run (query.limit 2n (read rows))
+size(rows:#.{rank:z, | ~r}):n := # (query.run (query.from rows))
+narrow(rows:#.{rank:z, | ~r}):query[.{rank:z, | ~r}] :=
+    @ (@ &query.limit 2n) (@ source rows)
+keep(row:.{rank:z, | ~r}):b := >= (.rank row) 2z
+key(row:.{rank:z, | ~r}):z := .rank row
+rename(row:.{rank:z, | ~r}):.{kept:z} := .{kept := .rank row}
+ordered(plan:query[.{rank:z, | ~r}]):query[.{rank:z, | ~r}] :=
+    query.sort &key 1b (query.filter &keep plan)
+projected(plan:query[.{rank:z, | ~r}]):query[.{kept:z}] :=
+    @@ &query.select (&rename, plan)
+joined(left:query[.{rank:z, | ~r}], right:query[.{rank:z, | ~s}]):query[(.{rank:z, | ~r}, .{rank:z, | ~s})] :=
+    @@ &query.join (&key, &key, left, right)
+matched(left:query[.{rank:z, | ~r}], right:query[.{rank:z, | ~s}]):query[.{rank:z, | ~r}] :=
+    query.semi &key &key left right
+through(rows:#.{rank:~a, | ~r}):#.{rank:~a, | ~r} := query.run (query.from rows)
+named := #[.{note := "a", rank := 1z} .{rank := 3z, note := "c"} .{note := "b", rank := 2z}]
+different := #[.{rank := 2z, enabled := 1b} .{rank := 4z, enabled := 0b} .{rank := 1z, enabled := 1b}]
+empty:#.{spare:s, rank:z} := #[]
+ready := narrow named
+!^ =>
+    ! print (direct named)
+    ! print (size named)
+    ! print (@ &query.run ready)
+    ! print (query.run (ordered (read different)))
+    ! print (query.run (projected (ordered (read named))))
+    ! print (df.schema (query.run (ordered (read empty))))
+    ! print (query.run (joined (read named) (read different)))
+    ! print (query.run (matched (read named) (read different)))
+    ! print (through #[.{rank := "text", extra := ?1 9z}])
