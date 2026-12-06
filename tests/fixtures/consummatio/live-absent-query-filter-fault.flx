@@ -1,0 +1,12 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t} := #[.{value := ?0,id := 1z} .{id := 0z,value := ?0} .{id := 2z,value := ?0}]
+predicate(row:.{value:?~t,id:z}):b := > (// 1z (.id row)) 0z
+!^ =>
+    ! print "before"
+    source := make ()
+    ! print (df.schema source, # source)
+    plan := query.filter &predicate (query.from source)
+    ! print "demand"
+    ! print (query.run plan)
+    ! print "after"

@@ -4,7 +4,10 @@
 pub(in crate::hir_eval) use super::barriers::Demand;
 use super::*;
 use crate::{
-    hir::executable::{equivalent_type, EmptyQueryCallbackStage, EmptyQueryPlan},
+    hir::executable::{
+        equivalent_type, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryPlan,
+        ReshapeOutput, TableValueKind,
+    },
     types::Prim,
 };
 use std::num::NonZeroUsize;
@@ -21,13 +24,16 @@ enum Protocol {
     GenericUnary,
     GenericGraph,
     EmptyUnary,
+    AbsentUnaryFilter,
+    EmptyReshape,
+    ClosedReshape,
 }
 
 impl Protocol {
     fn generic(self) -> bool {
         matches!(
             self,
-            Self::GenericUnary | Self::GenericGraph | Self::EmptyUnary
+            Self::GenericUnary | Self::GenericGraph | Self::EmptyUnary | Self::AbsentUnaryFilter
         )
     }
 }
@@ -127,7 +133,7 @@ impl Ticket {
     }
 
     /// A verified empty Source may retain ordinary variables. Recheck the
-    /// unary plan and its exact zero-row mapper before opening a cursor.
+    /// unary plan and its row mappers or whole-table barrier before demand.
     pub(in crate::hir_eval) fn prepare_empty_plan(
         input: &Rc<Query>,
         row: &Type,
@@ -150,13 +156,15 @@ impl Ticket {
             signature_instance_in(Some(program), left, right)
                 && signature_instance_in(Some(program), right, left)
         };
-        if usize::from(input.depth) != depth
+        if proof.source_kind != TableValueKind::Empty
+            || usize::from(input.depth) != depth
             || input.depth > resources::limits().max_depth
             || !same_row(row, &input.row)
         {
             return None;
         }
         let mut node = input;
+        let mut protocol = Protocol::EmptyUnary;
         for remaining in (2..=depth).rev() {
             let child = if let Some(stage) = callback.filter(|stage| stage.depth == remaining) {
                 callback = match stage.previous {
@@ -165,7 +173,18 @@ impl Ticket {
                     }
                     None => None,
                 };
-                checked_empty_mapper(node, stage, program, same_row)?
+                if let EmptyQueryCallbackSource::Reshape(output) = stage.source {
+                    if proof.last_callback != Some(stage.origin) || callback.is_some() {
+                        return None;
+                    }
+                    protocol = match output {
+                        ReshapeOutput::Empty => Protocol::EmptyReshape,
+                        ReshapeOutput::Closed => Protocol::ClosedReshape,
+                    };
+                    checked_empty_reshape(node, stage, program, same_row, output)?
+                } else {
+                    checked_empty_mapper(node, stage, program, same_row)?
+                }
             } else {
                 let Plan::Limit(_, child) = &node.kind else {
                     return None;
@@ -192,7 +211,60 @@ impl Ticket {
             input: input.clone(),
             owned_extent: Some(extent),
             owned_values: NonZeroUsize::MIN,
-            protocol: Protocol::EmptyUnary,
+            protocol,
+        })
+    }
+
+    /// This lease can run one predicate on live rows. Only absent Optional
+    /// cells may carry an unresolved type into its checked formal.
+    pub(in crate::hir_eval) fn prepare_absent_filter_plan(
+        input: &Rc<Query>,
+        row: &Type,
+        authored_row: &Type,
+        source_span: Span,
+        proof: EmptyQueryPlan,
+        program: &crate::hir::HirProgram,
+        link: impl Fn(crate::hir::ExprId) -> Option<EmptyQueryCallbackStage>,
+    ) -> Option<Self> {
+        use crate::hir::executable::{
+            signature_instance_in, EmptyQueryCallbackSource, EmptyQueryMapper,
+        };
+
+        let origin = proof.last_callback?;
+        let stage = link(origin)?;
+        let same_row = |left: &Type, right: &Type| {
+            signature_instance_in(Some(program), left, right)
+                && signature_instance_in(Some(program), right, left)
+        };
+        if proof.source_kind != TableValueKind::AbsentOptionals
+            || proof.depth != 2
+            || input.depth != 2
+            || input.depth > resources::limits().max_depth
+            || stage.origin != origin
+            || stage.depth != 2
+            || stage.previous.is_some()
+            || stage.source != EmptyQueryCallbackSource::Direct
+            || !matches!(stage.mapper, EmptyQueryMapper::User(_))
+            || !matches!(input.kind, Plan::Filter(..))
+            || !same_row(row, &input.row)
+        {
+            return None;
+        }
+        let source = checked_empty_mapper(input, stage, program, same_row)?;
+        let Plan::Source(table) = &source.kind else {
+            return None;
+        };
+        (source.depth == 1
+            && source.span == source_span
+            && Rc::ptr_eq(table.schema(), source.schema())
+            && signature_instance_in(Some(program), authored_row, &source.row)
+            && table.matches_schema_instance(program, &source.row)
+            && matches_absent_source(table, authored_row))
+        .then(|| Self {
+            input: input.clone(),
+            owned_extent: NonZeroUsize::new(2),
+            owned_values: NonZeroUsize::MIN,
+            protocol: Protocol::AbsentUnaryFilter,
         })
     }
 
@@ -241,6 +313,54 @@ impl Ticket {
     }
 }
 
+fn checked_empty_reshape<'a>(
+    node: &'a Query,
+    stage: EmptyQueryCallbackStage,
+    program: &crate::hir::HirProgram,
+    same_row: impl Fn(&Type, &Type) -> bool,
+    extent: ReshapeOutput,
+) -> Option<&'a Child> {
+    use crate::hir::{executable::signature_instance_in, ExecutionIr};
+    use crate::hir_eval::value::Function;
+
+    let ir = ExecutionIr::from_prepared(program);
+    let call = ir.kernel_call(stage.origin)?;
+    let [argument, _] = call.operands() else {
+        return None;
+    };
+    let Plan::Reshape(mapper, child) = &node.kind else {
+        return None;
+    };
+    let (Type::Fun(input, output), V::Fun(function)) = (&mapper.ty, &mapper.callback) else {
+        return None;
+    };
+    let (Type::Table(before), Type::Table(after)) = (input.as_ref(), output.as_ref()) else {
+        return None;
+    };
+    let (crate::hir::executable::EmptyQueryMapper::User(body), Function::User { descriptor, .. }) =
+        (stage.mapper, &function.code)
+    else {
+        return None;
+    };
+    let origin = program.node(stage.origin);
+    (call.operation() == CoreOp::QueryReshape
+        && call.span() == node.span
+        && call.lift().is_none()
+        && origin.callee_type.is_none()
+        && matches!(&origin.evidence,
+            Some(crate::core::operation::Operation::Builtin(name)) if name == "query.reshape")
+        && same_row(call.result().query_row()?, &node.row)
+        && same_row(before, &child.row)
+        && same_row(after, &node.row)
+        && schema_matches_row(program, &node.row, node.schema())
+        && (extent == ReshapeOutput::Empty || after.find_map(Type::variable_id).is_none())
+        && signature_instance_in(Some(program), &program.node(*argument).ty, &mapper.ty)
+        && function.bound.is_none()
+        && descriptor.body == body
+        && checked_user_predicate(program, function, &mapper.ty))
+    .then_some(child)
+}
+
 fn checked_empty_mapper<'a>(
     node: &'a Query,
     stage: EmptyQueryCallbackStage,
@@ -281,6 +401,7 @@ fn checked_empty_mapper<'a>(
             };
             (operation, *callback)
         }
+        EmptyQueryCallbackSource::Reshape(_) => return None,
     };
     let (mapper, child) = match (&node.kind, operation) {
         (Plan::Project(mapper, child), CoreOp::QuerySelect)
@@ -330,6 +451,32 @@ fn checked_empty_mapper<'a>(
             Some(child)
         }
         _ => None,
+    }
+}
+
+fn matches_absent_source(table: &Table, authored_row: &Type) -> bool {
+    if table.len() == 0 || authored_row.find_map(Type::variable_id).is_none() {
+        return false;
+    }
+    let checked_column = |slot, ty: &Type| {
+        ty.find_map(Type::variable_id).is_none()
+            || matches!(ty, Type::Optional(_))
+                && (0..table.len())
+                    .all(|index| matches!(table.cell(index, slot), Some(V::Optional(None))))
+    };
+    match (authored_row, table.schema().as_ref()) {
+        (Type::Record(row), TableSchema::Named(_)) if row.tail.is_none() => {
+            row.fields.iter().all(|(name, ty)| {
+                table
+                    .slot(name)
+                    .is_some_and(|slot| checked_column(slot, ty))
+            })
+        }
+        (Type::Tuple(fields), TableSchema::Positional(_)) => fields
+            .iter()
+            .enumerate()
+            .all(|(slot, ty)| checked_column(slot, ty)),
+        _ => false,
     }
 }
 
@@ -721,6 +868,10 @@ const _: () =
     assert!(std::mem::size_of::<Pending>() == std::mem::size_of::<OriginalPendingQueryLayout>());
 
 impl Pending {
+    pub(in crate::hir_eval) fn empty_reshape_body(&self) -> Option<crate::hir::ExprId> {
+        self.returned.empty_reshape_body()
+    }
+
     /// This is the only way to move past a requested barrier. The VM must
     /// settle its ordinary checked callable lease before sending the value.
     pub(in crate::hir_eval) fn accept(mut self, eval: &mut Eval<'_>, value: V) -> R<Step> {
@@ -818,10 +969,12 @@ impl Cursor {
                         let V::Table(table) = &left else {
                             return Err(invariant(node.span, "query row stage lost its table"));
                         };
-                        let matching_input = if self.protocol == Protocol::EmptyUnary {
-                            table.matches_empty_schema(eval.p, &child.row)
-                        } else {
-                            schema_matches_row(eval.p, &child.row, table.schema().as_ref())
+                        let matching_input = match self.protocol {
+                            Protocol::EmptyUnary => table.matches_empty_schema(eval.p, &child.row),
+                            Protocol::AbsentUnaryFilter => {
+                                table.matches_schema_instance(eval.p, &child.row)
+                            }
+                            _ => schema_matches_row(eval.p, &child.row, table.schema().as_ref()),
                         };
                         if !matching_input {
                             return Err(invariant(
@@ -857,7 +1010,12 @@ impl Cursor {
                         }));
                     }
                     if matches!(node.kind, Plan::Reshape(..) | Plan::Window(..)) {
-                        let (call, returned) = Demand::prepare(node, left, eval)?;
+                        let reshape = match self.protocol {
+                            Protocol::EmptyReshape => Some(ReshapeOutput::Empty),
+                            Protocol::ClosedReshape => Some(ReshapeOutput::Closed),
+                            _ => None,
+                        };
+                        let (call, returned) = Demand::prepare(node, left, eval, reshape)?;
                         return Ok(Step::Call(
                             call,
                             Pending {

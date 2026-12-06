@@ -3,8 +3,8 @@
 use super::{Child, Mapper, Plan};
 use crate::hir_eval::resources::SharedValues;
 use crate::{
-    hir::{Span, TableSchema},
-    hir_eval::{error, invariant, resources, Eval, Table, R, V},
+    hir::{executable::ReshapeOutput, ExprId, Span, TableSchema},
+    hir_eval::{error, invariant, resources, value::Function, Eval, Table, R, V},
     types::Type,
 };
 use std::rc::Rc;
@@ -17,6 +17,10 @@ pub(in crate::hir_eval) struct Demand {
 #[must_use = "the matching barrier result must be consumed or abandoned"]
 pub(super) enum Returned {
     Reshape(Span),
+    VerifiedReshape {
+        owner: Child,
+        output: ReshapeOutput,
+    },
     Window {
         table: Rc<Table>,
         schema: Rc<TableSchema>,
@@ -25,12 +29,30 @@ pub(super) enum Returned {
 }
 
 impl Demand {
-    pub(super) fn prepare(owner: Child, input: V, eval: &mut Eval<'_>) -> R<(Self, Returned)> {
+    pub(super) fn prepare(
+        owner: Child,
+        input: V,
+        eval: &mut Eval<'_>,
+        reshape: Option<ReshapeOutput>,
+    ) -> R<(Self, Returned)> {
         let span = owner.span;
         eval.tick(span)?;
-        let returned = match &owner.kind {
-            Plan::Reshape(..) => Returned::Reshape(span),
-            Plan::Window(..) => {
+        let returned = match (&owner.kind, reshape) {
+            (Plan::Reshape(_, child), Some(output)) => {
+                if !matches!(&input, V::Table(table) if table.matches_empty_schema(eval.p, &child.row))
+                {
+                    return Err(invariant(
+                        span,
+                        "verified query reshape lost its empty input",
+                    ));
+                }
+                Returned::VerifiedReshape {
+                    owner: owner.clone(),
+                    output,
+                }
+            }
+            (Plan::Reshape(..), None) => Returned::Reshape(span),
+            (Plan::Window(..), None) => {
                 let V::Table(table) = &input else {
                     return Err(invariant(span, "query window input is not a checked table"));
                 };
@@ -85,6 +107,26 @@ impl Demand {
 }
 
 impl Returned {
+    pub(super) fn empty_reshape_body(&self) -> Option<ExprId> {
+        let Self::VerifiedReshape {
+            owner,
+            output: ReshapeOutput::Empty,
+        } = self
+        else {
+            return None;
+        };
+        let Plan::Reshape(mapper, _) = &owner.kind else {
+            return None;
+        };
+        let V::Fun(callback) = &mapper.callback else {
+            return None;
+        };
+        let Function::User { descriptor, .. } = &callback.code else {
+            return None;
+        };
+        Some(descriptor.body)
+    }
+
     pub(super) fn accept(self, eval: &mut Eval<'_>, output: V) -> R<V> {
         let (table, schema, span) = match self {
             Self::Reshape(span) => {
@@ -92,6 +134,29 @@ impl Returned {
                     return Err(invariant(span, "query reshape callback returned no table"));
                 }
                 // Actual ordered layout, as in the equivalent eager transform.
+                return Ok(output);
+            }
+            Self::VerifiedReshape {
+                owner,
+                output: requirement,
+            } => {
+                let span = owner.span;
+                let V::Table(table) = &output else {
+                    return Err(invariant(
+                        span,
+                        "verified query reshape callback returned no table",
+                    ));
+                };
+                let matches = match requirement {
+                    ReshapeOutput::Empty => table.matches_empty_schema(eval.p, &owner.row),
+                    ReshapeOutput::Closed => table.matches_schema_instance(eval.p, &owner.row),
+                };
+                if !matches {
+                    return Err(invariant(
+                        span,
+                        "verified query reshape returned a foreign schema or extent",
+                    ));
+                }
                 return Ok(output);
             }
             Self::Window {

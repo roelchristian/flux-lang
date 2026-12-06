@@ -1,0 +1,11 @@
+<< df
+<< query
+empty(unit:()):#.{value:~t,tag:s} := #[]
+fill(rows:#.{tag:s,value:~t}):#.{item:?~t,label:s} :=
+    #[.{label := "unexpected live row", item := ?0}]
+!^ =>
+    ! print "before"
+    plan := query.reshape &fill (query.limit 0n (query.from (empty ())))
+    ! print (df.schema (query.run plan), # (query.run plan))
+    ! print (df.schema (query.run (query.limit 0n plan)), # (query.run (query.limit 0n plan)))
+    ! print "after"

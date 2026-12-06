@@ -1,0 +1,7 @@
+before
+([(id, z) (value, ?~t0) (mark, ?n) (tag, s)], 2)
+([(id, z) (value, ?~t0) (mark, ?n) (tag, s)], 1)
+#[{id := 3; value := ?0; mark := ?0; tag := keep}]
+([(id, z) (value, ?~t0) (mark, ?n) (tag, s)], 0)
+#[]
+after

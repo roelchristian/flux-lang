@@ -187,9 +187,8 @@ pub(super) fn matches_observed(
     };
     match kind {
         TableValueKind::Empty => table.matches_empty_schema(program, row),
-        TableValueKind::AbsentOptionals => {
-            table.len() != 0 && table.matches_schema_instance(program, row)
-        }
+        // An admitted filter may remove every row while retaining the layout.
+        TableValueKind::AbsentOptionals => table.matches_schema_instance(program, row),
     }
 }
 

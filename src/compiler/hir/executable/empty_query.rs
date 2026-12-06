@@ -1,7 +1,9 @@
-//! Exact unary source plans over a certified empty table.
+//! Exact unary source plans over certified symbolic tables.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+mod absent_filter;
+mod reshape;
 mod staged_mapper;
 mod tuple_limit;
 pub(crate) use staged_mapper::EmptyQueryMapperApplication;
@@ -10,6 +12,7 @@ pub(crate) use tuple_limit::EmptyQueryTupleLimit;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EmptyQueryPlan {
     pub(crate) source: ExprId,
+    pub(crate) source_kind: TableValueKind,
     pub(crate) depth: usize,
     pub(crate) last_callback: Option<ExprId>,
 }
@@ -27,6 +30,13 @@ pub(crate) struct EmptyQueryCallbackStage {
 pub(crate) enum EmptyQueryCallbackSource {
     Direct,
     Staged { prefix: ExprId, reference: ExprId },
+    Reshape(ReshapeOutput),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReshapeOutput {
+    Empty,
+    Closed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,8 +48,15 @@ pub(crate) enum EmptyQueryMapper {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EmptyQueryApplication {
     Source(ExprId),
-    Run(ExprId, EmptyQueryPlan),
-    Limit { reference: ExprId, prefix: ExprId },
+    Terminal {
+        reference: ExprId,
+        operation: CoreOp,
+        plan: EmptyQueryPlan,
+    },
+    Limit {
+        reference: ExprId,
+        prefix: ExprId,
+    },
     TupleLimit(EmptyQueryTupleLimit),
     MapperPrefix(EmptyQueryMapperApplication),
     Mapper(EmptyQueryMapperApplication),
@@ -49,7 +66,11 @@ impl EmptyQueryApplication {
     pub(crate) fn reference(self) -> (ExprId, CoreOp) {
         match self {
             Self::Source(reference) => (reference, CoreOp::QueryFrom),
-            Self::Run(reference, _) => (reference, CoreOp::QueryMaterialize),
+            Self::Terminal {
+                reference,
+                operation,
+                ..
+            } => (reference, operation),
             Self::Limit { reference, .. } => (reference, CoreOp::QueryLimit),
             Self::TupleLimit(proof) => (proof.reference, CoreOp::QueryLimit),
             Self::MapperPrefix(proof) | Self::Mapper(proof) => (proof.reference, proof.operation),
@@ -73,6 +94,11 @@ enum QueryStageKind {
         reference: ExprId,
         application: Option<EmptyQueryMapperApplication>,
     },
+    Reshape {
+        body: ExprId,
+        reference: ExprId,
+        output: ReshapeOutput,
+    },
 }
 
 #[derive(Default)]
@@ -80,16 +106,15 @@ pub(super) struct EmptyQueries {
     constructors: HashMap<ExprId, CoreOp>,
     terminals: HashMap<ExprId, EmptyQueryPlan>,
     applications: HashMap<ExprId, EmptyQueryApplication>,
-    references: HashSet<ExprId>,
+    references: HashMap<ExprId, CoreOp>,
     limit_references: HashSet<ExprId>,
     limit_prefixes: HashMap<ExprId, NativePrefixSite>,
-    mapper_operators: HashSet<ExprId>,
     callback_references: HashSet<ExprId>,
     callback_uses: HashMap<ExprId, ExprId>,
     callback_links: Vec<EmptyQueryCallbackStage>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
-    tables: HashSet<ExprId>,
+    tables: HashMap<ExprId, TableValueKind>,
     profiles: HashSet<ExprId>,
     rejected: HashSet<ExprId>,
 }
@@ -100,36 +125,39 @@ impl EmptyQueries {
         bindings: &captura::CapturaBindings,
         scopes: &evidence_scope::EvidenceScopes,
         definitions: &[&Definition],
-        verified_empty: impl Fn(ExprId) -> bool,
+        verified_table: impl Fn(ExprId) -> Option<TableValueKind>,
     ) -> Self {
         let ir = ExecutionIr::from_prepared(source);
         let mut result = Self::default();
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
-            let reference = match &node.kind {
+            let (reference, source_kind) = match &node.kind {
                 ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), args) => {
                     let [table] = args.as_slice() else {
                         continue;
                     };
-                    if !verified_empty(*table) || !admits_source(ir, origin, *table) {
+                    let Some(kind) = verified_table(*table) else {
+                        continue;
+                    };
+                    if !admits_source(ir, origin, *table) {
                         continue;
                     }
                     result.constructors.insert(origin, CoreOp::QueryFrom);
-                    None
+                    (None, kind)
                 }
                 ExprKind::Call(Target::Builtin(CoreOp::Apply), _) => {
                     let Some(checked) = source_reference(source, bindings, origin) else {
                         continue;
                     };
-                    if !verified_empty(checked.operand) {
+                    if verified_table(checked.operand) != Some(TableValueKind::Empty) {
                         continue;
                     }
-                    Some(checked.reference)
+                    (Some(checked.reference), TableValueKind::Empty)
                 }
                 _ => continue,
             };
             if let Some(reference) = reference {
-                result.references.insert(reference);
+                result.references.insert(reference, CoreOp::QueryFrom);
                 result
                     .applications
                     .insert(origin, EmptyQueryApplication::Source(reference));
@@ -138,6 +166,7 @@ impl EmptyQueries {
                 origin,
                 EmptyQueryPlan {
                     source: origin,
+                    source_kind,
                     depth: 1,
                     last_callback: None,
                 },
@@ -147,6 +176,7 @@ impl EmptyQueries {
             return result;
         }
         let mut stages = HashMap::new();
+        let mut closed_reshape = None;
         for (index, node) in source.arena.iter().enumerate() {
             if !fixed_query(&node.ty) {
                 continue;
@@ -166,6 +196,7 @@ impl EmptyQueries {
                     })
                 })
                 .or_else(|| callback_stage(ir, bindings, origin))
+                .or_else(|| reshape::stage(ir, bindings, scopes, origin, &mut closed_reshape))
                 .or_else(|| {
                     let candidate = staged_mapper::admit(ir, bindings, origin)?;
                     let proof = candidate.application;
@@ -189,6 +220,7 @@ impl EmptyQueries {
             }
         }
         let mut traced = HashSet::new();
+        let mut absent_predicates = HashMap::new();
         for (index, node) in source.arena.iter().enumerate() {
             if !fixed_query(&node.ty) {
                 continue;
@@ -201,6 +233,7 @@ impl EmptyQueries {
                 &mut result.values,
                 &mut traced,
                 &stages,
+                &mut absent_predicates,
             );
             if let Some(plan) = result.values.get(&origin).copied() {
                 if let Some(stage) = stages.get(&origin) {
@@ -226,6 +259,22 @@ impl EmptyQueries {
                                 .applications
                                 .insert(origin, EmptyQueryApplication::TupleLimit(proof));
                         }
+                        QueryStageKind::Reshape {
+                            body,
+                            reference,
+                            output,
+                        } => {
+                            result.constructors.insert(origin, CoreOp::QueryReshape);
+                            result.callback_references.insert(reference);
+                            result.callback_uses.insert(origin, reference);
+                            result.callback_links.push(EmptyQueryCallbackStage {
+                                origin,
+                                depth: plan.depth,
+                                mapper: EmptyQueryMapper::User(body),
+                                source: EmptyQueryCallbackSource::Reshape(output),
+                                previous: None,
+                            });
+                        }
                         QueryStageKind::Callback {
                             operation,
                             reference,
@@ -233,8 +282,7 @@ impl EmptyQueries {
                             application,
                         } => {
                             let (use_at, callback_source) = if let Some(proof) = application {
-                                result.references.insert(proof.reference);
-                                result.mapper_operators.insert(proof.reference);
+                                result.references.insert(proof.reference, proof.operation);
                                 result.applications.insert(
                                     proof.prefix,
                                     EmptyQueryApplication::MapperPrefix(proof),
@@ -269,7 +317,7 @@ impl EmptyQueries {
         }
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
-            if let ExprKind::Call(
+            let (operation, query) = if let ExprKind::Call(
                 Target::Builtin(operation @ (CoreOp::QueryMaterialize | CoreOp::QueryProfile)),
                 args,
             ) = &node.kind
@@ -285,35 +333,51 @@ impl EmptyQueries {
                         .kernel_call(origin)
                         .is_some_and(|call| call.source_operation_matches(ir))
                     || node.table_schema != source.instance_schema(&node.ty)
+                    || *operation == CoreOp::QueryProfile && !result.row_only_empty(query)
+                    || query.source_kind == TableValueKind::AbsentOptionals
+                        && query.last_callback.is_none()
                 {
                     continue;
                 }
                 result.terminals.insert(origin, query);
-                if *operation == CoreOp::QueryProfile {
-                    if node.ty.find_map(Type::variable_id).is_some() {
-                        result.profiles.insert(origin);
-                    }
-                    continue;
-                }
+                (*operation, query)
             } else {
-                let Some(checked) = run_reference(source, bindings, origin) else {
+                let Some(checked) = terminal_reference(source, bindings, origin) else {
                     continue;
                 };
                 let Some(query) = result.values.get(&checked.operand).copied() else {
                     continue;
                 };
-                result.references.insert(checked.reference);
+                if !result.row_only_empty(query) {
+                    continue;
+                }
                 result
-                    .applications
-                    .insert(origin, EmptyQueryApplication::Run(checked.reference, query));
-            }
+                    .references
+                    .insert(checked.reference, checked.operation);
+                result.applications.insert(
+                    origin,
+                    EmptyQueryApplication::Terminal {
+                        reference: checked.reference,
+                        operation: checked.operation,
+                        plan: query,
+                    },
+                );
+                (checked.operation, query)
+            };
             if node.ty.find_map(Type::variable_id).is_some() {
-                result.tables.insert(origin);
+                if operation == CoreOp::QueryProfile {
+                    result.profiles.insert(origin);
+                } else if result.reshape_output(query) != Some(ReshapeOutput::Closed) {
+                    result.tables.insert(origin, query.source_kind);
+                }
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
             if matches!(node.ty, Type::Record(_))
-                && reaches(source, bindings, ExprId(index), &result.profiles).is_some()
+                && reaches(source, bindings, ExprId(index), |id| {
+                    result.profiles.contains(&id).then_some(())
+                })
+                .is_some()
             {
                 result.profiles.insert(ExprId(index));
             }
@@ -326,23 +390,25 @@ impl EmptyQueries {
                         && result.profiles.contains(profile)
                         && checked_profile_projection(source, origin, *profile)
                     {
-                        result.tables.insert(origin);
+                        result.tables.insert(origin, TableValueKind::Empty);
                     }
                 }
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
-            if matches!(node.ty, Type::Table(_))
-                && reaches(source, bindings, ExprId(index), &result.tables).is_some()
-            {
-                result.tables.insert(ExprId(index));
+            if matches!(node.ty, Type::Table(_)) {
+                if let Some(kind) = reaches(source, bindings, ExprId(index), |id| {
+                    result.tables.get(&id).copied()
+                }) {
+                    result.tables.insert(ExprId(index), kind);
+                }
             }
         }
         let stored = table_layouts::monomorphic_bindings(source, definitions);
         for &origin in result.values.keys() {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
                 let direct = result.terminals.contains_key(&ExprId(parent));
-                let reference = matches!(result.applications.get(&ExprId(parent)), Some(EmptyQueryApplication::Run(..)));
+                let reference = matches!(result.applications.get(&ExprId(parent)), Some(EmptyQueryApplication::Terminal { .. }));
                 (direct || reference)
                     && matches!(&source.arena[parent].kind, ExprKind::Call(_, args) if args.last() == Some(&origin))
             });
@@ -371,7 +437,7 @@ impl EmptyQueries {
                 result.rejected.insert(origin);
             }
         }
-        for &origin in &result.tables {
+        for (&origin, &kind) in &result.tables {
             if !stored.contains(&origin)
                 && scopes.parents[origin.0].is_some_and(|parent| {
                     !table_layouts::passive_observation(
@@ -379,7 +445,7 @@ impl EmptyQueries {
                         bindings,
                         ExprId(parent),
                         origin,
-                        TableValueKind::Empty,
+                        kind,
                     )
                 })
             {
@@ -388,6 +454,23 @@ impl EmptyQueries {
         }
         result.check_reference_uses(source, bindings, scopes, definitions, &stored);
         result
+    }
+
+    fn row_only_empty(&self, plan: EmptyQueryPlan) -> bool {
+        plan.source_kind == TableValueKind::Empty && self.reshape_output(plan).is_none()
+    }
+
+    fn reshape_output(&self, plan: EmptyQueryPlan) -> Option<ReshapeOutput> {
+        // Only Limit can follow a Reshape, so its callback link remains last.
+        let origin = plan.last_callback?;
+        let index = self
+            .callback_links
+            .binary_search_by_key(&origin.0, |stage| stage.origin.0)
+            .ok()?;
+        match self.callback_links[index].source {
+            EmptyQueryCallbackSource::Reshape(output) => Some(output),
+            _ => None,
+        }
     }
 
     fn check_reference_uses(
@@ -420,7 +503,7 @@ impl EmptyQueries {
             let origin = ExprId(index);
             let mut reference = origin;
             for _ in 0..32 {
-                let unary_reference = self.references.contains(&reference);
+                let unary_reference = self.references.get(&reference).copied();
                 let limit_reference = self.limit_references.contains(&reference);
                 let limit_prefix = self.limit_prefixes.contains_key(&reference);
                 let callback_reference = self.callback_references.contains(&reference);
@@ -428,7 +511,7 @@ impl EmptyQueries {
                     self.applications.get(&reference),
                     Some(EmptyQueryApplication::MapperPrefix(_))
                 );
-                if unary_reference
+                if unary_reference.is_some()
                     || limit_reference
                     || limit_prefix
                     || callback_reference
@@ -474,7 +557,9 @@ impl EmptyQueries {
                             EmptyQueryApplication::Limit { prefix, .. } => {
                                 limit_prefix && *prefix == reference
                             }
-                            _ => unary_reference && application.reference().0 == reference,
+                            _ => {
+                                unary_reference.is_some() && application.reference().0 == reference
+                            }
                         }
                     });
                     let stored = if limit_prefix || mapper_prefix {
@@ -482,12 +567,18 @@ impl EmptyQueries {
                     } else {
                         &stored
                     };
-                    // Keep existing abstract and residual prefix lanes where
-                    // this proof happens to reuse their stamped values.
+                    // A bare operator may also serve an independently
+                    // witnessed use of its generic signature.
+                    let witnessed_reference = callback_reference
+                        || unary_reference.is_some_and(|operation| {
+                            matches!(
+                                operation,
+                                CoreOp::QueryProfile | CoreOp::QuerySelect | CoreOp::QueryFilter
+                            )
+                        });
                     let legacy = limit_reference && scopes.native_template(reference)
                         || limit_prefix && scopes.native_prefix_site(reference).is_some()
-                        || (callback_reference || self.mapper_operators.contains(&reference))
-                            && scopes.witnessed_native_operand(origin, &node.ty);
+                        || witnessed_reference && scopes.witnessed_native_operand(origin, &node.ty);
                     if !stored.contains(&origin) && !applied && !legacy {
                         self.rejected.insert(origin);
                     }
@@ -509,7 +600,7 @@ impl EmptyQueries {
     }
 
     pub(super) fn reference(&self, origin: ExprId) -> bool {
-        self.references.contains(&origin)
+        self.references.contains_key(&origin)
     }
 
     pub(super) fn limit_reference(&self, origin: ExprId) -> bool {
@@ -540,8 +631,8 @@ impl EmptyQueries {
         self.values.contains_key(&origin)
     }
 
-    pub(super) fn retains_table(&self, origin: ExprId) -> bool {
-        self.tables.contains(&origin)
+    pub(super) fn table_kind(&self, origin: ExprId) -> Option<TableValueKind> {
+        self.tables.get(&origin).copied()
     }
 
     pub(super) fn retains_profile(&self, origin: ExprId) -> bool {
@@ -583,6 +674,7 @@ fn trace(
     proved: &mut HashMap<ExprId, EmptyQueryPlan>,
     traced: &mut HashSet<ExprId>,
     stages: &HashMap<ExprId, QueryStage>,
+    absent_predicates: &mut HashMap<ExprId, bool>,
 ) {
     let mut path = Vec::new();
     let mut plan = loop {
@@ -605,12 +697,43 @@ fn trace(
     // Each immutable alias shares the same proof. Only a stage extends it.
     for origin in path.into_iter().rev() {
         if let Some(stage) = stages.get(&origin) {
+            if plan.source_kind == TableValueKind::AbsentOptionals {
+                let QueryStageKind::Callback {
+                    operation: CoreOp::QueryFilter,
+                    mapper: mapper @ EmptyQueryMapper::User(body),
+                    application: None,
+                    ..
+                } = stage.kind
+                else {
+                    return;
+                };
+                if plan.depth != 1
+                    || !*absent_predicates
+                        .entry(body)
+                        .or_insert_with(|| absent_filter::checked_predicate(source, mapper))
+                {
+                    return;
+                }
+            }
             let Some(depth) = plan.depth.checked_add(1) else {
                 return;
             };
             plan.depth = depth;
-            if matches!(stage.kind, QueryStageKind::Callback { .. }) {
-                plan.last_callback = Some(origin);
+            match stage.kind {
+                QueryStageKind::Reshape { .. } if plan.last_callback.is_some() => return,
+                QueryStageKind::Callback { .. }
+                    if plan.last_callback.is_some_and(|previous| {
+                        stages.get(&previous).is_some_and(|stage| {
+                            matches!(stage.kind, QueryStageKind::Reshape { .. })
+                        })
+                    }) =>
+                {
+                    return;
+                }
+                QueryStageKind::Callback { .. } | QueryStageKind::Reshape { .. } => {
+                    plan.last_callback = Some(origin);
+                }
+                _ => {}
             }
         }
         proved.insert(origin, plan);
@@ -650,15 +773,15 @@ fn alias_input(
     equivalent_type(&node.ty, &source.node(next).ty).then_some(next)
 }
 
-fn reaches(
+fn reaches<T>(
     source: &HirProgram,
     bindings: &captura::CapturaBindings,
     mut origin: ExprId,
-    proved: &HashSet<ExprId>,
-) -> Option<ExprId> {
+    proved: impl Fn(ExprId) -> Option<T>,
+) -> Option<T> {
     for _ in 0..32 {
-        if proved.contains(&origin) {
-            return Some(origin);
+        if let Some(proof) = proved(origin) {
+            return Some(proof);
         }
         origin = alias_input(source, bindings, origin)?;
     }
@@ -670,10 +793,12 @@ pub(super) fn admits_source_operand(
     bindings: &captura::CapturaBindings,
     origin: ExprId,
     table: ExprId,
+    kind: TableValueKind,
 ) -> bool {
     admits_source(ir, origin, table)
-        || source_reference(ir.program(), bindings, origin)
-            .is_some_and(|checked| checked.operand == table)
+        || kind == TableValueKind::Empty
+            && source_reference(ir.program(), bindings, origin)
+                .is_some_and(|checked| checked.operand == table)
 }
 
 fn source_reference<'a>(
@@ -694,21 +819,14 @@ fn source_reference<'a>(
     .then_some(checked)
 }
 
-fn run_reference<'a>(
+fn terminal_reference<'a>(
     source: &'a HirProgram,
     bindings: &captura::CapturaBindings,
     origin: ExprId,
 ) -> Option<native_callable::UnaryCoreReference<'a>> {
     let checked = native_callable::checked_unary_core_reference(source, bindings, origin)?;
-    let Type::Table(row) = checked.output else {
-        return None;
-    };
-    (checked.operation == CoreOp::QueryMaterialize
-        && fixed_query(checked.input)
-        && checked
-            .input
-            .query_row()
-            .is_some_and(|input| equivalent_type(input, row)))
+    (fixed_query(checked.input)
+        && QuerySite::terminal_signature(checked.operation, checked.input, checked.output))
     .then_some(checked)
 }
 
@@ -876,7 +994,7 @@ fn checked_mapper(
         let node = source.node(origin);
         if node.lift_mode.is_some()
             || node.callee_type.is_some()
-            || node.table_schema.is_some()
+            || node.table_schema != source.instance_schema(&node.ty)
             || node.evidence.is_some()
             || has_residual_row(&node.ty)
             || node.ty.find_map(Type::constructor_variable_id).is_some()
@@ -923,6 +1041,7 @@ pub(super) fn constructor_kernel(
         CoreOp::QuerySelect | CoreOp::QueryFilter => {
             callback_signature(ir, origin).is_some_and(|(actual, ..)| actual == operation)
         }
+        CoreOp::QueryReshape => reshape::signature(ir, origin).is_some(),
         _ => false,
     };
     valid.then_some(super::super::NativeKernelSite {
@@ -977,10 +1096,13 @@ plan0 := query.from (empty ())
 empty(unit:()):#.{id:z,cell:~a} := #[]
 from := &query.from
 run := &query.run
+report := &query.profile
+alias := report
 plan := @ from (empty ())
 resolved := @ run (query.limit 2n plan)
+info := @ alias (query.limit 3n plan)
 !^ =>
-    ! print (df.schema resolved)
+    ! print (df.schema resolved, .work info, df.schema (.table info))
 "#,
         )
         .unwrap();
@@ -989,31 +1111,57 @@ resolved := @ run (query.limit 2n plan)
         let mut image = ExecutableModule::admit_complete_startup(ir)
             .unwrap()
             .expect("verified first-class query applications");
-        let (call, reference, proof) = image
+        verify::module(ir, &image).unwrap();
+        let terminals: Vec<_> = image
             .sites
             .iter()
             .enumerate()
-            .find_map(|(index, call)| match call.empty_query_application? {
-                EmptyQueryApplication::Run(reference, proof) => Some((index, reference, proof)),
-                EmptyQueryApplication::Source(_)
-                | EmptyQueryApplication::Limit { .. }
-                | EmptyQueryApplication::TupleLimit(_)
-                | EmptyQueryApplication::MapperPrefix(_)
-                | EmptyQueryApplication::Mapper(_) => None,
+            .filter_map(|(index, call)| match call.empty_query_application? {
+                EmptyQueryApplication::Terminal {
+                    reference,
+                    operation,
+                    plan,
+                } => Some((index, reference, operation, plan)),
+                _ => None,
             })
-            .unwrap();
-        assert_eq!(proof.depth, 2);
-        image.sites[call].empty_query_application =
-            Some(EmptyQueryApplication::Run(proof.source, proof));
-        assert!(verify::module(ir, &image).is_err());
-        image.sites[call].empty_query_application = Some(EmptyQueryApplication::Run(
-            reference,
-            EmptyQueryPlan {
-                source: reference,
-                ..proof
-            },
-        ));
-        assert!(verify::module(ir, &image).is_err());
+            .collect();
+        let &[(.., first, _), (.., second, _)] = terminals.as_slice() else {
+            panic!("expected two certified terminal applications");
+        };
+        assert_ne!(first, second);
+        for (call, reference, operation, plan) in terminals {
+            let original = image.sites[call].empty_query_application;
+            assert_eq!(plan.depth, 2);
+            let other_operation = if operation == first { second } else { first };
+            for (reference, operation, plan) in [
+                (plan.source, operation, plan),
+                (reference, other_operation, plan),
+                (
+                    reference,
+                    operation,
+                    EmptyQueryPlan {
+                        source: reference,
+                        ..plan
+                    },
+                ),
+                (
+                    reference,
+                    operation,
+                    EmptyQueryPlan {
+                        source_kind: TableValueKind::AbsentOptionals,
+                        ..plan
+                    },
+                ),
+            ] {
+                image.sites[call].empty_query_application = Some(EmptyQueryApplication::Terminal {
+                    reference,
+                    operation,
+                    plan,
+                });
+                assert!(verify::module(ir, &image).is_err());
+            }
+            image.sites[call].empty_query_application = original;
+        }
     }
 
     #[test]

@@ -1,0 +1,7 @@
+whole table
+([(value, ~t0) (tag, s)], 0)
+[(cell, ~t3) (name, s)]
+([(name, s) (score, z)], 0)
+([(name, s) (score, z)], #[{name := first; score := 5}])
+#[{name := first; score := 5} {name := second; score := 7}]
+after
