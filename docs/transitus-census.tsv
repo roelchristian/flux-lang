@@ -349,7 +349,7 @@ image.Instruction	actio-plain	Action
 image.ActionInstruction	actio-plain	Body Suspend Force
 image.Origin	actio-plain	ActionBody
 actio.ForceSlots	actio-storage	Disabled Inline Tracked
-image.Capture	captura-step	Make Reify Pure NominalMethod FunctorMap
+image.Capture	captura-step	Make Reify Pure NominalMethod WitnessedMethod
 image.Capture	startup-keyed-inner-join	JoinKey
 image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf

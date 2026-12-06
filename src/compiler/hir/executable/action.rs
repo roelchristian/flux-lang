@@ -164,6 +164,9 @@ impl ContextSite {
                     || self.op == CoreOp::ActionMap
                         && Self::admit_reference(source, self.origin).is_some()
             }
+            ExprKind::Reference(Target::Contextual(operation, head)) => {
+                Self::witnessed_reference(node, *operation, *head, self.op)
+            }
             ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
             _ => false,
         }
@@ -245,12 +248,35 @@ impl ContextSite {
         operation: CoreOp,
         signature: &Type,
     ) -> Option<Self> {
-        let site = Self::admit_reference(source, origin)?;
-        (site.op == operation
+        let node = source.arena.get(origin.0)?;
+        let source_matches = match node.kind {
+            ExprKind::Reference(Target::Contextual(abstract_operation, head)) => {
+                Self::witnessed_reference(node, abstract_operation, head, operation)
+            }
+            _ => Self::admit_reference(source, origin).is_some_and(|site| site.op == operation),
+        };
+        (source_matches
             && NativeCallableContract::admit(operation, signature, false)
                 == Some(NativeCallableContract::InertContext)
-            && signature_instance_in(Some(source), &source.node(origin).ty, signature))
-        .then_some(site)
+            && signature_instance_in(Some(source), &node.ty, signature))
+        .then_some(Self {
+            origin,
+            op: operation,
+            callback: None,
+        })
+    }
+
+    fn witnessed_reference(
+        node: &crate::hir::ExprNode,
+        authored: CoreOp,
+        head: u32,
+        resolved: CoreOp,
+    ) -> bool {
+        resolved.context_signature().is_some_and(|signature| {
+            signature.action()
+                && Some(signature.form) == ContextForm::evidence_form(authored)
+                && super::map_site::lexical_method_reference(node, head).is_some()
+        })
     }
 
     fn supports_dynamic(op: CoreOp) -> bool {
@@ -550,7 +576,7 @@ pub(super) fn action_force_ownership(
     }) || image.code.iter().any(|instruction| {
         matches!(
             instruction.op,
-            Instruction::Capture(Capture::FunctorMap { .. })
+            Instruction::Capture(Capture::WitnessedMethod { .. })
         ) || matches!(instruction.op, Instruction::Capture(Capture::Native { .. }))
             && matches!(
                 source.node(instruction.source).kind,

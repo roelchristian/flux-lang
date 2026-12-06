@@ -2387,6 +2387,14 @@ fn authored_nominal_methods_preserve_fixed_arguments_and_work() {
 }
 
 #[test]
+fn witnessed_method_references_preserve_action_forcing_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/witnessed-method-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/witnessed-method-references.stdout"),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"

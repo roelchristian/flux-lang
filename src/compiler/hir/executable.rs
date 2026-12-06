@@ -497,7 +497,7 @@ pub(crate) enum Capture {
         method: SymbolId,
         function: FunctionId,
     },
-    FunctorMap {
+    WitnessedMethod {
         dest: Reg,
         head: u32,
     },

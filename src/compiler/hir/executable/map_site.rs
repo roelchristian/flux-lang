@@ -1,7 +1,7 @@
 //! Ordinary eager collection mapping. Source types establish the protocol;
 //! the complete image and live callable epoch establish callback ownership.
 use super::*;
-use crate::core::operation::ContextMethod;
+use crate::core::operation::{ContextForm, ContextMethod};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MapSite {
@@ -181,17 +181,31 @@ pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
         || dense_map_types(operation, callback, input, output)
 }
 
-pub(super) fn lexical_map_reference(node: &crate::hir::ExprNode, head: u32) -> bool {
-    let Type::Fun(callback, residual) = &node.ty else {
-        return false;
+pub(super) fn lexical_method_reference(
+    node: &crate::hir::ExprNode,
+    head: u32,
+) -> Option<crate::types::Class> {
+    let ExprKind::Reference(Target::Contextual(operation, selected)) = node.kind else {
+        return None;
     };
-    let Type::Fun(input, output) = residual.as_ref() else {
-        return false;
-    };
-    matches!(node.kind, ExprKind::Reference(Target::Contextual(CoreOp::Map, selected)) if selected == head)
-        && node.lift_mode.is_none()
-        && node.callee_type.is_none()
-        && map_types(CoreOp::Map, Some(head), callback, input, output)
+    if selected != head || node.lift_mode.is_some() || node.callee_type.is_some() {
+        return None;
+    }
+    let role = ContextMethod::from_form(ContextForm::evidence_form(operation)?)?;
+    let mut output = &node.ty;
+    let mut inputs = [&node.ty; 2];
+    let inputs = inputs.get_mut(..role.arity())?;
+    for input in inputs.iter_mut() {
+        let Type::Fun(argument, next) = output else {
+            return None;
+        };
+        *input = argument;
+        output = next;
+    }
+    super::super::validate::abstract_contextual_signature(
+        operation, head, inputs, output, node.span,
+    )
+    .ok()
 }
 
 pub(crate) fn action_map_reference(signature: &Type) -> bool {
@@ -657,7 +671,7 @@ mod tests {
             .code
             .iter_mut()
             .find_map(|loc| match &mut loc.op {
-                Instruction::Capture(Capture::FunctorMap { head, .. }) => Some(head),
+                Instruction::Capture(Capture::WitnessedMethod { head, .. }) => Some(head),
                 _ => None,
             })
             .unwrap();

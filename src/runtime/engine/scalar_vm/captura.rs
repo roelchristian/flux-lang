@@ -5,7 +5,7 @@ use super::{
     numerical_demand::{prepare_numerical, NumericalArgs},
     *,
 };
-use crate::core::operation::ContextMethod;
+use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{method_signature, AxisReductionSite, CollectionReference},
     CoreOp,
@@ -1139,41 +1139,72 @@ impl Machine<'_> {
                 let value = Eval::specialize_result(callable, signature);
                 (dest, value, Event::VmNamedReification)
             }
-            Capture::FunctorMap { dest, head } => {
+            Capture::WitnessedMethod { dest, head } => {
                 use super::super::evidence::ContextualMethod;
-                use crate::hir::executable::{action_map_reference, eager_map_reference};
-                let invalid = || invariant(span, "invalid verified lexical map reference");
+                use crate::hir::executable::{
+                    action_map_reference, eager_map_reference, NativeCallableContract,
+                };
+                let invalid = || invariant(span, "invalid verified contextual reference");
                 let node = eval.p.node(source);
-                if !matches!(node.kind, ExprKind::Reference(Target::Contextual(CoreOp::Map, actual)) if actual == head)
-                {
+                let ExprKind::Reference(Target::Contextual(operation, actual)) = node.kind else {
+                    return Err(invalid());
+                };
+                if actual != head {
                     return Err(invalid());
                 }
+                let form = ContextForm::evidence_form(operation).ok_or_else(invalid)?;
+                let role = ContextMethod::from_form(form).ok_or_else(invalid)?;
                 let signature = eval.type_at(&node.ty, env);
                 let method = eval
-                    .contextual_method(CoreOp::Map, head, env)
+                    .contextual_method(operation, head, env)
                     .ok_or_else(invalid)?;
-                eval.record(Event::VmContextualMapSelection);
+                if role == ContextMethod::Map {
+                    eval.record(Event::VmContextualMapSelection);
+                }
                 match method {
                     ContextualMethod::Source(method) => {
-                        let (callable, _) = self.checked_nominal_method(
-                            eval,
-                            ContextMethod::Map,
-                            method,
-                            None,
-                            &signature,
-                            span,
-                        )?;
+                        let (callable, _) = self
+                            .checked_nominal_method(eval, role, method, None, &signature, span)?;
                         let value = Eval::specialize_result(callable, signature);
                         (dest, value, Event::VmNamedReification)
                     }
                     ContextualMethod::Native(operation)
                         if eager_map_reference(operation, &signature)
                             || operation == CoreOp::ActionMap
-                                && action_map_reference(&signature) =>
+                                && action_map_reference(&signature)
+                            || operation.context_signature().is_some_and(|checked| {
+                                checked.form == form
+                                    && (NativeCallableContract::admit_in(
+                                        Some(eval.p),
+                                        operation,
+                                        &signature,
+                                        false,
+                                    )
+                                    .is_some()
+                                        || CollectionReference::admit(
+                                            eval.p, operation, &signature, None, None,
+                                        )
+                                        .is_some())
+                            }) =>
                     {
+                        let context_origin =
+                            if operation.action_combinator() && role != ContextMethod::Map {
+                                Some(
+                                    crate::hir::executable::ContextSite::admit_reference_instance(
+                                        eval.p, source, operation, &signature,
+                                    )
+                                    .ok_or_else(invalid)?
+                                    .origin,
+                                )
+                            } else {
+                                None
+                            };
                         return self.put(
                             dest,
-                            crate::hir_eval::function(Function::Core(operation, signature, None)),
+                            crate::hir_eval::value::function_with_context(
+                                Function::Core(operation, signature, None),
+                                context_origin,
+                            ),
                             span,
                         );
                     }

@@ -1,0 +1,15 @@
+<< act
+inject/1 : ~a -> ~m[~a] | applicative ~m := &@1
+apply/2 : ~m[~a -> ~b] -> ~m[~a] -> ~m[~b] | applicative ~m := &@::
+bind/2 : (~a -> ~m[~b]) -> ~m[~a] -> ~m[~b] | monad ~m := &@>>
+
+inc(x:z):z := + x 1z
+step(x:z):!z := act.pure (inc x)
+arg:!z := inject 5z
+f:!(z -> z) := inject &inc
+maybe:?(z -> z) := inject &inc
+value:?z := inject 8z
+
+!^ =>
+    ! print (apply maybe value, ! (apply f arg))
+    ! print (! (bind &step arg))
