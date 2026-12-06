@@ -85,6 +85,7 @@ mod stream_demand;
 mod table_reshape_demand;
 mod table_select_demand;
 mod traversal_demand;
+mod window_column_demand;
 
 #[cfg(test)]
 pub(super) fn test_reference_entry_forbidden() -> bool {
@@ -285,6 +286,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::DistinctBy(_)
                     | Callee::GroupSummary(_)
                     | Callee::Group(_)
+                    | Callee::WindowColumn(_)
             ) || matches!(call.callee, Callee::Context(site) if site.is_dynamic_action())
                 || matches!(call.callee, Callee::Stream(site) if site.generic)
                 || matches!(call.callee, Callee::Query(site) if site.generic)
@@ -1782,6 +1784,7 @@ impl<'a> Machine<'a> {
                             Callee::DistinctBy(_) => "distinct_by",
                             Callee::GroupSummary(_) => "group_summary",
                             Callee::Group(_) => "group",
+                            Callee::WindowColumn(_) => "window_column",
                             Callee::Spectral(_) => "spectral_demand",
                             Callee::Context(_) => "context",
                             Callee::Seeded(_) => "seeded",
@@ -2240,6 +2243,10 @@ impl<'a> Machine<'a> {
                         Callee::Group(site) => {
                             scope.builtin = true;
                             self.group_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::WindowColumn(site) => {
+                            scope.builtin = true;
+                            self.window_column_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::TableReshape(site) => {
                             scope.builtin = true;

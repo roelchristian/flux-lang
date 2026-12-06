@@ -1343,6 +1343,16 @@ impl<'a> Lower<'a> {
                         Callee::DerivedContraction(DerivedContractionSite::admit(self.source, id)?)
                     }
                     Target::Builtin(op)
+                        if WindowColumnSite::supports(*op)
+                            && (self.strict_action_claims || self.image.complete_callables) =>
+                    {
+                        Callee::WindowColumn(WindowColumnSite::admit(
+                            self.source,
+                            id,
+                            self.active_owner.as_ref().map(|(origin, _, _)| *origin),
+                        )?)
+                    }
+                    Target::Builtin(op)
                         if GroupSite::supports(*op)
                             && (self.strict_action_claims || self.image.complete_callables) =>
                     {
@@ -2119,6 +2129,7 @@ impl<'a> Lower<'a> {
                     && (TableSelectSite::admit(self.source, body).is_some()
                         || GroupSummarySite::admit(self.source, body, Some(origin)).is_some()
                         || GroupSite::admit(self.source, body, Some(origin)).is_some()
+                        || WindowColumnSite::admit(self.source, body, Some(origin)).is_some()
                         || DistinctBySite::admit(self.source, body, Some(origin)).is_some())
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (TableReshapeSite::admit(self.source, body, Some(origin)).is_some()

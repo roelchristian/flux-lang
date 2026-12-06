@@ -41,6 +41,7 @@ pub(super) enum NativeFamily {
     DistinctBy,
     GroupSummary,
     Group,
+    WindowColumn,
 }
 
 impl NativeFamily {
@@ -73,6 +74,7 @@ impl NativeFamily {
             Self::DistinctBy => Event::VmDistinctByCallbackEnter,
             Self::GroupSummary => Event::VmGroupSummaryCallbackEnter,
             Self::Group => Event::VmGroupCallbackEnter,
+            Self::WindowColumn => Event::VmWindowColumnCallbackEnter,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackEnter,
         }
     }
@@ -105,6 +107,7 @@ impl NativeFamily {
             Self::DistinctBy => Event::VmDistinctByCallbackReturn,
             Self::GroupSummary => Event::VmGroupSummaryCallbackReturn,
             Self::Group => Event::VmGroupCallbackReturn,
+            Self::WindowColumn => Event::VmWindowColumnCallbackReturn,
             Self::RecordUpdate => Event::VmRecordUpdateCallbackReturn,
         }
     }
@@ -138,6 +141,7 @@ impl NativeFamily {
             Self::DistinctBy => Event::VmDistinctByPublication,
             Self::GroupSummary => Event::VmGroupSummaryPublication,
             Self::Group => Event::VmGroupPublication,
+            Self::WindowColumn => Event::VmWindowColumnPublication,
             Self::RecordUpdate => Event::VmRecordUpdatePublication,
         }
     }
@@ -179,6 +183,7 @@ pub(super) enum NativePending {
     DistinctBy(Box<super::distinct_by_demand::DistinctByPending>),
     GroupSummary(super::group_summary_demand::SummaryPending),
     Group(super::group_demand::GroupPending),
+    WindowColumn(super::window_column_demand::WindowColumnPending),
     RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
 }
 
@@ -222,6 +227,7 @@ impl NativePending {
             Self::DistinctBy(pending) => pending.accept(eval, value),
             Self::GroupSummary(pending) => pending.accept(eval, value),
             Self::Group(pending) => Ok(pending.accept(eval, value)?.into()),
+            Self::WindowColumn(pending) => pending.accept(eval, value),
             Self::RecordUpdate(update, span) => {
                 Ok(NativeStep::Done(update.finish(value, eval, span)?))
             }
@@ -483,6 +489,7 @@ impl NativeReturn {
             NativeFamily::DistinctBy => "distinct_by",
             NativeFamily::GroupSummary => "group_summary",
             NativeFamily::Group => "group",
+            NativeFamily::WindowColumn => "window_column",
         }
     }
 }

@@ -168,6 +168,7 @@ impl ExecutableModule {
             Callee::DistinctBy(site) => (site.origin, 2),
             Callee::GroupSummary(site) => (site.origin, site.arity()),
             Callee::Group(site) => (site.origin, site.arity()),
+            Callee::WindowColumn(site) => (site.origin, site.arity()),
             Callee::TableSelect(site) => (site.origin, 2),
             Callee::TableReshape(site) => (site.origin, site.arity()),
             Callee::RecordUpdate(site) => (site.origin, 3),
