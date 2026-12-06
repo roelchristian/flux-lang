@@ -2353,7 +2353,16 @@ impl<'a> Lower<'a> {
                     && (ContextTraversalSite::admit(self.source, body).is_some()
                         || NumericalSite::admit(self.source, body).is_some())
                 || SpectralSite::supports(op)
-                || ready_packed::body(self.source, origin, body)
+                || self
+                    .image
+                    .lifted_native_site(
+                        ExecutionIr::from_prepared(self.source),
+                        origin,
+                        body,
+                        body,
+                        self.strict_action_claims || self.image.complete_callables,
+                    )
+                    .is_some()
                 || super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)
                     .is_some()
                 || self

@@ -69,6 +69,8 @@ mod group_demand;
 mod group_summary_demand;
 mod iterate_demand;
 mod join_demand;
+#[cfg(all(test, not(feature = "vm-only-qualification")))]
+mod lifted_pointwise_tests;
 mod map_demand;
 mod multi_input_demand;
 mod numerical_demand;
