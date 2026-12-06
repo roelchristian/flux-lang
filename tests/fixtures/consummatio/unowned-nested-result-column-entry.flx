@@ -1,5 +1,5 @@
 << df
-grow(rows:#.{id:z, | ~r}):#.{id:z,x:?~a, | ~r} := df.extend .{x := +: [] []} rows
+grow(rows:#.{id:z, | ~r}):#.{id:z,x:?~a, | ~r} := df.extend .{x := df.take 0n []} rows
 empty:#.{id:z} := #[]
 !^ =>
     ! print "before"

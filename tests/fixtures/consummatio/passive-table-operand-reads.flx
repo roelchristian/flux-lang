@@ -1,0 +1,21 @@
+<< df
+rows(unit:()):[.{tag:s,cell:?~t}] := [.{tag := "here", cell := ?0}]
+make(unit:()):#.{tag:s,cell:?~t} :=
+    =>
+        held := rows unit
+        size := # held
+        #: held
+empty:#.{memo:s,id:z} := #[]
+defer(rows:#.{id:z, | ~r}):() -> #.{id:z,column:~a, | ~r} :=
+    \unit -> df.extend .{column := []} rows
+kept := defer empty
+!^ =>
+    ! print "before"
+    made := make ()
+    ! print (df.schema made, .tag made)
+    held := @ kept ()
+    alias := held
+    ! print (@ &df.schema alias, @ & # held)
+    ! print alias
+    ! print .memo alias
+    ! print "after"

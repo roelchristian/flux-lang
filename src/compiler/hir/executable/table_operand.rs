@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct TableOperands {
     values: HashSet<ExprId>,
     returns: HashMap<ExprId, TableOperandReturn>,
+    sequence_counts: HashSet<ExprId>,
 }
 
 impl TableOperands {
@@ -17,6 +18,10 @@ impl TableOperands {
 
     pub(super) fn returned(&self, origin: ExprId) -> Option<TableOperandReturn> {
         self.returns.get(&origin).copied()
+    }
+
+    pub(super) fn counts_sequence(&self, origin: ExprId) -> bool {
+        self.sequence_counts.contains(&origin)
     }
 }
 
@@ -78,6 +83,14 @@ impl<'a> TableOperandProof<'a> {
                     },
                 );
             }
+            if let Some(reads) = self.symbolic_value_reads.get(&id) {
+                for &read in reads {
+                    if let Some(count) = self.sequence_count(id, read) {
+                        self.admitted.values.insert(read);
+                        self.admitted.sequence_counts.insert(count);
+                    }
+                }
+            }
             pending.extend(&value.dependencies);
         }
     }
@@ -86,8 +99,22 @@ impl<'a> TableOperandProof<'a> {
         self.admitted
     }
 
-    /// Another reader of one of the symbolic operands can still require a
-    /// concrete type. Only the proved materializer reads waive that need.
+    fn sequence_count(&self, producer: ExprId, read: ExprId) -> Option<ExprId> {
+        let ty = &self.source.node(read).ty;
+        if !matches!(ty, Type::Seq(_)) || !equivalent_type(&self.source.node(producer).ty, ty) {
+            return None;
+        }
+        let count = ExprId(self.scopes.parents[read.0]?);
+        super::super::NativeKernelSite::admit_layout_count(
+            ExecutionIr::from_prepared(self.source),
+            count,
+            |operand| operand == read,
+        )?;
+        Some(count)
+    }
+
+    /// A separate reader can still require a concrete item type. The proved
+    /// carrier and its exact length reads share the materializer evidence.
     pub(super) fn protects_symbolic_uses(&self, origin: ExprId, kind: TableValueKind) -> bool {
         let mut checked = HashSet::new();
         let mut pending = vec![origin];
@@ -177,6 +204,15 @@ impl<'a> TableOperandProof<'a> {
                     origin,
                 )?;
                 Vec::new()
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Concat | CoreOp::Reverse), args)
+                if !absent && matches!(node.ty, Type::Seq(_)) =>
+            {
+                super::super::NativeKernelSite::admit_leaf(
+                    ExecutionIr::from_prepared(source),
+                    origin,
+                )?;
+                self.children(args.iter().copied().map(|id| (id, &node.ty)), kind, fuel)?
             }
             ExprKind::Sequence(items) => {
                 let Type::Seq(item) = &node.ty else {

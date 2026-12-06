@@ -3,7 +3,7 @@ rows(unit:()):[.{tag:s,cell:?~t}] := [.{tag := "here", cell := ?0}]
 make(unit:()):#.{tag:s,cell:?~t} :=
     =>
         held := rows unit
-        size := # held
+        size := @ & # held
         #: held
 !^ =>
     ! print "before"

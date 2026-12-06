@@ -1,0 +1,4 @@
+before
+([(note, s) (id, z) (nested, ??~t2) (x, ?~t1)], [0 0 0 0], 0)
+([(note, s) (id, z) (nested, ??n) (x, ?s)], 0)
+after

@@ -498,7 +498,7 @@ impl NativeKernelSite {
         })
     }
 
-    pub(in crate::compiler::hir) fn admit_table_layout_count(
+    pub(in crate::compiler::hir) fn admit_layout_count(
         ir: ExecutionIr<'_>,
         origin: ExprId,
         certified: impl FnOnce(ExprId) -> bool,
@@ -514,8 +514,11 @@ impl NativeKernelSite {
             && call.result() == &Type::Prim(Prim::N)
             && call.result() == &call.source.ty
             && call.source_operation_matches(ir)
-            && matches!(&ir.program().node(*operand).ty, Type::Table(row)
-                if matches!(row.as_ref(), Type::Record(_) | Type::Tuple(_)))
+            && match &ir.program().node(*operand).ty {
+                Type::Seq(_) => true,
+                Type::Table(row) => matches!(row.as_ref(), Type::Record(_) | Type::Tuple(_)),
+                _ => false,
+            }
             && certified(*operand))
         .then_some(Self {
             origin,

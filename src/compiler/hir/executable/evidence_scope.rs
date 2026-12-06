@@ -680,8 +680,9 @@ impl EvidenceScopes {
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<super::super::NativeKernelSite> {
-        super::super::NativeKernelSite::admit_table_layout_count(ir, origin, |operand| {
+        super::super::NativeKernelSite::admit_layout_count(ir, origin, |operand| {
             self.verified_table_layout(operand).is_some()
+                || self.table_operands.counts_sequence(origin)
         })
     }
 

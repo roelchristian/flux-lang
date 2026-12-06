@@ -388,13 +388,27 @@ pub(super) fn passive_observation(
     operand: ExprId,
     kind: TableValueKind,
 ) -> bool {
-    let direct = match &source.node(parent).kind {
+    let node = source.node(parent);
+    let direct = match &node.kind {
         ExprKind::Call(Target::Builtin(operation), args) if args.as_slice() == [operand] => {
             match operation {
                 CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::Count => true,
                 CoreOp::IoPrint => ContextSite::leaf_source(source, parent),
                 _ => false,
             }
+        }
+        ExprKind::Call(Target::Projection(field), args) if args.as_slice() == [operand] => {
+            let input = &source.node(operand).ty;
+            let fixed_layout = matches!(input, Type::Table(row) if matches!(row.as_ref(),
+                Type::Record(row) if row.tail.is_none()) || matches!(row.as_ref(), Type::Tuple(_)));
+            fixed_layout
+                && matches!(&node.ty, Type::Seq(item) if item.find_map(Type::variable_id).is_none())
+                && node.lift_mode.is_none()
+                && node.callee_type.is_none()
+                && node.table_schema.is_none()
+                && matches!(&node.evidence, Some(Operation::Builtin(name))
+                    if name.strip_prefix('.') == Some(field.as_ref()))
+                && structural_projection(Some(source), input, field, &node.ty, true).is_some()
         }
         _ => false,
     };
