@@ -503,7 +503,11 @@ pub(super) fn leaf_reference(
             if !complete_demand
                 && matches!(
                     op,
-                    CoreOp::ArrowFold | CoreOp::ArrowFoldUntil | CoreOp::Flatten
+                    CoreOp::ArrowFold
+                        | CoreOp::ArrowFoldUntil
+                        | CoreOp::Flatten
+                        | CoreOp::Fill
+                        | CoreOp::PresentOnly
                 )
             {
                 return false;

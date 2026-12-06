@@ -1143,6 +1143,59 @@ fn first_class_sequence_distinct_rejects_missing_equality_and_mismatched_result(
 }
 
 #[test]
+fn first_class_optional_sequences_reuse_startup_templates_and_partial_calls() {
+    compare_instances(
+        r#"
+<< df
+fill_all := &df.fill
+trim_all := &df.present
+saved := @@ fill_all (6z, [?0 ?1 2z ?0])
+!^ =>
+    ! print saved
+    fill_text := @ fill_all "default"
+    ! print (@ fill_text [?1 "first" ?0 ?1 "last"])
+    ! print (@ trim_all [?0 ?1 .{a := 1z} ?0])
+    ! print (@: trim_all [[?1 2z ?0] [?0 ?1 3z]])
+    ! print (@ fill_text [])
+"#,
+        b"[6 2 6]\n[first default last]\n[{a := 1}]\n[[2] [3]]\n[]\n",
+    );
+}
+
+#[test]
+fn first_class_optional_sequences_require_matching_payloads_and_absent_schema() {
+    let payload = Type::Prim(Prim::Z);
+    let optional_input = Type::Seq(Box::new(Type::Optional(Box::new(payload.clone()))));
+    let output = Type::Seq(Box::new(payload.clone()));
+    let trim = Type::Fun(Box::new(optional_input.clone()), Box::new(output.clone()));
+    let fill = Type::Fun(Box::new(payload), Box::new(trim.clone()));
+    assert_eq!(
+        NativeCallableContract::admit(CoreOp::PresentOnly, &trim, false),
+        Some(NativeCallableContract::Leaf)
+    );
+    assert_eq!(
+        NativeCallableContract::admit(CoreOp::Fill, &fill, false),
+        Some(NativeCallableContract::Leaf)
+    );
+    let wrong_replacement = Type::Fun(Box::new(Type::Prim(Prim::S)), Box::new(trim.clone()));
+    assert!(NativeCallableContract::admit(CoreOp::Fill, &wrong_replacement, false).is_none());
+    let wrong_result = Type::Fun(
+        Box::new(optional_input),
+        Box::new(Type::Seq(Box::new(Type::Prim(Prim::B)))),
+    );
+    assert!(NativeCallableContract::admit(CoreOp::PresentOnly, &wrong_result, false).is_none());
+    let foreign_schema = crate::hir::TableSchema::Positional(vec![output]);
+    assert!(NativeCallableContract::admit_reference(
+        None,
+        CoreOp::PresentOnly,
+        &trim,
+        Some(&foreign_schema),
+        false,
+    )
+    .is_none());
+}
+
+#[test]
 fn first_class_table_sets_preserve_live_layout_and_lexical_equality() {
     compare_instances(
         r#"
