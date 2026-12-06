@@ -25,11 +25,10 @@ use crate::{
 use crate::{core::operation::Operation, resolve::SymbolId};
 use contextual::{abstract_contextual_signature, contextual_signature, uses_contextual_signature};
 use lexical::validate_lexical_ownership;
-pub(super) use operations::mathesis_signature;
+pub(super) use operations::{algebra_signature, mathesis_signature};
 use operations::{
-    algebra_signature, complex_arithmetic_signature, dense_signature, is_complex_arithmetic,
-    is_new_dense_operation, layout_matches, relational_same, structured_signature,
-    text_monoid_signature,
+    complex_arithmetic_signature, dense_signature, is_complex_arithmetic, is_new_dense_operation,
+    layout_matches, relational_same, structured_signature, text_monoid_signature,
 };
 use std::collections::{HashMap, HashSet};
 

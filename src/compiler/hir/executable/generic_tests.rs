@@ -1838,3 +1838,29 @@ fn lifted_math_rejects_forged_lift_plan_and_output_element() {
     forged.arena[origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
     assert!(admit(&forged).is_none());
 }
+
+#[test]
+fn algebra_kernels_preserve_exact_and_complex_results_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/algebra-kernels.flx"),
+        b"(ok 5, ok 5, ok 2)\n(ok array [2] [2 1], err singular)\n(array [2 2] [1 0 0 1], ok array [2 2] [2 0 0 3])\nok ok array [2] [2 3]\n(5, cx(2, -3))\n(ok cx(14, 0), ok array [1 1] [cx(-3, 4)], ok array [1 1] [cx(1, -2)])\nerr badshape\n",
+    );
+}
+
+#[test]
+fn algebra_kernels_reject_forged_numeric_carriers_and_error_types() {
+    let real_matrix = Type::dense_array(Type::Prim(Prim::R));
+    let bad_outcome = Type::Result(Box::new(Type::Prim(Prim::R)), Box::new(Type::Prim(Prim::S)));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::LinDet,
+        &[&real_matrix],
+        &bad_outcome,
+        false,
+    ));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::CxMake,
+        &[&Type::Prim(Prim::R), &Type::Prim(Prim::Z)],
+        &Type::Prim(Prim::Cx),
+        false,
+    ));
+}

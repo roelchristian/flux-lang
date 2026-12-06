@@ -269,6 +269,12 @@ impl CoreOp {
 }
 
 impl Builtin {
+    /// Algebra kernels with no authored operator input execute synchronously.
+    pub(crate) fn callback_free_algebra(&self) -> bool {
+        self.algebra_signature()
+            .is_some_and(|signature| !signature.inputs.contains(&AlgebraInput::RealOperator))
+    }
+
     pub(crate) fn algebra_signature(&self) -> Option<AlgebraSignature> {
         self.op?.algebra_signature()
     }

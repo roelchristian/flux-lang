@@ -112,7 +112,7 @@ pub(super) fn complex_conversion_signature(
     }
 }
 
-pub(super) fn algebra_signature(
+pub(in crate::compiler::hir) fn algebra_signature(
     spec: &builtins::Builtin,
     inputs: &[&Type],
     output: &Type,
