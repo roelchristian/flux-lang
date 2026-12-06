@@ -44,8 +44,10 @@ pub(crate) use multi_input_site::MultiInputSite;
 mod pairwise_site;
 pub(crate) use cell_map_site::CellMapSite;
 mod sort_site;
+mod window_map_site;
 pub(crate) use pairwise_site::PairwiseSite;
 pub(crate) use sort_site::SortSite;
+pub(crate) use window_map_site::WindowMapSite;
 mod seq_bind_site;
 pub(crate) use seq_bind_site::SeqBindSite;
 mod join_site;
@@ -311,6 +313,7 @@ pub(crate) enum Callee {
     Traversal(TraversalSite),
     Map(MapSite),
     Sort(SortSite),
+    WindowMap(WindowMapSite),
     Pairwise(PairwiseSite),
     CellMap(CellMapSite),
     AxisReduction(AxisReductionSite),

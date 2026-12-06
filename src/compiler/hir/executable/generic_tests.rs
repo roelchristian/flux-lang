@@ -1662,3 +1662,36 @@ fn generic_source_verifier_rejects_forged_template_scope_and_slots() {
     changed.whole_types[index] = Type::Seq(Box::new(Type::Var(u32::MAX)));
     assert!(verify::module(ir, &changed).is_err());
 }
+
+#[test]
+fn staged_window_mapping_preserves_sequence_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/staged-window-mapping.flx"),
+        b"[3 5 7 9]\n[3 7 5]\n[1 3 6]\n[6 5 3]\n[]\n[3 3]\n",
+    );
+}
+
+#[test]
+fn staged_window_mapping_rejects_forged_result_type() {
+    let syntax = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/staged-window-mapping.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let origin = source
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::SequenceWindowMap), _)
+            )
+        })
+        .map(ExprId)
+        .unwrap();
+    assert!(WindowMapSite::admit(source, origin).is_some());
+    let mut forged = source.clone();
+    forged.arena[origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::B)));
+    assert!(WindowMapSite::admit(&forged, origin).is_none());
+}

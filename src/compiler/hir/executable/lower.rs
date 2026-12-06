@@ -1234,6 +1234,14 @@ impl<'a> Lower<'a> {
                             self.strict_action_claims,
                         )?)
                     }
+                    Target::Builtin(
+                        CoreOp::SequenceWindowMap
+                        | CoreOp::SequenceBlockMap
+                        | CoreOp::PrefixWindowMap
+                        | CoreOp::SuffixWindowMap,
+                    ) if self.strict_action_claims => {
+                        Callee::WindowMap(WindowMapSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade)
                         if self.image.generic_calls() =>
                     {
@@ -2020,6 +2028,7 @@ impl<'a> Lower<'a> {
                     && MapSite::admit_with_witness(self.source, body, self.strict_action_claims)
                         .is_some()
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
+                || self.strict_action_claims && WindowMapSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()
                 || self.image.generic_calls()
