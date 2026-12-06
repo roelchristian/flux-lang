@@ -1,0 +1,15 @@
+<< reg
+<< infer
+
+x := form [3n] [1r 2r 3r]
+fit := reg.simple x x 1e-8r
+
+!^ =>
+    ! print (^ =>
+        model := ^? fit
+        (.rank model, dim .coef model)
+    )
+    ! print (reg.simple x x -1r)
+    ! print (infer.meanci [2r 2r 2r] 0.95r)
+    ! print (infer.ttest [1r 2r 3r] 2r 0z)
+    ! print (infer.paired [1r 2r] [1r 2r 3r] 0z)

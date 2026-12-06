@@ -498,7 +498,11 @@ impl Builtin {
                     | MathFamily::Statistical
                     | MathFamily::Probability
                     | MathFamily::Random
-            )
+                    | MathFamily::Regression
+            ) && !signature
+                .inputs
+                .iter()
+                .any(|input| matches!(input, MathType::FnR | MathType::FnSeqR))
         })
     }
 

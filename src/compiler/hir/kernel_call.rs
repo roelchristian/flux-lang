@@ -702,12 +702,13 @@ impl NativeKernelSite {
             if matches!(
                 spec.statistica_family(),
                 Some(
-                    crate::builtins::MathFamily::Probability | crate::builtins::MathFamily::Random
+                    crate::builtins::MathFamily::Probability
+                        | crate::builtins::MathFamily::Random
+                        | crate::builtins::MathFamily::Regression
                 )
             ) {
-                // The registry fixes the nominal identities of distributions,
-                // RNG state and failure values. Validate those identities
-                // before any state is decoded or a sampling kernel runs.
+                // Validate closed inputs and the exact registry result, including
+                // nominal identities and regression record fields.
                 return std::iter::once(output)
                     .chain(inputs.iter().copied())
                     .all(|ty| ty.find_map(Type::variable_id).is_none())
