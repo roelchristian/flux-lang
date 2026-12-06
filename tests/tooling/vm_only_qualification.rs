@@ -592,6 +592,19 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "[8 11 16]\n",
             ),
             (
+                include_str!("../fixtures/consummatio/contextual-closure-root.flx"),
+                0,
+                "before\n2\n",
+            ),
+            (
+                concat!(
+                    include_str!("../fixtures/consummatio/contextual-closure-initializers.flx"),
+                    "!^ =>\n    ! print \"before\"\n    ! print collection\n",
+                ),
+                0,
+                "before\n2\n",
+            ),
+            (
                 include_str!("../fixtures/consummatio/map-record-optional.flx"),
                 0,
                 "[?1 1 ?1 2]\n",
