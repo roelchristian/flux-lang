@@ -92,6 +92,26 @@ saved := copy first live
     );
 }
 
+#[test]
+fn lexical_option_and_result_references_specialize_nested_table_layouts() {
+    let source = r#"<< df
+extract(input:?#(.{id:~a}, (n,s))):#(.{id:~a}, (n,s)) := @ &?! input
+publish(rows:#(.{id:~a}, (n,s))):#(.{id:~a}, (n,s)) ^ s := @ &^1 rows
+live := #[ (.{id := 1z}, (1n, "number")) ]
+blank:#(.{id:s}, (n,s)) := #[]
+!^ =>
+    ! print "before"
+    ! print (df.schema (extract (?1 live)))
+    ! print (df.schema (extract (?1 blank)))
+    ! print (publish live)
+    ! print (publish blank)
+"#;
+    compare_cancellation(
+        source,
+        b"before\n[(1, .{id:z;}) (2, (n,s))]\n[(1, .{id:s;}) (2, (n,s))]\nok #[({id := 1}, (1, number))]\nok #[]\n",
+    );
+}
+
 fn compare_cancellation(source: &str, output: &[u8]) {
     let syntax = parser::parse(source).unwrap();
     let prepared = prepare(&syntax, Mode::Script).unwrap();

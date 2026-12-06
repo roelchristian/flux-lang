@@ -728,6 +728,66 @@ mod tests {
     }
 
     #[test]
+    fn stored_residual_result_failure_requires_its_error_payload_and_template() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+reject:#.{id:z, | ~r} -> (s ^ #.{id:z, | ~r}) := &^0
+saved := @ reject #[.{id := 1z, label := "extra"}]
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let program = ir.program();
+        let def = &program.groups[0][0];
+        assert!(NativeCallableContract::stored_open_reference(program, def));
+
+        let mut forged = program.clone();
+        forged.arena[def.body.0].kind = ExprKind::Reference(Target::Builtin(CoreOp::ResultSuccess));
+        assert!(!NativeCallableContract::stored_open_reference(&forged, def));
+
+        let mut image = lower::complete_startup(ir).expect("stored Result carrier");
+        verify::module(ir, &image).unwrap();
+        let capture = image
+            .code
+            .iter_mut()
+            .find(|located| {
+                located.source == def.body
+                    && matches!(
+                        located.op,
+                        Instruction::Capture(Capture::NativeTemplate { .. })
+                    )
+            })
+            .unwrap();
+        let Instruction::Capture(Capture::NativeTemplate { dest }) = capture.op else {
+            unreachable!()
+        };
+        capture.op = Instruction::Capture(Capture::Native { dest });
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
+    fn witnessed_nullary_absence_lowers_through_value_transport() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+missing(witness:#.{id:z, | ~r}):?#.{id:z, | ~r} := ?0
+saved := missing #[.{id := 1z, label := "extra"}]
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("witnessed residual absence");
+        verify::module(ir, &image).unwrap();
+        assert!(image.sites.iter().any(|call| {
+            matches!(call.callee, Callee::Native(site)
+                if site.operation == CoreOp::Absent
+                    && site.family == crate::hir::KernelFamily::ValueTransport)
+                && call.operands.len() == 0
+        }));
+    }
+
+    #[test]
     fn returned_native_template_requires_independent_future_formals() {
         for (signature, future) in [
             ("[.{tag:s, | ~s}] -> #.{tag:s, | ~s}", true),

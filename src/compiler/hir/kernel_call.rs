@@ -2378,6 +2378,79 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
     }
 
     #[test]
+    fn residual_optional_unwrap_requires_the_exact_payload_and_layout() {
+        with_program(
+            "read(value:?#(.{id:z, | ~r}, n)):#(.{id:z, | ~r}, n) := ?! value\n",
+            |ir| {
+                let program = ir.program();
+                let def = &program.groups[0][0];
+                let origin = def.body;
+                let evidence = ResidualRowEvidence::from_definition(def);
+                let admit = |ir, evidence| {
+                    NativeKernelSite::admit_residual_value_transport(ir, origin, evidence)
+                };
+                let site = admit(ir, evidence).unwrap();
+                assert_eq!(site.operation, CoreOp::Unwrap);
+                assert_eq!(site.family, KernelFamily::ValueTransport);
+                assert!(admit(ir, Default::default()).is_none());
+
+                let mut forged = def.clone();
+                forged.scheme.row_lacks.values_mut().next().unwrap().clear();
+                assert!(admit(ir, ResidualRowEvidence::from_definition(&forged)).is_none());
+
+                let mut forged = program.clone();
+                assert!(forged.arena[origin.0].table_schema.take().is_some());
+                assert!(admit(ExecutionIr::from_prepared(&forged), evidence).is_none());
+
+                let mut forged = program.clone();
+                let call = ir.kernel_call(origin).unwrap();
+                let &[operand] = call.operands() else {
+                    unreachable!()
+                };
+                let Type::Optional(payload) = &mut forged.arena[operand.0].ty else {
+                    unreachable!()
+                };
+                let Type::Table(row) = payload.as_mut() else {
+                    unreachable!()
+                };
+                let Type::Tuple(items) = row.as_mut() else {
+                    unreachable!()
+                };
+                items[1] = Type::Prim(Prim::S);
+                assert!(admit(ExecutionIr::from_prepared(&forged), evidence).is_none());
+
+                let mut forged = program.clone();
+                forged.arena[origin.0].evidence = Some(Operation::Builtin("?+".into()));
+                assert!(admit(ExecutionIr::from_prepared(&forged), evidence).is_none());
+            },
+        );
+    }
+
+    #[test]
+    fn mixed_carrier_transport_checks_the_abstract_table_formal() {
+        with_program(
+            r#"pack(left:#.{id:z, | ~r}, right:#~a):?(#.{id:z, | ~r}, #~a) :=
+    ?1 (left, right)
+"#,
+            |ir| {
+                let def = &ir.program().groups[0][0];
+                let admit = |def: &crate::hir::Definition| {
+                    NativeKernelSite::admit_residual_value_transport(
+                        ir,
+                        def.body,
+                        ResidualRowEvidence::from_definition(def),
+                    )
+                };
+                assert_eq!(admit(def).unwrap().operation, CoreOp::Present);
+
+                let mut forged = def.clone();
+                forged.formals.pop().unwrap();
+                assert!(admit(&forged).is_none());
+            },
+        );
+    }
+
+    #[test]
     fn residual_table_count_requires_witnessed_rows_and_a_natural_result() {
         for ty in ["#.{x:z, | ~r}", "#(.{x:z, | ~r}, (z, z))"] {
             with_program(&format!("size(rows:{ty}):n := # rows\n"), |ir| {
