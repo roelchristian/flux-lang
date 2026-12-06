@@ -511,14 +511,44 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/live-absent-query-filter.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/live-symbolic-optional-tag-filter.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-optional-tag-filter.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/live-symbolic-select-anchor.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-select-anchor.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/live-symbolic-query-select.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-query-select.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/query-reshape-empty-inputs.flx"),
                 0,
                 include_str!("../fixtures/consummatio/query-reshape-empty-inputs.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/growing-symbolic-reshape.flx"),
+                0,
+                include_str!("../fixtures/consummatio/growing-symbolic-reshape.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/absent-query-reshape.flx"),
+                0,
+                include_str!("../fixtures/consummatio/absent-query-reshape.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-profile-reference.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-profile-reference.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-query-terminals.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-terminals.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.flx"),
@@ -1294,8 +1324,14 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-growing-symbolic-reshape",
-        include_str!("../fixtures/consummatio/unowned-growing-symbolic-reshape.flx"),
+        "vm-only-absent-query-reshape-fault",
+        include_str!("../fixtures/consummatio/absent-query-reshape-fault.flx"),
+        b"before\n[(value, ~t0) (tag, s)]\nselected\n",
+        "record columns have unequal lengths",
+    );
+    assert_vm_only_fault(
+        "vm-only-opaque-symbolic-reshape",
+        include_str!("../fixtures/consummatio/unowned-opaque-symbolic-reshape.flx"),
         b"",
         "VM backend cannot own",
     );
@@ -1316,8 +1352,14 @@ fn vm_only_qualification_preserves_absent_table_fault_order() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-live-symbolic-select",
-        include_str!("../fixtures/consummatio/unowned-live-symbolic-select.flx"),
+        "vm-only-live-symbolic-query-profile",
+        include_str!("../fixtures/consummatio/live-symbolic-query-profile-fault.flx"),
+        b"before\n([(id, z) (value, ?~t0)], 3)\ndemand\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-live-symbolic-select-payload",
+        include_str!("../fixtures/consummatio/unowned-live-symbolic-select-payload.flx"),
         b"",
         "VM backend cannot own",
     );

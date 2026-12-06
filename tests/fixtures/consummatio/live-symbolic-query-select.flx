@@ -1,0 +1,24 @@
+<< df
+<< query
+named(unit:()):#.{rank:z,value:?~t,tag:s} :=
+    #[.{tag := "z",value := ?0,rank := 4z} .{tag := "a",rank := 2z,value := ?0}]
+positional(unit:()):#(z,?~x,s) := #[(4z,?0,"z") (2z,?0,"a")]
+nested(unit:()):#.{id:z,missing:?~t,field:.{label:s,next:z}} :=
+    #[.{missing := ?0,id := 1z,field := .{next := 5z,label := "a"}}
+      .{id := 2z,field := .{label := "b",next := 7z},missing := ?0}]
+pick(row:.{value:?~t,tag:s,rank:z}):.{text:s,next:z} :=
+    .{next := + (.rank row) 1z,text := .tag row}
+pos(row:(z,?~a,s)):(s,z,b) := (.3 row, + (.1 row) 1z, ?+ (.2 row))
+!^ =>
+    ! print "before"
+    actual := named ()
+    ! print (df.schema actual)
+    plan := query.select &pick (query.from actual)
+    ! print "demand"
+    selected := query.run plan
+    pairs := query.run (query.select &pos (query.from (positional ())))
+    projected := query.run (query.select &.field (query.from (nested ())))
+    ! print (df.schema selected, # selected, selected)
+    ! print (df.schema pairs, # pairs, pairs)
+    ! print (df.schema projected, # projected, projected)
+    ! print "after"

@@ -1,0 +1,9 @@
+before
+([(item, ?~t1) (label, s) (mark, ?n)], [1 0 0], 1)
+#[{item := ?0; label := first; mark := ?1 7}]
+([(item, ?~t1) (label, s) (mark, ?n)], 0)
+#[{item := ?0; label := first; mark := ?1 7} {item := ?0; label := second; mark := ?0}]
+2
+([(label, s) (mark, ?n) (item, ?~t6)], [0 0 1])
+#[{label := packed first; mark := ?1 9; item := ?0}]
+after

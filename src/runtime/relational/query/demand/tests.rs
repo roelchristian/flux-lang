@@ -562,7 +562,7 @@ fn absent_filter_source_requires_missing_cells_in_the_authored_symbolic_columns(
         let V::Table(table) = Table::from_rows(rows.into(), live_layout.clone()) else {
             unreachable!()
         };
-        assert_eq!(matches_absent_source(&table, &authored_row), matches);
+        assert_eq!(table.matches_absent_optionals(&authored_row), matches);
     }
 }
 

@@ -1,0 +1,9 @@
+<< df
+<< query
+empty(unit:()):#.{value:~t,tag:s} := #[]
+fill(rows:#.{tag:s,value:~t}):#.{item:?~t,label:s} :=
+    df.take 1n #[.{label := "opaque", item := ?0}]
+!^ =>
+    ! print "before"
+    ! print (df.schema (query.run (query.reshape &fill (query.from (empty ())))))
+    ! print "after"

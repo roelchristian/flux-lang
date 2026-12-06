@@ -1,6 +1,7 @@
-//! A checked whole-table callback can consume an exact empty input. Only an
-//! authored empty producer or a passthrough can retain a symbolic output.
+//! A checked whole-table callback can consume an exact empty input. A symbolic
+//! result needs an exact empty or absent-Optional producer.
 use super::*;
+use crate::hir::executable::table_operand::TableOperandProof;
 use crate::hir::{kernel_call::tabular_transport::TableMaterializer, TableSchema};
 
 pub(super) fn stage(
@@ -61,6 +62,8 @@ pub(super) fn stage(
         || literal_empty_table(ir, result_expr)
     {
         ReshapeOutput::Empty
+    } else if literal_absent_table(ir, bindings, scopes, result_expr, closed) {
+        ReshapeOutput::AbsentOptionals
     } else if closed[body.0] && closed_type(result) {
         ReshapeOutput::Closed
     } else {
@@ -75,6 +78,48 @@ pub(super) fn stage(
             output,
         },
     })
+}
+
+fn literal_absent_table(
+    ir: ExecutionIr<'_>,
+    bindings: &captura::CapturaBindings,
+    scopes: &evidence_scope::EvidenceScopes,
+    origin: ExprId,
+    closed: &[bool],
+) -> bool {
+    let Some(materializer) = TableMaterializer::at(ir, origin) else {
+        return false;
+    };
+    let source = ir.program();
+    if !materializer.has_optional_columns()
+        || !matches!(
+            source.node(materializer.operand).kind,
+            ExprKind::Sequence(_) | ExprKind::Record(_)
+        )
+        || !literal_symbolic_cells(source, materializer.operand, closed)
+    {
+        return false;
+    }
+    // The callback's lexical witness already owns these authored operands.
+    // Reuse the slot proof here without acquiring any new return authority.
+    TableOperandProof::new(source, bindings, scopes, &[], &HashMap::new())
+        .prove_operand(materializer.operand, TableValueKind::AbsentOptionals)
+}
+
+fn literal_symbolic_cells(source: &HirProgram, origin: ExprId, closed: &[bool]) -> bool {
+    let mut pending = vec![origin];
+    while let Some(id) = pending.pop() {
+        if closed[id.0] {
+            continue;
+        }
+        match &source.node(id).kind {
+            ExprKind::Sequence(items) | ExprKind::Tuple(items) => pending.extend(items),
+            ExprKind::Record(fields) => pending.extend(fields.iter().map(|(_, id)| *id)),
+            ExprKind::Call(Target::Builtin(CoreOp::Absent), args) if args.is_empty() => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn literal_empty_table(ir: ExecutionIr<'_>, origin: ExprId) -> bool {
@@ -186,10 +231,12 @@ mod tests {
 empty(unit:()):#.{id:z,cell:~a} := #[]
 same(rows:#.{id:z,cell:~a}):#.{id:z,cell:~a} := rows
 fill(rows:#.{id:z,cell:~a}):#.{id:z} := #[.{id := 1z}]
+absent(rows:#.{id:z,cell:~a}):#.{item:?~a,id:z} := #[.{id := 2z, item := ?0}]
 !^ =>
     plan := query.from (empty ())
     ! print (df.schema (query.run (query.reshape &same plan)))
     ! print (query.run (query.limit 1n (query.reshape &fill plan)))
+    ! print (df.schema (query.run (query.reshape &absent plan)))
 "#,
         )
         .unwrap();
@@ -197,10 +244,10 @@ fill(rows:#.{id:z,cell:~a}):#.{id:z} := #[.{id := 1z}]
         let ir = prepared.execution_ir();
         let mut image = lower::actions_with_seeded_choices(ir).expect("checked Reshape links");
         verify::module_with_seeded_choices(ir, &image).unwrap();
-        let [empty, live] = image.empty_query_callbacks.as_slice() else {
-            panic!("expected one empty-return link and one closed-return link");
+        let [empty, live, absent] = image.empty_query_callbacks.as_slice() else {
+            panic!("expected empty, closed, and absent-Optional return links");
         };
-        let (empty, live) = (*empty, *live);
+        let (empty, live, absent) = (*empty, *live, *absent);
         assert_eq!(
             empty.source,
             EmptyQueryCallbackSource::Reshape(ReshapeOutput::Empty)
@@ -209,6 +256,13 @@ fill(rows:#.{id:z,cell:~a}):#.{id:z} := #[.{id := 1z}]
             live.source,
             EmptyQueryCallbackSource::Reshape(ReshapeOutput::Closed)
         );
+        assert_eq!(
+            absent.source,
+            EmptyQueryCallbackSource::Reshape(ReshapeOutput::AbsentOptionals)
+        );
+        image.empty_query_callbacks[2].source = empty.source;
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        image.empty_query_callbacks[2] = absent;
         image.empty_query_callbacks[1].source = empty.source;
         assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         image.empty_query_callbacks[1] = live;

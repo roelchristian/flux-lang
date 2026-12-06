@@ -1,0 +1,6 @@
+before
+([(tag, s) (id, z) (value, ?~t0)], [3], 1)
+(Filter <- Source, 14, 1, [3])
+([(value, ~t4) (tag, s)], Limit <- Reshape <- Source, 10, 0)
+(Limit <- Reshape <- Source, 13, 1, [5])
+after

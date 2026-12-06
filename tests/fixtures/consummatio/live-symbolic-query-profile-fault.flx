@@ -1,0 +1,16 @@
+<< df
+<< query
+present(unit:()):#.{id:z,value:?~t} :=
+    #[.{id := 1z, value := ?0} .{value := ?0, id := 0z} .{id := 2z, value := ?0}]
+checked(row:.{value:?~t,id:z}):b := > (// 1z (.id row)) 0z
+measure := &query.profile
+report := measure
+!^ =>
+    ! print "before"
+    source := present ()
+    ! print (df.schema source, # source)
+    plan := query.filter &checked (query.from source)
+    ! print "demand"
+    summary := @ report plan
+    ! print (.plan summary, .rows summary, .work summary)
+    ! print "after"

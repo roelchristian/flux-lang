@@ -1,9 +1,9 @@
 //! Whole-table callbacks are barriers, not row expressions. Keep the checked
 //! request and its single result consumer separate without another evaluator.
-use super::{Child, Mapper, Plan};
+use super::{Child, Mapper, Plan, Query};
 use crate::hir_eval::resources::SharedValues;
 use crate::{
-    hir::{executable::ReshapeOutput, ExprId, Span, TableSchema},
+    hir::{executable::ReshapeOutput, CallableDescriptor, ExprId, Span, TableSchema},
     hir_eval::{error, invariant, resources, value::Function, Eval, Table, R, V},
     types::Type,
 };
@@ -106,25 +106,29 @@ impl Demand {
     }
 }
 
+fn reshape_descriptor(owner: &Query) -> Option<&CallableDescriptor> {
+    let Plan::Reshape(mapper, _) = &owner.kind else {
+        return None;
+    };
+    let V::Fun(callback) = &mapper.callback else {
+        return None;
+    };
+    let Function::User { descriptor, .. } = &callback.code else {
+        return None;
+    };
+    Some(descriptor.as_ref())
+}
+
 impl Returned {
-    pub(super) fn empty_reshape_body(&self) -> Option<ExprId> {
+    pub(super) fn symbolic_reshape_body(&self) -> Option<ExprId> {
         let Self::VerifiedReshape {
             owner,
-            output: ReshapeOutput::Empty,
+            output: ReshapeOutput::Empty | ReshapeOutput::AbsentOptionals,
         } = self
         else {
             return None;
         };
-        let Plan::Reshape(mapper, _) = &owner.kind else {
-            return None;
-        };
-        let V::Fun(callback) = &mapper.callback else {
-            return None;
-        };
-        let Function::User { descriptor, .. } = &callback.code else {
-            return None;
-        };
-        Some(descriptor.body)
+        Some(reshape_descriptor(owner)?.body)
     }
 
     pub(super) fn accept(self, eval: &mut Eval<'_>, output: V) -> R<V> {
@@ -149,6 +153,16 @@ impl Returned {
                 };
                 let matches = match requirement {
                     ReshapeOutput::Empty => table.matches_empty_schema(eval.p, &owner.row),
+                    ReshapeOutput::AbsentOptionals => {
+                        table.matches_schema_instance(eval.p, &owner.row)
+                            && reshape_descriptor(&owner).is_some_and(|descriptor| {
+                                let Type::Fun(_, output) = &descriptor.declared else {
+                                    return false;
+                                };
+                                matches!(output.as_ref(), Type::Table(row)
+                                    if table.matches_absent_optionals(row))
+                            })
+                    }
                     ReshapeOutput::Closed => table.matches_schema_instance(eval.p, &owner.row),
                 };
                 if !matches {

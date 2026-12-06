@@ -1,7 +1,7 @@
 //! Carry the query profile completion across owned native callbacks.
 use super::{query_step, NativePending, NativeStep};
 use crate::{
-    hir::Span,
+    hir::{ExprId, Span},
     hir_eval::{error, invariant, relational::query::Query, resources, Eval, R, V},
 };
 use std::rc::Rc;
@@ -49,6 +49,13 @@ pub(in super::super) struct ProfilePending {
 }
 
 impl ProfilePending {
+    pub(in super::super) fn symbolic_reshape_body(&self) -> Option<ExprId> {
+        let Some(NativePending::Query(pending)) = self.pending.as_ref() else {
+            return None;
+        };
+        pending.symbolic_reshape_body()
+    }
+
     pub(in super::super) fn accept(
         mut self: Box<Self>,
         eval: &mut Eval<'_>,

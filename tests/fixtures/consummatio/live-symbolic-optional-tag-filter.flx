@@ -1,0 +1,9 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t} := #[.{value := ?0,id := 1z} .{id := 2z,value := ?0}]
+predicate(row:.{value:?~t,id:z}):b := = (?+ (.value row)) 0b
+!^ =>
+    ! print "before"
+    plan := query.filter &predicate (query.from (make ()))
+    ! print (query.run plan)
+    ! print "after"

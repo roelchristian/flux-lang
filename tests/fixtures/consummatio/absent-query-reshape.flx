@@ -1,0 +1,24 @@
+<< df
+<< query
+empty(unit:()):#.{value:~t,tag:s} := #[]
+named(rows:#.{tag:s,value:~t}):#.{item:?~t,label:s,mark:?n} :=
+    #[.{label := "first", mark := ?1 7n, item := ?0} .{item := ?0, label := "second", mark := ?0}]
+packed(rows:#.{tag:s,value:~t}):#.{item:?~t,label:s,mark:?n} :=
+    #: .{label := ["packed first" "packed second"], mark := [?1 9n ?0], item := [?0 ?0]}
+source := query.from (empty ())
+stored := query.reshape &packed source
+!^ =>
+    ! print "before"
+    plan := query.reshape &named (query.limit 0n source)
+    first := query.run (query.limit 1n plan)
+    none := query.run (query.limit 0n plan)
+    all := query.run plan
+    ! print (df.schema first, .missing (df.describe first), # first)
+    ! print first
+    ! print (df.schema none, # none)
+    ! print all
+    ! print (# all)
+    retained := query.run (query.limit 1n stored)
+    ! print (@ &df.schema retained, .missing (@ &df.describe retained))
+    ! print retained
+    ! print "after"

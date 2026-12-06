@@ -1258,15 +1258,18 @@ impl Machine<'_> {
                                 // resume this loop, never the Rust call stack.
                                 continue;
                             }
-                            let empty_reshape = match &token {
-                                NativePending::Query(pending) => pending.empty_reshape_body(),
+                            let symbolic_reshape = match &token {
+                                NativePending::Query(pending) => pending.symbolic_reshape_body(),
+                                NativePending::QueryProfile(pending) => {
+                                    pending.symbolic_reshape_body()
+                                }
                                 _ => None,
                             };
                             let (body, env) = self.native_body(
                                 eval,
                                 pending,
                                 &expected_output,
-                                empty_reshape,
+                                symbolic_reshape,
                                 span,
                             )?;
                             let target = target.ok_or_else(|| {
@@ -1474,7 +1477,7 @@ impl Machine<'_> {
         eval: &Eval<'_>,
         pending: Evaluation,
         expected_output: &Type,
-        empty_reshape: Option<ExprId>,
+        symbolic_reshape: Option<ExprId>,
         span: Span,
     ) -> R<(ExprId, usize)> {
         let (body, env) = match pending {
@@ -1494,9 +1497,9 @@ impl Machine<'_> {
         let actual_output = eval.type_at(&eval.p.node(body).ty, env);
         let resolved = crate::hir::executable::equivalent_type(&actual_output, expected_output)
             && actual_output.find_map(Type::variable_id).is_none();
-        // The exact Reshape return token owns an empty table layout. It
-        // checks the live value on resume even if its cells have no type witness.
-        let verified_empty_reshape = empty_reshape == Some(body)
+        // The exact Reshape token checks the physical table on resume even
+        // when the authored cells carry no concrete type witness.
+        let verified_symbolic_reshape = symbolic_reshape == Some(body)
             && matches!(
                 (&actual_output, expected_output),
                 (Type::Table(_), Type::Table(_))
@@ -1511,7 +1514,7 @@ impl Machine<'_> {
                 &actual_output,
                 expected_output,
             );
-        if !resolved && !verified_empty_reshape {
+        if !resolved && !verified_symbolic_reshape {
             return Err(invariant(
                 span,
                 "native callback return changed its checked type instance",
