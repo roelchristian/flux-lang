@@ -1,7 +1,7 @@
 //! Use the checked reference-independent callable primitives, not Eval::eval.
 use super::super::call_args::CallArgs;
 use super::{
-    native_demand::{NativeFamily, NativeStep},
+    native_demand::{CallbackSignature, NativeFamily, NativeStep},
     *,
 };
 use crate::hir::{
@@ -401,6 +401,58 @@ impl Machine<'_> {
                 match collection {
                     CollectionReference::StreamCollect | CollectionReference::QueryTerminal(_) => {
                         Err(invalid())
+                    }
+                    CollectionReference::SeqBind => {
+                        let [callback, V::Sequence(source)] =
+                            <[V; 2]>::try_from(values).map_err(|_| invalid())?
+                        else {
+                            return Err(invalid());
+                        };
+                        let signature = types.into_iter().next().ok_or_else(invalid)?;
+                        let step = super::seq_bind_demand::prepare_seq_bind(
+                            eval,
+                            (callback, source),
+                            (signature, Some(_memory)),
+                            span,
+                        )?;
+                        Ok((NativeFamily::SeqBind, step))
+                    }
+                    CollectionReference::SequenceApplicative => {
+                        let signature = CallbackSignature::retained(types, 0, _memory, span)?;
+                        let step =
+                            super::sequence_applicative_demand::prepare_sequence_applicative(
+                                eval,
+                                CallArgs::Owned(values),
+                                signature,
+                                span,
+                            )?;
+                        Ok((NativeFamily::SequenceApplicative, step))
+                    }
+                    CollectionReference::SequenceTraversal(operation) => {
+                        let [callback, V::Sequence(source)] =
+                            <[V; 2]>::try_from(values).map_err(|_| invalid())?
+                        else {
+                            return Err(invalid());
+                        };
+                        let signature = CallbackSignature::retained(types, 0, _memory, span)?;
+                        let step = super::traversal_demand::prepare_sequence_traversal(
+                            eval,
+                            operation,
+                            (callback, source),
+                            signature,
+                            span,
+                        )?;
+                        Ok((NativeFamily::Traversal, step))
+                    }
+                    CollectionReference::PartialContext(operation) => {
+                        let step = super::partial_context_demand::prepare_partial_context(
+                            eval,
+                            operation,
+                            CallArgs::Owned(values),
+                            |index| CallbackSignature::retained(types, index, _memory, span),
+                            span,
+                        )?;
+                        Ok((NativeFamily::PartialContext, step))
                     }
                     CollectionReference::SequenceReduction(operation) => {
                         let [reducer, V::Sequence(source)] =

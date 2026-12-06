@@ -2318,6 +2318,46 @@ fn sequence_applicative_finishes_left_stages_before_right_callbacks() {
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn stored_applicatives_preserve_left_stage_faults_with_empty_right_inputs() {
+    for (module, args, family, entered, returned) in [
+        ("opt", "(?1 0z), none", "partial_context", 1, 0),
+        ("seq", "[2z 0z], empty", "sequence_applicative", 2, 1),
+    ] {
+        let source = format!(
+            "<< {module}\nnone : ?z := ?0\nempty : [z] := []\nmake(x:z):z -> z := \\y -> + x y\nfirst(x:z):z -> z := make (// 10z x)\n!^ =>\n    ! print \"before\"\n    ! print (@@ &{module}.lift2 (&first, {args}))\n"
+        );
+        let dir = TempDir::with_script("stored-applicative-fault", "main.flx", &source);
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, audit: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let output = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", audit)
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(1), "{output:?}");
+                assert_eq!(output.stdout, b"before\n");
+                assert!(String::from_utf8_lossy(&output.stderr).contains("division by zero"));
+                let [row] = read(&proof).try_into().unwrap();
+                (output.stderr, row)
+            };
+            let (hir, h) = run("hir", "observe");
+            let (vm, v) = run("vm", "strict");
+            assert_eq!(hir, vm);
+            assert_eq!(h["logical_charges"], v["logical_charges"]);
+            assert_eq!(v["reference_eval_entries"], 0);
+            assert_eq!(v["paths"][format!("{family}_callback_entered")], entered);
+            assert_eq!(v["paths"][format!("{family}_callback_returned")], returned);
+            assert_eq!(v["paths"][format!("{family}_published")], 0);
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn sequence_traversal_stops_at_the_first_failed_or_empty_choice() {
     for (module, body, expected) in [
         ("opt", "? (= x 9z) ?0 (?1 (// 32z x))", "?0\n"),

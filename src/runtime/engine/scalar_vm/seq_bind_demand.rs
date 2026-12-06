@@ -95,23 +95,31 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified sequence bind destination"))?;
         let signature = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
-        // Match combinators::apply's operation tick after both source operands.
-        // The output grows only after each callback; empty input allocates no
-        // callback activation and never inspects the callable's representation.
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedSequenceBind);
-        let next = SeqBindPending {
-            source,
-            output: OutputBuffer::default(),
-            callback: callback_value,
-            signature,
-            signature_storage: None,
-            next: 0,
-            span,
-        }
-        .step(eval)?;
+        let next = prepare_seq_bind(eval, (callback_value, source), (signature, None), span)?;
         self.advance_native(eval, destination, NativeFamily::SeqBind, next, None, span)
     }
+}
+
+pub(super) fn prepare_seq_bind(
+    eval: &mut Eval<'_>,
+    (callback, source): (V, SharedValues<V>),
+    (signature, signature_storage): (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<NativeStep> {
+    // Match the operation tick after both operands. The output grows only
+    // after each callback and empty input leaves the callable untouched.
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedSequenceBind);
+    SeqBindPending {
+        source,
+        output: OutputBuffer::default(),
+        callback,
+        signature,
+        signature_storage,
+        next: 0,
+        span,
+    }
+    .step(eval)
 }
 
 #[cfg(all(test, not(feature = "vm-only-qualification")))]

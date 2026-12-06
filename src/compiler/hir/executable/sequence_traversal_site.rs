@@ -14,19 +14,34 @@ impl SequenceTraversalSite {
         let [callback, sequence] = call.operands() else {
             return None;
         };
-        let (Type::Fun(input, mapped), Type::Seq(item)) =
-            (&source.node(*callback).ty, &source.node(*sequence).ty)
-        else {
-            return None;
+        (call.lift().is_none()
+            && source.node(origin).callee_type.is_none()
+            && call.source_operation_matches(ir)
+            && Self::checked_signature(
+                call.operation(),
+                &source.node(*callback).ty,
+                &source.node(*sequence).ty,
+                call.result(),
+            ))
+        .then_some(Self {
+            origin,
+            operation: call.operation(),
+        })
+    }
+
+    pub(super) fn checked_signature(
+        operation: CoreOp,
+        callback: &Type,
+        source: &Type,
+        output: &Type,
+    ) -> bool {
+        let (Type::Fun(input, mapped), Type::Seq(item)) = (callback, source) else {
+            return false;
         };
-        if call.lift().is_some()
-            || source.node(origin).callee_type.is_some()
-            || !call.source_operation_matches(ir)
-            || !equivalent_type(input, item)
-        {
-            return None;
+        if !equivalent_type(input, item) {
+            return false;
         }
-        let (leaf, result) = match (call.operation(), mapped.as_ref(), call.result()) {
+        let (leaf, result) = match (operation, mapped.as_ref(), output) {
             (CoreOp::OptTraverse, Type::Optional(leaf), Type::Optional(result))
             | (CoreOp::SeqTraverse, Type::Seq(leaf), Type::Seq(result)) => (leaf, result),
             (CoreOp::ResTraverse, Type::Result(leaf, err), Type::Result(result, out_err))
@@ -34,11 +49,8 @@ impl SequenceTraversalSite {
             {
                 (leaf, result)
             }
-            _ => return None,
+            _ => return false,
         };
-        matches!(result.as_ref(), Type::Seq(item) if equivalent_type(item, leaf)).then_some(Self {
-            origin,
-            operation: call.operation(),
-        })
+        matches!(result.as_ref(), Type::Seq(item) if equivalent_type(item, leaf))
     }
 }

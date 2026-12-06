@@ -6,6 +6,10 @@ use crate::hir::TableSchema;
 pub(crate) enum CollectionReference {
     StreamCollect,
     QueryTerminal(CoreOp),
+    SeqBind,
+    SequenceApplicative,
+    SequenceTraversal(CoreOp),
+    PartialContext(CoreOp),
     SequenceReduction(CoreOp),
     AxisReduction(CoreOp),
     Pairwise(CoreOp),
@@ -37,6 +41,12 @@ impl CollectionReference {
                 CoreOp::StreamCollect
                     | CoreOp::QueryMaterialize
                     | CoreOp::QueryProfile
+                    | CoreOp::SeqBind
+                    | CoreOp::SeqAp
+                    | CoreOp::SeqLift2
+                    | CoreOp::OptTraverse
+                    | CoreOp::ResTraverse
+                    | CoreOp::SeqTraverse
                     | CoreOp::Fold
                     | CoreOp::Scan
                     | CoreOp::Filter
@@ -56,6 +66,7 @@ impl CollectionReference {
                     | CoreOp::TableUnpivot
                     | CoreOp::TablePivot
             )
+            && !PartialContextSite::supports(operation)
             && !AxisReductionSite::supports(operation, None)
             && !JoinSite::supports(operation, true)
             && !GroupSite::supports(operation)
@@ -99,6 +110,22 @@ impl CollectionReference {
             (CoreOp::QueryMaterialize | CoreOp::QueryProfile, [input]) => {
                 QuerySite::terminal_signature(operation, input, output)
                     .then_some(Self::QueryTerminal(operation))
+            }
+            (CoreOp::SeqBind, [callback, source]) => {
+                SeqBindSite::checked_signature(callback, source, output).then_some(Self::SeqBind)
+            }
+            (CoreOp::SeqAp | CoreOp::SeqLift2, operands) => {
+                SequenceApplicativeSite::checked_signature(operation, operands, output)
+                    .then_some(Self::SequenceApplicative)
+            }
+            (
+                CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse,
+                [callback, source],
+            ) => SequenceTraversalSite::checked_signature(operation, callback, source, output)
+                .then_some(Self::SequenceTraversal(operation)),
+            (_, operands) if PartialContextSite::supports(operation) => {
+                PartialContextSite::checked_signature(operation, operands, output)
+                    .then_some(Self::PartialContext(operation))
             }
             (_, operands) if WindowMapSite::supports(operation) => {
                 WindowMapSite::checked_signature(operation, operands, output)
