@@ -8,8 +8,8 @@ use super::{
 use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
-        method_signature, AxisReductionSite, CollectionReference, NativePrefixSite,
-        NominalStructureSite,
+        method_signature, AxisReductionSite, CollectionReference, NativeCallableContract,
+        NativePrefixSite, NominalStructureSite,
     },
     CoreOp, ExprNode,
 };
@@ -162,9 +162,10 @@ pub(super) fn instantiate_native_reference(
             return contract.is_some_and(|contract| {
                 contract.admits_template_layout()
                     || contract == NativeCallableContract::Leaf
-                        && *operation == CoreOp::Count
-                        && layout.is_none()
-                        && matches!(signature, Type::Fun(input, _) if matches!(input.as_ref(), Type::Table(_)))
+                        && (NativeCallableContract::residual_carrier_operation(*operation)
+                            || *operation == CoreOp::Count
+                                && layout.is_none()
+                                && matches!(signature, Type::Fun(input, _) if matches!(input.as_ref(), Type::Table(_))))
             });
         }
         contract.is_some_and(|contract| layout.is_none() || contract.admits_template_layout())
@@ -1683,10 +1684,11 @@ impl Machine<'_> {
                                     | CoreOp::Reverse
                             ) || query_plan_reference(*op, &signature)
                                 || node.table_schema.is_some()
-                                    && CollectionReference::admit(
-                                        eval.p, *op, &signature, None, None,
-                                    )
-                                    .is_some())
+                                    && (NativeCallableContract::residual_carrier_operation(*op)
+                                        || CollectionReference::admit(
+                                            eval.p, *op, &signature, None, None,
+                                        )
+                                        .is_some()))
                         {
                             eval.p.instance_schema(&signature)
                         } else {

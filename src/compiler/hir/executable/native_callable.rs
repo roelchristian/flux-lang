@@ -160,7 +160,9 @@ impl NativeCallableContract {
                         && passive_input(output, template)))
             .then_some(Self::ValueTransport);
         }
-        if Self::value_transport(operation, &inputs, output, template) {
+        if Self::value_transport(operation, &inputs, output, template)
+            || template && Self::residual_value_transport(operation, &inputs, output, rows)
+        {
             return Some(Self::ValueTransport);
         }
         if contract.effect != Effect::Pure {
@@ -242,6 +244,27 @@ impl NativeCallableContract {
         )
     }
 
+    pub(crate) fn residual_carrier_operation(operation: CoreOp) -> bool {
+        matches!(
+            operation,
+            CoreOp::Absent
+                | CoreOp::Present
+                | CoreOp::Has
+                | CoreOp::Unwrap
+                | CoreOp::ResultSuccess
+                | CoreOp::ResultFailure
+                | CoreOp::ResOk
+                | CoreOp::ResOptional
+                | CoreOp::OptResult
+                | CoreOp::OptJoin
+                | CoreOp::OptZip
+                | CoreOp::OptCollect
+                | CoreOp::ResJoin
+                | CoreOp::ResCollect
+                | CoreOp::ResPartition
+        )
+    }
+
     pub(super) fn stored_open_reference(source: &HirProgram, def: &Definition) -> bool {
         def.formals.is_empty() && Self::open_reference(source, def)
     }
@@ -266,7 +289,9 @@ impl NativeCallableContract {
         } else {
             abstract_prefix && def.scheme.row_lacks.is_empty()
         };
-        if (!def.formals.is_empty() && !matches!(operation, CoreOp::TableFrom | CoreOp::Extend))
+        if (!def.formals.is_empty()
+            && !matches!(operation, CoreOp::TableFrom | CoreOp::Extend)
+            && !Self::residual_carrier_operation(operation))
             || !def.scheme.constraints.is_empty()
             || !open_signature
             || node.lift_mode.is_some()
@@ -326,7 +351,10 @@ impl NativeCallableContract {
             rows,
         ) {
             Some(Self::DeferredConstructor) => operation.deferred_query(),
-            Some(Self::ValueTransport) => Self::residual_table_operation(operation),
+            Some(Self::ValueTransport) => {
+                Self::residual_table_operation(operation)
+                    || Self::residual_carrier_operation(operation)
+            }
             _ => false,
         }
     }
@@ -365,7 +393,9 @@ impl NativeCallableContract {
                 schema.is_some() && layout().as_deref() == schema
             }
             Self::ValueTransport
-                if matches!(operation, CoreOp::TableFrom | CoreOp::Extend) && residual() =>
+                if (matches!(operation, CoreOp::TableFrom | CoreOp::Extend)
+                    || Self::residual_carrier_operation(operation))
+                    && residual() =>
             {
                 layout().as_deref() == schema
             }
@@ -493,19 +523,37 @@ impl NativeCallableContract {
         output: &Type,
         template: bool,
     ) -> bool {
+        Self::passive_value_contract(operation, inputs, output)
+            && passive_input(output, template)
+            && inputs.iter().all(|input| passive_input(input, template))
+            && Self::value_transport_signature(operation, inputs, output)
+    }
+
+    pub(in crate::compiler::hir) fn residual_value_transport(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        rows: ResidualRowEvidence<'_>,
+    ) -> bool {
+        Self::residual_carrier_operation(operation)
+            && Self::passive_value_contract(operation, inputs, output)
+            && (Self::value_transport_signature(operation, inputs, output)
+                || super::super::kernel_call::context_value_signature(operation, inputs, output))
+            && rows.proves(inputs, output)
+    }
+
+    fn passive_value_contract(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
         let Some(spec) = crate::builtins::for_operation(operation) else {
             return false;
         };
         let contract = spec.execution_contract(inputs, output, None);
-        if spec.availability != Availability::Runtime
-            || spec.arity != inputs.len()
-            || contract.effect != Effect::Pure
-            || contract.callbacks != CallbackBehavior::NoCallbacks
-            || !passive_input(output, template)
-            || !inputs.iter().all(|input| passive_input(input, template))
-        {
-            return false;
-        }
+        spec.availability == Availability::Runtime
+            && spec.arity == inputs.len()
+            && contract.effect == Effect::Pure
+            && contract.callbacks == CallbackBehavior::NoCallbacks
+    }
+
+    fn value_transport_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
         match (operation, inputs, output) {
             (CoreOp::Absent, [], Type::Optional(_)) => true,
             (CoreOp::Present, [input], Type::Optional(output)) => equivalent_type(input, output),

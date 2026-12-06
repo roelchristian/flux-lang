@@ -393,17 +393,31 @@ impl NativeKernelSite {
     /// particular, transporting a nominal/action/callable value does not
     /// authorize executing any operation belonging to that payload.
     pub(crate) fn admit_value_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        Self::value_transport(ir, origin, false)
+        Self::value_transport(ir, origin, false, Default::default())
     }
 
     pub(crate) fn admit_generic_value_transport(
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<Self> {
-        Self::value_transport(ir, origin, true)
+        Self::value_transport(ir, origin, true, Default::default())
     }
 
-    fn value_transport(ir: ExecutionIr<'_>, origin: ExprId, template: bool) -> Option<Self> {
+    pub(in crate::compiler::hir) fn admit_residual_value_transport(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        rows: super::executable::ResidualRowEvidence<'_>,
+    ) -> Option<Self> {
+        Self::value_transport(ir, origin, true, rows)
+    }
+
+    fn value_transport(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        template: bool,
+        rows: super::executable::ResidualRowEvidence<'_>,
+    ) -> Option<Self> {
+        use super::executable::NativeCallableContract;
         let call = ir.kernel_call(origin)?;
         if call.lift().is_some()
             || call.source.callee_type.is_some()
@@ -417,12 +431,16 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        super::executable::NativeCallableContract::value_transport(
-            call.operation(),
-            &inputs,
-            call.result(),
-            template,
-        )
+        let output = call.result();
+        (NativeCallableContract::value_transport(call.operation(), &inputs, output, template)
+            || template
+                && NativeCallableContract::residual_value_transport(
+                    call.operation(),
+                    &inputs,
+                    output,
+                    rows,
+                )
+                && call.schema() == ir.program().instance_schema(output).as_ref())
         .then_some(Self {
             origin,
             operation: call.operation(),
@@ -1771,7 +1789,7 @@ fn optional_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Typ
         Type::Optional(payload) if equivalent_type(payload, item)))
 }
 
-fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+pub(super) fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
     use super::executable::equivalent_type as same;
     use crate::core::operation::TraversalShape;
     use CoreOp::*;
