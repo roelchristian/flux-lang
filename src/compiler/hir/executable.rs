@@ -3,6 +3,7 @@
 mod action;
 mod call_evidence;
 mod constructor_evidence;
+mod empty_extension;
 mod evidence_scope;
 pub(crate) use constructor_evidence::ConstructorEvidence;
 pub(crate) use evidence_scope::{TypeEvidenceCapture, TypeEvidenceKind};
@@ -746,6 +747,7 @@ pub(crate) struct CallSite {
     pub(crate) lift: Option<LiftMode>,
     pub(crate) evidence: Option<Operation>,
     native_prefix_return: Option<ExprId>,
+    empty_extension_return: Option<ExprId>,
 }
 
 /// Child destinations are consecutive, even when computing an operand
@@ -1518,10 +1520,13 @@ impl<'a> ResidualRowEvidence<'a> {
 
 impl ResidualRowEvidence<'_> {
     pub(super) fn proves(self, inputs: &[&Type], output: &Type) -> bool {
-        let types = || std::iter::once(output).chain(inputs.iter().copied());
-        if !types().any(has_residual_row) {
-            return false;
-        }
+        std::iter::once(output)
+            .chain(inputs.iter().copied())
+            .any(has_residual_row)
+            && self.proves_types(inputs, output, |_| false)
+    }
+
+    fn proves_types(self, inputs: &[&Type], output: &Type, vacant: impl Fn(u32) -> bool) -> bool {
         let formal =
             self.definition
                 .filter(|_| self.lexical.is_none())
@@ -1531,30 +1536,33 @@ impl ResidualRowEvidence<'_> {
                     let checked = checked_row_scheme(declared, scheme, arity);
                     formal_type_evidence(declared, scheme, arity, checked.as_ref())
                 });
-        types().all(|ty| {
-            (value_transport_type(ty) || structural_value_type_in(ty, true, true))
-                && ty
-                    .find_map(|part| match part {
-                        Type::Record(row) => {
-                            let id = row.tail?;
-                            let excludes = self
+        std::iter::once(output)
+            .chain(inputs.iter().copied())
+            .all(|ty| {
+                (value_transport_type(ty) || structural_value_type_in(ty, true, true))
+                    && ty
+                        .find_map(|part| match part {
+                            Type::Record(row) => {
+                                let id = row.tail?;
+                                let excludes = self
+                                    .lexical
+                                    .and_then(|(scopes, body)| scopes.row_exclusions(body, id))
+                                    .or_else(|| formal.as_ref()?.1.get(&id).copied());
+                                (!excludes.is_some_and(|excluded| {
+                                    row.fields.iter().all(|(name, _)| excluded.contains(name))
+                                }))
+                                .then_some(())
+                            }
+                            Type::Var(id) => (!self
                                 .lexical
-                                .and_then(|(scopes, body)| scopes.row_exclusions(body, id))
-                                .or_else(|| formal.as_ref()?.1.get(&id).copied());
-                            (!excludes.is_some_and(|excluded| {
-                                row.fields.iter().all(|(name, _)| excluded.contains(name))
-                            }))
-                            .then_some(())
-                        }
-                        Type::Var(id) => (!self
-                            .lexical
-                            .is_some_and(|(scopes, body)| scopes.formal_type(body, *id))
-                            && !formal.as_ref().is_some_and(|(types, _)| types.contains(id)))
-                        .then_some(()),
-                        _ => part.constructor_variable_id().map(|_| ()),
-                    })
-                    .is_none()
-        })
+                                .is_some_and(|(scopes, body)| scopes.formal_type(body, *id))
+                                && !formal.as_ref().is_some_and(|(types, _)| types.contains(id))
+                                && !vacant(*id))
+                            .then_some(()),
+                            _ => part.constructor_variable_id().map(|_| ()),
+                        })
+                        .is_none()
+            })
     }
 }
 
@@ -2225,6 +2233,10 @@ impl ExecutableModule {
         };
         super::NativeKernelSite::admit(ir, source)
             .or_else(|| {
+                let (scopes, _) = lexical.filter(|_| strict || self.complete_callables)?;
+                scopes.empty_extension_count(ir, source)
+            })
+            .or_else(|| {
                 (strict
                     || self.complete_callables
                     || self.general_actions() && matches!(owner, Origin::ActionBody { .. }))
@@ -2356,6 +2368,13 @@ impl ExecutableModule {
                                 source,
                                 residual_rows,
                             )
+                        })
+                        .or_else(|| {
+                            let (scopes, _) = lexical?;
+                            if !scopes.empty_extension_origin(source) {
+                                return None;
+                            }
+                            super::NativeKernelSite::admit_empty_extension(ir, source)
                         })
                     })
                     .flatten()

@@ -1297,6 +1297,16 @@ impl<'a> Verify<'a> {
     ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
+        if (self.strict_action_claims || self.image.complete_callables)
+            && self
+                .evidence_scopes
+                .as_ref()
+                .is_some_and(|scopes| scopes.rejects_empty_extension_use(id))
+        {
+            return Err(invalid(
+                "unverified use of an unresolved empty table extension",
+            ));
+        }
         let initializer = matches!(frame.owner.origin, Origin::Initializer { .. });
         let local_template = (self.strict_action_claims || self.image.complete_callables)
             && self
@@ -2010,6 +2020,15 @@ impl<'a> Verify<'a> {
                 if call.native_prefix_return != native_prefix_return {
                     return Err(invalid("native prefix return template differs"));
                 }
+                let empty_extension_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_extension_return(id))
+                    .flatten();
+                if call.empty_extension_return != empty_extension_return
+                    || empty_extension_return.is_some() && !matches!(call.callee, Callee::Direct(_))
+                {
+                    return Err(invalid("empty table extension return source differs"));
+                }
                 let native_lift = (self.image.islands
                     && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
                 .then(|| {
@@ -2565,6 +2584,12 @@ impl<'a> Verify<'a> {
                                 .or_else(|| {
                                     self.image
                                         .record_lens_site(ir, id, self.strict_action_claims)
+                                })
+                                .or_else(|| {
+                                    if !self.image.complete_callables {
+                                        return None;
+                                    }
+                                    self.evidence_scopes.as_ref()?.empty_extension_count(ir, id)
                                 })
                             } else {
                                 self.image

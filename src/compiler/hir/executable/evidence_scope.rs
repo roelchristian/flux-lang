@@ -47,6 +47,7 @@ pub(super) struct EvidenceScopes {
     local_values: HashMap<ExprId, LocalValueTemplate>,
     native_templates: HashSet<ExprId>,
     native_prefixes: native_prefix::NativePrefixes,
+    empty_extensions: empty_extension::EmptyExtensions,
 }
 
 impl EvidenceScopes {
@@ -158,7 +159,9 @@ impl EvidenceScopes {
             })
         });
         let global_definitions = source.groups.iter().flatten().map(|def| (def, true));
+        let mut definitions = Vec::new();
         for (def, global) in global_definitions.chain(local_definitions.map(|def| (def, false))) {
+            definitions.push(def);
             if NativeCallableContract::open_reference(source, def) {
                 native_templates.insert(def.body);
             }
@@ -403,9 +406,17 @@ impl EvidenceScopes {
             local_values,
             native_templates,
             native_prefixes: Default::default(),
+            empty_extensions: Default::default(),
         };
         result.native_prefixes =
             native_prefix::NativePrefixes::derive(source, bindings, &result, &generalized_values);
+        result.empty_extensions = empty_extension::EmptyExtensions::derive(
+            source,
+            bindings,
+            &result,
+            &definitions,
+            &aliases,
+        );
         result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
         Some(result)
@@ -548,7 +559,31 @@ impl EvidenceScopes {
     }
 
     pub(super) fn local_value(&self, origin: ExprId) -> bool {
-        self.local_values.contains_key(&origin) || self.native_prefixes.retains(origin)
+        self.local_values.contains_key(&origin)
+            || self.native_prefixes.retains(origin)
+            || self.empty_extensions.retains(origin)
+    }
+
+    pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
+        self.empty_extensions.owns(origin)
+    }
+
+    pub(super) fn empty_extension_count(
+        &self,
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<super::super::NativeKernelSite> {
+        super::super::NativeKernelSite::admit_empty_extension_count(ir, origin, |operand| {
+            self.empty_extensions.retains(operand)
+        })
+    }
+
+    pub(super) fn rejects_empty_extension_use(&self, origin: ExprId) -> bool {
+        self.empty_extensions.rejects(origin)
+    }
+
+    pub(super) fn empty_extension_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.empty_extensions.returned(origin)
     }
 
     pub(super) fn local_native_reference(&self, origin: ExprId) -> bool {

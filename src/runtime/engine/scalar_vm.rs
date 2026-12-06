@@ -45,6 +45,7 @@ mod constructio_tests;
 mod context_action;
 mod context_calls;
 mod data_fold_demand;
+mod empty_extension;
 mod executable_cache;
 pub(super) use executable_cache::explicit_plan;
 pub(crate) use executable_cache::VmPlanCache;
@@ -1485,12 +1486,23 @@ impl<'a> Machine<'a> {
             let returned = self.image.code.result_type(function).ok_or_else(invalid)?;
             let returned = eval.type_at(&returned, env);
             let symbolic = expected.find_map(Type::variable_id).is_some();
-            // An exact pending producer may return an abstract type variable
-            // under another name. Both directions preserve the same known
-            // structure and repeated variables across the return boundary.
+            // A checked producer may return an abstract variable under
+            // another name. Both directions preserve its known structure
+            // and repeated variables across the return boundary.
             let same_type = crate::hir::executable::equivalent_type(&expected, &returned)
                 || symbolic
-                    && self.image.code.native_prefix_return(at, function).is_some()
+                    && (self.image.code.native_prefix_return(at, function).is_some()
+                        || self
+                            .image
+                            .code
+                            .empty_extension_return(at, function)
+                            .is_some_and(|origin| {
+                                crate::hir::NativeKernelSite::empty_extension_result(
+                                    ExecutionIr::from_prepared(eval.p),
+                                    origin,
+                                    &returned,
+                                )
+                            }))
                     && crate::hir::executable::signature_instance_in(
                         Some(eval.p),
                         &expected,
@@ -2416,12 +2428,12 @@ impl<'a> Machine<'a> {
                             // Both origin and register window were independently
                             // checked against this immutable HIR. Never fall
                             // back or enter a speculative planner after a claim.
-                            let descriptor = ExecutionIr::from_prepared(eval.p)
-                                .kernel_call(native.origin)
-                                .ok_or_else(|| {
-                                    invariant(span, "invalid verified native call origin")
-                                })?;
-                            if native.family == KernelFamily::CollectionTemplate {
+                            let ir = ExecutionIr::from_prepared(eval.p);
+                            let descriptor = ir.kernel_call(native.origin).ok_or_else(|| {
+                                invariant(span, "invalid verified native call origin")
+                            })?;
+                            let empty_result = if native.family == KernelFamily::CollectionTemplate
+                            {
                                 let inputs: Vec<_> = descriptor
                                     .operands()
                                     .iter()
@@ -2429,17 +2441,32 @@ impl<'a> Machine<'a> {
                                     .collect();
                                 let inputs: Vec<_> = inputs.iter().collect();
                                 let result = eval.type_at(descriptor.result(), self.active.env);
-                                if !crate::hir::NativeKernelSite::passive_collection_signature(
+                                if crate::hir::NativeKernelSite::passive_collection_signature(
                                     native.operation,
                                     &inputs,
                                     &result,
                                 ) {
+                                    None
+                                } else if native.operation == CoreOp::Extend
+                                    && native.origin == instruction.source
+                                    && crate::hir::NativeKernelSite::passive_empty_extension(
+                                        ir,
+                                        native.origin,
+                                        &inputs,
+                                        &result,
+                                    )
+                                    && empty_extension::matches_operands(&inputs, &args)
+                                {
+                                    Some(result)
+                                } else {
                                     return Err(invariant(
                                         span,
                                         "invalid instantiated collection kernel",
                                     ));
                                 }
-                            }
+                            } else {
+                                None
+                            };
                             if native.operation == CoreOp::RecMerge
                                 && descriptor.operands().get(1).is_some_and(|right| {
                                     matches!(&eval.p.node(*right).ty, Type::Record(row) if row.tail.is_some())
@@ -2498,6 +2525,16 @@ impl<'a> Machine<'a> {
                                 self.active.env,
                                 args.into_vec(),
                             )?;
+                            // Check the producer's layout while its resolved
+                            // lexical witness is still available.
+                            if empty_result.is_some_and(|result| {
+                                !empty_extension::matches_result(&result, &value)
+                            }) {
+                                return Err(invariant(
+                                    span,
+                                    "empty-column extension lost its verified schema",
+                                ));
+                            }
                             self.put(dest, value, span)?;
                         }
                         Callee::WithEvidence(transfer) => {
