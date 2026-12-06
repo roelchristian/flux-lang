@@ -197,12 +197,22 @@ pub(super) fn initializer_kernel(
     claim: &StartupClaim,
     complete_callables: bool,
 ) -> Option<NativeKernelSite> {
-    claim.kernel(ir, owner, id).or_else(|| {
-        NativeKernelSite::admit_initializer(ir, id).filter(|site| {
-            complete_callables
-                || !matches!(site.operation, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil)
+    claim
+        .kernel(ir, owner, id)
+        .or_else(|| {
+            NativeKernelSite::admit_initializer(ir, id).filter(|site| {
+                complete_callables
+                    || !matches!(site.operation, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil)
+            })
         })
-    })
+        .or_else(|| {
+            complete_callables
+                .then(|| {
+                    NativeKernelSite::admit_dense_negate(ir, id)
+                        .or_else(|| NativeKernelSite::admit_dense_binary(ir, id))
+                })
+                .flatten()
+        })
 }
 
 pub(super) fn initializer_value(

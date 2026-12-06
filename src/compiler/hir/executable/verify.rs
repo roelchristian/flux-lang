@@ -1899,8 +1899,13 @@ impl<'a> Verify<'a> {
                             self.image.complete_callables,
                         )
                     } else {
-                        self.image
-                            .lifted_native_site(ir, frame.owner.origin, frame.owner.body, id)
+                        self.image.lifted_native_site(
+                            ir,
+                            frame.owner.origin,
+                            frame.owner.body,
+                            id,
+                            self.strict_action_claims || self.image.complete_callables,
+                        )
                     }
                 })
                 .flatten();
