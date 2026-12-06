@@ -7,7 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-wildcard-lens-root.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-optional-lens-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -158,6 +158,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/tacit-captured-fork.flx"),
                 0,
                 include_str!("../fixtures/consummatio/tacit-captured-fork.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/lexical-closure-values.flx"),
+                0,
+                include_str!("../fixtures/consummatio/lexical-closure-values.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/lexical-closure-record-effects.flx"),
+                0,
+                include_str!("../fixtures/consummatio/lexical-closure-record-effects.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/scoped-callable-aliases.flx"),

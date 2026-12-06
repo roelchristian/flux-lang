@@ -1,5 +1,5 @@
 << rec
-constant(dummy: ()) := ?= . =>
+constant(dummy: ()) := ?= ?0 =>
     _ : rec.get (rec.then (rec.path &.nested) (rec.path &.a)) .{ nested := .{ a := 2n } }
 
 !^ =>

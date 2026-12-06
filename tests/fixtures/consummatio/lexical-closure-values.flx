@@ -1,0 +1,29 @@
+payload[~a] ::
+    | wrapped ~a
+
+keep(value: ~a): ~a := ?= (\ ignored -> value) =>
+    _ : value
+never : ?n := ?0
+ignore(dummy: ()) := ?= (\ input -> + 1n (?! never)) =>
+    _ : 2n
+eager := ?= . =>
+    _ : 4n
+tuple_count := ?= ((\ x -> x), 5n) =>
+    (_, count) : count
+record_count := ?= .{ function := (\ x -> x), count := 6n } =>
+    .{ function := _, count := total } : total
+optional_count := ?= (?1 (\ x -> x)) =>
+    ?0 : 0n
+    ?1 _ : 7n
+sequence_count := ?= [(\ x -> x)] =>
+    [] : 0n
+    [_ | _] : 8n
+dictionary_count := ?= #{ "key": (\ x -> x) } =>
+    _ : 9n
+nominal_count := ?= (wrapped (\ x -> x)) =>
+    wrapped _ : 10n
+
+!^ =>
+    ! print (eager, keep "lexical", keep 5n, ignore ())
+    ! print (tuple_count, record_count, optional_count, sequence_count, dictionary_count, nominal_count)
+    ! print (\ x -> x)

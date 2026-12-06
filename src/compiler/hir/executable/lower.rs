@@ -610,6 +610,14 @@ impl<'a> Lower<'a> {
         Some(at)
     }
 
+    fn local_template(&self, id: ExprId) -> bool {
+        (self.strict_action_claims || self.image.complete_callables)
+            && self
+                .evidence_scopes
+                .as_ref()
+                .is_some_and(|scopes| scopes.local_value(id))
+    }
+
     fn expr(
         &mut self,
         id: ExprId,
@@ -630,11 +638,7 @@ impl<'a> Lower<'a> {
         let initializer = self.active_owner.as_ref().and_then(|(owner, _, _)| {
             matches!(owner, Origin::Initializer { .. }).then_some(*owner)
         });
-        let local_template = (self.strict_action_claims || self.image.complete_callables)
-            && self
-                .evidence_scopes
-                .as_ref()
-                .is_some_and(|scopes| scopes.local_value(id));
+        let local_template = self.local_template(id);
         if !local_template
             && initializer.is_some_and(|owner| {
                 !startup::may_evaluate(
@@ -1861,8 +1865,8 @@ impl<'a> Lower<'a> {
                     | Target::Projection(_) => return None,
                 };
                 let operands = OperandWindow::new(registers.len(), args.len())?;
-                for arg in args {
-                    registers.push(self.ty(&self.source.node(*arg).ty, false)?);
+                for &arg in args {
+                    registers.push(self.ty(&self.source.node(arg).ty, self.local_template(arg))?);
                 }
                 let site = CallId(self.image.sites.len() as u32);
                 self.image.sites.push(CallSite {
