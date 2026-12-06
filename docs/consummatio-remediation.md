@@ -545,6 +545,14 @@ An exact factory can return a predicate with its captured values. A
 partially applied predicate keeps its checked arguments when the
 query is constructed, and the predicate runs at demand.
 
+Exact empty-row constructors and `#:` with checked empty carriers can
+produce named or positional tables with unresolved column types. The
+VM verifies the original layout before returning the table. First-class
+Schema, Describe, and Count can read that layout through immutable
+aliases. A checked `query.from` over the empty table can be passed to
+`query.run`. The ordinary query cursor still charges for the source
+and the terminal, and returns the same empty table.
+
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic
 dense functions use the same signature proof. The verifier checks that

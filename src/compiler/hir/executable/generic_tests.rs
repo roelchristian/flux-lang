@@ -4136,6 +4136,31 @@ fn native_table_saturation_faults_preserve_operand_effects() {
 }
 
 #[test]
+fn empty_table_materializers_preserve_named_and_positional_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/empty-table-materializers.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/empty-table-materializers.stdout"),
+    );
+}
+
+#[test]
+fn callback_free_empty_queries_preserve_layouts_through_aliases() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/empty-query-materialization.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/empty-query-materialization.stdout"),
+    );
+}
+
+#[test]
+fn empty_table_producer_arguments_are_evaluated_before_materialization() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/empty-table-producer-fault.flx"),
+        b"before\nseed\napply\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn empty_column_results_preserve_contextual_and_symbolic_schema() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-column-result-types.flx"),

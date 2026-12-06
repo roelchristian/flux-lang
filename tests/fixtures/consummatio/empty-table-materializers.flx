@@ -1,0 +1,24 @@
+<< df
+literal_named(unit:()):#.{tag:s, value:~t} := #[]
+literal_tuple(unit:()):#(.{mark:~t}, (s, ?~u)) := #[]
+columns(unit:()):#.{tag:s, value:~t} := #: .{value := [], tag := []}
+cells(unit:()):[.{tag:s, value:~t}] := []
+producer(unit:()):#.{tag:s, value:~t} := #: (cells ())
+packed_columns(unit:()):.{tag:[s],value:[~t]} := .{value := [], tag := []}
+packed_table(unit:()):#.{tag:s,value:~t} := #: (packed_columns ())
+schema:#.{tag:s,value:~t} -> [(s,s)] := &df.schema
+saved := literal_named ()
+named_alias := saved
+tuple_empty := literal_tuple ()
+literal_columns := columns ()
+exact_rows := producer ()
+packed := packed_table ()
+typed_tuple:#(.{mark:n}, (s, ?s)) := literal_tuple ()
+!^ =>
+    ! print "before"
+    ! print (@ schema named_alias, @ &df.schema tuple_empty)
+    ! print (.type (@ &df.describe literal_columns), @ & # exact_rows)
+    concrete:#.{value:?n,tag:s} := producer ()
+    ! print (df.schema packed)
+    ! print (df.schema concrete, df.schema typed_tuple)
+    ! print "after"

@@ -1,0 +1,6 @@
+before
+[(tag, s) (value, ~t0)]
+[(1, s) (2, ~t2)]
+(0, 0)
+[(tag, s) (value, ?n)]
+after
