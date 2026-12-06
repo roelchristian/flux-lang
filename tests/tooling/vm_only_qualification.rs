@@ -546,6 +546,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-profile-reference.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-terminals.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-terminals.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.flx"),
                 0,
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.stdout"),
@@ -1344,6 +1349,12 @@ fn vm_only_qualification_preserves_absent_table_fault_order() {
         "vm-only-absent-table-query",
         include_str!("../fixtures/consummatio/absent-table-query-fault.flx"),
         b"before\n([(id, z) (value, ?~t0)], 2)\ndemand\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-live-symbolic-query-profile",
+        include_str!("../fixtures/consummatio/live-symbolic-query-profile-fault.flx"),
+        b"before\n([(id, z) (value, ?~t0)], 3)\ndemand\n",
         "division by zero",
     );
     assert_vm_only_fault(

@@ -1,0 +1,32 @@
+<< df
+<< query
+present(unit:()):#.{tag:s,id:z,value:?~t} :=
+    #[.{tag := "discard", id := 1z, value := ?0}
+      .{value := ?0, id := 3z, tag := "keep"}]
+keep(row:.{id:z,value:?~t,tag:s}):b := > (.id row) 1z
+empty(unit:()):#.{value:~t,tag:s} := #[]
+same(rows:#.{tag:s,value:~t}):#.{tag:s,value:~t} :=
+    =>
+        checked := // 8n 2n
+        rows
+fill(rows:#.{tag:s,value:~t}):#.{score:z,name:s} :=
+    #: .{name := ["first" "second"], score := [5z 7z]}
+materialize := &query.run
+run := materialize
+measure := &query.profile
+report := measure
+active := query.filter &keep (query.from (present ()))
+stats := @ report active
+!^ =>
+    ! print "before"
+    live := @ run active
+    ! print (df.schema live, .id live, # live)
+    ! print (.plan stats, .work stats, .rows stats, .id (.table stats))
+    initial := query.from (empty ())
+    barrier := query.limit 0n (query.reshape &same initial)
+    blank := @ run barrier
+    identity := @ &query.profile barrier
+    ! print (df.schema blank, .plan identity, .work identity, .rows identity)
+    grown := query.profile (query.limit 1n (query.reshape &fill initial))
+    ! print (.plan grown, .work grown, .rows grown, .score (.table grown))
+    ! print "after"
