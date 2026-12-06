@@ -1,0 +1,4 @@
+<< query
+limit:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+retained := @ limit 1n
+collection := 2n

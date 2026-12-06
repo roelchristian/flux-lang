@@ -1,0 +1,6 @@
+<< query
+limit:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+!^ =>
+    ! print "before"
+    retained := @ limit 1n
+    ! print 2n
