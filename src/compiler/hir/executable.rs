@@ -6,9 +6,9 @@ mod constructor_evidence;
 mod empty_query;
 mod passive_print;
 pub(crate) use empty_query::{
-    EmptyQueryApplication, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryMapper,
-    EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryReturn, EmptyQueryTupleLimit,
-    QueryTableClass,
+    checked_closed_query_suffix, EmptyQueryApplication, EmptyQueryCallbackSource,
+    EmptyQueryCallbackStage, EmptyQueryMapper, EmptyQueryMapperApplication, EmptyQueryPlan,
+    EmptyQueryReturn, EmptyQueryTupleLimit, QueryTableClass,
 };
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;

@@ -596,6 +596,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-input.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-input.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-composition.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-composition.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-zero-limit-forms.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-zero-limit-forms.stdout"),
@@ -1422,8 +1432,14 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "VM backend cannot own",
     );
     assert_vm_only_fault(
-        "vm-only-symbolic-query-live-reshape-input",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-live-reshape-input.flx"),
+        "vm-only-live-symbolic-query-reshape-input-fault",
+        include_str!("../fixtures/consummatio/live-symbolic-query-reshape-input-fault.flx"),
+        b"before\nselected\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-opaque-live-symbolic-reshape",
+        include_str!("../fixtures/consummatio/unowned-opaque-live-symbolic-reshape.flx"),
         b"",
         "VM backend cannot own",
     );

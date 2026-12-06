@@ -1,0 +1,7 @@
+before
+#[{id := 9} {id := 2}]
+(Reshape <- Source, 2, 4)
+#[{tag := third; id := 3; ghost := ?0} {tag := first; id := 1; ghost := ?0}]
+([(tag, s) (id, z) (ghost, ?~t2)], 0)
+([(label, s) (thing, ~t6)], 0)
+after

@@ -1,0 +1,9 @@
+<< df
+<< query
+live(unit:()):#.{id:z,ghost:?~t} := #[.{ghost := ?0, id := 3z} .{id := 1z, ghost := ?0}]
+unproven(rows:#.{id:z,ghost:?~t}):#.{id:z,ghost:?~t} := df.take 1n rows
+!^ =>
+    ! print "before"
+    source := query.from (live ())
+    ! print (query.run (query.reshape &unproven source))
+    ! print "after"

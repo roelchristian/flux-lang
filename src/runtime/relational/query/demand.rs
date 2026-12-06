@@ -16,6 +16,8 @@ use crate::hir::executable::QUERY_DEMAND_PLAN_LIMIT as OWNED_BARRIERS;
 
 pub(in crate::hir_eval) type CallbackProof<'a> = dyn FnMut(&V, &Type, Span) -> bool + 'a;
 
+mod closed_suffix;
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 #[repr(u8)]
 enum Protocol {
@@ -49,7 +51,12 @@ pub(in crate::hir_eval) struct Ticket {
 enum SymbolicStage {
     Limit,
     Rows(QueryTableClass),
-    Reshape(QueryTableClass),
+    ClosedUnary(QueryTableClass),
+    Reshape {
+        input: QueryTableClass,
+        output: QueryTableClass,
+        preserves_input: bool,
+    },
 }
 
 /// Ordered execution tags derived while proving the live unary spine. They
@@ -61,7 +68,9 @@ pub(in crate::hir_eval) struct SymbolicTicket {
 
 pub(super) struct VerifiedReshape {
     owner: Child,
+    input: QueryTableClass,
     output: QueryTableClass,
+    preserves_input: bool,
 }
 
 impl VerifiedReshape {
@@ -71,6 +80,18 @@ impl VerifiedReshape {
 
     pub(super) fn output(&self) -> QueryTableClass {
         self.output
+    }
+
+    pub(super) fn accepts_input(&self, eval: &Eval<'_>, table: &Table, row: &Type) -> bool {
+        matching_symbolic_input(eval, table, row, self.input)
+            && (self.input != QueryTableClass::AbsentOptionals
+                || table.len() == 0
+                || closed_row(row)
+                || table.matches_absent_optionals(row))
+    }
+
+    pub(super) fn preserves_input(&self) -> bool {
+        self.preserves_input
     }
 }
 
@@ -203,15 +224,18 @@ impl Ticket {
                     return None;
                 }
                 let (child, execution) = match stage.source {
-                    EmptyQueryCallbackSource::Reshape => {
-                        if stage.input_class != QueryTableClass::Empty {
-                            return None;
-                        }
-                        (
-                            checked_symbolic_reshape(node, stage, program, same_row)?,
-                            SymbolicStage::Reshape(stage.output_class),
-                        )
-                    }
+                    EmptyQueryCallbackSource::Reshape { preserves_input } => (
+                        checked_symbolic_reshape(node, stage, program, same_row, preserves_input)?,
+                        SymbolicStage::Reshape {
+                            input: stage.input_class,
+                            output: stage.output_class,
+                            preserves_input,
+                        },
+                    ),
+                    EmptyQueryCallbackSource::ClosedUnary(operation) => (
+                        closed_suffix::check(node, stage, operation, program)?,
+                        SymbolicStage::ClosedUnary(stage.input_class),
+                    ),
                     _ => (
                         checked_symbolic_mapper(node, stage, program, same_row)?,
                         SymbolicStage::Rows(stage.input_class),
@@ -384,6 +408,7 @@ fn checked_symbolic_reshape<'a>(
     stage: EmptyQueryCallbackStage,
     program: &crate::hir::HirProgram,
     same_row: impl Fn(&Type, &Type) -> bool,
+    preserves_input: bool,
 ) -> Option<&'a Child> {
     use crate::hir::{executable::signature_instance_in, ExecutionIr};
     use crate::hir_eval::value::Function;
@@ -402,8 +427,10 @@ fn checked_symbolic_reshape<'a>(
     let (Type::Table(before), Type::Table(after)) = (input.as_ref(), output.as_ref()) else {
         return None;
     };
-    let (crate::hir::executable::EmptyQueryMapper::User(body), Function::User { descriptor, .. }) =
-        (stage.mapper, &function.code)
+    let (
+        Some(crate::hir::executable::EmptyQueryMapper::User(body)),
+        Function::User { descriptor, .. },
+    ) = (stage.mapper, &function.code)
     else {
         return None;
     };
@@ -417,6 +444,7 @@ fn checked_symbolic_reshape<'a>(
         && same_row(call.result().query_row()?, &node.row)
         && same_row(before, &child.row)
         && same_row(after, &node.row)
+        && (!preserves_input || stage.input_class == stage.output_class && same_row(before, after))
         && schema_matches_row(program, &node.row, node.schema())
         && (stage.output_class != QueryTableClass::Closed || closed_row(after))
         && signature_instance_in(Some(program), &program.node(*argument).ty, &mapper.ty)
@@ -432,11 +460,7 @@ fn checked_symbolic_mapper<'a>(
     program: &crate::hir::HirProgram,
     same_row: impl Fn(&Type, &Type) -> bool,
 ) -> Option<&'a Child> {
-    use crate::hir::{
-        executable::{signature_instance_in, EmptyQueryCallbackSource, EmptyQueryMapper},
-        ExecutionIr, ExprKind, Target,
-    };
-    use crate::hir_eval::value::Function;
+    use crate::hir::{executable::signature_instance_in, ExecutionIr, ExprKind, Target};
 
     let owner = program.arena.get(stage.origin.0)?;
     let (operation, callback) = match stage.source {
@@ -466,7 +490,9 @@ fn checked_symbolic_mapper<'a>(
             };
             (operation, *callback)
         }
-        EmptyQueryCallbackSource::Reshape => return None,
+        EmptyQueryCallbackSource::Reshape { .. } | EmptyQueryCallbackSource::ClosedUnary(_) => {
+            return None;
+        }
     };
     let (mapper, child) = match (&node.kind, operation) {
         (Plan::Project(mapper, child), CoreOp::QuerySelect)
@@ -481,7 +507,7 @@ fn checked_symbolic_mapper<'a>(
         }
         _ => return None,
     };
-    let (Type::Fun(input, output), V::Fun(function)) = (&mapper.ty, &mapper.callback) else {
+    let Type::Fun(input, output) = &mapper.ty else {
         return None;
     };
     let output_matches = match operation {
@@ -507,25 +533,41 @@ fn checked_symbolic_mapper<'a>(
         || !fits(&program.node(callback).ty, &mapper.ty)
         || !same_row(input, &child.row)
         || !output_matches
-        || function.bound.is_some()
     {
         return None;
     }
-    match (stage.mapper, &function.code) {
-        (EmptyQueryMapper::User(body), Function::User { descriptor, .. })
-            if descriptor.body == body && checked_user_predicate(program, function, &mapper.ty) =>
-        {
-            Some(child)
+    matches_symbolic_mapper(program, stage.mapper?, &mapper.callback, &mapper.ty).then_some(child)
+}
+
+fn matches_symbolic_mapper(
+    program: &crate::hir::HirProgram,
+    mapper: crate::hir::executable::EmptyQueryMapper,
+    callback: &V,
+    signature: &Type,
+) -> bool {
+    use crate::hir::{
+        executable::{signature_instance_in, EmptyQueryMapper},
+        ExprKind, Target,
+    };
+    use crate::hir_eval::value::Function;
+
+    let V::Fun(function) = callback else {
+        return false;
+    };
+    if function.bound.is_some() {
+        return false;
+    }
+    match (mapper, &function.code) {
+        (EmptyQueryMapper::User(body), Function::User { descriptor, .. }) => {
+            descriptor.body == body && checked_user_predicate(program, function, signature)
         }
-        (EmptyQueryMapper::Projection(reference), Function::Projection(field, _))
-            if program.arena.get(reference.0).is_some_and(|node| {
+        (EmptyQueryMapper::Projection(reference), Function::Projection(field, _)) => {
+            program.arena.get(reference.0).is_some_and(|node| {
                 matches!(&node.kind, ExprKind::Reference(Target::Projection(name)) if name == field)
-                    && fits(&node.ty, &mapper.ty)
-            }) =>
-        {
-            Some(child)
+                    && signature_instance_in(Some(program), &node.ty, signature)
+            })
         }
-        _ => None,
+        _ => false,
     }
 }
 
@@ -1001,6 +1043,16 @@ impl Cursor {
                 Visit::Execute(node, symbolic) => {
                     let right = node.kind.children()[1].map(|_| self.pop());
                     let left = self.pop();
+                    if let Some(SymbolicStage::ClosedUnary(input)) = symbolic {
+                        let child = node.kind.children()[0].expect("checked closed query input");
+                        if !matches!(&left, V::Table(table) if matching_symbolic_input(eval, table, &child.row, input))
+                        {
+                            return Err(invariant(
+                                node.span,
+                                "closed query stage received a foreign input schema or extent",
+                            ));
+                        }
+                    }
                     if self.owned
                         && self.protocol == Protocol::GenericGraph
                         && matches!(node.kind, Plan::Join { .. })
@@ -1063,16 +1115,20 @@ impl Cursor {
                     }
                     if matches!(node.kind, Plan::Reshape(..) | Plan::Window(..)) {
                         let (call, returned) = match symbolic {
-                            Some(SymbolicStage::Reshape(output)) => {
-                                Demand::prepare_verified_reshape(
-                                    VerifiedReshape {
-                                        owner: node,
-                                        output,
-                                    },
-                                    left,
-                                    eval,
-                                )?
-                            }
+                            Some(SymbolicStage::Reshape {
+                                input,
+                                output,
+                                preserves_input,
+                            }) => Demand::prepare_verified_reshape(
+                                VerifiedReshape {
+                                    owner: node,
+                                    input,
+                                    output,
+                                    preserves_input,
+                                },
+                                left,
+                                eval,
+                            )?,
                             _ => Demand::prepare(node, left, eval)?,
                         };
                         return Ok(Step::Call(

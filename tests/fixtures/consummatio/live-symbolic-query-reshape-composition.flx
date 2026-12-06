@@ -1,0 +1,25 @@
+<< df
+<< query
+nil(unit:()):#.{label:s,cell:~a} := #[]
+grow(rows:#.{label:s,cell:~a}):#.{id:z} := #[.{id := 9z} .{id := 2z}]
+closed_identity(rows:#.{id:z}):#.{id:z} := rows
+live(unit:()):#.{tag:s,id:z,ghost:?~t} :=
+    #[.{ghost := ?0, id := 3z, tag := "third"} .{tag := "first", id := 1z, ghost := ?0}]
+identity(rows:#.{id:z,ghost:?~t,tag:s}):#.{tag:s,id:z,ghost:?~t} := rows
+clear(rows:#.{tag:s,id:z,ghost:?~t}):#.{label:s,thing:~t} := #[]
+drop_all(row:.{id:z,tag:s,ghost:?~t}):b := > (.id row) 10z
+!^ =>
+    ! print "before"
+    filled := query.reshape &grow (query.from (nil ()))
+    ! print (query.run (query.reshape &closed_identity filled))
+    source := query.from (live ())
+    retained := query.reshape &identity source
+    profile := @ &query.profile retained
+    ! print (.plan profile, .rows profile, .work profile)
+    ! print (.table profile)
+    discarded := query.filter &drop_all retained
+    same_empty := query.run (query.reshape &identity discarded)
+    ! print (df.schema same_empty, # same_empty)
+    cleared := query.run (query.reshape &clear retained)
+    ! print (df.schema cleared, # cleared)
+    ! print "after"
