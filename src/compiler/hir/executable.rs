@@ -2214,18 +2214,22 @@ impl ExecutableModule {
         Ok(image)
     }
 
+    pub(crate) fn admit_complete_startup_plan(
+        ir: ExecutionIr<'_>,
+    ) -> Result<Option<ownership::StartupIsland>, Error> {
+        let Some(image) = phase_detail::lowering(|| lower::complete_startup(ir)) else {
+            return Ok(None);
+        };
+        phase_detail::verification(|| match &image.startup_claim {
+            startup::StartupClaim::ClosedData(_) => verify::module_with_closed_data(ir, &image),
+            _ => verify::module(ir, &image),
+        })?;
+        ownership::StartupIsland::checked(ir, image)
+    }
+
+    #[cfg(test)]
     pub(crate) fn admit_complete_startup(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
-        let image = phase_detail::lowering(|| lower::complete_startup(ir));
-        if let Some(image) = &image {
-            phase_detail::verification(|| match &image.startup_claim {
-                startup::StartupClaim::ClosedData(_) => verify::module_with_closed_data(ir, image),
-                _ => verify::module(ir, image),
-            })?;
-            if VerifiedStartup::claim(ir, image)?.is_none() {
-                return Ok(None);
-            }
-        }
-        Ok(image)
+        Ok(Self::admit_complete_startup_plan(ir)?.map(ownership::StartupIsland::into_image))
     }
 
     /// Compile below the HIR admission boundary. A clean decline is different

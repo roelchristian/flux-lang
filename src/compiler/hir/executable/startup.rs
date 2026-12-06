@@ -689,16 +689,13 @@ impl VerifiedStartup {
         Ok(())
     }
 
-    pub(super) fn verify_attachment(
-        &self,
-        ir: ExecutionIr<'_>,
-        image: &ExecutableModule,
-    ) -> Result<(), Error> {
-        self.verify_source(ir)?;
-        self.schedule.verify(ir)?;
-        if self.initializers != Self::image_initializers(image)
-            || self.claim != image.startup_claim
-            || !Self::check_functions(ir, image, &self.schedule, &self.initializers)?
+    /// Compare against the plan rederived by ingress for the selected region.
+    /// The fresh claim already checked the source schedule and runtime graph.
+    pub(super) fn verify_selected_plan(&self, expected: &Self) -> Result<(), Error> {
+        if !Rc::ptr_eq(&self.slots, &expected.slots)
+            || self.schedule != expected.schedule
+            || self.initializers != expected.initializers
+            || self.claim != expected.claim
         {
             return Err(diagnose(
                 Span::default(),
@@ -706,6 +703,21 @@ impl VerifiedStartup {
             ));
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn verify_attachment(
+        &self,
+        ir: ExecutionIr<'_>,
+        image: &ExecutableModule,
+    ) -> Result<(), Error> {
+        let expected = Self::claim(ir, image)?.ok_or_else(|| {
+            diagnose(
+                Span::default(),
+                "startup belongs to another executable image",
+            )
+        })?;
+        self.verify_selected_plan(&expected)
     }
 }
 
