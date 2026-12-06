@@ -1,9 +1,9 @@
-//! Compact, once-only range construction under the verified startup owner.
+//! Compact range construction for one verified immediate ArrayForm consumer.
 use super::*;
 use crate::hir_eval::{array::builder::PackedRange, resources, Domain};
 
 impl Machine<'_> {
-    pub(super) fn attempt_startup_range_form(
+    pub(super) fn attempt_packed_range_form(
         &mut self,
         eval: &mut Eval<'_>,
         at: Pc,
@@ -11,20 +11,19 @@ impl Machine<'_> {
     ) -> R<bool> {
         // The ordinary range has chunk cancellation checkpoints. Do not
         // replace them for an execution with a token, even if it is unset.
-        if !eval.vm_startup_active
-            || eval.backend != ExecutionBackend::Vm
-            || eval.controlled
-            || !resources::optimized()
-        {
+        if eval.backend != ExecutionBackend::Vm || eval.controlled || !resources::optimized() {
             return Ok(false);
         }
-        let Some(site) = self.image.code.startup_range_form(
+        let Some(site) = self.image.code.packed_range_form(
             ExecutionIr::from_prepared(eval.p),
             self.active.function,
             at,
         ) else {
             return Ok(false);
         };
+        if site.startup && !eval.vm_startup_active {
+            return Ok(false);
+        }
         let read = |reg| {
             let i = self.index(reg, range_span)?;
             let Scratch::Tracked(registers) = &self.regs else {
@@ -39,19 +38,23 @@ impl Machine<'_> {
                 .ok_or_else(|| invariant(range_span, "packed range operand not returned"))
         };
         let [lo, hi] = site.endpoints;
-        let Some(range) = PackedRange::from_values(read(lo)?, read(hi)?, Domain::Integer) else {
+        let domain = if site.element == Prim::N {
+            Domain::Natural
+        } else {
+            Domain::Integer
+        };
+        let Some(range) = PackedRange::from_values(read(lo)?, read(hi)?, domain) else {
             return Ok(false);
         };
         let Ok(len) = range.checked_len() else {
             return Ok(false);
         };
-        if len == 0 {
+        if len == 0 && site.startup {
             return Ok(false);
         }
 
-        // Range endpoints have passed their ordinary scalar guards; any
-        // interior integer is bounded by one of them and cannot close over
-        // a younger frame. The verifier allows only literal/load endpoints.
+        // Both endpoints have already passed their scalar guards. The range
+        // carries only exact values bounded by those endpoints.
         let mark = self
             .scopes
             .last_mut()
@@ -65,7 +68,11 @@ impl Machine<'_> {
         }
         self.take(lo, range_span)?;
         self.take(hi, range_span)?;
-        eval.record(Event::VmStartupNumericCall);
+        eval.record(if site.startup {
+            Event::VmStartupNumericCall
+        } else {
+            Event::VmNativeLeafCall
+        });
         eval.tick(range_span)?; // Range core dispatch
         eval.charge_work(len, range_span)?;
         let range = range.admit(len, range_span)?;
@@ -78,13 +85,19 @@ impl Machine<'_> {
             .last_mut()
             .ok_or_else(|| invariant(span, "packed form has no expression scope"))?
             .builtin = true;
-        eval.record(Event::VmStartupNumericCall);
+        eval.record(if site.startup {
+            Event::VmStartupNumericCall
+        } else {
+            Event::NucleusArrayCall
+        });
         eval.tick(span)?; // witnessed Form dispatch
         eval.tick(span)?; // Array dispatch
         let value = range.form(&dims, span)?;
         self.put(site.output, value, span)?;
         self.active.pc = site.finish;
-        eval.record(Event::VmStartupPackedRangeForm);
+        if site.startup {
+            eval.record(Event::VmStartupPackedRangeForm);
+        }
         Ok(true)
     }
 }

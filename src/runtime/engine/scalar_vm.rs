@@ -54,6 +54,7 @@ mod native_demand;
 #[cfg(all(test, not(feature = "vm-only-qualification")))]
 mod preview_startup_tests;
 mod query_demand;
+mod range_form;
 mod ready_entries;
 use ready_entries::{OwnedReadyEntry, ReadyEntries, ReadyEntry};
 mod axis_reduction_demand;
@@ -86,7 +87,6 @@ mod sort_demand;
 mod spectral_demand;
 mod staged_packed;
 mod staged_tuple;
-mod startup_range_form;
 mod stream_demand;
 mod structural_fold_demand;
 mod table_reshape_demand;
@@ -2074,8 +2074,8 @@ impl<'a> Machine<'a> {
                     }
                     if matches!(call.callee, Callee::Native(native)
                         if native.operation == CoreOp::Range
-                            && native.family == KernelFamily::StartupNumericData)
-                        && self.attempt_startup_range_form(eval, at, span)?
+                            && matches!(native.family, KernelFamily::StartupNumericData | KernelFamily::Leaf))
+                        && self.attempt_packed_range_form(eval, at, span)?
                     {
                         continue;
                     }

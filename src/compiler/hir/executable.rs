@@ -1893,7 +1893,13 @@ impl ExecutableModule {
                 (strict
                     || self.complete_callables
                     || self.general_actions() && matches!(owner, Origin::ActionBody { .. }))
-                .then(|| super::NativeKernelSite::admit_dense_form(ir, source))
+                .then(|| {
+                    super::NativeKernelSite::admit_dense_form(
+                        ir,
+                        source,
+                        strict || self.complete_callables,
+                    )
+                })
                 .flatten()
             })
             .or_else(|| match owner {
@@ -1939,8 +1945,7 @@ impl ExecutableModule {
                 if !(strict || self.complete_callables) {
                     return None;
                 }
-                let closure_variables;
-                let variables = match owner {
+                let signature = match owner {
                     Origin::Anonymous(expr) => {
                         let closure = ir.program().node(expr);
                         let ExprKind::Closure { formals, .. } = &closure.kind else {
@@ -1949,12 +1954,15 @@ impl ExecutableModule {
                         if formals.is_empty() {
                             return None;
                         }
-                        closure_variables = signature_variables(&closure.ty);
-                        &closure_variables
+                        &closure.ty
                     }
-                    _ => &owner.definition(ir.program())?.scheme.vars,
+                    _ => &owner.definition(ir.program())?.scheme.ty,
                 };
-                super::NativeKernelSite::admit_collection_template(ir, source, variables)
+                super::NativeKernelSite::admit_collection_template(
+                    ir,
+                    source,
+                    &signature_variables(signature),
+                )
             })
             .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))

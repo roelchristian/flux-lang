@@ -572,8 +572,25 @@ impl NativeKernelSite {
     ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
+        let dense_read = matches!(
+            operation,
+            CoreOp::ArrayShape | CoreOp::ArrayRavel | CoreOp::Flatten
+        );
+        let dense_lookup = operation == CoreOp::Lookup
+            && call.lift().is_none()
+            && call.schema().is_none()
+            && call.source_operation_matches(ir)
+            && matches!(call.operands(), [coords, input] if dense_lookup_signature(
+                &ir.program().node(*coords).ty, &ir.program().node(*input).ty, call.result(),
+            ));
         if variables.is_empty()
-            || !(operation == CoreOp::Count
+            || !(dense_read
+                || dense_lookup
+                || operation == CoreOp::Count
+                || matches!(
+                    operation,
+                    CoreOp::ArrayForm | CoreOp::ArrayStack | CoreOp::ArrayAxes
+                )
                 || operation.callback_free_sequence_product()
                 || operation.callback_free_indexed_sequence()
                 || operation.callback_free_context_value())
@@ -586,7 +603,13 @@ impl NativeKernelSite {
         {
             return None;
         }
-        let mut site = Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality)?;
+        let mut site = if dense_read {
+            Self::dense_read(ir, origin, true, true)
+        } else if operation == CoreOp::ArrayForm {
+            Self::dense_form(ir, origin, true, true)
+        } else {
+            Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality)
+        }?;
         site.family = KernelFamily::CollectionTemplate;
         Some(site)
     }
@@ -1007,6 +1030,24 @@ impl NativeKernelSite {
     ) -> bool {
         if operation == CoreOp::Count {
             Self::leaf_signature_domain(operation, inputs, output, false)
+        } else if operation == CoreOp::Lookup {
+            output.find_map(Type::variable_id).is_none()
+                && matches!(inputs, [coords, input] if dense_lookup_signature(coords, input, output))
+        } else if matches!(
+            operation,
+            CoreOp::ArrayShape | CoreOp::ArrayRavel | CoreOp::Flatten
+        ) {
+            matches!(inputs, [input] if input.array_element().is_some_and(|element| {
+                element.find_map(Type::variable_id).is_none()
+                    && dense_read_signature(operation, element, output)
+            }))
+        } else if operation == CoreOp::ArrayForm {
+            matches!(inputs, [dims, items] if form_signature(dims, items, output, true, false))
+        } else if matches!(operation, CoreOp::ArrayStack | CoreOp::ArrayAxes) {
+            std::iter::once(output)
+                .chain(inputs.iter().copied())
+                .all(|ty| ty.find_map(Type::variable_id).is_none())
+                && super::validate::checked_tensor_signature(operation, inputs, output)
         } else if operation.callback_free_indexed_sequence() {
             indexed_sequence_signature(operation, inputs, output)
         } else if operation.callback_free_sequence_product() {
@@ -1062,7 +1103,9 @@ impl NativeKernelSite {
         let ty = |id| &ir.program().node(id).ty;
         let primitive = |ty: &Type| matches!(ty, Type::Prim(_));
         let valid = match (operation, call.operands()) {
-            (CoreOp::ArrayForm, [dims, items]) => closed_sequence_form(ir, &call, *dims, *items),
+            (CoreOp::ArrayForm, [dims, items]) => {
+                closed_form(ir, &call, *dims, *items, false, false)
+            }
             (CoreOp::TableFrom, [cols]) => match (ty(*cols), &node.ty) {
                 (Type::Record(input), Type::Table(output)) => match output.as_ref() {
                     Type::Record(output)
@@ -1095,9 +1138,22 @@ impl NativeKernelSite {
     }
 
     /// Ordinary ArrayForm after both checked operands finish. The executable
-    /// verifier proves the owner and operand order. Form-range has its own
-    /// pre-operand schedule.
-    pub(crate) fn admit_dense_form(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+    /// verifier proves the owner and operand order. The packed range handoff
+    /// also verifies that the range result has just this one consumer.
+    pub(crate) fn admit_dense_form(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        complete: bool,
+    ) -> Option<Self> {
+        Self::dense_form(ir, origin, complete, false)
+    }
+
+    fn dense_form(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        complete: bool,
+        template: bool,
+    ) -> Option<Self> {
         use crate::builtins::{Availability, Effect};
         use crate::core::semantics::CallbackBehavior;
 
@@ -1116,7 +1172,7 @@ impl NativeKernelSite {
             && call.schema().is_none()
             && call.source.callee_type.is_none()
             && call.result() == &call.source.ty
-            && closed_sequence_form(ir, &call, dims, items)
+            && closed_form(ir, &call, dims, items, complete, template)
             && matches!(&call.source.evidence, Some(Operation::Builtin(name))
                 if crate::builtins::lookup(name).and_then(|entry| entry.op)
                     == Some(CoreOp::ArrayForm))
@@ -1136,6 +1192,15 @@ impl NativeKernelSite {
         origin: ExprId,
         complete: bool,
     ) -> Option<Self> {
+        Self::dense_read(ir, origin, complete, false)
+    }
+
+    fn dense_read(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        complete: bool,
+        template: bool,
+    ) -> Option<Self> {
         use crate::builtins::{Availability, Effect};
 
         let call = ir.kernel_call(origin)?;
@@ -1148,20 +1213,10 @@ impl NativeKernelSite {
         if !(matches!(element, Type::Prim(_))
             || complete
                 && super::executable::value_transport_type(element)
-                && element.find_map(Type::variable_id).is_none())
+                && (template || element.find_map(Type::variable_id).is_none()))
         {
             return None;
         }
-        let result_matches = match (operation, call.result()) {
-            (CoreOp::ArrayShape, Type::Seq(item)) => **item == Type::Prim(Prim::N),
-            (CoreOp::Flatten, Type::Seq(item)) => item.as_ref() == element,
-            // The existing ordered kernel owns the last-axis/rank guard,
-            // exact shape of the result, work and numerical failures.
-            (CoreOp::Sum, output) => {
-                *element == Type::Prim(Prim::R) && output.array_element() == Some(element)
-            }
-            _ => false,
-        };
         let spec = crate::builtins::for_operation(operation)?;
         // These exact dense branches never call Flux code. In particular
         // Flatten and Sum dispatch by admitted type, not a runtime tag.
@@ -1172,7 +1227,8 @@ impl NativeKernelSite {
             && call.schema().is_none()
             && call.source.callee_type.is_none()
             && call.result() == &call.source.ty
-            && result_matches
+            && (operation != CoreOp::ArrayRavel || complete)
+            && dense_read_signature(operation, element, call.result())
             && matches!(&call.source.evidence, Some(Operation::Builtin(name))
                 if name == spec.canonical))
         .then_some(Self {
@@ -1410,6 +1466,23 @@ impl NativeKernelSite {
     }
 }
 
+fn dense_read_signature(operation: CoreOp, element: &Type, output: &Type) -> bool {
+    match (operation, output) {
+        (CoreOp::ArrayShape, Type::Seq(item)) => **item == Type::Prim(Prim::N),
+        (CoreOp::Flatten | CoreOp::ArrayRavel, Type::Seq(item)) => item.as_ref() == element,
+        // The ordered kernel checks rank, extent and numerical failures.
+        (CoreOp::Sum, output) => {
+            *element == Type::Prim(Prim::R) && output.array_element() == Some(element)
+        }
+        _ => false,
+    }
+}
+
+fn dense_lookup_signature(coords: &Type, input: &Type, output: &Type) -> bool {
+    matches!(coords, Type::Seq(index) if **index == Type::Prim(Prim::N))
+        && matches!(output, Type::Optional(item) if input.array_element() == Some(item.as_ref()))
+}
+
 fn indexed_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
     use super::executable::equivalent_type;
 
@@ -1464,25 +1537,49 @@ fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -
     }
 }
 
-/// Shape and strict input are separately evaluated before this ordinary
-/// kernel checks their volume agreement. A directly authored Range instead
-/// has its own pre-operand optimization, not a compatible constructor site.
-fn closed_sequence_form(
+/// Shape and input are evaluated separately before their volume check.
+/// Complete images can lower a direct range through the ordinary kernel or
+/// use the independently verified packed handoff.
+fn closed_form(
     ir: ExecutionIr<'_>,
     call: &KernelCallDescriptor<'_>,
     dims: ExprId,
     items: ExprId,
+    complete: bool,
+    template: bool,
 ) -> bool {
     let p = ir.program();
-    matches!(&p.node(dims).ty, Type::Seq(item) if **item == Type::Prim(Prim::N))
-        && matches!(&p.node(items).ty, Type::Seq(item)
-            if super::executable::value_transport_type(item)
-                && item.find_map(Type::variable_id).is_none()
-                && call.source.ty.array_element() == Some(item))
-        && !matches!(
+    form_signature(
+        &p.node(dims).ty,
+        &p.node(items).ty,
+        &call.source.ty,
+        complete,
+        template,
+    ) && (complete
+        || !matches!(
             p.node(items).kind,
             ExprKind::Call(Target::Builtin(CoreOp::Range), _)
-        )
+        ))
+}
+
+fn form_signature(
+    dims: &Type,
+    items: &Type,
+    output: &Type,
+    complete: bool,
+    template: bool,
+) -> bool {
+    let item = match items {
+        Type::Seq(item) => Some(item.as_ref()),
+        dense if complete => dense.array_element(),
+        _ => None,
+    };
+    matches!(dims, Type::Seq(item) if **item == Type::Prim(Prim::N))
+        && item.is_some_and(|item| {
+            super::executable::value_transport_type(item)
+                && (template || item.find_map(Type::variable_id).is_none())
+                && output.array_element() == Some(item)
+        })
 }
 
 /// The fixed linear-algebra witness also checks the typed result and nominal

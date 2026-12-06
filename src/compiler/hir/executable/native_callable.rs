@@ -77,6 +77,9 @@ impl NativeCallableContract {
             return None;
         }
         let passive_signature = match operation {
+            CoreOp::Flatten => Some(
+                super::super::kernel_call::tabular_transport::flatten_signature(inputs[0], output),
+            ),
             CoreOp::Take | CoreOp::Drop | CoreOp::Slice => Some(
                 super::super::kernel_call::tabular_transport::window_signature(
                     operation, &inputs, output,

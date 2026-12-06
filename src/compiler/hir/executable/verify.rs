@@ -2170,7 +2170,7 @@ impl<'a> Verify<'a> {
                         && MapSite::admit_with_witness(
                             self.source,
                             id,
-                            self.strict_action_claims,
+                            self.strict_action_claims || self.image.complete_callables,
                         ) == Some(actual) =>
                     {
                         false

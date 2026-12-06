@@ -215,11 +215,12 @@ pub(super) fn initializer_kernel(
                     NativeKernelSite::admit_dense_negate(ir, id)
                         .or_else(|| NativeKernelSite::admit_dense_binary(ir, id))
                         .or_else(|| NativeKernelSite::admit_lifted_primitive(ir, id))
-                        .or_else(|| NativeKernelSite::admit_dense_read(ir, id, true))
                         .or_else(|| {
                             NativeKernelSite::admit(ir, id)
                                 .filter(|site| site.family == KernelFamily::Dense)
                         })
+                        .or_else(|| NativeKernelSite::admit_dense_read(ir, id, true))
+                        .or_else(|| NativeKernelSite::admit_dense_form(ir, id, true))
                 })
                 .flatten()
         })

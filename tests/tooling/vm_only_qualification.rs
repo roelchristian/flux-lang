@@ -706,19 +706,25 @@ fn vm_only_qualification_owns_nominal_file_actions() {
 }
 
 #[test]
-fn vm_only_qualification_owns_pointwise_math_and_dense_views() {
+fn vm_only_qualification_owns_dense_math_and_composition() {
     let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let examples: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../examples/manifest.json")).unwrap();
     for entry in [
         "examples/basics/collections.flx",
+        "examples/mathematics/array-calculus.flx",
         "examples/mathematics/axis-reduction.flx",
+        "examples/mathematics/batched/demo.flx",
+        "examples/mathematics/complex.flx",
         "examples/mathematics/dense-views.flx",
         "examples/mathematics/diagonal-geometry.flx",
+        "examples/mathematics/linear-systems.flx",
         "examples/mathematics/matrix-products.flx",
         "examples/mathematics/multidimensional-math.flx",
         "examples/mathematics/numerical-plans.flx",
         "examples/mathematics/tensor.flx",
+        "examples/tacit/modifiers.flx",
+        "examples/tacit/windows.flx",
     ] {
         let expected = examples
             .iter()
