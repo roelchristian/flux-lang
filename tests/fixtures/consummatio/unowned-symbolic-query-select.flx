@@ -1,0 +1,18 @@
+<< df
+<< query
+cells(ignored:n):[.{note:s,payload:~t}] := []
+convert:[.{note:s,payload:~t}] -> #.{note:s,payload:~t} := & #:
+ready := @ convert (cells 2n)
+alias := ready
+
+source := &query.from
+terminal := &query.run
+original := @ source alias
+kept := query.limit 5n original
+published := @ terminal kept
+!^ =>
+    ! print "before"
+    ! print (df.schema published, # published)
+    ! print "selected"
+    ! print (df.schema (@ terminal (query.select (\row -> .{text := .note row}) (query.limit 0n kept))))
+    ! print "after"

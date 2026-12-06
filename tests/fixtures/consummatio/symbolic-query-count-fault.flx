@@ -1,0 +1,24 @@
+<< df
+<< query
+empty(ignored:n):#.{note:s, payload:~t} := #[]
+
+seed(unit:()):!(n^ioerr) := !^ =>
+    ! print "seed"
+    7n
+cap(value:n, flag:b):n := ? =>
+    flag : ?! ?0
+    _ : value
+divisor(value:n, flag:b):n := ? =>
+    flag : // value 0n
+    _ : value
+source := &query.from
+terminal := &query.run
+!^ =>
+    ! print "before"
+    number := ^? ! (seed ())
+    plan := @ source (empty (divisor number 0b))
+    result := @ terminal (query.limit (cap number 0b) (query.limit 2n plan))
+    ! print (df.schema result, @ & # result)
+    ! print "selected"
+    ! print (df.schema (@ terminal (query.limit (cap number 1b) (@ source (empty (divisor number 1b))))))
+    ! print "after"

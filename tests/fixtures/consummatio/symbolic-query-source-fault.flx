@@ -1,0 +1,15 @@
+<< df
+<< query
+empty(ignored:n):#.{note:s, payload:~t} := #[]
+
+count_source(unit:()):!(n^ioerr) := !^ =>
+    ! print "count"
+    4n
+table_source(unit:()):!(n^ioerr) := !^ =>
+    ! print "source"
+    // 1n 0n
+!^ =>
+    ! print "before"
+    result := @ &query.run (query.limit (^? ! (count_source ())) (@ &query.from (empty (^? ! (table_source ())))))
+    ! print (df.schema result, # result)
+    ! print "after"

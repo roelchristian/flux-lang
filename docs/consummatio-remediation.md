@@ -547,11 +547,17 @@ query is constructed, and the predicate runs at demand.
 
 Exact empty-row constructors and `#:` with checked empty carriers can
 produce named or positional tables with unresolved column types. The
-VM verifies the original layout before returning the table. First-class
-Schema, Describe, and Count can read that layout through immutable
+VM verifies the original layout before returning the table. An exact
+empty sequence from a named producer supports direct `#:` and an
+explicitly typed `& #:` reference. The application uses the authored
+contextual field order for both empty and live inputs. First-class
+Schema, Describe, and Count can read the layout through immutable
 aliases. A checked `query.from` over the empty table can be passed to
-`query.run`. The ordinary query cursor still charges for the source
-and the terminal, and returns the same empty table.
+`query.run` through exact `query.limit` stages. Stored `&query.from` and
+`&query.run` references follow the same source proof at application.
+The query cursor charges for each authored stage and preserves the live
+schema. Plan construction keeps the normal nesting limit and operand
+fault order.
 
 Exact named and positional row constructors and `#:` can also retain
 an unresolved Optional payload type in a nonempty table. The verifier
