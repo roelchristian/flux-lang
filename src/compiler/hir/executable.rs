@@ -6,7 +6,7 @@ mod constructor_evidence;
 mod empty_query;
 pub(crate) use empty_query::{
     EmptyQueryApplication, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryMapper,
-    EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryTupleLimit, ReshapeOutput,
+    EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryTupleLimit, QueryTableClass,
 };
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;

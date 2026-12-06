@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     hir::executable::{
         equivalent_type, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryPlan,
-        ReshapeOutput, TableValueKind,
+        QueryTableClass, TableValueKind,
     },
     types::Prim,
 };
@@ -23,18 +23,14 @@ enum Protocol {
     Distinct,
     GenericUnary,
     GenericGraph,
-    EmptyUnary,
-    AbsentUnary,
-    EmptyReshape,
-    AbsentReshape,
-    ClosedReshape,
+    SymbolicUnary,
 }
 
 impl Protocol {
     fn generic(self) -> bool {
         matches!(
             self,
-            Self::GenericUnary | Self::GenericGraph | Self::EmptyUnary | Self::AbsentUnary
+            Self::GenericUnary | Self::GenericGraph | Self::SymbolicUnary
         )
     }
 }
@@ -47,6 +43,35 @@ pub(in crate::hir_eval) struct Ticket {
     owned_extent: Option<NonZeroUsize>,
     owned_values: NonZeroUsize,
     protocol: Protocol,
+}
+
+#[derive(Clone, Copy)]
+enum SymbolicStage {
+    Limit,
+    Rows(QueryTableClass),
+    Reshape(QueryTableClass),
+}
+
+/// Ordered execution tags derived while proving the live unary spine. They
+/// fit in bounded stack storage until `open` seeds the ordinary cursor.
+pub(in crate::hir_eval) struct SymbolicTicket {
+    ticket: Ticket,
+    stages: [SymbolicStage; resources::DEPTH_CEILING as usize],
+}
+
+pub(super) struct VerifiedReshape {
+    owner: Child,
+    output: QueryTableClass,
+}
+
+impl VerifiedReshape {
+    pub(super) fn owner(&self) -> &Child {
+        &self.owner
+    }
+
+    pub(super) fn output(&self) -> QueryTableClass {
+        self.output
+    }
 }
 
 impl Ticket {
@@ -133,9 +158,9 @@ impl Ticket {
         })
     }
 
-    /// A verified empty Source may retain ordinary variables. Recheck the
-    /// unary plan and its row mappers or whole-table barrier before demand.
-    pub(in crate::hir_eval) fn prepare_empty_plan(
+    /// Recheck every stage from the terminal to the exact symbolic Source.
+    /// Class changes are admitted only at their checked callback or zero Limit.
+    pub(in crate::hir_eval) fn prepare_symbolic_plan(
         input: &Rc<Query>,
         row: &Type,
         authored_row: &Type,
@@ -143,56 +168,82 @@ impl Ticket {
         proof: EmptyQueryPlan,
         program: &crate::hir::HirProgram,
         link: impl Fn(crate::hir::ExprId) -> Option<EmptyQueryCallbackStage>,
-    ) -> Option<Self> {
+    ) -> Option<SymbolicTicket> {
         use crate::hir::executable::signature_instance_in;
 
         let depth = proof.depth;
         let extent = NonZeroUsize::new(depth)?;
-        let checked_link = |origin| link(origin).filter(|stage| stage.origin == origin);
-        let mut callback = match proof.last_callback {
-            Some(origin) => Some(checked_link(origin)?),
-            None => None,
-        };
         let same_row = |left: &Type, right: &Type| {
             signature_instance_in(Some(program), left, right)
                 && signature_instance_in(Some(program), right, left)
         };
-        if proof.source_kind != TableValueKind::Empty
-            || usize::from(input.depth) != depth
+        if usize::from(input.depth) != depth
             || input.depth > resources::limits().max_depth
+            || depth > usize::from(resources::DEPTH_CEILING)
             || !same_row(row, &input.row)
         {
             return None;
         }
+        let source_class = QueryTableClass::from(proof.source_kind);
+        let checked_link = |origin| link(origin).filter(|stage| stage.origin == origin);
+        let mut pending = match proof.last_callback {
+            Some(origin) => Some(checked_link(origin).filter(|stage| stage.depth <= depth)?),
+            None => None,
+        };
+        let mut output_class = proof.output_class;
+        let mut zero_limit = proof.zero_limit_depth;
+        let mut stages = [SymbolicStage::Limit; resources::DEPTH_CEILING as usize];
         let mut node = input;
-        let mut protocol = Protocol::EmptyUnary;
         for remaining in (2..=depth).rev() {
-            let child = if let Some(stage) = callback.filter(|stage| stage.depth == remaining) {
-                callback = match stage.previous {
-                    Some(previous) => {
-                        Some(checked_link(previous).filter(|prior| prior.depth < remaining)?)
+            if output_class == QueryTableClass::Closed && !closed_row(&node.row) {
+                return None;
+            }
+            let child = if let Some(stage) = pending.filter(|stage| stage.depth == remaining) {
+                if zero_limit.is_some() || stage.output_class != output_class {
+                    return None;
+                }
+                let (child, execution) = match stage.source {
+                    EmptyQueryCallbackSource::Reshape => {
+                        if stage.input_class != QueryTableClass::Empty {
+                            return None;
+                        }
+                        (
+                            checked_symbolic_reshape(node, stage, program, same_row)?,
+                            SymbolicStage::Reshape(stage.output_class),
+                        )
+                    }
+                    _ => (
+                        checked_symbolic_mapper(node, stage, program, same_row)?,
+                        SymbolicStage::Rows(stage.input_class),
+                    ),
+                };
+                stages[remaining - 1] = execution;
+                pending = match stage.previous {
+                    Some(origin) => {
+                        Some(checked_link(origin).filter(|prior| prior.depth < remaining)?)
                     }
                     None => None,
                 };
-                if let EmptyQueryCallbackSource::Reshape(output) = stage.source {
-                    if proof.last_callback != Some(stage.origin) || callback.is_some() {
-                        return None;
-                    }
-                    protocol = match output {
-                        ReshapeOutput::Empty => Protocol::EmptyReshape,
-                        ReshapeOutput::AbsentOptionals => Protocol::AbsentReshape,
-                        ReshapeOutput::Closed => Protocol::ClosedReshape,
-                    };
-                    checked_empty_reshape(node, stage, program, same_row, output)?
-                } else {
-                    checked_empty_mapper(node, stage, program, same_row)?
-                }
+                output_class = stage.input_class;
+                zero_limit = stage.zero_limit_depth;
+                child
             } else {
-                let Plan::Limit(_, child) = &node.kind else {
+                let Plan::Limit(count, child) = &node.kind else {
                     return None;
                 };
                 if !same_row(&node.row, &child.row) || !Rc::ptr_eq(node.schema(), child.schema()) {
                     return None;
+                }
+                if zero_limit.is_some_and(|depth| depth.get() == remaining) {
+                    let upstream = pending.map_or(source_class, |stage| stage.output_class);
+                    if output_class != QueryTableClass::Empty
+                        || upstream == QueryTableClass::Empty
+                        || crate::hir_eval::exact_index(count) != Ok(0)
+                    {
+                        return None;
+                    }
+                    output_class = upstream;
+                    zero_limit = None;
                 }
                 child
             };
@@ -204,77 +255,25 @@ impl Ticket {
         let Plan::Source(table) = &node.kind else {
             return None;
         };
-        (callback.is_none()
+        (pending.is_none()
+            && zero_limit.is_none()
+            && output_class == source_class
             && node.span == source_span
             && Rc::ptr_eq(table.schema(), node.schema())
             && signature_instance_in(Some(program), authored_row, &node.row)
-            && table.matches_empty_schema(program, &node.row))
-        .then(|| Self {
-            input: input.clone(),
-            owned_extent: Some(extent),
-            owned_values: NonZeroUsize::MIN,
-            protocol,
-        })
-    }
-
-    /// One verified Filter or closed-output Select can inspect live rows.
-    /// Only absent Optional cells may carry unresolved input types.
-    pub(in crate::hir_eval) fn prepare_absent_row_plan(
-        input: &Rc<Query>,
-        row: &Type,
-        authored_row: &Type,
-        source_span: Span,
-        proof: EmptyQueryPlan,
-        program: &crate::hir::HirProgram,
-        link: impl Fn(crate::hir::ExprId) -> Option<EmptyQueryCallbackStage>,
-    ) -> Option<Self> {
-        use crate::hir::executable::{
-            signature_instance_in, EmptyQueryCallbackSource, EmptyQueryMapper,
-        };
-
-        let origin = proof.last_callback?;
-        let stage = link(origin)?;
-        let same_row = |left: &Type, right: &Type| {
-            signature_instance_in(Some(program), left, right)
-                && signature_instance_in(Some(program), right, left)
-        };
-        if proof.source_kind != TableValueKind::AbsentOptionals
-            || proof.depth != 2
-            || input.depth != 2
-            || input.depth > resources::limits().max_depth
-            || stage.origin != origin
-            || stage.depth != 2
-            || stage.previous.is_some()
-            || stage.source != EmptyQueryCallbackSource::Direct
-            || !same_row(row, &input.row)
-        {
-            return None;
-        }
-        match &input.kind {
-            Plan::Filter(..) if matches!(stage.mapper, EmptyQueryMapper::User(_)) => {}
-            Plan::Project(..)
-                if input.row.find_map(Type::variable_id).is_none()
-                    && program
-                        .instance_schema(&Type::Table(Box::new(input.row.clone())))
-                        .as_deref()
-                        == Some(input.schema().as_ref()) => {}
-            _ => return None,
-        }
-        let source = checked_empty_mapper(input, stage, program, same_row)?;
-        let Plan::Source(table) = &source.kind else {
-            return None;
-        };
-        (source.depth == 1
-            && source.span == source_span
-            && Rc::ptr_eq(table.schema(), source.schema())
-            && signature_instance_in(Some(program), authored_row, &source.row)
-            && table.matches_schema_instance(program, &source.row)
-            && table.matches_absent_optionals(authored_row))
-        .then(|| Self {
-            input: input.clone(),
-            owned_extent: NonZeroUsize::new(2),
-            owned_values: NonZeroUsize::MIN,
-            protocol: Protocol::AbsentUnary,
+            && table.matches_schema_instance(program, &node.row)
+            && match proof.source_kind {
+                TableValueKind::Empty => table.len() == 0,
+                TableValueKind::AbsentOptionals => table.matches_absent_optionals(authored_row),
+            })
+        .then(|| SymbolicTicket {
+            ticket: Self {
+                input: input.clone(),
+                owned_extent: Some(extent),
+                owned_values: NonZeroUsize::MIN,
+                protocol: Protocol::SymbolicUnary,
+            },
+            stages,
         })
     }
 
@@ -323,12 +322,68 @@ impl Ticket {
     }
 }
 
-fn checked_empty_reshape<'a>(
+impl SymbolicTicket {
+    pub(in crate::hir_eval) fn open(self, span: Span) -> R<Cursor> {
+        self.open_with_policy(span, false)
+    }
+
+    pub(in crate::hir_eval) fn open_compact_owned(self, span: Span) -> R<Cursor> {
+        self.open_with_policy(span, true)
+    }
+
+    fn open_with_policy(self, span: Span, compact: bool) -> R<Cursor> {
+        let Self { ticket, stages } = self;
+        let mut cursor = if compact {
+            ticket.open_compact_owned(span)?
+        } else {
+            ticket.open(span)?
+        };
+        let Some(Visit::Enter(mut node)) = cursor.tasks.pop() else {
+            return Err(invariant(span, "symbolic query lost its initial cursor"));
+        };
+        loop {
+            if matches!(node.kind, Plan::Source(_)) {
+                cursor.tasks.push(Visit::Enter(node));
+                return Ok(cursor);
+            }
+            if resources::optimized() {
+                if let Plan::Filter(_, project) = &node.kind {
+                    if let Plan::Project(_, source) = &project.kind {
+                        let SymbolicStage::Rows(input) = stages[usize::from(project.depth) - 1]
+                        else {
+                            return Err(invariant(node.span, "symbolic query lost its projection"));
+                        };
+                        cursor.tasks.push(Visit::SymbolicFilterProject {
+                            filter: node.clone(),
+                            project_input: input,
+                        });
+                        node = source.clone();
+                        continue;
+                    }
+                }
+            }
+            let [Some(child), None] = node.kind.children() else {
+                return Err(invariant(node.span, "symbolic query lost its unary input"));
+            };
+            let execution = stages[usize::from(node.depth) - 1];
+            cursor
+                .tasks
+                .push(Visit::Execute(node.clone(), Some(execution)));
+            node = child.clone();
+        }
+    }
+}
+
+fn closed_row(row: &Type) -> bool {
+    row.find_map(Type::variable_id).is_none()
+        && row.find_map(Type::constructor_variable_id).is_none()
+}
+
+fn checked_symbolic_reshape<'a>(
     node: &'a Query,
     stage: EmptyQueryCallbackStage,
     program: &crate::hir::HirProgram,
     same_row: impl Fn(&Type, &Type) -> bool,
-    extent: ReshapeOutput,
 ) -> Option<&'a Child> {
     use crate::hir::{executable::signature_instance_in, ExecutionIr};
     use crate::hir_eval::value::Function;
@@ -363,7 +418,7 @@ fn checked_empty_reshape<'a>(
         && same_row(before, &child.row)
         && same_row(after, &node.row)
         && schema_matches_row(program, &node.row, node.schema())
-        && (extent != ReshapeOutput::Closed || after.find_map(Type::variable_id).is_none())
+        && (stage.output_class != QueryTableClass::Closed || closed_row(after))
         && signature_instance_in(Some(program), &program.node(*argument).ty, &mapper.ty)
         && function.bound.is_none()
         && descriptor.body == body
@@ -371,7 +426,7 @@ fn checked_empty_reshape<'a>(
     .then_some(child)
 }
 
-fn checked_empty_mapper<'a>(
+fn checked_symbolic_mapper<'a>(
     node: &'a Query,
     stage: EmptyQueryCallbackStage,
     program: &crate::hir::HirProgram,
@@ -411,7 +466,7 @@ fn checked_empty_mapper<'a>(
             };
             (operation, *callback)
         }
-        EmptyQueryCallbackSource::Reshape(_) => return None,
+        EmptyQueryCallbackSource::Reshape => return None,
     };
     let (mapper, child) = match (&node.kind, operation) {
         (Plan::Project(mapper, child), CoreOp::QuerySelect)
@@ -430,8 +485,18 @@ fn checked_empty_mapper<'a>(
         return None;
     };
     let output_matches = match operation {
-        CoreOp::QuerySelect => same_row(output, &node.row),
-        CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
+        CoreOp::QuerySelect => {
+            let class = match stage.input_class {
+                QueryTableClass::Empty => QueryTableClass::Empty,
+                _ => QueryTableClass::Closed,
+            };
+            same_row(output, &node.row)
+                && stage.output_class == class
+                && (class != QueryTableClass::Closed || closed_row(output))
+        }
+        CoreOp::QueryFilter => {
+            **output == Type::Prim(Prim::B) && stage.input_class == stage.output_class
+        }
         _ => false,
     };
     let fits = |declared, actual| signature_instance_in(Some(program), declared, actual);
@@ -682,9 +747,24 @@ fn admit(mut node: &Query, check: &mut CallbackProof<'_>, distinct: bool) -> Opt
 
 enum Visit {
     Enter(Child),
+    Execute(Child, Option<SymbolicStage>),
+    FilterProject {
+        filter: Child,
+        project: Child,
+    },
+    SymbolicFilterProject {
+        filter: Child,
+        project_input: QueryTableClass,
+    },
+}
+
+#[allow(dead_code)]
+enum OriginalVisitLayout {
+    Enter(Child),
     Execute(Child),
     FilterProject { filter: Child, project: Child },
 }
+const _: () = assert!(std::mem::size_of::<Visit>() == std::mem::size_of::<OriginalVisitLayout>());
 
 pub(in crate::hir_eval) struct Cursor {
     tasks: Vec<Visit>,
@@ -797,15 +877,18 @@ impl RowResume {
             |child: Option<&Child>| child.is_some_and(|child| Rc::ptr_eq(child, &self.owner));
         let matching_parent = match self.cursor.tasks.as_slice() {
             [] => true,
-            [.., Visit::Execute(parent)] => {
+            [.., Visit::Execute(parent, _)] => {
                 let [left, right] = parent.kind.children();
                 owns(right.or(left))
             }
-            [.., Visit::Execute(parent), Visit::Enter(right)] => {
+            [.., Visit::Execute(parent, _), Visit::Enter(right)] => {
                 let [left, expected] = parent.kind.children();
                 owns(left) && expected.is_some_and(|child| Rc::ptr_eq(child, right))
             }
             [.., Visit::FilterProject { project, .. }] => owns(project.kind.children()[0]),
+            [.., Visit::SymbolicFilterProject { filter, .. }] => {
+                owns(filter.kind.children()[0].and_then(|project| project.kind.children()[0]))
+            }
             _ => false,
         };
         if !self.cursor.owned
@@ -883,7 +966,7 @@ impl Cursor {
                     }
                     match node.kind.children() {
                         [Some(left), right] => {
-                            self.tasks.push(Visit::Execute(node.clone()));
+                            self.tasks.push(Visit::Execute(node.clone(), None));
                             if let Some(right) = right {
                                 self.tasks.push(Visit::Enter(right.clone()));
                             }
@@ -899,37 +982,23 @@ impl Cursor {
                     }
                 }
                 Visit::FilterProject { filter, project } => {
-                    let value = self.values.pop().expect("checked query projection input");
-                    let (Plan::Project(mapper, _), Plan::Filter(predicate, _)) =
-                        (&project.kind, &filter.kind)
-                    else {
-                        unreachable!("checked query pushdown")
-                    };
-                    if let V::Table(table) = &value {
-                        if let Some(fast) = column::push_filter(
-                            eval,
-                            table,
-                            &mapper.callback,
-                            project.schema(),
-                            &predicate.callback,
-                            filter.span,
-                        ) {
-                            self.values.push(fast?);
-                            continue;
-                        }
-                    }
-                    // Resume ordinary stages without repeating the child.
-                    if self.owned {
-                        self.values.push(value);
-                        self.tasks.push(Visit::Execute(filter));
-                        self.tasks.push(Visit::Execute(project));
-                        continue;
-                    }
-                    let projected = project.evaluate_stage(eval, value, None)?;
-                    self.values
-                        .push(filter.evaluate_stage(eval, projected, None)?);
+                    self.filter_project(eval, filter, project, None)?;
                 }
-                Visit::Execute(node) => {
+                Visit::SymbolicFilterProject {
+                    filter,
+                    project_input,
+                } => {
+                    let Plan::Filter(_, project) = &filter.kind else {
+                        return Err(invariant(filter.span, "symbolic query lost its filter"));
+                    };
+                    self.filter_project(
+                        eval,
+                        filter.clone(),
+                        project.clone(),
+                        Some(project_input),
+                    )?;
+                }
+                Visit::Execute(node, symbolic) => {
                     let right = node.kind.children()[1].map(|_| self.pop());
                     let left = self.pop();
                     if self.owned
@@ -953,10 +1022,9 @@ impl Cursor {
                         let V::Table(table) = &left else {
                             return Err(invariant(node.span, "query row stage lost its table"));
                         };
-                        let matching_input = match self.protocol {
-                            Protocol::EmptyUnary => table.matches_empty_schema(eval.p, &child.row),
-                            Protocol::AbsentUnary => {
-                                table.matches_schema_instance(eval.p, &child.row)
+                        let matching_input = match symbolic {
+                            Some(SymbolicStage::Rows(input)) => {
+                                matching_symbolic_input(eval, table, &child.row, input)
                             }
                             _ => schema_matches_row(eval.p, &child.row, table.schema().as_ref()),
                         };
@@ -994,13 +1062,19 @@ impl Cursor {
                         }));
                     }
                     if matches!(node.kind, Plan::Reshape(..) | Plan::Window(..)) {
-                        let reshape = match self.protocol {
-                            Protocol::EmptyReshape => Some(ReshapeOutput::Empty),
-                            Protocol::AbsentReshape => Some(ReshapeOutput::AbsentOptionals),
-                            Protocol::ClosedReshape => Some(ReshapeOutput::Closed),
-                            _ => None,
+                        let (call, returned) = match symbolic {
+                            Some(SymbolicStage::Reshape(output)) => {
+                                Demand::prepare_verified_reshape(
+                                    VerifiedReshape {
+                                        owner: node,
+                                        output,
+                                    },
+                                    left,
+                                    eval,
+                                )?
+                            }
+                            _ => Demand::prepare(node, left, eval)?,
                         };
-                        let (call, returned) = Demand::prepare(node, left, eval, reshape)?;
                         return Ok(Step::Call(
                             call,
                             Pending {
@@ -1026,8 +1100,79 @@ impl Cursor {
         Ok(Step::Done(self.pop()))
     }
 
+    fn filter_project(
+        &mut self,
+        eval: &mut Eval<'_>,
+        filter: Child,
+        project: Child,
+        symbolic: Option<QueryTableClass>,
+    ) -> R<()> {
+        let value = self.pop();
+        let (Plan::Project(mapper, child), Plan::Filter(predicate, _)) =
+            (&project.kind, &filter.kind)
+        else {
+            return Err(invariant(
+                filter.span,
+                "query lost its filter and projection pair",
+            ));
+        };
+        if let V::Table(table) = &value {
+            if symbolic
+                .is_some_and(|input| !matching_symbolic_input(eval, table, &child.row, input))
+            {
+                return Err(invariant(
+                    project.span,
+                    "symbolic projection received a foreign input",
+                ));
+            }
+            if let Some(fast) = column::push_filter(
+                eval,
+                table,
+                &mapper.callback,
+                project.schema(),
+                &predicate.callback,
+                filter.span,
+            ) {
+                self.values.push(fast?);
+                return Ok(());
+            }
+        }
+        if self.owned {
+            // Resume ordinary stages without repeating the child.
+            let filter_input = symbolic.map(|class| {
+                SymbolicStage::Rows(if class == QueryTableClass::Empty {
+                    QueryTableClass::Empty
+                } else {
+                    QueryTableClass::Closed
+                })
+            });
+            self.values.push(value);
+            self.tasks.push(Visit::Execute(filter, filter_input));
+            self.tasks
+                .push(Visit::Execute(project, symbolic.map(SymbolicStage::Rows)));
+        } else {
+            let projected = project.evaluate_stage(eval, value, None)?;
+            self.values
+                .push(filter.evaluate_stage(eval, projected, None)?);
+        }
+        Ok(())
+    }
+
     fn pop(&mut self) -> V {
         self.values.pop().expect("checked query stack balance")
+    }
+}
+
+fn matching_symbolic_input(
+    eval: &Eval<'_>,
+    table: &Table,
+    row: &Type,
+    class: QueryTableClass,
+) -> bool {
+    if class == QueryTableClass::Empty {
+        table.matches_empty_schema(eval.p, row)
+    } else {
+        table.matches_schema_instance(eval.p, row)
     }
 }
 

@@ -1,9 +1,9 @@
 //! Whole-table callbacks are barriers, not row expressions. Keep the checked
 //! request and its single result consumer separate without another evaluator.
-use super::{Child, Mapper, Plan, Query};
+use super::{demand::VerifiedReshape, Child, Mapper, Plan, Query};
 use crate::hir_eval::resources::SharedValues;
 use crate::{
-    hir::{executable::ReshapeOutput, CallableDescriptor, ExprId, Span, TableSchema},
+    hir::{executable::QueryTableClass, CallableDescriptor, ExprId, Span, TableSchema},
     hir_eval::{error, invariant, resources, value::Function, Eval, Table, R, V},
     types::Type,
 };
@@ -17,10 +17,7 @@ pub(in crate::hir_eval) struct Demand {
 #[must_use = "the matching barrier result must be consumed or abandoned"]
 pub(super) enum Returned {
     Reshape(Span),
-    VerifiedReshape {
-        owner: Child,
-        output: ReshapeOutput,
-    },
+    VerifiedReshape(VerifiedReshape),
     Window {
         table: Rc<Table>,
         schema: Rc<TableSchema>,
@@ -28,31 +25,18 @@ pub(super) enum Returned {
     },
 }
 
+const _: () = assert!(
+    std::mem::size_of::<VerifiedReshape>()
+        <= std::mem::size_of::<(Rc<Table>, Rc<TableSchema>, Span)>()
+);
+
 impl Demand {
-    pub(super) fn prepare(
-        owner: Child,
-        input: V,
-        eval: &mut Eval<'_>,
-        reshape: Option<ReshapeOutput>,
-    ) -> R<(Self, Returned)> {
+    pub(super) fn prepare(owner: Child, input: V, eval: &mut Eval<'_>) -> R<(Self, Returned)> {
         let span = owner.span;
         eval.tick(span)?;
-        let returned = match (&owner.kind, reshape) {
-            (Plan::Reshape(_, child), Some(output)) => {
-                if !matches!(&input, V::Table(table) if table.matches_empty_schema(eval.p, &child.row))
-                {
-                    return Err(invariant(
-                        span,
-                        "verified query reshape lost its empty input",
-                    ));
-                }
-                Returned::VerifiedReshape {
-                    owner: owner.clone(),
-                    output,
-                }
-            }
-            (Plan::Reshape(..), None) => Returned::Reshape(span),
-            (Plan::Window(..), None) => {
+        let returned = match &owner.kind {
+            Plan::Reshape(..) => Returned::Reshape(span),
+            Plan::Window(..) => {
                 let V::Table(table) = &input else {
                     return Err(invariant(span, "query window input is not a checked table"));
                 };
@@ -64,6 +48,31 @@ impl Demand {
             }
             _ => return Err(invariant(span, "invalid whole-table query barrier")),
         };
+        Self::with_return(owner, input, returned)
+    }
+
+    pub(super) fn prepare_verified_reshape(
+        proof: VerifiedReshape,
+        input: V,
+        eval: &mut Eval<'_>,
+    ) -> R<(Self, Returned)> {
+        let owner = proof.owner().clone();
+        let span = owner.span;
+        eval.tick(span)?;
+        let Plan::Reshape(_, child) = &owner.kind else {
+            return Err(invariant(span, "verified query reshape lost its barrier"));
+        };
+        if !matches!(&input, V::Table(table) if table.matches_empty_schema(eval.p, &child.row)) {
+            return Err(invariant(
+                span,
+                "verified query reshape lost its empty input",
+            ));
+        }
+        Self::with_return(owner, input, Returned::VerifiedReshape(proof))
+    }
+
+    fn with_return(owner: Child, input: V, returned: Returned) -> R<(Self, Returned)> {
+        let span = owner.span;
         let call = Self {
             owner,
             argument: input,
@@ -121,14 +130,15 @@ fn reshape_descriptor(owner: &Query) -> Option<&CallableDescriptor> {
 
 impl Returned {
     pub(super) fn symbolic_reshape_body(&self) -> Option<ExprId> {
-        let Self::VerifiedReshape {
-            owner,
-            output: ReshapeOutput::Empty | ReshapeOutput::AbsentOptionals,
-        } = self
-        else {
+        let Self::VerifiedReshape(proof) = self else {
             return None;
         };
-        Some(reshape_descriptor(owner)?.body)
+        match proof.output() {
+            QueryTableClass::Empty | QueryTableClass::AbsentOptionals => {
+                Some(reshape_descriptor(proof.owner())?.body)
+            }
+            QueryTableClass::Closed => None,
+        }
     }
 
     pub(super) fn accept(self, eval: &mut Eval<'_>, output: V) -> R<V> {
@@ -140,10 +150,8 @@ impl Returned {
                 // Actual ordered layout, as in the equivalent eager transform.
                 return Ok(output);
             }
-            Self::VerifiedReshape {
-                owner,
-                output: requirement,
-            } => {
+            Self::VerifiedReshape(proof) => {
+                let owner = proof.owner();
                 let span = owner.span;
                 let V::Table(table) = &output else {
                     return Err(invariant(
@@ -151,11 +159,11 @@ impl Returned {
                         "verified query reshape callback returned no table",
                     ));
                 };
-                let matches = match requirement {
-                    ReshapeOutput::Empty => table.matches_empty_schema(eval.p, &owner.row),
-                    ReshapeOutput::AbsentOptionals => {
+                let matches = match proof.output() {
+                    QueryTableClass::Empty => table.matches_empty_schema(eval.p, &owner.row),
+                    QueryTableClass::AbsentOptionals => {
                         table.matches_schema_instance(eval.p, &owner.row)
-                            && reshape_descriptor(&owner).is_some_and(|descriptor| {
+                            && reshape_descriptor(owner).is_some_and(|descriptor| {
                                 let Type::Fun(_, output) = &descriptor.declared else {
                                     return false;
                                 };
@@ -163,7 +171,7 @@ impl Returned {
                                     if table.matches_absent_optionals(row))
                             })
                     }
-                    ReshapeOutput::Closed => table.matches_schema_instance(eval.p, &owner.row),
+                    QueryTableClass::Closed => table.matches_schema_instance(eval.p, &owner.row),
                 };
                 if !matches {
                     return Err(invariant(

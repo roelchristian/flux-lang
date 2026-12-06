@@ -211,7 +211,7 @@ impl TableLayouts {
             let allowed = match scopes.parents[origin.0].map(ExprId) {
                 Some(parent) => {
                     passive_observation(source, bindings, parent, origin, kind)
-                        || empty_query::admits_source_operand(ir, bindings, parent, origin, kind)
+                        || empty_query::admits_source_operand(ir, bindings, parent, origin)
                 }
                 // A direct function return still needs an independently
                 // verified producer and return site.
