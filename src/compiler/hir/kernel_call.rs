@@ -469,14 +469,18 @@ impl NativeKernelSite {
             .collect();
         let query = call.operation().deferred_query();
         let representation = if structural {
-            (call.operation() == CoreOp::StreamUnfold || query)
+            let layout = if query {
+                call.schema().is_some_and(|layout| {
+                    ir.program().instance_schema(call.result()).as_ref() == Some(layout)
+                })
+            } else {
+                call.schema().is_none()
+            };
+            (call.operation().lazy_stream() || query)
                 && std::iter::once(call.result())
                     .chain(inputs.iter().copied())
                     .all(super::executable::value_transport_type)
-                && (!query
-                    || call.schema().is_some_and(|layout| {
-                        ir.program().instance_schema(call.result()).as_ref() == Some(layout)
-                    }))
+                && layout
                 && super::validate::deferred_signature(
                     Some(ir.program()),
                     call.operation(),
@@ -2161,6 +2165,41 @@ again := .stream stored
             };
             forged.arena[source.0].ty = Type::Seq(Box::new(Type::Prim(Prim::N)));
             rejects(&forged);
+        });
+    }
+
+    #[test]
+    fn typed_stream_constructors_check_payloads_and_reject_table_layout() {
+        let source = r#"<< stream
+from_values(xs:[~a]):stream[~a] := stream.from xs
+paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left right
+"#;
+        with_program(source, |ir| {
+            for operation in [CoreOp::StreamFrom, CoreOp::StreamZip] {
+                let origin = (0..ir.program().arena.len())
+                    .map(ExprId)
+                    .find(|id| {
+                        ir.kernel_call(*id)
+                            .is_some_and(|call| call.operation() == operation)
+                    })
+                    .unwrap();
+                assert!(NativeKernelSite::admit_deferred_constructor(ir, origin).is_none());
+                assert!(NativeKernelSite::admit_typed_deferred(ir, origin).is_some());
+
+                let rejects = |program| {
+                    assert!(NativeKernelSite::admit_typed_deferred(
+                        ExecutionIr::from_prepared(program),
+                        origin,
+                    )
+                    .is_none());
+                };
+                let mut forged = ir.program().clone();
+                forged.arena[origin.0].ty = Type::stream(Type::Prim(Prim::S));
+                rejects(&forged);
+                let mut forged = ir.program().clone();
+                forged.arena[origin.0].table_schema = Some(Rc::new(TableSchema::Named(vec![])));
+                rejects(&forged);
+            }
         });
     }
 

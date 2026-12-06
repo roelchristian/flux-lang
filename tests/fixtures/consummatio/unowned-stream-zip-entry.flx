@@ -1,5 +1,0 @@
-<< stream
-step(xs:[~a]):n := # (stream.collect (stream.take 2n (@@ &stream.zip (stream.from xs, stream.from xs))))
-!^ =>
-    ! print "before"
-    ! print (step [1z 2z])
