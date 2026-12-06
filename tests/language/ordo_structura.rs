@@ -146,16 +146,11 @@ values := #{ "primary" : (make (form [2n] [2z 3z])), "backup" : (make (form [2n]
 
 #[test]
 fn offside_fields_keep_effect_order_and_case_arrow_priority() {
-    Fixture::new(
-        r#"
-constant(dummy:()) := ?= . =>
-    _ : 3z
-!^ =>
-    row := . =>
-        first := ^? ! print "first"
-        next := ^? ! print "next"
-    ! print (.first row, .next row, constant ())
-"#,
-    )
-    .accepts("", "first\nnext\n((), (), 3)\n");
+    Fixture::new(include_str!(
+        "../fixtures/consummatio/lexical-closure-record-effects.flx"
+    ))
+    .accepts(
+        "",
+        include_str!("../fixtures/consummatio/lexical-closure-record-effects.stdout"),
+    );
 }

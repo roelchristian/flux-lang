@@ -3012,6 +3012,120 @@ fn verifier_requires_the_local_scheme_before_generalizing_a_capture() {
     );
 }
 
+const LEXICAL_CLOSURE_VALUES: &str =
+    include_str!("../../../../tests/fixtures/consummatio/lexical-closure-values.flx");
+
+#[test]
+fn lexical_closure_matches_keep_eager_and_reached_effect_order() {
+    compare_instances(
+        LEXICAL_CLOSURE_VALUES,
+        include_bytes!("../../../../tests/fixtures/consummatio/lexical-closure-values.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/lexical-closure-record-effects.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/lexical-closure-record-effects.stdout"
+        ),
+    );
+}
+
+#[test]
+fn lexical_closure_match_keeps_the_reached_failure() {
+    let source =
+        include_str!("../../../../tests/fixtures/consummatio/lexical-closure-match-failure.flx");
+    let parsed = parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let mut output = Vec::new();
+            let error = backend
+                .during(|| {
+                    prepared.run_with_host_options(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                    )
+                })
+                .unwrap_err();
+            (output, error)
+        };
+        let hir = run(ExecutionBackend::Hir);
+        assert_eq!(hir.0, b"before\n");
+        assert_eq!(hir.1.start, source.find("?! never").unwrap());
+        assert!(hir.1.message.contains("cannot unwrap ?0"));
+        assert_eq!(run(ExecutionBackend::Vm), hir);
+    }
+}
+
+#[test]
+fn retained_closure_types_cannot_use_a_sibling_binder() {
+    let parsed = parser::parse(LEXICAL_CLOSURE_VALUES).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let mut image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let (tuple, closure) = source
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(index, node)| match &node.kind {
+            ExprKind::Tuple(items) => items
+                .first()
+                .copied()
+                .filter(|&item| matches!(source.node(item).kind, ExprKind::Closure { .. }))
+                .map(|item| (ExprId(index), item)),
+            _ => None,
+        })
+        .unwrap();
+    let own = template_variables(&source.node(closure).ty);
+    let (foreign_body, foreign_variable) = source
+        .arena
+        .iter()
+        .find_map(|node| {
+            let ExprKind::Closure { body, .. } = node.kind else {
+                return None;
+            };
+            template_variables(&node.ty)
+                .into_iter()
+                .find(|variable| !own.contains(variable))
+                .map(|variable| (body, variable))
+        })
+        .unwrap();
+    let accepts = |source| {
+        evidence_scope::EvidenceScopes::derive(source)
+            .unwrap()
+            .local_value(tuple)
+    };
+    assert!(accepts(source));
+    let mut forged = source.clone();
+    let Type::Tuple(fields) = &mut forged.arena[tuple.0].ty else {
+        unreachable!()
+    };
+    fields[1] = Type::Optional(Box::new(Type::Var(foreign_variable)));
+    assert!(!accepts(&forged));
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+
+    let body = image
+        .code
+        .iter_mut()
+        .find_map(|located| match &mut located.op {
+            Instruction::Capture(Capture::Make { body, .. }) if located.source == closure => {
+                Some(body)
+            }
+            _ => None,
+        })
+        .unwrap();
+    *body = foreign_body;
+    assert!(verify::module(ir, &image).is_err());
+}
+
 #[test]
 fn terminal_references_preserve_nested_demand_and_work() {
     compare_instances(

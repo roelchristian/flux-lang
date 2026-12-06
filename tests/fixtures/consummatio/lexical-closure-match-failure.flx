@@ -1,0 +1,8 @@
+never : ?n := ?0
+
+!^ =>
+    ! print "before"
+    ! print (?= (\ unused -> unused) =>
+        _ : ?! never
+    )
+    ! print "after"

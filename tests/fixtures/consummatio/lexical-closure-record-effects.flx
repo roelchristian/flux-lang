@@ -1,0 +1,8 @@
+constant(dummy: ()) := ?= . =>
+    _ : 3z
+
+!^ =>
+    row := . =>
+        first := ^? ! print "first"
+        next := ^? ! print "next"
+    ! print (.first row, .next row, constant ())

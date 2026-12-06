@@ -205,6 +205,7 @@ impl EvidenceScopes {
         let mut active: Vec<Option<usize>> = vec![None; source.arena.len()];
         let mut introduced: Vec<Option<usize>> = vec![None; source.arena.len()];
         let mut scopes: Vec<Scope> = Vec::new();
+        let mut closures = Vec::new();
         for index in (0..source.arena.len()).rev() {
             let parent = parents[index].and_then(|parent| active[parent]);
             let inherited = |variable| {
@@ -243,18 +244,73 @@ impl EvidenceScopes {
                         parent,
                     });
                     introduced[index] = Some(id);
+                    if let Some(closure) = parents[index].filter(|&parent| {
+                        matches!(source.arena[parent].kind,
+                            ExprKind::Closure { body, .. } if body.0 == index)
+                    }) {
+                        closures.push((closure, id));
+                    }
                     Some(id)
                 }
                 None => parent,
             };
         }
-        Some(Self {
+        let mut result = Self {
             parents,
             active,
             introduced,
             scopes,
             local_values,
-        })
+        };
+        result.record_closure_values(source, closures);
+        Some(result)
+    }
+
+    fn record_closure_values(&mut self, source: &HirProgram, closures: Vec<(usize, usize)>) {
+        let mut retained = HashMap::<ExprId, BTreeSet<u32>>::new();
+        for (index, scope) in closures {
+            if !generic_value_template(&source.arena[index].ty) {
+                continue;
+            }
+            // A closure retains its own variables before it is called. The
+            // same value can be held inside a directly constructed aggregate.
+            let mut carrier = Some(index);
+            while let Some(id) = carrier {
+                retained
+                    .entry(ExprId(id))
+                    .or_default()
+                    .extend(&self.scopes[scope].variables);
+                carrier = self.parents[id].filter(|&parent| {
+                    matches!(
+                        source.arena[parent].kind,
+                        ExprKind::Tuple(_)
+                            | ExprKind::Record(_)
+                            | ExprKind::Sequence(_)
+                            | ExprKind::Dictionary(_)
+                            | ExprKind::Call(
+                                Target::Builtin(CoreOp::Present) | Target::Constructor(_),
+                                _
+                            )
+                    )
+                });
+            }
+        }
+        for (origin, retained) in retained {
+            let ty = &source.node(origin).ty;
+            // Check every variable against the enclosing scopes and the
+            // closure binders reached through these construction edges.
+            if generic_value_template(ty)
+                && template_variables(ty).into_iter().all(|id| {
+                    retained.contains(&id)
+                        || std::iter::successors(self.active[origin.0], |&i| self.scopes[i].parent)
+                            .any(|i| self.scopes[i].variables.contains(&id))
+                })
+            {
+                self.local_values
+                    .entry(origin)
+                    .or_insert(LocalValueTemplate::Value);
+            }
+        }
     }
 
     pub(super) fn local_value(&self, origin: ExprId) -> bool {
