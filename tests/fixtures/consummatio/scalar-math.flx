@@ -1,0 +1,15 @@
+<< math
+<< poly
+
+floor_value := math.floor -2.25q
+factors := math.factor 60n
+scalar_sine(x:r):r := math.sin x
+powers := (math.modpow 7n 9n 13n, math.gcd -18z 24z)
+
+!^ =>
+    ! print (floor_value, math.round 2.5q, math.recip 2z)
+    ! print (scalar_sine 0r, math.log 2r 8r, math.root 3n 8r)
+    ! print (math.fact 6n, math.choose 6n 2n, powers, factors, math.prime 97n)
+    ! print (math.sqrt_checked 4z, math.sqrt_checked -4z, math.ln_checked 0r)
+    ! print (poly.eval [1z 2z 3z] 2z, poly.deriv [1z 2z 3z], poly.mul [1z 1z] [1z -1z])
+    ! print (@: &math.sin [0r])

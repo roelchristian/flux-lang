@@ -55,7 +55,9 @@ impl Builtin {
             {
                 CallbackBehavior::NoCallbacks
             }
-            Some(op) if callback_free(op) => CallbackBehavior::NoCallbacks,
+            Some(op) if callback_free(op) || self.callback_free_math() => {
+                CallbackBehavior::NoCallbacks
+            }
             _ => CallbackBehavior::Opaque,
         };
         let total = self.availability == Availability::Runtime

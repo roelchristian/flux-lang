@@ -486,6 +486,19 @@ impl Builtin {
             && self.statistica_family() == Some(MathFamily::Statistical)
     }
 
+    /// These catalogued kernels evaluate values without invoking a callback.
+    pub(crate) fn callback_free_math(&self) -> bool {
+        self.math_signature().is_some_and(|signature| {
+            matches!(
+                signature.family,
+                MathFamily::Elementary
+                    | MathFamily::Transcendental
+                    | MathFamily::NumberTheory
+                    | MathFamily::Polynomial
+            )
+        })
+    }
+
     pub(crate) fn polynomial(&self) -> bool {
         self.math_signature()
             .is_some_and(|signature| signature.family == MathFamily::Polynomial)

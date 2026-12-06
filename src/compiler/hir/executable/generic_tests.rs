@@ -1785,3 +1785,30 @@ fn sequence_traversal_preserves_choice_order_typed_stops_and_work() {
         b"[[1 2] [1 12] [11 2] [11 12]]\n[[]]\n[[3] [13]]\n?1 [4 6]\nok [5 7]\n([], ?0, err stop)\n",
     );
 }
+
+#[test]
+fn scalar_math_and_polynomials_preserve_checked_results_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/scalar-math.flx"),
+        b"(-3, 2, 1/2)\n(0, 3, 2)\n(720, 15, (8, 6), [2 2 3 5], 1b)\n(ok 2, err range, err range)\n(17, [2 6], [1 0 -1])\n[0]\n",
+    );
+}
+
+#[test]
+fn scalar_math_rejects_forged_operand_and_checked_outcome_types() {
+    let real = Type::Prim(Prim::R);
+    let integer = Type::Prim(Prim::Z);
+    let wrong_result = Type::Result(Box::new(real.clone()), Box::new(integer.clone()));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::MathSin,
+        &[&integer],
+        &real,
+        false,
+    ));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::CheckedLn,
+        &[&real],
+        &wrong_result,
+        false,
+    ));
+}
