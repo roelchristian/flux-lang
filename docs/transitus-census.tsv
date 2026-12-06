@@ -2,7 +2,8 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
-policy	sequence-template-owned	mixed	Strict and complete callable images verify passive sequence kernel signatures against lexical type variables and recheck each instantiated carrier signature before entry.	src/compiler/hir/kernel_call.rs	fn admit_sequence_template(
+policy	context-values-owned	mixed	Checked callback-free Optional, Result and sequence operations preserve carrier types, failure values and collection work through the shared runtime.	src/compiler/hir/kernel_call.rs	fn context_value_signature(
+policy	collection-template-owned	mixed	Strict and complete callable images verify passive collection kernel signatures against lexical type variables and recheck each instantiated carrier signature before entry.	src/compiler/hir/kernel_call.rs	fn admit_collection_template(
 policy	sequence-product-owned	mixed	Source-bound callback-free counted products and entry generation check tuple field types before the shared runtime applies cardinality, allocation, and work limits.	src/compiler/hir/validate/mod.rs	fn checked_sequence_product_signature(
 policy	ref	unsupported	No enrolled VM owner for this operation/representation as a whole. The reference executor or its native implementation remains required. This is not a language rejection.	src/runtime/engine/execution.rs	fn eval_kind(
 policy	core-gap	unsupported	No independently admitted general VM call descriptor for this CoreOp. Existing HIR/native semantics and incidental callback islands do not count.	src/compiler/hir/executable/lower.rs	| Target::Projection(_) => return None,
@@ -132,6 +133,7 @@ operation.CoreOp	actio-context	ActionBind ActionBindOptional ActionBindResult Ac
 operation.CoreOp	actio-context-leaf	IoPrint IoRead
 operation.CoreOp	action-form	ArrayForm
 operation.CoreOp	staged-window-map-owned	PrefixWindowMap SequenceBlockMap SequenceWindowMap SuffixWindowMap
+operation.CoreOp	context-values-owned	OptCollect OptGuard OptJoin OptResult OptZip ResCollect ResJoin ResPartition SeqCollect SeqJoin SequencePure
 operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
 operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
 operation.CoreOp	core-gap	ActResFromInner ActResLift ActResMap ActResPure ActResRecover ActResTraverse ActResUnwrap ActResWrap
@@ -173,19 +175,18 @@ operation.CoreOp	core-gap	MathCeil MathChoose MathCos MathCosh MathDeg MathDivis
 operation.CoreOp	core-gap	MathFact MathFactor MathFib MathFloor MathFrac MathGamma MathGcd MathHypot MathIsqrt MathLcm
 operation.CoreOp	core-gap	MathLgamma MathLn MathLog MathLog10 MathLog1p MathModPow MathPerm MathPi MathPow MathPrime MathRad
 operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh MathTan MathTanh MathTau MathTrunc Max Mean
-operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptCollect OptFilter
-operation.CoreOp	core-gap	OptFold OptGuard OptJoin OptLift2 OptOrElse OptResult OptZip
+operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptFilter
+operation.CoreOp	core-gap	OptFold OptLift2 OptOrElse
 operation.CoreOp	core-gap	Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
 operation.CoreOp	core-gap	Quantize QueryAggregate QueryAnti
 operation.CoreOp	core-gap	QueryJoin QueryLeft QuerySemi
 operation.CoreOp	core-gap	Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	record-replacement	RecDrop RecGet RecMerge RecPath RecPreview RecSet RecThen
 operation.CoreOp	record-update-owned	RecOver RecOverSome
-operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResCollect ResJoin ResLift2
-operation.CoreOp	core-gap	ResPartition ResultFailure RngBootstrap
+operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResLift2
+operation.CoreOp	core-gap	ResultFailure RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
-operation.CoreOp	core-gap	SeqAp SeqCollect SeqJoin SeqLift2 SeqTraverse
-operation.CoreOp	core-gap	SequencePure
+operation.CoreOp	core-gap	SeqAp SeqLift2 SeqTraverse
 operation.CoreOp	core-gap	StatAutocor StatAutocov StatCenter StatCor StatCov StatCovs StatCummax StatCummean
 operation.CoreOp	core-gap	StatCummin StatCumsum StatCumvar StatDescribe StatDiff StatEwma StatFreq StatHistogram StatIqr StatKurt StatLag
 operation.CoreOp	core-gap	StatLead StatMad StatMean StatMedian StatMode StatNormalize StatPercentile StatQuantile StatRank
@@ -362,7 +363,7 @@ kernel.KernelFamily	ordinary-dense-unary	OrdinaryDenseUnary
 kernel.KernelFamily	exact-root-read	ExactRootRead
 kernel.KernelFamily	closed-optional	ClosedOptional
 kernel.KernelFamily	native-leaf	Leaf
-kernel.KernelFamily	sequence-template-owned	SequenceTemplate
+kernel.KernelFamily	collection-template-owned	CollectionTemplate
 kernel.KernelFamily	native-callable	ValueTransport
 kernel.KernelFamily	native-callable	HostConstructor
 kernel.KernelFamily	deferred-construction	DeferredConstructor

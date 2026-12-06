@@ -142,6 +142,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "saved\n2\n(4, pair)\n(5, record)\n1\n1\n[[1 2] [2 3]]\n[[a b]]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/passive-contexts.flx"),
+                0,
+                "(?1 4, ?1 (4, x))\n(?1 (), ?0)\n(err missing, ok 3)\n(?1 [1 2], ?0)\n(err inner, err first, ([2 4], [first second]))\n([[1 3] [1 4] [2 3] [2 4]], [1 2 3])\n([a b c], [one])\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

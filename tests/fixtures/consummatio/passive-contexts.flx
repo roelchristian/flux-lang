@@ -1,0 +1,18 @@
+<< opt
+<< res
+<< seq
+
+nested : (z^s)^s := ^1 (^0 "inner")
+results : [z^s] := [^1 2z ^0 "first" ^1 4z ^0 "second"]
+absent : ?z := ?0
+flatten(xs:[[~a]]):[~a] := seq.join xs
+singleton(x:~a):[~a] := @1 x
+
+!^ =>
+    ! print (opt.join (?1 (?1 4z)), opt.zip (?1 4z) (?1 "x"))
+    ! print (opt.guard 1b, opt.guard 0b)
+    ! print (opt.result "missing" absent, opt.result "missing" (?1 3z))
+    ! print (opt.collect [?1 1z ?1 2z], opt.collect [?1 3z absent])
+    ! print (res.join nested, res.collect results, res.partition results)
+    ! print (seq.collect [[1z 2z] [3z 4z]], seq.join [[1z] [2z 3z]])
+    ! print (flatten [["a"] ["b" "c"]], singleton "one")

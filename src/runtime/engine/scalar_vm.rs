@@ -2234,7 +2234,7 @@ impl<'a> Machine<'a> {
                                 .ok_or_else(|| {
                                     invariant(span, "invalid verified native call origin")
                                 })?;
-                            if native.family == KernelFamily::SequenceTemplate {
+                            if native.family == KernelFamily::CollectionTemplate {
                                 let inputs: Vec<_> = descriptor
                                     .operands()
                                     .iter()
@@ -2242,14 +2242,14 @@ impl<'a> Machine<'a> {
                                     .collect();
                                 let inputs: Vec<_> = inputs.iter().collect();
                                 let result = eval.type_at(descriptor.result(), self.active.env);
-                                if !crate::hir::NativeKernelSite::sequence_signature(
+                                if !crate::hir::NativeKernelSite::passive_collection_signature(
                                     native.operation,
                                     &inputs,
                                     &result,
                                 ) {
                                     return Err(invariant(
                                         span,
-                                        "invalid instantiated sequence kernel",
+                                        "invalid instantiated collection kernel",
                                     ));
                                 }
                             }
@@ -2294,7 +2294,7 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
                                 KernelFamily::ClosedOptional => Event::VmClosedOptional,
-                                KernelFamily::Leaf | KernelFamily::SequenceTemplate => {
+                                KernelFamily::Leaf | KernelFamily::CollectionTemplate => {
                                     Event::VmNativeLeafCall
                                 }
                                 KernelFamily::ValueTransport => Event::VmNativeValueTransport,

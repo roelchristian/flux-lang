@@ -1727,3 +1727,29 @@ fn polymorphic_aggregates_preserve_startup_values_and_work() {
         b"saved\n2\n(4, pair)\n(5, record)\n1\n1\n[[1 2] [2 3]]\n[[a b]]\n",
     );
 }
+
+#[test]
+fn passive_contexts_preserve_first_failure_product_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/passive-contexts.flx"),
+        b"(?1 4, ?1 (4, x))\n(?1 (), ?0)\n(err missing, ok 3)\n(?1 [1 2], ?0)\n(err inner, err first, ([2 4], [first second]))\n([[1 3] [1 4] [2 3] [2 4]], [1 2 3])\n([a b c], [one])\n",
+    );
+}
+
+#[test]
+fn passive_contexts_reject_forged_error_and_product_carriers() {
+    let result = Type::Result(Box::new(Type::Prim(Prim::Z)), Box::new(Type::Prim(Prim::S)));
+    let input = Type::Result(Box::new(result.clone()), Box::new(Type::Prim(Prim::B)));
+    assert!(!crate::hir::NativeKernelSite::passive_collection_signature(
+        CoreOp::ResJoin,
+        &[&input],
+        &result,
+    ));
+
+    let flat = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+    assert!(!crate::hir::NativeKernelSite::passive_collection_signature(
+        CoreOp::SeqCollect,
+        &[&flat],
+        &flat,
+    ));
+}
