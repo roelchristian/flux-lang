@@ -36,8 +36,35 @@ pub(super) fn value_definition(source: &HirProgram, def: &Definition) -> bool {
                 signature(&def.scheme, arity)
             }
             ExprKind::Reference(Target::Builtin(_)) => numeric_reference_definition(def, node),
+            ExprKind::Block { .. } => closure_block(source, def).is_some(),
             _ => closure_factory(source, def).is_some(),
         }
+}
+
+/// A plain block can evaluate its captures before publishing a generalized
+/// closure. The ordinary block verifier checks the order and types of those
+/// evaluations. The resulting closure gets the declaration's lexical scheme.
+pub(super) fn closure_block(source: &HirProgram, def: &Definition) -> Option<ExprId> {
+    let node = source.node(def.body);
+    let ExprKind::Block {
+        suspended: false,
+        tail: Some(tail),
+        ..
+    } = node.kind
+    else {
+        return None;
+    };
+    let returned = source.node(tail);
+    let ExprKind::Closure { formals, .. } = &returned.kind else {
+        return None;
+    };
+    (def.formals.is_empty()
+        && !def.scheme.vars.is_empty()
+        && def.scheme.row_lacks.is_empty()
+        && node.ty == def.scheme.ty
+        && node.ty == returned.ty
+        && (def.scheme.constraints.is_empty() || signature(&def.scheme, formals.len())))
+    .then_some(tail)
 }
 
 pub(super) fn numeric_reference_definition(

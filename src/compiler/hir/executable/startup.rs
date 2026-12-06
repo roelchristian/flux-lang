@@ -144,6 +144,9 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
             ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), _) if id == def.body => {
                 super::scalar_evidence::closure_factory(source, def).is_some()
             }
+            ExprKind::Block { .. } if id == def.body => {
+                super::scalar_evidence::closure_block(source, def).is_some()
+            }
             _ => false,
         }
 }
@@ -185,14 +188,12 @@ pub(super) fn may_evaluate(
     if claim.join_result(owner, id) || claim.join_key_reference(owner, id) {
         return true;
     }
-    if initializer_template(source, def) {
-        return initializer_template_expression(source, def, id);
-    }
-    // Startup orders publication, not expression eligibility. The ordinary
-    // executable verifier must prove the same instructions, child ordering,
-    // lexical reads and call returns as for any other VM owner. A second
-    // source-construct whitelist prevents otherwise valid compositions.
-    value_type(&source.node(id).ty) || source.node(id).ty == Type::Never
+    // The ordinary verifier checks the expression before startup publication.
+    // Generalized values also require evidence from their declaring scheme.
+    let ty = &source.node(id).ty;
+    value_type(ty)
+        || *ty == Type::Never
+        || initializer_template(source, def) && initializer_template_expression(source, def, id)
 }
 
 pub(super) fn initializer_kernel(

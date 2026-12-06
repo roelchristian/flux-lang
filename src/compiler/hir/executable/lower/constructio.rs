@@ -265,7 +265,7 @@ impl Lower<'_> {
             if self.source.node(arg).ty != expected {
                 return None;
             }
-            registers.push(self.ty(&self.source.node(arg).ty)?);
+            registers.push(self.ty(&self.source.node(arg).ty, false)?);
         }
         for (&arg, reg) in args.iter().zip(fields.iter()) {
             self.expr(arg, locals, registers, depth + 1, Some(reg))?;

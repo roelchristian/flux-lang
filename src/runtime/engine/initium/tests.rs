@@ -1208,9 +1208,43 @@ fn initium_closed_data_preserves_authored_failure_and_work_boundaries() {
 }
 
 #[test]
+fn failed_eager_capture_stops_before_callable_publication() {
+    let source = include_str!("../../../../tests/fixtures/consummatio/eager-capture-failure.flx");
+    program(source, |ready| {
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let run =
+                |backend: ExecutionBackend| backend.during(|| measured(&ready, false, options));
+            let reference = run(ExecutionBackend::Hir);
+            let (candidate, transitions) = trace(|| run(ExecutionBackend::Vm));
+            assert_eq!(candidate, reference);
+            assert!(candidate.0.is_empty());
+            let failure = candidate.1.unwrap_err();
+            assert_eq!(failure.start, source.find("(?! missing)").unwrap());
+            assert!(failure.message.contains("cannot unwrap ?0"));
+            assert!(matches!(
+                transitions.as_slice(),
+                [
+                    Transition::Enter(0, ..),
+                    Transition::Return(0, ..),
+                    Transition::Publish(0, ..),
+                    Transition::Enter(1, ..),
+                    Transition::Return(1, ..),
+                    Transition::Publish(1, ..),
+                    Transition::Enter(2, ..),
+                ]
+            ));
+        }
+    });
+}
+
+#[test]
 fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
     let declarations = include_str!(
-        "../../../../tests/fixtures/consummatio/unowned-polymorphic-capture-initializers.flx"
+        "../../../../tests/fixtures/consummatio/unowned-optional-path-reference-initializers.flx"
     );
     let unsupported = RANGE_CAST.replace("!^ =>", &format!("{declarations}!^ =>"));
     program(&unsupported, |ready| {

@@ -1,0 +1,9 @@
+width := + 1n 1n
+total := &+/
+prefixes := &(@[ (@= total))
+blocks := &(@][ (@= width) (@= total))
+early := @ blocks [1z 2z 3z 4z 5z]
+
+!^ =>
+    ! print (early, @ prefixes [1z 2z 3z 4z])
+    ! print (@ blocks [1.25d 2.5d 3.75d], @ prefixes [1q 2q 3q])

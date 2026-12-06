@@ -486,9 +486,10 @@ pub(super) fn leaf_reference(
             }) || StreamSite::fold_reference(op, &node.ty).is_some()
                 || complete_demand
                     && (lexical.is_some_and(|(scopes, body)| {
-                        scalar_evidence::numeric_reference(node, |variable| {
-                            scopes.scalar_permits(body, variable, crate::types::Class::Num)
-                        })
+                        scopes.local_numeric_reference(origin)
+                            || scalar_evidence::numeric_reference(node, |variable| {
+                                scopes.scalar_permits(body, variable, crate::types::Class::Num)
+                            })
                     }) || matches!(owner, Some(Origin::Initializer { .. }))
                         && owner
                             .and_then(|owner| owner.definition(source))

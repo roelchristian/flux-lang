@@ -18,11 +18,18 @@ struct Scope {
     parent: Option<usize>,
 }
 
+#[derive(Clone, Copy)]
+enum LocalValueTemplate {
+    Value,
+    NumericReference,
+}
+
 pub(super) struct EvidenceScopes {
     pub(super) parents: Vec<Option<usize>>,
     active: Vec<Option<usize>>,
     introduced: Vec<Option<usize>>,
     scopes: Vec<Scope>,
+    local_values: HashMap<ExprId, LocalValueTemplate>,
 }
 
 impl EvidenceScopes {
@@ -56,6 +63,7 @@ impl EvidenceScopes {
             Some(())
         };
         let mut value_schemes = HashMap::new();
+        let mut local_values = HashMap::new();
         let local_definitions = source.arena.iter().flat_map(|node| {
             let steps = match &node.kind {
                 ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
@@ -71,6 +79,21 @@ impl EvidenceScopes {
         let global_definitions = source.groups.iter().flatten().map(|def| (def, true));
         for (def, global) in global_definitions.chain(local_definitions.map(|def| (def, false))) {
             if def.formals.is_empty() {
+                let closure = scalar_evidence::closure_block(source, def);
+                if !global && startup::initializer_template(source, def) {
+                    let kind = if scalar_evidence::numeric_reference_definition(
+                        def,
+                        source.node(def.body),
+                    ) {
+                        LocalValueTemplate::NumericReference
+                    } else {
+                        LocalValueTemplate::Value
+                    };
+                    local_values.insert(def.body, kind);
+                    if let Some(returned) = closure {
+                        local_values.insert(returned, LocalValueTemplate::Value);
+                    }
+                }
                 if let Some(factory) = global
                     .then(|| scalar_evidence::closure_factory(source, def))
                     .flatten()
@@ -81,6 +104,8 @@ impl EvidenceScopes {
                             value_schemes.insert(argument, &def.scheme);
                         }
                     }
+                } else if let Some(returned) = closure {
+                    value_schemes.insert(returned, &def.scheme);
                 } else if scalar_evidence::value_definition(source, def) {
                     value_schemes.insert(def.body, &def.scheme);
                 }
@@ -228,7 +253,19 @@ impl EvidenceScopes {
             active,
             introduced,
             scopes,
+            local_values,
         })
+    }
+
+    pub(super) fn local_value(&self, origin: ExprId) -> bool {
+        self.local_values.contains_key(&origin)
+    }
+
+    pub(super) fn local_numeric_reference(&self, origin: ExprId) -> bool {
+        matches!(
+            self.local_values.get(&origin),
+            Some(LocalValueTemplate::NumericReference)
+        )
     }
 
     /// A reused numeric variable ID gets its authority from its nearest binder.

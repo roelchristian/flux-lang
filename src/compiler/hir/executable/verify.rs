@@ -954,7 +954,7 @@ impl<'a> Verify<'a> {
             .then_some((FunctionId(index as u32), origin))
     }
 
-    fn frame_type(&self, ty: &Type, frame: &Frame<'_>) -> Option<Ty> {
+    fn frame_type(&self, ty: &Type, frame: &Frame<'_>, local_template: bool) -> Option<Ty> {
         if self.image.generic_calls()
             && constructor_evidence::heads(ty)
                 .iter()
@@ -971,6 +971,7 @@ impl<'a> Verify<'a> {
                         .iter()
                         .any(|capture| capture.variable == *id)
             })
+            && !local_template
             && !startup::initializer_template_register(self.source, frame.owner.origin, ty)
         {
             return None;
@@ -1181,7 +1182,7 @@ impl<'a> Verify<'a> {
                         },
                     )?;
                     let ty = self
-                        .frame_type(&definition.scheme.ty, &frame)
+                        .frame_type(&definition.scheme.ty, &frame, false)
                         .ok_or_else(|| invalid("invalid root binding type"))?;
                     if frame
                         .root_locals
@@ -1292,7 +1293,13 @@ impl<'a> Verify<'a> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
         let initializer = matches!(frame.owner.origin, Origin::Initializer { .. });
+        let local_template = (self.strict_action_claims || self.image.complete_callables)
+            && self
+                .evidence_scopes
+                .as_ref()
+                .is_some_and(|scopes| scopes.local_value(id));
         if initializer
+            && !local_template
             && !startup::may_evaluate(
                 ExecutionIr::from_prepared(self.source),
                 frame.owner.origin,
@@ -1312,7 +1319,7 @@ impl<'a> Verify<'a> {
         {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
-        let Some(ty) = self.frame_type(&node.ty, frame) else {
+        let Some(ty) = self.frame_type(&node.ty, frame, local_template) else {
             return Err(invalid("unsupported value type"));
         };
         let abrupt_aggregate = ty == Ty::Never
@@ -1627,7 +1634,7 @@ impl<'a> Verify<'a> {
                 let operand_type = &self.source.node(site.operand).ty;
                 let action_type = match ty {
                     Ty::Whole(_) if self.image.general_actions() => {
-                        self.frame_type(operand_type, frame)
+                        self.frame_type(operand_type, frame, false)
                     }
                     _ => suspension_type(operand_type),
                 }
@@ -2899,7 +2906,7 @@ impl<'a> Verify<'a> {
         frame: &mut Frame<'_>,
         depth: usize,
     ) -> Result<(), Error> {
-        let actual = self.frame_type(&self.source.node(arm).ty, frame);
+        let actual = self.frame_type(&self.source.node(arm).ty, frame, false);
         if actual != Some(ty) && actual != Some(Ty::Never) {
             return Err(diagnose(
                 self.source.node(id).span,
