@@ -586,13 +586,33 @@ pub(super) fn dense_signature(
                 && relational_same(input, output)
                 && input.array_element().is_some_and(numeric)
         }
-        (ArrayReduce, [axis, _, input]) => {
+        (ArrayReduce, [axis, callback, input]) => {
             natural(axis)
-                && array(input)
-                && matches!(output.array_element(), Some(Type::Optional(_)))
+                && input.array_element().is_some_and(|item| {
+                    reducer(callback, item)
+                        && matches!(output.array_element(), Some(Type::Optional(out))
+                            if relational_same(item, out))
+                })
         }
-        (ArrayFold | ArrayScanAxis, [axis, _, _, input]) => {
-            natural(axis) && array(input) && array(output)
+        (ArrayFold | ArrayScanAxis, [axis, callback, seed, input]) => {
+            let typed_reducer = match callback {
+                Type::Fun(accumulator, rest) => match rest.as_ref() {
+                    Type::Fun(item, result) => {
+                        relational_same(accumulator, seed)
+                            && relational_same(result, seed)
+                            && input
+                                .array_element()
+                                .is_some_and(|element| relational_same(item, element))
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            natural(axis)
+                && typed_reducer
+                && output
+                    .array_element()
+                    .is_some_and(|out| relational_same(out, seed))
         }
         (ArrayDot | ArrayMatMul, [left, right]) => {
             left.array_element().is_some_and(numeric)

@@ -1208,6 +1208,14 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn dense_single_axis_preserves_packed_paths_strides_and_scan_seeds() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/dense-single-axis.flx"),
+        b"array [2] [?1 13 ?1 24]\narray [2] [1b 1b]\narray [3 2] [7 7 71 72 713 724]\narray [2 2] [1 13 2 24]\narray [2 2] [1 2 4 6]\narray [2] [4 6]\narray [2] [?0 ?0]\narray [2 1] [7 7]\n",
+    );
+}
+
+#[test]
 fn dense_geometry_preserves_strided_cells_and_empty_shapes() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-geometry.flx"),
