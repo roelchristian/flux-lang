@@ -1988,6 +1988,39 @@ fn retained_numeric_callables_keep_checked_domains_and_work() {
 }
 
 #[test]
+fn discarded_numeric_references_preserve_root_and_startup_work() {
+    const ROOT: &str =
+        include_str!("../../../../tests/fixtures/consummatio/discarded-numeric-reference-root.flx");
+    const STARTUP: &str = concat!(
+        include_str!(
+            "../../../../tests/fixtures/consummatio/discarded-numeric-reference-initializers.flx"
+        ),
+        "!^ =>\n    ! print \"before\"\n    ! print collection\n",
+    );
+    for source in [ROOT, STARTUP] {
+        compare_instances(source, b"before\n2\n");
+    }
+
+    let parsed = parser::parse(STARTUP).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let mut forged = ir.program().clone();
+    let arm = forged
+        .arena
+        .iter_mut()
+        .find_map(|node| match &mut node.kind {
+            ExprKind::Match { arms, .. } => arms.first_mut(),
+            _ => None,
+        })
+        .unwrap();
+    arm.pattern.kind = crate::hir::ValuePatternKind::Unit;
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+}
+
+#[test]
 fn retained_arithmetic_requires_its_class_and_exact_scalar_signature() {
     let parsed = parser::parse(RETAINED_ARITHMETIC).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
