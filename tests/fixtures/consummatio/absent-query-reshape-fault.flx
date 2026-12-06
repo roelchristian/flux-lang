@@ -1,0 +1,13 @@
+<< df
+<< query
+empty(unit:()):#.{value:~t,tag:s} := #[]
+fill(rows:#.{tag:s,value:~t}):#.{item:?~t,label:s} :=
+    #: .{label := ["one" "two"], item := [?0]}
+!^ =>
+    ! print "before"
+    source := query.from (empty ())
+    ! print (df.schema (query.run source))
+    ! print "selected"
+    plan := query.limit 0n (query.reshape &fill source)
+    ! print (df.schema (query.run plan))
+    ! print "after"

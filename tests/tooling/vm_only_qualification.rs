@@ -511,9 +511,19 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/live-absent-query-filter.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/live-symbolic-optional-tag-filter.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-optional-tag-filter.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/live-symbolic-select-anchor.flx"),
                 0,
                 include_str!("../fixtures/consummatio/live-symbolic-select-anchor.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/live-symbolic-query-select.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-query-select.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/query-reshape-empty-inputs.flx"),
@@ -524,6 +534,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/growing-symbolic-reshape.flx"),
                 0,
                 include_str!("../fixtures/consummatio/growing-symbolic-reshape.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/absent-query-reshape.flx"),
+                0,
+                include_str!("../fixtures/consummatio/absent-query-reshape.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/symbolic-query-profile-reference.flx"),
@@ -1302,6 +1317,12 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         include_str!("../fixtures/consummatio/symbolic-query-reshape-fault.flx"),
         b"before\n[(tag, s) (value, ~t0)]\nselected\n",
         "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-absent-query-reshape-fault",
+        include_str!("../fixtures/consummatio/absent-query-reshape-fault.flx"),
+        b"before\n[(value, ~t0) (tag, s)]\nselected\n",
+        "record columns have unequal lengths",
     );
     assert_vm_only_fault(
         "vm-only-opaque-symbolic-reshape",

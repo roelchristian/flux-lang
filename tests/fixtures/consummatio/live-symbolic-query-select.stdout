@@ -1,0 +1,7 @@
+before
+[(rank, z) (value, ?~t0) (tag, s)]
+demand
+([(text, s) (next, z)], 2, #[{text := z; next := 5} {text := a; next := 3}])
+([(1, s) (2, z) (3, b)], 2, #[(z, 5, 0b) (a, 3, 0b)])
+([(label, s) (next, z)], 2, #[{label := a; next := 5} {label := b; next := 7}])
+after
