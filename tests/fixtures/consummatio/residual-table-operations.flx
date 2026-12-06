@@ -1,0 +1,50 @@
+<< df
+cross := &df.cross
+schema_of := &df.schema
+describe := &df.describe
+direct(left:#.{id:z, | ~l}, right:#.{label:s, | ~r}):#(.{id:z, | ~l}, .{label:s, | ~r}) :=
+    df.cross left right
+paired(left:#.{id:z, | ~l}, right:#.{label:s, | ~r}):#(.{id:z, | ~l}, .{label:s, | ~r}) :=
+    @@ &df.cross (left, right)
+prefixed(left:#.{id:z, | ~l}, right:#.{label:s, | ~r}):#(.{id:z, | ~l}, .{label:s, | ~r}) :=
+    =>
+        partial := @ &df.cross left
+        @ partial right
+positional(rows:#.{id:z, | ~r}):#(.{id:z, | ~r}, (z, s)) :=
+    @@ cross (rows, #[(9z, "position")])
+size(rows:#.{id:z, | ~r}):n := # (df.cross rows #[(3z, "c")])
+count(rows:#.{id:z, | ~r}):n := @ & # rows
+list_rows(rows:#.{id:z, | ~r}):[.{id:z, | ~r}] := @ & :# rows
+columns(rows:#.{id:z, | ~r}):[(s, s)] := @ &df.schema rows
+columns_alias(rows:#.{id:z, | ~r}):[(s, s)] := @ schema_of rows
+inspect(rows:#.{id:z, | ~r}) := @ &df.describe rows
+inspect_alias(rows:#.{id:z, | ~r}) := @ describe rows
+shuffled(rows:#.{id:z, | ~r}):#.{id:z, | ~r} :=
+    =>
+        tail := @ (@ &df.drop 1n) rows
+        prefix := @@ &df.take (2n, @ &rev rows)
+        @@ &sect (2n, 2n, @@ &+: (tail, prefix))
+left := #[.{tag := "north", id := 2z, sample := ?1 4z} .{id := 1z, sample := ?0, tag := "south"}]
+right := #[.{label := "a", enabled := 1b} .{label := "b", enabled := 0b}]
+shifted := #[.{id := 3z, balance := 6n}]
+empty_left:#.{label_missing:?s,id:z} := #[]
+empty_right:#.{ready:b,label:s} := #[]
+saved := paired left right
+summary := inspect left
+!^ =>
+    ! print saved
+    ! print (df.schema (direct left right))
+    ! print (prefixed shifted right)
+    ! print (positional shifted)
+    ! print (size left)
+    ! print (count left)
+    ! print (list_rows left)
+    ! print (df.schema (direct empty_left right))
+    ! print (df.schema (prefixed left empty_right))
+    ! print (columns left)
+    ! print (columns_alias shifted)
+    ! print (columns empty_left)
+    ! print summary
+    ! print (inspect_alias empty_left)
+    ! print (df.schema (inspect shifted))
+    ! print (shuffled left)

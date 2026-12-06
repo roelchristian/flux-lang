@@ -4046,6 +4046,14 @@ fn residual_query_plans_preserve_live_layouts_and_checked_work() {
 }
 
 #[test]
+fn residual_table_operations_preserve_live_layouts_and_checked_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-table-operations.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/residual-table-operations.stdout"),
+    );
+}
+
+#[test]
 fn generic_stream_construction_preserves_deferred_order_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),
