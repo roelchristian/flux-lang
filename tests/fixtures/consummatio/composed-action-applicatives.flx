@@ -1,0 +1,32 @@
+<< act
+<< actres
+<< actopt
+
+inc(x:z):z := + x 1z
+ready:actres[s,z] := actres.pure 4z
+function:actres[s,z->z] := actres.pure &inc
+bad:z^s := ^0 "stop"
+stopped := actres.from_result bad
+recover(x:s):actres[n,z] := actres.lift (act.pure 7z)
+next(x:z):actres[s,z] := actres.pure (+ x 10z)
+optional := actopt.from_optional (?1 5z)
+absent:actopt[z] := actopt.from_optional ?0
+optional_next(x:z):actopt[z] := actopt.lift (act.pure (+ x 20z))
+fallback(u:()):actopt[z] := actopt.pure 8z
+wrap_result:actres[s,z] := !< (actres.unwrap ready)
+wrap_optional:actopt[z] := actopt.wrap (actopt.unwrap optional)
+opt_fn := actopt.pure &inc
+
+!^ =>
+    ! print (! (!> (actres.ap function wrap_result)))
+    ! print (! (actres.unwrap (actres.recover &recover stopped)))
+    ! print (! (actres.unwrap (actres.traverse &next [1z 2z])))
+    ! print (! (actres.unwrap (actres.collect [ready stopped ready])))
+    ! print (! (actres.unwrap (actres.map &inc ready)))
+    ! print (! (actres.unwrap (actres.bind &next ready)))
+    ! print (! (actopt.unwrap (actopt.ap opt_fn wrap_optional)))
+    ! print (! (actopt.unwrap (actopt.recover &fallback absent)))
+    ! print (! (actopt.unwrap (actopt.traverse &optional_next (?1 3z))))
+    ! print (! (actopt.unwrap (actopt.collect [optional absent optional])))
+    ! print (! (actopt.unwrap (actopt.map &inc optional)))
+    ! print (! (actopt.unwrap (actopt.bind &optional_next optional)))

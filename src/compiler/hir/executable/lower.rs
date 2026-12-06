@@ -1180,17 +1180,25 @@ impl<'a> Lower<'a> {
                         )?)
                     }
                     Target::Builtin(op)
-                        if self.image.general_actions() && ContextSite::supports(*op) =>
+                        if self.image.generic_calls()
+                            && ContextSite::supports(
+                                *op,
+                                self.strict_action_claims || self.image.complete_callables,
+                            ) =>
                     {
                         Callee::Context(
                             ContextSite::admit(self.source, id, &self.captura, |body| {
+                                // An eager plan survives into another image.
+                                if self.image.complete_callables {
+                                    return None;
+                                }
                                 let function = *self.bodies.get(&body)?;
                                 let decl = self.decls.get(function.0 as usize)?;
                                 (decl.formals.len() == 1 && decl.variables.is_empty())
                                     .then_some(function)
                             })
                             .or_else(|| {
-                                self.strict_action_claims
+                                (self.strict_action_claims || self.image.complete_callables)
                                     .then(|| ContextSite::admit_dynamic(self.source, id))
                                     .flatten()
                             })?,
@@ -2060,7 +2068,11 @@ impl<'a> Lower<'a> {
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             let admitted = matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
-                || self.image.general_actions() && ContextSite::supports(op)
+                || self.image.generic_calls()
+                    && ContextSite::supports(
+                        op,
+                        self.strict_action_claims || self.image.complete_callables,
+                    )
                 || self.image.generic_calls()
                     && MapSite::admit_with_witness(self.source, body, self.strict_action_claims)
                         .is_some()

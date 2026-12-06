@@ -129,6 +129,18 @@ impl<'hir> KernelCallDescriptor<'hir> {
         let Some(surface) = crate::builtins::lookup(name).and_then(|spec| spec.op) else {
             return false;
         };
+        if matches!(
+            (surface, self.operation),
+            (
+                CoreOp::ComposedWrap,
+                CoreOp::ActResWrap | CoreOp::ActOptWrap
+            ) | (
+                CoreOp::ComposedUnwrap,
+                CoreOp::ActResUnwrap | CoreOp::ActOptUnwrap
+            )
+        ) {
+            return true;
+        }
         if surface == CoreOp::ContextPure && self.operation == CoreOp::SequencePure {
             return matches!(self.result(), Type::Seq(_));
         }

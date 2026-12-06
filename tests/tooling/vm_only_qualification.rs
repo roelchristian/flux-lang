@@ -227,6 +227,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(b, [4 8], 0, [{label := a; score := 4} {label := b; score := 8}])\n([({label := a; score := 4}, {tag := x}) ({label := a; score := 4}, {tag := y}) ({label := b; score := 8}, {tag := x}) ({label := b; score := 8}, {tag := y})], 0)\n(#{3 : 9; 1 : 1; 2 : 4}, 3)\n(err missing, err again)\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/composed-action-applicatives.flx"),
+                0,
+                "ok 5\nok 7\nok [11 12]\nerr stop\nok 5\nok 14\n?1 6\n?1 8\n?1 ?1 23\n?0\n?1 6\n?1 25\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/action-applicatives.flx"),
+                0,
+                "ready\nfunction\n4\n5\n8\n8\n9\n2\n7\n9\n2\n7\n3\n1\n[3 1]\n7\n?1 7\nabsent\n?0\n6\nerr stop\n?1 [11 12]\n4\nok 5\n5\n6\nok [5 6]\narray [2] [5 6]\n11\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

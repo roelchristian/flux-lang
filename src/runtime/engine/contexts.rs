@@ -429,12 +429,40 @@ impl Eval<'_> {
 /// Only VM-owned construction may stamp a plan. The shared constructor
 /// always returns a fresh node for the admitted forms.
 pub(super) fn own_context(value: &mut V, owner: ContextSite, span: Span) -> R<()> {
-    let V::Action(action) = value else {
-        return Err(invariant(
-            span,
-            "verified context did not construct an action",
-        ));
+    let action = match value {
+        V::Action(action) | V::ComposedAction(_, action) => action,
+        _ => {
+            return Err(invariant(
+                span,
+                "verified context did not construct an action",
+            ))
+        }
     };
+    let plan = fresh_context(action, span)?;
+    if owner.op == CoreOp::ActionLift2 {
+        // The checked lift builds a fresh map inside its outer apply. Both
+        // stages retain the same source and their separate checked signatures.
+        let Operation::Ap {
+            function: V::Action(map),
+            ..
+        } = &mut plan.op
+        else {
+            return Err(invariant(span, "verified action lift lost its map stage"));
+        };
+        let map = fresh_context(map, span)?;
+        if !matches!(map.op, Operation::Map { .. }) {
+            return Err(invariant(
+                span,
+                "verified action lift has an invalid map stage",
+            ));
+        }
+        map.vm_owner = Some(owner);
+    }
+    plan.vm_owner = Some(owner);
+    Ok(())
+}
+
+fn fresh_context(action: &mut Rc<Action>, span: Span) -> R<&mut Node> {
     let Some(Action::Context(suspension)) = Rc::get_mut(action) else {
         return Err(invariant(span, "verified context action is not fresh"));
     };
@@ -442,13 +470,13 @@ pub(super) fn own_context(value: &mut V, owner: ContextSite, span: Span) -> R<()
         .0
         .as_deref_mut()
         .ok_or_else(|| invariant(span, "verified context action is empty"))?;
-    if plan.span != span || plan.vm_owner.replace(owner).is_some() {
+    if plan.span != span || plan.vm_owner.is_some() {
         return Err(invariant(
             span,
             "verified context lost its construction origin",
         ));
     }
-    Ok(())
+    Ok(plan)
 }
 
 pub(super) fn checked_callback(plan: &Action, at: Span) -> R<(ContextSite, &Type)> {

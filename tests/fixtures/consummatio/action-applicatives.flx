@@ -1,0 +1,46 @@
+<< act
+
+inc(x:z):z := + x 1z
+emit(x:z):!z := ! =>
+    noticed := ! print x
+    x
+with_function : !(z -> z) := ! =>
+    noticed := ! print "function"
+    &inc
+failed_function : !(?(z -> z)) := ! =>
+    noticed := ! print "absent"
+    ?0
+optional_argument : !?z := ! =>
+    noticed := ! print "unexpected"
+    ?1 4z
+emit_result(x:z):!(z^s) := ! =>
+    noticed := ! print x
+    ^1 x
+ready_function : (z -> z)^s := ^1 &inc
+failed_item : z^s := ^0 "stop"
+optional(x:z):!?z := act.pure (?1 (+ x 10z))
+
+applied := act.ap with_function (emit 4z)
+mapped := act.map &inc (act.pure 10z)
+joined := act.join (act.pure (emit 8z))
+lifted := act.lift2 &- (emit 9z) (emit 2z)
+collected := act.collect [emit 3z emit 1z]
+traversed := act.traverse &emit (?1 7z)
+stopped := act.ap_optional failed_function optional_argument
+result_items := act.collect_result [emit_result 6z act.pure failed_item emit_result 0z]
+
+!^ =>
+    ! print "ready"
+    ! print (! applied)
+    ! print (! joined)
+    ! print (! lifted)
+    ! print (! lifted)
+    ! print (! collected)
+    ! print (! traversed)
+    ! print (! stopped)
+    ! print (! result_items)
+    ! print (! (act.traverse_optional &optional [1z 2z]))
+    ! print (! (act.ap_result (act.pure ready_function) (emit_result 4z)))
+    ! print (! (act.traverse_result &emit_result [5z 6z]))
+    ! print (! (act.collect (form [2n] [act.pure 5z act.pure 6z])))
+    ! print (! mapped)
