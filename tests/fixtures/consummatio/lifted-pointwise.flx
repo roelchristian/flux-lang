@@ -1,0 +1,20 @@
+<< arr
+<< cx
+<< math
+
+data := : r (form [2n 3n] (.. -3z 2z))
+view := arr.sect [1n 2n] [3n 1n] (|: data)
+sine: array[r] -> array[r] := &math.sin
+squares := ** view 2n
+masks := && (<= squares 1r) (/= view 0r)
+integral := : z view
+imagined := ** (+ (: cx integral) (cx.make 0r 1r)) 2n
+samples := < [1z 5z -2z] 3z
+reversed := > 5z [1z 5z -2z]
+paired := = [1n 2n 3n] [1z 0z 3z]
+text := /= ["left" "right"] "left"
+
+!^ =>
+    ! print (dim view, ,. integral, ,. squares, ,. masks)
+    ! print (,. (@ sine (form [2n] [0r 0r])), ,. imagined)
+    ! print (samples, reversed, paired, text)

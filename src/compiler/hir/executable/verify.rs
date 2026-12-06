@@ -229,11 +229,14 @@ fn module_with_policy(
             || image.entry.is_some()
             || !image.action_imports.is_empty()
             || startup.is_some()
-            || startup_claim != StartupClaim::Ordinary)
+            || !matches!(
+                startup_claim,
+                StartupClaim::Ordinary | StartupClaim::ClosedData(_)
+            ))
     {
         return Err(diagnose(
             Span::default(),
-            "invalid complete ordinary callable claim",
+            "invalid complete startup callable claim",
         ));
     }
     if image.startup_claim != startup_claim

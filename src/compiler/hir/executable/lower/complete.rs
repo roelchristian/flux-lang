@@ -17,6 +17,12 @@ pub(in super::super) fn complete_startup(ir: ExecutionIr<'_>) -> Option<Executab
     }
     let mut lower = Lower::new(source, true);
     lower.image.complete_callables = true;
+    // The numeric recipe's checked sites take priority when they also fit
+    // ordinary lowering. This retains the existing packed range handoff.
+    lower.image.startup_claim = startup::DataStartup::derive(ir).map_or(
+        startup::StartupClaim::Ordinary,
+        startup::StartupClaim::ClosedData,
+    );
     lower.call_evidence = call_evidence::CallEvidence::admit(source, false, true)?;
     for (group, definitions) in source.groups.iter().enumerate() {
         for (slot, definition) in definitions.iter().enumerate() {

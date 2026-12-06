@@ -46,11 +46,23 @@ fn household_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bo
 mod codecs;
 pub(super) use codecs::codec_signature;
 mod host_constructor;
+mod lifted_primitive;
 mod numeric_values;
 mod seeded;
 pub(super) mod tabular_transport;
 pub(crate) use seeded::{SeededMode, SeededSite};
 pub(super) use tabular_transport::structural_rows_signature;
+
+fn collection_lift_mode(inputs: &[&Type]) -> Option<LiftMode> {
+    let (left, right) = match inputs {
+        [left] => (*left, None),
+        [left, right] => (*left, Some(*right)),
+        _ => return None,
+    };
+    LiftMode::for_operands(left, right)
+        .ok()
+        .filter(|mode| *mode != LiftMode::Scalar)
+}
 
 /// The call metadata shared by a source evaluator and a verified executable
 /// call site. The operation, signature, schema, evidence and source origin
@@ -499,18 +511,12 @@ impl NativeKernelSite {
     /// Admit only the exact sequence or dense lift selected from checked
     /// operands. The shared kernel checks lengths, layout and arithmetic.
     pub(super) fn admit_lifted_math(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
-        use crate::builtins::{Availability, Effect, Shape};
-
         let call = ir.kernel_call(origin)?;
         let mode = call.lift().filter(|mode| *mode != LiftMode::Scalar)?;
         let operation = call.operation();
-        let spec = crate::builtins::for_operation(operation)?;
-        if !spec.callback_free_math()
-            || spec.shape != Shape::Elementwise
-            || spec.availability != Availability::Runtime
-            || spec.effect != Effect::Pure
-            || call.schema().is_some()
+        if call.schema().is_some()
             || call.source.callee_type.is_some()
+            || call.result() != &call.source.ty
             || !call.source_operation_matches(ir)
         {
             return None;
@@ -520,25 +526,35 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        if spec.arity != inputs.len()
-            || super::lift_for_call(
-                operation,
-                call.operands(),
-                &ir.program().arena,
-                call.result(),
-            ) != Ok(Some(mode))
-            || !Self::leaf_type_domain(call.result(), false)
-            || !inputs.iter().all(|ty| Self::leaf_type_domain(ty, false))
-            || super::validate::mathesis_signature(spec, &inputs, call.result(), call.span())
-                .is_err()
-        {
-            return None;
-        }
-        Some(Self {
+        (Self::lifted_math_mode(operation, &inputs, call.result()) == Some(mode)).then_some(Self {
             origin,
             operation,
             family: KernelFamily::Leaf,
         })
+    }
+
+    pub(super) fn lifted_math_mode(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+    ) -> Option<LiftMode> {
+        use crate::builtins::{Availability, Effect, Shape};
+
+        let spec = crate::builtins::for_operation(operation)?;
+        if !spec.callback_free_math()
+            || spec.shape != Shape::Elementwise
+            || spec.availability != Availability::Runtime
+            || spec.effect != Effect::Pure
+            || operation.lift_arity() != Some(inputs.len())
+            || !Self::leaf_type_domain(output, false)
+            || !inputs.iter().all(|ty| Self::leaf_type_domain(ty, false))
+        {
+            return None;
+        }
+        let mode = collection_lift_mode(inputs)?;
+        super::validate::mathesis_signature(spec, inputs, output, Span::default())
+            .is_ok()
+            .then_some(mode)
     }
 
     pub(super) fn admit_leaf_with_equality(
@@ -1113,10 +1129,13 @@ impl NativeKernelSite {
             })
     }
 
-    /// Exact unary operations on a checked dense value, not the sequence
-    /// overload or a claim about the operand producer. The action verifier
-    /// checks the authored operand register before the existing native call.
-    pub(crate) fn admit_action_dense_read(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+    /// Exact unary operations on a checked dense value. The verifier checks
+    /// the authored operand register before the existing native call.
+    pub(crate) fn admit_dense_read(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        complete: bool,
+    ) -> Option<Self> {
         use crate::builtins::{Availability, Effect};
 
         let call = ir.kernel_call(origin)?;
@@ -1125,9 +1144,14 @@ impl NativeKernelSite {
         };
         let operation = call.operation();
         let input = &ir.program().node(*operand).ty;
-        let element @ Type::Prim(_) = input.array_element()? else {
+        let element = input.array_element()?;
+        if !(matches!(element, Type::Prim(_))
+            || complete
+                && super::executable::value_transport_type(element)
+                && element.find_map(Type::variable_id).is_none())
+        {
             return None;
-        };
+        }
         let result_matches = match (operation, call.result()) {
             (CoreOp::ArrayShape, Type::Seq(item)) => **item == Type::Prim(Prim::N),
             (CoreOp::Flatten, Type::Seq(item)) => item.as_ref() == element,

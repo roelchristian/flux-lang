@@ -11,6 +11,7 @@ mod host_constructor;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NativeCallableContract {
     Leaf,
+    LiftedMath,
     InertHostAction,
     InertContext,
     DeferredConstructor,
@@ -96,6 +97,9 @@ impl NativeCallableContract {
         if Self::value_transport(operation, &inputs, output, template) {
             return Some(Self::ValueTransport);
         }
+        if contract.effect != Effect::Pure {
+            return None;
+        }
         let leaf = if operation == CoreOp::StructuralRows {
             super::super::kernel_call::structural_rows_signature(program, &inputs, output)
         } else if matches!(
@@ -111,7 +115,10 @@ impl NativeCallableContract {
                     super::super::validate::closed_table_equality(program, &inputs, output)
                 })
         };
-        (contract.effect == Effect::Pure && leaf).then_some(Self::Leaf)
+        leaf.then_some(Self::Leaf).or_else(|| {
+            crate::hir::NativeKernelSite::lifted_math_mode(operation, &inputs, output)
+                .map(|_| Self::LiftedMath)
+        })
     }
 
     /// Verify any attached physical layout against the same checked type.
@@ -130,7 +137,7 @@ impl NativeCallableContract {
                 (expected.is_some() || template && signature.find_map(Type::variable_id).is_some())
                     && schema.is_none_or(|schema| expected.as_deref() == Some(schema))
             }
-            Self::DeferredConstructor => schema.is_none(),
+            Self::DeferredConstructor | Self::LiftedMath => schema.is_none(),
             Self::InertHostAction
                 if matches!(
                     operation,
@@ -244,6 +251,26 @@ fn passive_input(ty: &Type, template: bool) -> bool {
 mod tests {
     use super::*;
     use crate::types::NominalId;
+
+    #[test]
+    fn stored_lifted_math_requires_the_exact_output_carrier_and_leaf() {
+        let real = Type::Prim(Prim::R);
+        let values = Type::dense_array(real.clone());
+        let signature = |output| Type::Fun(Box::new(values.clone()), Box::new(output));
+        assert_eq!(
+            NativeCallableContract::admit(CoreOp::MathSin, &signature(values.clone()), false),
+            Some(NativeCallableContract::LiftedMath)
+        );
+        for forged in [
+            real.clone(),
+            Type::Seq(Box::new(real)),
+            Type::dense_array(Type::Prim(Prim::Z)),
+        ] {
+            assert!(
+                NativeCallableContract::admit(CoreOp::MathSin, &signature(forged), false).is_none()
+            );
+        }
+    }
 
     #[test]
     fn stored_window_requires_natural_bounds_and_the_same_collection_type() {

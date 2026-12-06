@@ -475,8 +475,9 @@ pub(super) fn leaf_reference(
                 node.table_schema.as_deref(),
                 true,
             )
-            .is_some()
-                || StreamSite::fold_reference(op, &node.ty).is_some()
+            .is_some_and(|contract| {
+                complete_demand || contract != NativeCallableContract::LiftedMath
+            }) || StreamSite::fold_reference(op, &node.ty).is_some()
                 || complete_demand
                     && CollectionReference::admit(
                         source,

@@ -7,7 +7,8 @@ use super::{
 };
 use crate::{
     hir::{
-        CoreOp, Definition, ExprKind, HirProgram, LayoutId, LexicalSlots, NativeKernelSite, Target,
+        CoreOp, Definition, ExprKind, HirProgram, KernelFamily, LayoutId, LexicalSlots,
+        NativeKernelSite, Target,
     },
     types::Type,
 };
@@ -213,6 +214,12 @@ pub(super) fn initializer_kernel(
                 .then(|| {
                     NativeKernelSite::admit_dense_negate(ir, id)
                         .or_else(|| NativeKernelSite::admit_dense_binary(ir, id))
+                        .or_else(|| NativeKernelSite::admit_lifted_primitive(ir, id))
+                        .or_else(|| NativeKernelSite::admit_dense_read(ir, id, true))
+                        .or_else(|| {
+                            NativeKernelSite::admit(ir, id)
+                                .filter(|site| site.family == KernelFamily::Dense)
+                        })
                 })
                 .flatten()
         })

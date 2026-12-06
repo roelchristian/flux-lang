@@ -1604,7 +1604,7 @@ fn named_formal_shape(
     {
         return None;
     }
-    super::NativeKernelSite::admit_action_dense_read(ir, source)
+    super::NativeKernelSite::admit_dense_read(ir, source, false)
 }
 
 fn diagnose(span: Span, message: &str) -> Error {
@@ -1896,18 +1896,18 @@ impl ExecutableModule {
                 .then(|| super::NativeKernelSite::admit_dense_form(ir, source))
                 .flatten()
             })
-            .or_else(|| {
-                if !self.general_actions() {
-                    return None;
+            .or_else(|| match owner {
+                Origin::ActionBody { .. } if self.general_actions() => {
+                    super::NativeKernelSite::admit_dense_read(ir, source, strict)
+                        .or_else(|| super::NativeKernelSite::admit_exact_root_read(ir, source))
                 }
-                match owner {
-                    Origin::ActionBody { .. } => {
-                        super::NativeKernelSite::admit_action_dense_read(ir, source)
-                            .or_else(|| super::NativeKernelSite::admit_exact_root_read(ir, source))
-                    }
-                    Origin::Named { .. } => named_formal_shape(ir, owner, source),
-                    _ => None,
+                _ if strict || self.complete_callables => {
+                    super::NativeKernelSite::admit_dense_read(ir, source, true)
                 }
+                Origin::Named { .. } if self.general_actions() => {
+                    named_formal_shape(ir, owner, source)
+                }
+                _ => None,
             })
             .or_else(|| {
                 let complete = strict || self.complete_callables;
@@ -2001,7 +2001,10 @@ impl ExecutableModule {
             .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
             .or_else(|| {
                 complete
-                    .then(|| super::NativeKernelSite::admit_dense_binary(ir, source))
+                    .then(|| {
+                        super::NativeKernelSite::admit_dense_binary(ir, source)
+                            .or_else(|| super::NativeKernelSite::admit_lifted_primitive(ir, source))
+                    })
                     .flatten()
             })
     }
@@ -2136,7 +2139,10 @@ impl ExecutableModule {
     pub(crate) fn admit_complete_startup(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
         let image = phase_detail::lowering(|| lower::complete_startup(ir));
         if let Some(image) = &image {
-            phase_detail::verification(|| verify::module(ir, image))?;
+            phase_detail::verification(|| match &image.startup_claim {
+                startup::StartupClaim::ClosedData(_) => verify::module_with_closed_data(ir, image),
+                _ => verify::module(ir, image),
+            })?;
             if VerifiedStartup::claim(ir, image)?.is_none() {
                 return Ok(None);
             }

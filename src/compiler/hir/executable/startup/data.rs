@@ -100,6 +100,14 @@ struct Discover<'a, 'schedule> {
 impl DataStartup {
     pub(in super::super) fn derive(ir: ExecutionIr<'_>) -> Option<Self> {
         let program = ir.program();
+        if !program.arena.iter().any(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ToReal), _)
+            ) && node.lift_mode == Some(LiftMode::LeftArray)
+        }) {
+            return None;
+        }
         let schedule = Startup::lower(ir)?;
         schedule.verify(ir).ok()?;
         let mut scan = Discover {

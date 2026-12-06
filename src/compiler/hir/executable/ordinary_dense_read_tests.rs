@@ -8,6 +8,44 @@ use crate::{
 const SOURCE: &str = include_str!("../../../../tests/fixtures/embedding/action-dense-read.flx");
 
 #[test]
+fn complete_startup_verifies_dense_views_alongside_a_numeric_recipe() {
+    let syntax = parse(include_str!(
+        "../../../../tests/fixtures/consummatio/lifted-pointwise.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        image.startup_claim,
+        startup::StartupClaim::ClosedData(_)
+    ));
+    assert!(verify::module(ir, &image).is_err());
+    assert!(image.functions.iter().enumerate().any(|(index, function)| {
+        (function.start.0..function.end.0).any(|pc| {
+            image
+                .startup_range_form(ir, FunctionId(index as u32), Pc(pc))
+                .is_some()
+        })
+    }));
+    let call = image
+        .sites
+        .iter_mut()
+        .find(|site| {
+            matches!(site.callee, Callee::Native(native)
+            if native.operation == CoreOp::ArraySection && native.family == KernelFamily::Dense)
+        })
+        .unwrap();
+    let Callee::Native(native) = &mut call.callee else {
+        unreachable!();
+    };
+    native.operation = CoreOp::Transpose;
+    assert!(verify::module_with_closed_data(ir, &image).is_err());
+}
+
+#[test]
 fn action_dense_reads_verify_exact_origin_operation_and_register_window() {
     let syntax = parse(SOURCE).unwrap();
     let prepared = prepare(&syntax, Mode::Script).unwrap();
@@ -37,7 +75,7 @@ fn action_dense_reads_verify_exact_origin_operation_and_register_window() {
     assert_eq!(flatten.operation, CoreOp::Flatten);
     for read in [shape, flatten] {
         assert_eq!(
-            NativeKernelSite::admit_action_dense_read(ir, read.origin),
+            NativeKernelSite::admit_dense_read(ir, read.origin, false),
             Some(read)
         );
         assert!(NativeKernelSite::admit(ir, read.origin).is_none());
