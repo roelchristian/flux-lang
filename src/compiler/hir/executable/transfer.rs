@@ -150,6 +150,7 @@ impl ExecutableModule {
             Callee::Traversal(site) => (site.origin, 2),
             Callee::ContextTraversal(site) => (site.origin, 2),
             Callee::StructuralFold(site) => (site.origin, 3),
+            Callee::OrderedTraversal(site) => (site.origin, site.arity()),
             Callee::Numerical(site) => (site.origin, site.arity()),
             Callee::Map(site) => (site.origin, 2),
             Callee::WitnessedContext(site) => (site.origin, site.arity()),
@@ -194,6 +195,9 @@ impl ExecutableModule {
         };
         let expected_resume = match terminal {
             Callee::Map(site) if site.nominal_witness => Some(Pc(at.0.checked_add(2)?)),
+            Callee::OrderedTraversal(site) if site.transfers_to_authored() => {
+                Some(Pc(at.0.checked_add(2)?))
+            }
             Callee::WitnessedContext(_) | Callee::StructuralFold(_) => {
                 Some(Pc(at.0.checked_add(2)?))
             }
@@ -323,6 +327,14 @@ impl ExecutableModule {
                         ) && site.origin == instruction.source
                             && target.arity == 3
                             && descriptor.operands.len() == 3
+                            && matches!(target.origin, Origin::Named { .. })
+                            && resume.0 == at.0.checked_add(2)?
+                    }
+                    Callee::OrderedTraversal(site) => {
+                        site.transfers_to_authored()
+                            && site.origin == instruction.source
+                            && target.arity == 2
+                            && descriptor.operands.len() == site.arity()
                             && matches!(target.origin, Origin::Named { .. })
                             && resume.0 == at.0.checked_add(2)?
                     }

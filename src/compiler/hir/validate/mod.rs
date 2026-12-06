@@ -9,6 +9,7 @@ mod nominal_functors;
 mod nominal_structures;
 mod operations;
 mod ordered_effects;
+pub(super) use ordered_effects::native_shape as ordered_native_shape;
 pub(super) mod records;
 mod streams;
 use super::{

@@ -102,6 +102,16 @@ impl Machine<'_> {
                 );
             }
             Some(ContextualMethod::Native(selected)) => selected,
+            Some(ContextualMethod::Ordered(owner)) => {
+                return self.ordered_traversal_call(
+                    eval,
+                    (at, dest),
+                    (Callee::WitnessedContext(site), Some(&owner)),
+                    args,
+                    mark,
+                    span,
+                );
+            }
             _ => return Err(invalid()),
         };
         let signature = selected.context_signature().ok_or_else(invalid)?;

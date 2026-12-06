@@ -38,6 +38,8 @@ pub(crate) use map_site::{
 pub(crate) use nominal_structure_site::NominalStructureSite;
 mod structural_fold_site;
 pub(crate) use structural_fold_site::StructuralFoldSite;
+mod ordered_traversal_site;
+pub(crate) use ordered_traversal_site::OrderedTraversalSite;
 mod axis_reduction_site;
 mod derived_contraction_site;
 pub(crate) use derived_contraction_site::DerivedContractionSite;
@@ -339,6 +341,7 @@ pub(crate) enum Callee {
     NominalMethod(FunctionId),
     NominalStructure(NominalStructureSite),
     StructuralFold(StructuralFoldSite),
+    OrderedTraversal(OrderedTraversalSite),
     WitnessedContext(WitnessedContextSite),
     Sort(SortSite),
     WindowMap(WindowMapSite),

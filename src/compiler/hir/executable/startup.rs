@@ -139,6 +139,9 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
                 map_site::leaf_reference(source, id, false, false, None)
             }
+            ExprKind::Reference(Target::OrderedContext(..)) => {
+                map_site::leaf_reference(source, id, false, true, None)
+            }
             _ => false,
         }
 }

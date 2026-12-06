@@ -367,6 +367,7 @@ fn module_with_policy(
                         | Callee::DictionaryComprehension(_)
                         | Callee::ContextTraversal(_)
                         | Callee::StructuralFold(_)
+                        | Callee::OrderedTraversal(_)
                         | Callee::Numerical(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
@@ -1423,15 +1424,16 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Reference(Target::Contextual(_, head))
                 if (self.strict_action_claims || self.image.complete_callables)
-                    && map_site::lexical_method_reference(self.source, node, *head)
-                        .is_some_and(|evidence| {
+                    && map_site::lexical_method_reference(node, *head).is_some_and(
+                        |evidence| {
                             evidence.supplied_by(|head, required| {
                                 frame
                                     .info
                                     .constructor(head)
                                     .is_some_and(|entry| entry.entails(required))
                             })
-                        }) =>
+                        },
+                    ) =>
             {
                 self.expect(
                     id,
@@ -1448,8 +1450,24 @@ impl<'a> Verify<'a> {
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
+            ExprKind::Reference(Target::OrderedContext(..))
+                if self.image.generic_calls()
+                    && (self.strict_action_claims || self.image.complete_callables)
+                    && OrderedTraversalSite::reference_head(self.source, node).is_some_and(
+                        |head| {
+                            frame.info.constructor(head).is_some_and(|entry| {
+                                entry.entails(crate::types::Class::Traversable)
+                            })
+                        },
+                    ) =>
+            {
+                self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
+            }
             ExprKind::Reference(
-                Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
+                Target::Builtin(_)
+                | Target::OrderedContext(..)
+                | Target::Projection(_)
+                | Target::Constructor(_),
             ) if self.image.generic_calls()
                 && (map_site::leaf_reference(
                     self.source,
@@ -2078,6 +2096,16 @@ impl<'a> Verify<'a> {
                     {
                         true
                     }
+                    (Target::OrderedContext(..), Callee::OrderedTraversal(actual))
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && OrderedTraversalSite::admit(self.source, id, |head| {
+                                frame.info.constructor(head).is_some_and(|entry| {
+                                    entry.entails(crate::types::Class::Traversable)
+                                })
+                            }) == Some(actual) =>
+                    {
+                        actual.transfers_to_authored()
+                    }
                     (Target::NominalContext(role, method), Callee::NominalMethod(function))
                         if (self.strict_action_claims || self.image.complete_callables)
                             && role.form().is_some()
@@ -2099,7 +2127,7 @@ impl<'a> Verify<'a> {
                             && MapSite::admit_with_witness(
                                 self.source,
                                 id,
-                                self.strict_action_claims,
+                                self.strict_action_claims || self.image.complete_callables,
                             ) == Some(actual) =>
                     {
                         actual.nominal_witness

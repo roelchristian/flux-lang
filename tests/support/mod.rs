@@ -1,6 +1,7 @@
 // Each integration test target compiles this module independently.
 #![allow(dead_code)]
 
+pub mod ordered_traversal;
 pub mod semantic;
 
 use std::{

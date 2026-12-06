@@ -11,6 +11,7 @@ pub(crate) enum CollectionReference {
     ContextTraversal(CoreOp, crate::core::operation::TraversalShape),
     NominalStructure(CoreOp),
     StructuralFold,
+    OrderedTraversal(CoreOp),
     PartialContext(CoreOp),
     Numerical(CoreOp),
     Spectral,
@@ -54,6 +55,8 @@ impl CollectionReference {
                     | CoreOp::OptCollect
                     | CoreOp::ResCollect
                     | CoreOp::SeqCollect
+                    | CoreOp::ContextTraverse
+                    | CoreOp::ContextCollect
                     | CoreOp::Fold
                     | CoreOp::Scan
                     | CoreOp::Filter
@@ -122,6 +125,21 @@ impl CollectionReference {
             .is_some()
         {
             return Some(Self::NominalStructure(operation));
+        }
+        if schema.is_none()
+            && output.nominal_parts().is_some_and(|(owner, _)| {
+                OrderedTraversalSite::checked_signature(
+                    program,
+                    (operation, owner),
+                    operands,
+                    output,
+                )
+                .is_some_and(|shape| {
+                    !matches!(shape, crate::core::operation::TraversalShape::Abstract(_))
+                })
+            })
+        {
+            return Some(Self::OrderedTraversal(operation));
         }
         match (operation, operands) {
             (CoreOp::LinEigshApply, operands) if schema.is_none() => {

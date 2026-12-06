@@ -2,8 +2,11 @@
 //! raw-HIR boundary does not, on its own, prove the exact payload relation.
 
 use super::*;
-use crate::core::operation::{ContextForm, TraversalShape};
 use crate::hir::{DirectSlot, LexicalSlots};
+use crate::{
+    core::operation::{ContextForm, OrderedEffectCarrier, TraversalShape},
+    types::NominalId,
+};
 use std::{collections::HashMap, rc::Rc};
 
 #[derive(Clone, Copy)]
@@ -95,9 +98,8 @@ pub(crate) fn finalization_body(source: &HirProgram, scope: ExprId) -> bool {
         && matches!(source.node(*cleanup_outcome).kind, ExprKind::Load(symbol) if symbol == cleanup.symbol)
 }
 
-/// A suspended, ordinary contextual operation with no traversal, open
-/// evidence, or native callback. The callback register gets a separate
-/// checked executable owner, not just a matching type.
+/// A suspended contextual operation. Its callback is checked against the
+/// executable image, either at construction or when the action is forced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ContextSite {
     pub(crate) origin: ExprId,
@@ -165,13 +167,66 @@ impl ContextSite {
                         && Self::admit_reference(source, self.origin).is_some()
             }
             ExprKind::Reference(Target::Contextual(operation, head)) => {
-                Self::witnessed_reference(source, node, *operation, *head, self.op)
+                Self::witnessed_reference(node, *operation, *head, self.op)
+                    || self.op == CoreOp::ActionTraverse
+                        && Self::ordered_traversal_origin(source, self.origin).is_some()
             }
             ExprKind::Call(Target::Contextual(..), _) => {
                 Self::witnessed_call(source, self.origin, self.op)
+                    || self.op == CoreOp::ActionTraverse
+                        && Self::ordered_traversal_origin(source, self.origin).is_some()
+            }
+            ExprKind::Call(Target::OrderedContext(..), _)
+            | ExprKind::Reference(Target::OrderedContext(..)) => {
+                self.op == CoreOp::ActionTraverse
+                    && Self::ordered_traversal_origin(source, self.origin).is_some()
             }
             _ => false,
         }
+    }
+
+    fn ordered_traversal_origin(
+        source: &HirProgram,
+        origin: ExprId,
+    ) -> Option<(CoreOp, Option<&NominalId>)> {
+        let node = source.arena.get(origin.0)?;
+        match &node.kind {
+            ExprKind::Call(Target::OrderedContext(op, owner), _)
+            | ExprKind::Reference(Target::OrderedContext(op, owner)) => (ContextForm::alias(*op)
+                .is_some_and(ContextForm::collects)
+                && source.ordered_effects.get(owner) == Some(&OrderedEffectCarrier::Action))
+            .then_some((*op, Some(owner))),
+            ExprKind::Call(Target::Contextual(..), _) => {
+                let (site, _) = WitnessedContextSite::admit(source, origin)?;
+                site.form.collects().then_some((site.operation, None))
+            }
+            ExprKind::Reference(Target::Contextual(op, head)) => {
+                super::map_site::lexical_method_reference(node, *head)?;
+                ContextForm::evidence_form(*op)
+                    .is_some_and(ContextForm::collects)
+                    .then_some((*op, None))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn admit_ordered_action(
+        source: &HirProgram,
+        origin: ExprId,
+        (operation, owner): (CoreOp, &NominalId),
+        inputs: &[&Type],
+        output: &Type,
+    ) -> Option<Self> {
+        let (authored, authored_owner) = Self::ordered_traversal_origin(source, origin)?;
+        (authored == operation
+            && authored_owner.is_none_or(|expected| expected == owner)
+            && source.ordered_effects.get(owner) == Some(&OrderedEffectCarrier::Action)
+            && Self::checked_signature(CoreOp::ActionTraverse, inputs, output))
+        .then_some(Self {
+            origin,
+            op: CoreOp::ActionTraverse,
+            callback: None,
+        })
     }
 
     /// Complete images resolve callbacks when the checked plan requests them.
@@ -253,7 +308,7 @@ impl ContextSite {
         let node = source.arena.get(origin.0)?;
         let source_matches = match node.kind {
             ExprKind::Reference(Target::Contextual(abstract_operation, head)) => {
-                Self::witnessed_reference(source, node, abstract_operation, head, operation)
+                Self::witnessed_reference(node, abstract_operation, head, operation)
             }
             _ => Self::admit_reference(source, origin).is_some_and(|site| site.op == operation),
         };
@@ -269,7 +324,6 @@ impl ContextSite {
     }
 
     fn witnessed_reference(
-        source: &HirProgram,
         node: &crate::hir::ExprNode,
         authored: CoreOp,
         head: u32,
@@ -278,7 +332,7 @@ impl ContextSite {
         resolved.context_signature().is_some_and(|signature| {
             signature.action()
                 && Some(signature.form) == ContextForm::evidence_form(authored)
-                && super::map_site::lexical_method_reference(source, node, head).is_some()
+                && super::map_site::lexical_method_reference(node, head).is_some()
         })
     }
 
@@ -385,10 +439,9 @@ impl ContextSite {
         let ExprKind::Call(Target::Builtin(op), args) = &node.kind else {
             return None;
         };
-        let builtin = crate::builtins::for_operation(*op)?;
-        if node.lift_mode.is_some()
-            || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == builtin.canonical)
-        {
+        let ir = ExecutionIr::from_prepared(source);
+        let call = ir.kernel_call(id)?;
+        if call.lift().is_some() || !call.source_operation_matches(ir) {
             return None;
         }
         let callback = match (*op, args.as_slice()) {

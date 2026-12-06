@@ -271,6 +271,30 @@ impl Machine<'_> {
                             "dynamic Action has no verified constructor origin",
                         ));
                     }
+                    if matches!(&function, V::Fun(fun) if matches!(fun.code, Function::OrderedCarrier(_)))
+                    {
+                        let mark = eval.frames.len();
+                        let frame_free = Eval::application_frame_free(&function, 1, Some(output));
+                        let step = super::ordered_traversal::prepare_adapter(
+                            eval,
+                            (&function, argument),
+                            signature,
+                            child_span,
+                        )?;
+                        eval.record(Event::VmContextCallbackEntered);
+                        return self.advance_context_native(
+                            eval,
+                            force,
+                            NativeFamily::OrderedCarrier,
+                            step,
+                            Box::new(ContextNativeReturn {
+                                token,
+                                child: NativeChild::Callback { mark, frame_free },
+                                _storage: storage,
+                            }),
+                            child_span,
+                        );
+                    }
                     if let Some(demand) =
                         self.checked_core_demand(eval.p, &function, signature, child_span)?
                     {
