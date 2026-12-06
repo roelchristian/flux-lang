@@ -389,6 +389,12 @@ rechecks the closed sequence signature and equality capability before
 using the existing stable distinct kernel. This covers eager startup,
 ordinary invocation and use as a Map callback.
 
+First-class table distinct and union likewise recheck the row type,
+equality evidence, and result schema. A generic reference specializes
+its schema from the checked callable instance before invocation. The
+existing table kernels preserve the input schema for distinct and the
+left schema for union, including empty results.
+
 Verified table assembly also owns column-record construction with
 optional or structural cells, disjoint named extension, and collection
 concatenation. The site verifies each column-to-field type and the

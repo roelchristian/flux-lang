@@ -252,6 +252,8 @@ fn callback_free(op: CoreOp) -> bool {
             | NotEqual
             | EqualWhole
             | Distinct
+            | TableDistinct
+            | TableUnion
             | Lt
             | Le
             | Gt
