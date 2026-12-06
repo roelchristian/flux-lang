@@ -481,7 +481,7 @@ folded(x:n):n := @@ &stages (x,4n,5n)
 
     #[test]
     fn vm_plan_cache_pins_callable_identity_after_nested_same_graph_readmission() {
-        use crate::hir::executable::Callee;
+        use crate::{core::operation::CoreOp, hir::executable::Callee};
         prepared(HOST_THEN_CALLABLES, |program| {
             let ir = ExecutionIr::from_prepared(program);
             let body = program.groups.iter().flatten().next().unwrap().body;
@@ -503,7 +503,10 @@ folded(x:n):n := @@ &stages (x,4n,5n)
                     let owner = active.images.ingress.closed.unwrap().target;
                     let image = active.images.scalar[owner.region.slot()].as_ref().unwrap();
                     let callees = || image.code.sites.iter().map(|site| site.callee);
-                    assert!(callees().any(|callee| matches!(callee, Callee::WithEvidence(_))));
+                    assert!(callees().any(|callee| matches!(
+                        callee,
+                        Callee::WitnessedContext(site) if site.operation == CoreOp::ContextPure
+                    )));
                     assert!(
                         callees().any(|callee| matches!(callee, Callee::CapturedIndirect { .. }))
                     );

@@ -772,7 +772,7 @@ fn vocatio_closed_result_callable_inherits_each_concrete_lexical_constructor() {
 }
 
 #[test]
-fn vocatio_outside_constructor_cohort_refuses_before_entry_effects() {
+fn vocatio_result_constructor_retains_evidence_in_returned_closure() {
     const SOURCE: &str = r#"as_result(x:n):n^s := ^1 x
 via(anchor:~m[n], instrument:~m[n], x:n):n | applicative ~m := x
 make(anchor:~m[n]):(n->n) | applicative ~m := \ x ->
@@ -789,7 +789,7 @@ run(x:n):n := + (@ (make (as_result 1n)) x) (@ (make [1n]) x)
             let mut output = Vec::new();
             let result = backend.during(|| {
                 watch::during(|| {
-                    prepared.run_with_host_options(
+                    prepared.run_with_host_execution_metrics(
                         &mut FsInput,
                         &mut std::io::empty(),
                         &[],
@@ -798,20 +798,27 @@ run(x:n):n := + (@ (make (as_result 1n)) x) (@ (make [1n]) x)
                             optimize,
                             ..RuntimeOptions::default()
                         },
+                        true,
                     )
                 })
             });
             (result, output)
         };
-        let (reference, output) = run(crate::ExecutionBackend::Hir);
-        assert_eq!(reference.unwrap().status, 10);
-        assert_eq!(output, b"entry ran\n");
-        let (refused, output) = run(crate::ExecutionBackend::Vm);
-        assert!(refused
-            .unwrap_err()
-            .message
-            .contains("VM backend cannot own"));
-        assert!(output.is_empty());
+        let (reference, reference_output) = run(crate::ExecutionBackend::Hir);
+        let (actual, output) = run(crate::ExecutionBackend::Vm);
+        let (reference, _, reference_work) = reference.unwrap();
+        let (actual, metrics, actual_work) = actual.unwrap();
+        assert_eq!(reference.status, 10);
+        assert_eq!(actual.status, reference.status);
+        assert_eq!(reference_output, b"entry ran\n");
+        assert_eq!(output, reference_output);
+        assert_eq!(
+            actual_work.unwrap().work_units,
+            reference_work.unwrap().work_units
+        );
+        assert_eq!(metrics.vm_contextual_injections, 2);
+        assert_eq!(metrics.hir_dispatches, 0);
+        assert_eq!(metrics.hir_root_action_entries, 0);
     }
 }
 

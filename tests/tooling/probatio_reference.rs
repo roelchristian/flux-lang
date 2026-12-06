@@ -351,11 +351,12 @@ fn repl_distinguishes_owned_startup_from_unsupported_eager_work() {
         witnessed(&record, "repl", "strict");
         assert_eq!(record["reference_reentries_refused"], 0);
         assert_eq!(record["hir_root_action_entries"], 1);
-        assert_eq!(record["backend"], "mixed");
         if owned {
+            assert_eq!(record["backend"], "mixed");
             assert_eq!(record["reference_eval_entries"], 3);
         } else {
-            // Preview can enter verified bodies during HIR-owned startup.
+            // The constrained comparison has no executable body in Preview.
+            assert_eq!(record["backend"], "hir");
             assert!(record["reference_eval_entries"].as_u64().unwrap() > 3);
         }
         for stage in [
