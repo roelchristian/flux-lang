@@ -1,0 +1,21 @@
+<< df
+<< query
+make(unit:()):#.{tag:s,id:z,value:?~t} :=
+    #[.{tag := "discard", id := 1z, value := ?0}
+      .{value := ?0, id := 3z, tag := "keep"}]
+keep(row:.{id:z,value:?~t,tag:s}):b := > (.id row) 1z
+build(unit:()):query[.{tag:s,id:z,value:?~t}] :=
+    =>
+        source := query.from (make unit)
+        query.limit 2n (query.filter &keep source)
+work(plan:query[.{tag:s,id:z,value:?~t}]):n := .work (query.profile plan)
+relay(plan:query[.{tag:s,id:z,value:?~t}]):query[.{tag:s,id:z,value:?~t}] := plan
+!^ =>
+    ! print "before"
+    prepared := build ()
+    forwarded := prepared
+    ! print (work prepared, work forwarded)
+    preserved := relay forwarded
+    rows := @ &query.run preserved
+    ! print (df.schema rows, .id rows, # rows)
+    ! print "after"

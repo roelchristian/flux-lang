@@ -2045,9 +2045,21 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
                     .flatten();
+                let symbolic_plan_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.symbolic_plan_return(id))
+                    .flatten();
+                let symbolic_plan_supplier = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    && self
+                        .evidence_scopes
+                        .as_ref()
+                        .is_some_and(|scopes| scopes.symbolic_plan_supplier(id));
                 if (empty_table_observer.is_some() || empty_table_materializer.is_some())
                     && !matches!(callee, Callee::Indirect)
                     || empty_query_application.is_some_and(|site| !site.accepts_callee(callee))
+                    || (symbolic_plan_return.is_some() || symbolic_plan_supplier)
+                        && !matches!(callee, Callee::Direct(_))
                 {
                     return None;
                 }
@@ -2059,6 +2071,7 @@ impl<'a> Lower<'a> {
                     empty_table_observer,
                     empty_table_materializer,
                     empty_query_application,
+                    symbolic_plan_return,
                     native_prefix_return,
                     empty_extension_return,
                     table_materializer_return,

@@ -6,6 +6,7 @@ use std::{
 };
 
 mod absent_filter;
+mod call_flow;
 mod limit_extent;
 mod reshape;
 mod staged_mapper;
@@ -22,6 +23,12 @@ pub(crate) struct EmptyQueryPlan {
     pub(crate) output_class: QueryTableClass,
     /// The first class-changing zero Limit after the last callback.
     pub(crate) zero_limit_depth: Option<NonZeroUsize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EmptyQueryReturn {
+    pub(crate) body: ExprId,
+    pub(crate) plan: EmptyQueryPlan,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -168,9 +175,12 @@ pub(super) struct EmptyQueries {
     callback_links: Vec<EmptyQueryCallbackStage>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
+    plan_returns: HashMap<ExprId, EmptyQueryReturn>,
+    plan_suppliers: HashSet<ExprId>,
     tables: HashMap<ExprId, TableValueKind>,
     profiles: HashMap<ExprId, TableValueKind>,
     rejected: HashSet<ExprId>,
+    rejected_passive_uses: HashSet<ExprId>,
 }
 
 impl EmptyQueries {
@@ -260,8 +270,9 @@ impl EmptyQueries {
                 .or_else(|| {
                     let candidate = staged_mapper::admit(ir, bindings, origin)?;
                     let proof = candidate.application;
-                    if scopes.native_template(proof.reference)
-                        || scopes.native_prefix_site(proof.prefix).is_some()
+                    if scopes.native_prefix_site(proof.prefix).is_some()
+                        || scopes.native_template(proof.reference)
+                            && proof.operation != CoreOp::QueryFilter
                     {
                         return None;
                     }
@@ -279,22 +290,55 @@ impl EmptyQueries {
                 stages.insert(origin, stage);
             }
         }
-        let mut traced = HashSet::new();
+        let mut calls = call_flow::PlanCalls::derive(source, bindings, scopes, definitions);
         let mut live_mappers = HashMap::new();
+        let mut trace_plans = |calls: &call_flow::PlanCalls<'_>, values: &mut HashMap<_, _>| {
+            let mut traced = HashSet::new();
+            for (index, node) in source.arena.iter().enumerate() {
+                if fixed_query(&node.ty) {
+                    trace(
+                        source,
+                        |id| {
+                            calls
+                                .value_edge(id)
+                                .or_else(|| alias_input(source, bindings, id))
+                        },
+                        ExprId(index),
+                        values,
+                        &mut traced,
+                        &stages,
+                        &mut live_mappers,
+                    );
+                }
+            }
+        };
+        trace_plans(&calls, &mut result.values);
+        if calls.admit_formals(source, &mut result.values) {
+            trace_plans(&calls, &mut result.values);
+        }
+        let mut returned_values = HashSet::new();
+        for (&origin, &plan) in &result.values {
+            let Some(body) = calls.return_body(origin) else {
+                continue;
+            };
+            result
+                .plan_returns
+                .insert(origin, EmptyQueryReturn { body, plan });
+            for value in std::iter::successors(Some(body), |&id| calls.tail_value(id)) {
+                if !returned_values.insert(value) {
+                    break;
+                }
+            }
+        }
+
         for (index, node) in source.arena.iter().enumerate() {
+            let origin = ExprId(index);
+            if calls.supply(origin).is_some() {
+                result.plan_suppliers.insert(origin);
+            }
             if !fixed_query(&node.ty) {
                 continue;
             }
-            let origin = ExprId(index);
-            trace(
-                source,
-                bindings,
-                origin,
-                &mut result.values,
-                &mut traced,
-                &stages,
-                &mut live_mappers,
-            );
             if let Some(plan) = result.values.get(&origin).copied() {
                 if let Some(stage) = stages.get(&origin) {
                     match stage.kind {
@@ -340,7 +384,12 @@ impl EmptyQueries {
                             application,
                         } => {
                             let (use_at, callback_source) = if let Some(proof) = application {
-                                result.references.insert(proof.reference, proof.operation);
+                                // A generalized Filter may also supply the
+                                // ordinary retained-prefix path. Keep its
+                                // existing template identity across both uses.
+                                if !scopes.native_template(proof.reference) {
+                                    result.references.insert(proof.reference, proof.operation);
+                                }
                                 result.applications.insert(
                                     proof.prefix,
                                     EmptyQueryApplication::MapperPrefix(proof),
@@ -480,7 +529,15 @@ impl EmptyQueries {
                             if proof.bundle == ExprId(bundle) && proof.input == origin)
                 })
             });
-            if !stored.contains(&origin) && !exact_terminal && !exact_stage && !exact_tuple {
+            let exact_supply = scopes.parents[origin.0]
+                .is_some_and(|parent| calls.supply(ExprId(parent)) == Some(origin));
+            if !stored.contains(&origin)
+                && !returned_values.contains(&origin)
+                && !exact_terminal
+                && !exact_stage
+                && !exact_tuple
+                && !exact_supply
+            {
                 result.rejected.insert(origin);
             }
         }
@@ -488,7 +545,11 @@ impl EmptyQueries {
             let projected = scopes.parents[origin.0]
                 .is_some_and(|parent| checked_profile_projection(source, ExprId(parent), origin));
             if !stored.contains(&origin) && !projected {
-                result.rejected.insert(origin);
+                if scopes.parents[origin.0].is_some() {
+                    result.rejected_passive_uses.insert(origin);
+                } else {
+                    result.rejected.insert(origin);
+                }
             }
         }
         for (&origin, &kind) in &result.tables {
@@ -503,7 +564,7 @@ impl EmptyQueries {
                     )
                 })
             {
-                result.rejected.insert(origin);
+                result.rejected_passive_uses.insert(origin);
             }
         }
         result.check_reference_uses(source, bindings, scopes, definitions, &stored);
@@ -672,6 +733,14 @@ impl EmptyQueries {
         self.values.contains_key(&origin)
     }
 
+    pub(super) fn plan_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
+        self.plan_returns.get(&origin).copied()
+    }
+
+    pub(super) fn plan_supplier(&self, origin: ExprId) -> bool {
+        self.plan_suppliers.contains(&origin)
+    }
+
     pub(super) fn table_kind(&self, origin: ExprId) -> Option<TableValueKind> {
         self.tables.get(&origin).copied()
     }
@@ -682,6 +751,10 @@ impl EmptyQueries {
 
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
         self.rejected.contains(&origin)
+    }
+
+    pub(super) fn rejects_passive_use(&self, origin: ExprId) -> bool {
+        self.rejected_passive_uses.contains(&origin)
     }
 }
 
@@ -710,7 +783,7 @@ fn fixed_query(ty: &Type) -> bool {
 
 fn trace(
     source: &HirProgram,
-    bindings: &captura::CapturaBindings,
+    value_edge: impl Fn(ExprId) -> Option<ExprId>,
     mut origin: ExprId,
     proved: &mut HashMap<ExprId, EmptyQueryPlan>,
     traced: &mut HashSet<ExprId>,
@@ -729,7 +802,7 @@ fn trace(
         path.push(origin);
         if let Some(stage) = stages.get(&origin) {
             origin = stage.input;
-        } else if let Some(value) = alias_input(source, bindings, origin) {
+        } else if let Some(value) = value_edge(origin) {
             origin = value;
         } else {
             return;
@@ -785,10 +858,7 @@ fn callback_output(
     live_mappers: &mut HashMap<(CoreOp, ExprId), bool>,
 ) -> Option<QueryTableClass> {
     let QueryStageKind::Callback {
-        operation,
-        mapper,
-        application,
-        ..
+        operation, mapper, ..
     } = stage.kind
     else {
         return None;
@@ -805,10 +875,9 @@ fn callback_output(
                 EmptyQueryMapper::User(body) => body,
                 EmptyQueryMapper::Projection(reference) => reference,
             };
-            if application.is_some()
-                || !*live_mappers.entry((operation, owner)).or_insert_with(|| {
-                    absent_filter::checked_live_mapper(source, operation, mapper)
-                })
+            if !*live_mappers
+                .entry((operation, owner))
+                .or_insert_with(|| absent_filter::checked_live_mapper(source, operation, mapper))
             {
                 return None;
             }
@@ -1587,18 +1656,22 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
             image.empty_query_callbacks[last_slot] = EmptyQueryCallbackStage { previous, ..last };
             assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         }
-        for unsupported_use in ["alias", ".cell (.table alias)"] {
-            let alternative = source.replace(
-                "(.plan alias, .rows alias, .work alias, df.schema (.table alias))",
-                &format!("({unsupported_use})"),
-            );
-            let syntax = crate::parser::parse(&alternative).unwrap();
-            let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-            assert!(
-                ExecutableModule::admit_strict_actions(checked.execution_ir())
-                    .unwrap()
-                    .is_none()
-            );
-        }
+        let printed = "(.plan alias, .rows alias, .work alias, df.schema (.table alias))";
+        let direct = source.replace(printed, "alias");
+        let syntax = crate::parser::parse(&direct).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_strict_actions(checked.execution_ir())
+                .unwrap()
+                .is_some()
+        );
+        let opaque = source.replace(printed, "(.cell (.table alias))");
+        let syntax = crate::parser::parse(&opaque).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_strict_actions(checked.execution_ir())
+                .unwrap()
+                .is_none()
+        );
     }
 }

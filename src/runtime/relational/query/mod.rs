@@ -233,6 +233,10 @@ impl Plan {
 }
 
 impl Query {
+    pub(in crate::hir_eval) fn row_type(&self) -> &Type {
+        &self.row
+    }
+
     pub(in crate::hir_eval) fn matches_row(&self, row: &Type) -> bool {
         crate::hir::executable::equivalent_type(&self.row, row)
     }

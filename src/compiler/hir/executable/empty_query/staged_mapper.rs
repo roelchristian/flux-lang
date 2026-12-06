@@ -1,4 +1,4 @@
-//! An exact pair of unary applications constructing a certified empty mapper.
+//! Exact unary applications that retain a checked query mapper and input plan.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

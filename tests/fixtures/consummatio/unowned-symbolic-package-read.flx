@@ -1,0 +1,9 @@
+<< df
+make(unit:()):#.{item:?~t,id:z} := #[.{id := 7z, item := ?0}]
+!^ =>
+    ! print "before"
+    held := make ()
+    bundle := ("mixed", held)
+    ! print bundle
+    ! print (df.schema (.2 bundle))
+    ! print "after"

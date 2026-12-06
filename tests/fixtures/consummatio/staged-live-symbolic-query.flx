@@ -1,0 +1,30 @@
+<< df
+<< query
+make(unit:()):#.{label:s,id:z,value:?~t} :=
+    #[.{value := ?0, id := 3z, label := "third"}
+      .{label := "second", value := ?0, id := 2z}
+      .{id := 1z, label := "first", value := ?0}]
+keep(row:.{value:?~t,id:z,label:s}):b := > (.id row) 1z
+pick(row:.{label:s,id:z,value:?~t}):.{next:z,marked:b} :=
+    .{marked := ?+ (.value row), next := + (.id row) 1z}
+ordinary(row:.{id:z, | ~r}):b := > (.id row) 1z
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    choose := &query.filter
+    shape : (.{label:s,id:z,value:?~t} -> .{next:z,marked:b}) ->
+        query[.{label:s,id:z,value:?~t}] -> query[.{next:z,marked:b}] := &query.select
+    predicate := @ choose &keep
+    mapper := @ shape &pick
+    filtered := @ predicate source
+    ! print (query.run filtered)
+    selected := @ mapper filtered
+    report := @ &query.profile selected
+    ! print (.plan report, .rows report, .work report)
+    ! print (.table report)
+    closed := #[.{note := "ordinary first", id := 1z} .{id := 2z, note := "ordinary second"}]
+    witnessed := @ choose &ordinary
+    ! print (query.run (@ witnessed (query.from closed)))
+    repeated := @ predicate source
+    ! print (# (query.run repeated))
+    ! print "after"

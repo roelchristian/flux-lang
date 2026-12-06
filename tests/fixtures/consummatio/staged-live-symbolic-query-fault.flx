@@ -1,0 +1,15 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t} :=
+    #[.{id := 1z, value := ?0} .{value := ?0, id := 0z} .{id := 2z, value := ?0}]
+check_row(row:.{value:?~t,id:z}):.{out:z} := .{out := // 1z (.id row)}
+!^ =>
+    ! print "before"
+    shape : (.{id:z,value:?~t} -> .{out:z}) -> query[.{id:z,value:?~t}] -> query[.{out:z}] :=
+        &query.select
+    project := @ shape &check_row
+    source := query.from (make ())
+    attached := @ project source
+    ! print "demand"
+    ! print (query.run (query.limit 0n attached))
+    ! print "after"

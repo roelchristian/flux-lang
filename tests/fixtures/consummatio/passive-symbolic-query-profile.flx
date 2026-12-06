@@ -1,0 +1,15 @@
+<< df
+<< query
+make(unit:()):#.{tag:s,id:z,value:?~t} :=
+    #[.{value := ?0, id := 1z, tag := "dropped"}
+      .{id := 3z, value := ?0, tag := "kept"}]
+keep(row:.{tag:s,value:?~t,id:z}):b := > (.id row) 1z
+!^ =>
+    ! print "before"
+    input := query.from (make ())
+    report := @ &query.profile (query.filter &keep input)
+    ! print report
+    package := (report, .{payload := .table report, kept := .rows report})
+    replay := package
+    ! print replay
+    ! print "after"

@@ -10,13 +10,13 @@ use super::*;
 use crate::hir_eval::{relational::query::demand::RowResume, resources, value::collection};
 use crate::{
     hir::{
-        executable::{query_window_signature, EmptyQueryPlan, QuerySite},
+        executable::{query_window_signature, EmptyQueryPlan, EmptyQueryReturn, QuerySite},
         CoreOp,
     },
     hir_eval::{
         joins::{JoinCursor, JoinStep},
         relational::query::{
-            demand::{Cursor, GraphAdmission, RowOperation, Step, Ticket},
+            demand::{Cursor, GraphAdmission, RowOperation, Step, SymbolicTicket, Ticket},
             Query,
         },
     },
@@ -292,18 +292,62 @@ pub(super) fn prepare_symbolic_query(
     proof: EmptyQueryPlan,
     span: Span,
 ) -> R<NativeStep> {
+    let ticket = symbolic_query_ticket(eval.p, image, &plan, row, proof)
+        .ok_or_else(|| invariant(span, "verified symbolic query lost its source plan"))?;
+    run_query_terminal(eval, operation, plan, span, |compact| {
+        if compact {
+            ticket.open_compact_owned(span)
+        } else {
+            ticket.open(span)
+        }
+    })
+}
+
+pub(super) fn check_symbolic_query_return(
+    program: &HirProgram,
+    image: &ExecutableModule,
+    value: &V,
+    proof: EmptyQueryReturn,
+    span: Span,
+) -> R<()> {
+    use crate::hir::executable::signature_instance_in;
+
+    let invalid = || invariant(span, "symbolic query return lost its checked source plan");
+    let V::Query(plan) = value else {
+        return Err(invalid());
+    };
+    let authored = program
+        .arena
+        .get(proof.body.0)
+        .and_then(|body| body.ty.query_row())
+        .ok_or_else(invalid)?;
+    let row = plan.row_type();
+    if !signature_instance_in(Some(program), authored, row)
+        || symbolic_query_ticket(program, image, plan, row, proof.plan).is_none()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn symbolic_query_ticket(
+    program: &HirProgram,
+    image: &ExecutableModule,
+    plan: &Rc<Query>,
+    row: &Type,
+    proof: EmptyQueryPlan,
+) -> Option<SymbolicTicket> {
     use crate::{
         core::operation::Operation,
         hir::{executable::equivalent_type, ExprKind, Target},
     };
 
-    let invalid = || invariant(span, "verified symbolic query lost its source plan");
-    let source = eval.p.arena.get(proof.source.0).ok_or_else(invalid)?;
-    let authored_row = source.ty.query_row().ok_or_else(invalid)?;
+    let source = program.arena.get(proof.source.0)?;
+    let authored_row = source.ty.query_row()?;
     let valid_source = match &source.kind {
         ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), args) => {
-            let ir = ExecutionIr::from_prepared(eval.p);
-            matches!(args.as_slice(), [table] if matches!(&eval.p.node(*table).ty,
+            let ir = ExecutionIr::from_prepared(program);
+            matches!(args.as_slice(), [table] if matches!(&program.node(*table).ty,
                 Type::Table(row) if equivalent_type(row, authored_row)))
                 && matches!(&source.evidence, Some(Operation::Builtin(name)) if name == "query.from")
                 && ir.kernel_call(proof.source).is_some_and(|call| {
@@ -312,24 +356,16 @@ pub(super) fn prepare_symbolic_query(
         }
         ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
             matches!(&source.evidence, Some(Operation::Builtin(name)) if name == "@")
-                && matches!(args.as_slice(), [_, table] if matches!(&eval.p.node(*table).ty,
+                && matches!(args.as_slice(), [_, table] if matches!(&program.node(*table).ty,
                     Type::Table(row) if equivalent_type(row, authored_row)))
         }
         _ => false,
     };
     if !valid_source || source.lift_mode.is_some() || source.callee_type.is_some() {
-        return Err(invalid());
+        return None;
     }
-    let link = |id| image.empty_query_callback(id);
-    let ticket =
-        Ticket::prepare_symbolic_plan(&plan, row, authored_row, source.span, proof, eval.p, link)
-            .ok_or_else(invalid)?;
-    run_query_terminal(eval, operation, plan, span, |compact| {
-        if compact {
-            ticket.open_compact_owned(span)
-        } else {
-            ticket.open(span)
-        }
+    Ticket::prepare_symbolic_plan(plan, row, authored_row, source.span, proof, program, |id| {
+        image.empty_query_callback(id)
     })
 }
 

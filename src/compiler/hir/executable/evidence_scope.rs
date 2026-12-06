@@ -52,6 +52,7 @@ pub(super) struct EvidenceScopes {
     table_operands: table_operand::TableOperands,
     empty_table_observers: empty_table_observer::EmptyTableObservers,
     empty_queries: empty_query::EmptyQueries,
+    passive_prints: passive_print::PassivePrints,
 }
 
 impl EvidenceScopes {
@@ -421,6 +422,7 @@ impl EvidenceScopes {
             table_operands: Default::default(),
             empty_table_observers: Default::default(),
             empty_queries: Default::default(),
+            passive_prints: Default::default(),
         };
         result.native_prefixes = native_prefix::NativePrefixes::derive(
             source,
@@ -456,6 +458,8 @@ impl EvidenceScopes {
             });
         result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
+        result.passive_prints =
+            passive_print::PassivePrints::derive(source, bindings, &result, &definitions);
         Some(result)
     }
 
@@ -607,6 +611,7 @@ impl EvidenceScopes {
             || self.empty_queries.table_kind(origin).is_some()
             || self.empty_queries.retains_profile(origin)
             || self.empty_queries.retains_reference(origin)
+            || self.passive_prints.retains(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
@@ -670,6 +675,14 @@ impl EvidenceScopes {
         self.empty_queries.application(origin)
     }
 
+    pub(super) fn symbolic_plan_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
+        self.empty_queries.plan_return(origin)
+    }
+
+    pub(super) fn symbolic_plan_supplier(&self, origin: ExprId) -> bool {
+        self.empty_queries.plan_supplier(origin)
+    }
+
     pub(super) fn empty_query_reference(&self, origin: ExprId) -> bool {
         self.empty_queries.reference(origin)
     }
@@ -686,7 +699,38 @@ impl EvidenceScopes {
     }
 
     pub(super) fn rejects_table_layout_use(&self, origin: ExprId) -> bool {
-        self.table_layouts.rejects(origin) || self.empty_queries.rejects(origin)
+        self.table_layouts.rejects(origin)
+            || self.empty_queries.rejects(origin)
+            || self.passive_prints.rejects_read(origin)
+            || !self.passive_prints.retains(origin)
+                && (self.table_layouts.rejects_passive_use(origin)
+                    || self.empty_queries.rejects_passive_use(origin))
+    }
+
+    pub(super) fn passive_print_leaf(&self, origin: ExprId, ty: &Type) -> bool {
+        if self.table_layouts.rejects(origin) || self.empty_queries.rejects(origin) {
+            return false;
+        }
+        match ty {
+            Type::Table(_) => self.verified_table_layout(origin).is_some(),
+            Type::Record(_) => self.empty_queries.retains_profile(origin),
+            _ => false,
+        }
+    }
+
+    pub(super) fn passive_print_sibling(
+        &self,
+        origin: ExprId,
+        node: &super::super::ExprNode,
+    ) -> bool {
+        self.witnessed_native_operand(origin, &node.ty)
+            || matches!(
+                &node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::Absent), args) if args.is_empty()
+            ) && matches!(
+                self.local_values.get(&origin),
+                Some(LocalValueTemplate::Value)
+            )
     }
 
     pub(super) fn empty_extension_return(&self, origin: ExprId) -> Option<ExprId> {
