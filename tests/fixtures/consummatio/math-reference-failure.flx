@@ -1,0 +1,10 @@
+<< math
+
+square_root/1 => math.sqrt
+stored := &math.sqrt
+
+!^ =>
+    ! print "before"
+    ! print (@ stored 9z)
+    ! print (square_root -1z)
+    ! print "after"

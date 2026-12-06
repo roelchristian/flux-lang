@@ -657,16 +657,9 @@ impl NativeKernelSite {
         origin: ExprId,
         numeric: impl Fn(u32) -> bool,
     ) -> Option<Self> {
-        use crate::builtins::{Availability, Effect, Shape};
-
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
-        let spec = crate::builtins::for_operation(operation)?;
-        if !spec.callback_free_math()
-            || spec.shape != Shape::Elementwise
-            || spec.availability != Availability::Runtime
-            || spec.effect != Effect::Pure
-            || spec.arity != call.operands().len()
+        if !crate::builtins::for_operation(operation).is_some_and(|spec| spec.callback_free_math())
             || !matches!(call.lift(), None | Some(LiftMode::Scalar))
             || call.source.callee_type.is_some()
             || call.schema().is_some()
@@ -680,22 +673,38 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &source.node(*id).ty)
             .collect();
-        if !inputs.iter().any(|ty| matches!(ty, Type::Var(_)))
-            || !inputs.iter().all(|ty| match ty {
-                Type::Var(id) => numeric(*id),
-                Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R) => true,
-                _ => false,
-            })
-        {
-            return None;
-        }
-        super::validate::mathesis_signature(spec, &inputs, call.result(), call.span())
-            .is_ok()
-            .then_some(Self {
+        Self::numeric_math_template_signature(operation, &inputs, call.result(), numeric).then_some(
+            Self {
                 origin,
                 operation,
                 family: KernelFamily::CollectionTemplate,
-            })
+            },
+        )
+    }
+
+    pub(super) fn numeric_math_template_signature(
+        operation: CoreOp,
+        inputs: &[&Type],
+        output: &Type,
+        numeric: impl Fn(u32) -> bool,
+    ) -> bool {
+        use crate::builtins::{Availability, Effect, Shape};
+
+        crate::builtins::for_operation(operation).is_some_and(|spec| {
+            spec.callback_free_math()
+                && matches!(spec.shape, Shape::Scalar | Shape::Elementwise)
+                && spec.availability == Availability::Runtime
+                && spec.effect == Effect::Pure
+                && spec.arity == inputs.len()
+                && inputs.iter().any(|ty| matches!(ty, Type::Var(_)))
+                && inputs.iter().all(|ty| match ty {
+                    Type::Var(id) => numeric(*id),
+                    Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R) => true,
+                    _ => false,
+                })
+                && super::validate::mathesis_signature(spec, inputs, output, Span::default())
+                    .is_ok()
+        })
     }
 
     fn admit_leaf_in_domain(

@@ -1,3 +1,0 @@
-<< "math"
-take_root/1 => math.sqrt
-collection := # [(take_root 1z) (take_root 4z)]

@@ -1496,6 +1496,9 @@ impl<'a> Verify<'a> {
                     id,
                     self.strict_action_claims || self.image.complete_callables,
                     Some(frame.owner.origin),
+                    self.evidence_scopes
+                        .as_ref()
+                        .map(|scopes| (scopes, frame.owner.body)),
                 ) || (self.strict_action_claims || self.image.complete_callables)
                     && StructuralFoldSite::reference_head(node).is_some_and(|head| {
                         frame

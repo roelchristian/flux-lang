@@ -103,6 +103,83 @@ fn passive_result_reference_cannot_change_its_checked_error_instance() {
 }
 
 #[test]
+fn native_numeric_aliases_accept_renaming_and_reject_incompatible_instances() {
+    use super::{captura::instantiate_native_reference, *};
+    use crate::{hir_eval::value::Fun, types::Prim};
+
+    let parsed = parser::parse("! =>\n    0n\n").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let arrow = |input, output| Type::Fun(Box::new(input), Box::new(output));
+    let r = Type::Prim(Prim::R);
+    let z = Type::Prim(Prim::Z);
+    let declared = arrow(Type::Var(8), r.clone());
+    let demand = arrow(z, r.clone());
+    let instantiate = |alias| {
+        instantiate_native_reference(
+            prepared.hir(),
+            V::Fun(Rc::new(Fun {
+                code: Function::Core(CoreOp::Sqrt, declared.clone(), None),
+                context_origin: None,
+                bound: None,
+                instance: Some(alias),
+            })),
+            || Some(demand.clone()),
+            Span::default(),
+        )
+    };
+    assert!(matches!(
+        instantiate(arrow(Type::Var(42), r.clone())),
+        Ok(V::Fun(f)) if matches!(&f.code, Function::Core(CoreOp::Sqrt, ty, None) if ty == &demand)
+    ));
+    assert!(instantiate(arrow(Type::Prim(Prim::Q), r)).is_err());
+    assert!(instantiate(arrow(Type::Var(42), Type::Var(42))).is_err());
+}
+
+#[test]
+fn native_math_reference_failures_keep_the_authored_scope_and_output() {
+    for (source, expected, at) in [
+        (
+            include_str!("../../../../tests/fixtures/consummatio/math-reference-failure.flx"),
+            b"before\n3\n".as_slice(),
+            "math.sqrt\n",
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/eager-math-reference-failure.flx"),
+            b"".as_slice(),
+            "@ stored -1z",
+        ),
+    ] {
+        let syntax = parser::parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let error = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                        )
+                    })
+                    .unwrap_err();
+                (output, error)
+            };
+            let hir = run(ExecutionBackend::Hir);
+            assert_eq!(hir.0, expected);
+            assert_eq!(hir.1.start, source.find(at).unwrap());
+            assert!(hir.1.message.contains("square root of a negative number"));
+            assert_eq!(run(ExecutionBackend::Vm), hir);
+        }
+    }
+}
+
+#[test]
 fn native_values_and_collection_map_preserve_output_work_and_vm_ownership() {
     for (source, expected) in [
         (NATIVE, NATIVE_OUTPUT),

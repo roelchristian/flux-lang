@@ -1,0 +1,4 @@
+width := 2n
+total := &+/
+captured := &(@][ (@= width) (@= total))
+collection := # (@ captured [1z 2z 3z 4z])

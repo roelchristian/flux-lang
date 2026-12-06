@@ -124,20 +124,22 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
                     )
                     .is_some_and(|contract| {
                         node.table_schema.is_none() || contract.admits_template_layout()
-                    }) || super::CollectionReference::admit(
-                        source,
-                        operation,
-                        &node.ty,
-                        node.table_schema.as_deref(),
-                        None,
-                    )
-                    .is_some())
+                    }) || id == def.body
+                        && super::scalar_evidence::numeric_reference_definition(def, node)
+                        || super::CollectionReference::admit(
+                            source,
+                            operation,
+                            &node.ty,
+                            node.table_schema.as_deref(),
+                            None,
+                        )
+                        .is_some())
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
-                map_site::leaf_reference(source, id, false, None)
+                map_site::leaf_reference(source, id, false, None, None)
             }
             ExprKind::Reference(Target::OrderedContext(..)) => {
-                map_site::leaf_reference(source, id, true, None)
+                map_site::leaf_reference(source, id, true, None, None)
             }
             ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), _) if id == def.body => {
                 super::scalar_evidence::closure_factory(source, def).is_some()

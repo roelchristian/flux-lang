@@ -1,6 +1,0 @@
-<< "math"
-take_root/1 => math.sqrt
-
-!^ =>
-    ! print "before"
-    ! print (# [(take_root 1z) (take_root 4z)])
