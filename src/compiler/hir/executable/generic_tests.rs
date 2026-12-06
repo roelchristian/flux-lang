@@ -1369,6 +1369,18 @@ fn relational_references_preserve_rows_order_and_work_across_application_stages(
 }
 
 #[test]
+fn grouping_and_reshape_references_preserve_order_layout_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/group-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/group-references.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/reshape-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/reshape-references.stdout"),
+    );
+}
+
+#[test]
 fn optional_defaults_and_counted_iteration_preserve_effect_order_and_work_cutoffs() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/eager-control.flx"),

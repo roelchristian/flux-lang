@@ -60,15 +60,14 @@ impl Verify<'_> {
     /// callable installed by checked contextual declarations.
     pub(super) fn verify_callable_coverage(&self) -> Result<(), Error> {
         let invalid = |message| diagnose(Span::default(), message);
+        let scalar_evidence = self.strict_action_claims || self.image.complete_callables;
         for def in self.source.groups.iter().flatten() {
             if def.formals.is_empty() {
                 // The module verifier already matched the exact full import
                 // list to an independently admitted startup schedule.
                 continue;
             }
-            if !self
-                .call_evidence
-                .covers_contract(def, self.strict_action_claims)
+            if !self.call_evidence.covers_contract(def, scalar_evidence)
                 || !self.callables.contains_key(&def.symbol)
             {
                 return Err(invalid(
@@ -88,9 +87,7 @@ impl Verify<'_> {
                 for item in steps {
                     if let Step::Define(def) = item {
                         if !def.formals.is_empty()
-                            && (!self
-                                .call_evidence
-                                .covers_contract(def, self.strict_action_claims)
+                            && (!self.call_evidence.covers_contract(def, scalar_evidence)
                                 || !self.callables.contains_key(&def.symbol))
                         {
                             return Err(invalid(

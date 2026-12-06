@@ -227,7 +227,7 @@ impl<'a> Lower<'a> {
             self.constructor_scopes = Some(constructor_evidence::ConstructorScopes::derive(
                 self.source,
                 &self.evidence_scopes.as_ref()?.parents,
-                self.strict_action_claims,
+                self.strict_action_claims || self.image.complete_callables,
             )?);
         }
         self.constructor_scopes.as_ref()?.authority(
@@ -745,6 +745,7 @@ impl<'a> Lower<'a> {
                     id,
                     self.strict_action_claims,
                     self.strict_action_claims || self.image.complete_callables,
+                    self.active_owner.as_ref().map(|(owner, _, _)| *owner),
                 ) =>
             {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
@@ -1101,7 +1102,8 @@ impl<'a> Lower<'a> {
                                 && args
                                     .iter()
                                     .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
-                                || self.strict_action_claims
+                                || (self.strict_action_claims
+                                    || self.image.complete_callables)
                                     && self.active_owner.as_ref().is_some_and(
                                         |(owner, _, _)| {
                                             scalar_evidence::scalar_call(self.source, *owner, node)
@@ -2068,7 +2070,8 @@ impl<'a> Lower<'a> {
             .iter()
             .all(|witness| witness.class == crate::types::Class::Applicative)
             || self.image.generic_calls() && constructor_evidence::definition(def).is_some()
-            || self.strict_action_claims && scalar_evidence::definition(def))
+            || (self.strict_action_claims || self.image.complete_callables)
+                && scalar_evidence::definition(def))
             && (def.scheme.row_lacks.is_empty()
                 || self.strict_action_claims && checked_row_contract(self.source, def))
             && !self

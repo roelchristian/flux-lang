@@ -1,0 +1,20 @@
+<< df
+items := [2z -1z -2z 3z]
+partition : [z] -> {z:[z]} := @ &=: &|
+rows := rev (#: .{key := ["b" "a" "b"], x := [1.20d 2.00d 3.20d], y := [2.40d 4.00d 6.40d], flag := [1b 0b 0b]})
+key(row:.{key:s,x:d,y:d,flag:b}):s := .key row
+members(table:#.{key:s,x:d,y:d,flag:b}):[d] := .x table
+summ(k:s):(#.{key:s,x:d,y:d,flag:b} -> .{key:s,n:n}) := \ table -> .{key := k, n := # table}
+count : #.{key:s,x:d,y:d,flag:b} -> #.{key:s,value:n} := @ &df.countby &key
+!^ =>
+    ! print (@ partition items)
+    ! print (@: partition [[-2z 2z] [] [3z]])
+    ! print (@@ &=:/ (&key, &members, rows))
+    ! print (@@ &df.agg (&key, &summ, rows))
+    ! print (@ count rows)
+    ! print (.value (@@ &df.ndistinctby (&key, &.flag, rows)))
+    ! print (.value (@@ &df.sumby (&key, &.x, rows)))
+    ! print (.value (@@ &df.quantileby (0.25q, &key, &.x, rows)))
+    ! print (.value (@@ &df.allby (&key, &.flag, rows)))
+    ! print (.value (@@ &df.covby (&key, &.x, &.y, rows)))
+    ! print (@ count ([: 0n rows))

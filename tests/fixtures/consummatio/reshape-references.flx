@@ -1,0 +1,20 @@
+<< df
+rows := #[("a",[1z 2z]) ("b",[]) ("a",[3z])]
+empty := [: 0n rows
+values(row:(s,[z])):[z] := .2 row
+pick(row:(s,[z])) := [("column", # .2 row)]
+explode : #(s,[z]) -> #((s,[z]),z) := @ &df.explode &values
+pivot_key(r:(~a,s,z)):~a := .1 r
+pivot_label(r:(~a,s,z)):s := .2 r
+pivot_value(r:(~a,s,z)):z := .3 r
+pivot(rows:#(~a,s,z)):#.{key:~a,cells:{s:z}} | hash ~a :=
+    @@ &df.pivot (&pivot_key, &pivot_label, &pivot_value, rows)
+t := #[(2.00d,"right",7z) (1.200d,"third",4z) (2.0d,"left",13z) (1.2d,"right",9z)]
+!^ =>
+    ! print (@ explode rows)
+    ! print (@@ &df.unpivot (&pick, rows))
+    ! print (@ explode empty)
+    ! print (@@ &df.unpivot (&pick, empty))
+    ! print (pivot t)
+    ! print (pivot #[("key","field",5z)])
+    ! print (pivot ([: 0n t))

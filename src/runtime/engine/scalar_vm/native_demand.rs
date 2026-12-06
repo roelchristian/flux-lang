@@ -10,6 +10,19 @@ use crate::hir_eval::{
     relational::query::demand::Pending as PendingQuery, resources, streams::OriginalCollectLayout,
 };
 
+pub(super) fn retain_native_storage(
+    bytes: usize,
+    argument_storage: Option<resources::MemoryReservation>,
+    span: Span,
+) -> R<resources::MemoryReservation> {
+    if let Some(mut storage) = argument_storage {
+        storage.grow(bytes).map_err(|why| error(span, why))?;
+        Ok(storage)
+    } else {
+        resources::reserve(bytes).map_err(|why| error(span, why))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum NativeFamily {
     Tuple,
@@ -797,6 +810,9 @@ impl Machine<'_> {
                                 | NativeFamily::DropNa
                                 | NativeFamily::Sort
                                 | NativeFamily::Grade
+                                | NativeFamily::Group
+                                | NativeFamily::GroupSummary
+                                | NativeFamily::TableReshape
                         ) {
                             wide::guard_embedded(value).map_err(|why| error(drive.span, why))?
                         } else {

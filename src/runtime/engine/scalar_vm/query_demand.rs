@@ -328,6 +328,7 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                         }),
                         collection(source, span)?,
                         false,
+                        None,
                         span,
                     )?),
                 };

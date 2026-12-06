@@ -81,7 +81,7 @@ pub(super) fn instantiate_native_reference(
     };
     let admissible = |signature: &Type, layout: Option<&crate::hir::TableSchema>, template| {
         layout.is_none() && NativeCallableContract::admit(*operation, signature, template).is_some()
-            || CollectionReference::admit(program, *operation, signature, layout).is_some()
+            || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
     };
     if fun.bound.is_some()
         || declared.find_map(Type::variable_id).is_none()
@@ -208,7 +208,8 @@ fn checked_core_callable(
     let verified_collection = (partial || demand_continuation)
         && declared.find_map(Type::variable_id).is_none()
         && program.is_some_and(|program| {
-            CollectionReference::admit(program, *operation, declared, schema.as_deref()).is_some()
+            CollectionReference::admit(program, *operation, declared, schema.as_deref(), None)
+                .is_some()
         });
     if count >= spec.arity
         || *operation == CoreOp::CsvDecode
@@ -317,7 +318,7 @@ impl Machine<'_> {
                 .is_some_and(|spec| bound.values.len() + 1 == spec.arity)
         }) {
             if let Some(collection) =
-                CollectionReference::admit(program, *operation, declared, schema.as_deref())
+                CollectionReference::admit(program, *operation, declared, schema.as_deref(), None)
             {
                 checked_core_callable(Some(program), callable, signature, true, span)?;
                 return Ok(Some(CoreDemand::Collection(collection)));
@@ -436,6 +437,43 @@ impl Machine<'_> {
                             (callback, Some(_memory)),
                             span,
                         )
+                    }
+                    CollectionReference::Group(operation) => {
+                        let step = super::group_demand::prepare_group(
+                            eval,
+                            operation,
+                            CallArgs::Owned(values),
+                            CallArgs::Owned(types),
+                            output,
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::Group, step))
+                    }
+                    CollectionReference::GroupSummary(operation) => {
+                        let step = super::group_summary_demand::prepare_group_summary(
+                            eval,
+                            operation,
+                            &values,
+                            &types,
+                            output,
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::GroupSummary, step))
+                    }
+                    CollectionReference::TableReshape(operation) => {
+                        let schema = eval.p.instance_schema(output);
+                        let step = super::table_reshape_demand::prepare_table_reshape(
+                            eval,
+                            operation,
+                            CallArgs::Owned(values),
+                            CallArgs::Owned(types),
+                            schema.as_ref(),
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::TableReshape, step))
                     }
                 }
             }
@@ -867,7 +905,17 @@ impl Machine<'_> {
                 let node = eval.p.node(source);
                 let code = match &node.kind {
                     ExprKind::Reference(Target::Builtin(op)) => {
-                        Function::Core(*op, eval.type_at(&node.ty, env), node.table_schema.clone())
+                        let signature = eval.type_at(&node.ty, env);
+                        let schema = if node.table_schema.is_some()
+                            && node.ty != signature
+                            && CollectionReference::admit(eval.p, *op, &signature, None, None)
+                                .is_some()
+                        {
+                            eval.p.instance_schema(&signature)
+                        } else {
+                            node.table_schema.clone()
+                        };
+                        Function::Core(*op, signature, schema)
                     }
                     ExprKind::Reference(Target::Projection(field)) => {
                         Function::Projection(field.clone(), eval.p.record_slot(source))
