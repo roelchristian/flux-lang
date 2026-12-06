@@ -2426,3 +2426,36 @@ fn lifted_math_preserves_sequence_length_and_element_faults() {
         assert_eq!(v["reference_eval_entries"], 0);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn statistics_preserve_rank_and_negative_weight_diagnostics() {
+    for (expression, expected) in [
+        ("stat.mean (form [1n 2n] [1z 2z])", "rank-one dense array"),
+        ("stat.wmean [1z -1z] [4z 6z]", "weights must be nonnegative"),
+    ] {
+        let source = format!("<< stat\n!^ =>\n    ! print ({expression})\n");
+        let dir = TempDir::with_script("statistics-audit", "main.flx", &source);
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
+            let mut rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            (result.stderr, rows.pop().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir, vm);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["reference_eval_entries"], 0);
+    }
+}

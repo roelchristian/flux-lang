@@ -495,6 +495,7 @@ impl Builtin {
                     | MathFamily::Transcendental
                     | MathFamily::NumberTheory
                     | MathFamily::Polynomial
+                    | MathFamily::Statistical
             )
         })
     }
