@@ -92,6 +92,11 @@ impl NativeCallableContract {
             && match operation {
                 CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::CrossJoin => true,
                 CoreOp::Count | CoreOp::Rows => matches!(inputs.as_slice(), [Type::Table(_)]),
+                CoreOp::TableFrom => {
+                    super::super::kernel_call::tabular_transport::residual_table_from_signature(
+                        &inputs, output,
+                    )
+                }
                 CoreOp::Concat | CoreOp::Reverse | CoreOp::Take | CoreOp::Drop | CoreOp::Slice => {
                     matches!(output, Type::Table(_))
                 }
@@ -129,7 +134,7 @@ impl NativeCallableContract {
             CoreOp::TableFrom => Some(
                 super::super::kernel_call::tabular_transport::table_from_signature(
                     program, &inputs, output,
-                ),
+                ) || residual_table,
             ),
             CoreOp::Transpose | CoreOp::ArraySection | CoreOp::ArrayShape | CoreOp::ArrayRavel => {
                 Some(super::super::kernel_call::geometry_signature(
@@ -245,6 +250,9 @@ impl NativeCallableContract {
             }
             Self::Leaf if matches!(operation, CoreOp::TableDistinct | CoreOp::TableUnion) => {
                 schema.is_some() && layout().as_deref() == schema
+            }
+            Self::ValueTransport if operation == CoreOp::TableFrom && residual() => {
+                layout().as_deref() == schema
             }
             Self::ValueTransport
                 if matches!(

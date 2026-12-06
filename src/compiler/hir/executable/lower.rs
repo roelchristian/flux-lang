@@ -695,6 +695,20 @@ impl<'a> Lower<'a> {
             Instruction::Enter
         };
         self.emit(id, entry)?;
+        let roundtrip = (self.strict_action_claims || self.image.complete_callables)
+            && node.table_schema.is_none()
+            && matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::TableFrom), _)
+            );
+        let table = roundtrip
+            .then(|| {
+                super::super::kernel_call::tabular_transport::table_roundtrip_source(
+                    ExecutionIr::from_prepared(self.source),
+                    id,
+                )
+            })
+            .flatten();
         match &node.kind {
             ExprKind::Literal(Literal::String(text)) if self.image.islands => {
                 if node.ty != Type::Prim(Prim::S) {
@@ -1152,6 +1166,16 @@ impl<'a> Lower<'a> {
                 self.image.code[branch.0 as usize].op =
                     Instruction::OptionalDefault { stored, dest, join };
                 return Some(dest);
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::TableFrom), _) if table.is_some() => {
+                let source = self.expr(table?, locals, registers, depth + 1, None)?;
+                if !self
+                    .image
+                    .equivalent_register_types(registers[usize::from(source.0)], ty)
+                {
+                    return None;
+                }
+                self.emit(id, Instruction::Move { dest, source })?;
             }
             ExprKind::Call(target, args) => {
                 let native_lift = if node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar) {
@@ -2394,6 +2418,13 @@ impl<'a> Lower<'a> {
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
             let lexical = self.evidence_scopes.as_ref().map(|scopes| (scopes, body));
             let admitted = matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
+                || op == CoreOp::TableFrom
+                    && (self.strict_action_claims || self.image.complete_callables)
+                    && super::super::kernel_call::tabular_transport::table_roundtrip_source(
+                        ExecutionIr::from_prepared(self.source),
+                        body,
+                    )
+                    .is_some()
                 || op == CoreOp::Default
                     && self.image.generic_calls()
                     && (self.strict_action_claims || self.image.complete_callables)

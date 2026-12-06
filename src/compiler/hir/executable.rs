@@ -704,7 +704,7 @@ pub(crate) enum Instruction {
     },
     /// The selected arm is a tail transition, not an extra evaluation frame.
     TailArm,
-    /// Alias the already checked arm value; no additional authored work.
+    /// Move an already checked value without additional authored work.
     Move {
         dest: Reg,
         source: Reg,
@@ -2186,6 +2186,17 @@ impl ExecutableModule {
                 })
             })
             .or_else(|| super::NativeKernelSite::admit_tabular_transport(ir, source))
+            .or_else(|| {
+                (strict || self.complete_callables)
+                    .then(|| {
+                        super::NativeKernelSite::admit_residual_table_from(
+                            ir,
+                            source,
+                            residual_rows,
+                        )
+                    })
+                    .flatten()
+            })
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
             .or_else(|| {
                 (strict || self.complete_callables)
