@@ -556,6 +556,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-stage-graphs.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-named-flow.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-named-flow.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/fused-symbolic-query-graph.flx"),
                 0,
                 include_str!("../fixtures/consummatio/fused-symbolic-query-graph.stdout"),

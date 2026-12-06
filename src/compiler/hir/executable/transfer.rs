@@ -291,6 +291,7 @@ impl ExecutableModule {
             || self.table_materializer_return(at, callee).is_some()
             || self.table_operand_return(at, callee).is_some()
             || self.predicate_return(at, callee).is_some()
+            || self.symbolic_plan_return(at, callee).is_some()
             || self.deferred_extension_return(at, callee).is_some()
             || matches!(
                 self.sites.get(site.0 as usize).map(|site| site.callee),
@@ -322,6 +323,16 @@ impl ExecutableModule {
 
     pub(crate) fn predicate_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
         self.direct_return_call(at, callee)?.predicate_return
+    }
+
+    pub(crate) fn symbolic_plan_return(
+        &self,
+        at: Pc,
+        callee: FunctionId,
+    ) -> Option<EmptyQueryReturn> {
+        let proof = self.direct_return_call(at, callee)?.symbolic_plan_return?;
+        let target = self.functions.get(callee.0 as usize)?;
+        (self.code.get(target.start.0 as usize)?.source == proof.body).then_some(proof)
     }
 
     pub(crate) fn deferred_extension_return(

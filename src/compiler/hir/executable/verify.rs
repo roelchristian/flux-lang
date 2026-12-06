@@ -2125,6 +2125,22 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("empty query application source differs"));
                 }
+                let symbolic_plan_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.symbolic_plan_return(id))
+                    .flatten();
+                let symbolic_plan_supplier = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    && self
+                        .evidence_scopes
+                        .as_ref()
+                        .is_some_and(|scopes| scopes.symbolic_plan_supplier(id));
+                if call.symbolic_plan_return != symbolic_plan_return
+                    || (symbolic_plan_return.is_some() || symbolic_plan_supplier)
+                        && !matches!(call.callee, Callee::Direct(_))
+                {
+                    return Err(invalid("symbolic query direct transfer differs"));
+                }
                 let native_lift = (self.image.islands
                     && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
                 .then(|| {

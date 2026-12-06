@@ -6,7 +6,8 @@ mod constructor_evidence;
 mod empty_query;
 pub(crate) use empty_query::{
     EmptyQueryApplication, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryMapper,
-    EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryTupleLimit, QueryTableClass,
+    EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryReturn, EmptyQueryTupleLimit,
+    QueryTableClass,
 };
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;
@@ -757,6 +758,7 @@ pub(crate) struct CallSite {
     pub(crate) empty_table_observer: Option<EmptyTableObserver>,
     pub(crate) empty_table_materializer: Option<ExprId>,
     pub(crate) empty_query_application: Option<EmptyQueryApplication>,
+    symbolic_plan_return: Option<EmptyQueryReturn>,
     native_prefix_return: Option<ExprId>,
     empty_extension_return: Option<ExprId>,
     table_materializer_return: Option<ExprId>,

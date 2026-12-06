@@ -6,6 +6,7 @@ use std::{
 };
 
 mod absent_filter;
+mod call_flow;
 mod limit_extent;
 mod reshape;
 mod staged_mapper;
@@ -22,6 +23,12 @@ pub(crate) struct EmptyQueryPlan {
     pub(crate) output_class: QueryTableClass,
     /// The first class-changing zero Limit after the last callback.
     pub(crate) zero_limit_depth: Option<NonZeroUsize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EmptyQueryReturn {
+    pub(crate) body: ExprId,
+    pub(crate) plan: EmptyQueryPlan,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -168,6 +175,8 @@ pub(super) struct EmptyQueries {
     callback_links: Vec<EmptyQueryCallbackStage>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
+    plan_returns: HashMap<ExprId, EmptyQueryReturn>,
+    plan_suppliers: HashSet<ExprId>,
     tables: HashMap<ExprId, TableValueKind>,
     profiles: HashMap<ExprId, TableValueKind>,
     rejected: HashSet<ExprId>,
@@ -279,22 +288,55 @@ impl EmptyQueries {
                 stages.insert(origin, stage);
             }
         }
-        let mut traced = HashSet::new();
+        let mut calls = call_flow::PlanCalls::derive(source, bindings, scopes, definitions);
         let mut live_mappers = HashMap::new();
+        let mut trace_plans = |calls: &call_flow::PlanCalls<'_>, values: &mut HashMap<_, _>| {
+            let mut traced = HashSet::new();
+            for (index, node) in source.arena.iter().enumerate() {
+                if fixed_query(&node.ty) {
+                    trace(
+                        source,
+                        |id| {
+                            calls
+                                .value_edge(id)
+                                .or_else(|| alias_input(source, bindings, id))
+                        },
+                        ExprId(index),
+                        values,
+                        &mut traced,
+                        &stages,
+                        &mut live_mappers,
+                    );
+                }
+            }
+        };
+        trace_plans(&calls, &mut result.values);
+        if calls.admit_formals(source, &mut result.values) {
+            trace_plans(&calls, &mut result.values);
+        }
+        let mut returned_values = HashSet::new();
+        for (&origin, &plan) in &result.values {
+            let Some(body) = calls.return_body(origin) else {
+                continue;
+            };
+            result
+                .plan_returns
+                .insert(origin, EmptyQueryReturn { body, plan });
+            for value in std::iter::successors(Some(body), |&id| calls.tail_value(id)) {
+                if !returned_values.insert(value) {
+                    break;
+                }
+            }
+        }
+
         for (index, node) in source.arena.iter().enumerate() {
+            let origin = ExprId(index);
+            if calls.supply(origin).is_some() {
+                result.plan_suppliers.insert(origin);
+            }
             if !fixed_query(&node.ty) {
                 continue;
             }
-            let origin = ExprId(index);
-            trace(
-                source,
-                bindings,
-                origin,
-                &mut result.values,
-                &mut traced,
-                &stages,
-                &mut live_mappers,
-            );
             if let Some(plan) = result.values.get(&origin).copied() {
                 if let Some(stage) = stages.get(&origin) {
                     match stage.kind {
@@ -480,7 +522,15 @@ impl EmptyQueries {
                             if proof.bundle == ExprId(bundle) && proof.input == origin)
                 })
             });
-            if !stored.contains(&origin) && !exact_terminal && !exact_stage && !exact_tuple {
+            let exact_supply = scopes.parents[origin.0]
+                .is_some_and(|parent| calls.supply(ExprId(parent)) == Some(origin));
+            if !stored.contains(&origin)
+                && !returned_values.contains(&origin)
+                && !exact_terminal
+                && !exact_stage
+                && !exact_tuple
+                && !exact_supply
+            {
                 result.rejected.insert(origin);
             }
         }
@@ -672,6 +722,14 @@ impl EmptyQueries {
         self.values.contains_key(&origin)
     }
 
+    pub(super) fn plan_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
+        self.plan_returns.get(&origin).copied()
+    }
+
+    pub(super) fn plan_supplier(&self, origin: ExprId) -> bool {
+        self.plan_suppliers.contains(&origin)
+    }
+
     pub(super) fn table_kind(&self, origin: ExprId) -> Option<TableValueKind> {
         self.tables.get(&origin).copied()
     }
@@ -710,7 +768,7 @@ fn fixed_query(ty: &Type) -> bool {
 
 fn trace(
     source: &HirProgram,
-    bindings: &captura::CapturaBindings,
+    value_edge: impl Fn(ExprId) -> Option<ExprId>,
     mut origin: ExprId,
     proved: &mut HashMap<ExprId, EmptyQueryPlan>,
     traced: &mut HashSet<ExprId>,
@@ -729,7 +787,7 @@ fn trace(
         path.push(origin);
         if let Some(stage) = stages.get(&origin) {
             origin = stage.input;
-        } else if let Some(value) = alias_input(source, bindings, origin) {
+        } else if let Some(value) = value_edge(origin) {
             origin = value;
         } else {
             return;

@@ -16,8 +16,8 @@ use crate::{
         executable::{
             ownership::{self, EntryOwner, Ingress, Region, RegionOwnership, StartupOwner},
             ActionBlock, ActionInstruction, Binding, Callee, Capture, ContextSite,
-            DeferredExtensionResult, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg,
-            ReturnSite, TableOperandReturn, TableValueKind, TypeEvidenceKind,
+            DeferredExtensionResult, EmptyQueryReturn, ExecutableModule, FunctionId, Instruction,
+            Origin, Pc, Reg, ReturnSite, TableOperandReturn, TableValueKind, TypeEvidenceKind,
         },
         CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
@@ -136,6 +136,7 @@ enum ReturnProducer {
     NativePrefix(ExprId),
     TableOperand(TableOperandReturn),
     ExtensionClosure(ExprId),
+    SymbolicQuery(EmptyQueryReturn),
 }
 
 pub(super) struct Images {
@@ -511,6 +512,10 @@ impl Image {
                     .or_else(|| {
                         code.table_operand_return(at, target)
                             .map(ReturnProducer::TableOperand)
+                    })
+                    .or_else(|| {
+                        code.symbolic_plan_return(at, target)
+                            .map(ReturnProducer::SymbolicQuery)
                     })?;
                 Some((target, producer))
             })
@@ -1512,6 +1517,17 @@ impl<'a> Machine<'a> {
                 let ir = ExecutionIr::from_prepared(eval.p);
                 code.native_prefix_return(at, function).is_some()
                     || code.predicate_return(at, function).is_some()
+                    || code
+                        .symbolic_plan_return(at, function)
+                        .is_some_and(|proof| {
+                            let declared = &eval.p.node(proof.body).ty;
+                            returned.query_row().is_some()
+                                && crate::hir::executable::signature_instance_in(
+                                    Some(eval.p),
+                                    declared,
+                                    &returned,
+                                )
+                        })
                     || code
                         .table_operand_return(at, function)
                         .is_some_and(|proof| {
@@ -3150,6 +3166,22 @@ impl<'a> Machine<'a> {
                         }
                         Some(&ReturnProducer::ExtensionClosure(body)) => {
                             self.check_extension_closure_return(eval, body, &value, span)?;
+                            value
+                        }
+                        Some(&ReturnProducer::SymbolicQuery(proof)) => {
+                            if instruction.source != proof.body {
+                                return Err(invariant(
+                                    span,
+                                    "symbolic query returned from a foreign body",
+                                ));
+                            }
+                            query_demand::check_symbolic_query_return(
+                                eval.p,
+                                &self.image.code,
+                                &value,
+                                proof,
+                                span,
+                            )?;
                             value
                         }
                         None => value,
