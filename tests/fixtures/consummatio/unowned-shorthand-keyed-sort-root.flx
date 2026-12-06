@@ -1,5 +1,0 @@
-sorted => >:[.id, .slot]
-
-!^ =>
-    ! print "before"
-    ! print (# (sorted [.{ id := 2z, slot := 3z } .{ id := 1z, slot := 4z }]))

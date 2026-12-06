@@ -7,7 +7,8 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-shorthand-keyed-sort-root.flx");
+const UNOWNED: &str =
+    include_str!("../fixtures/consummatio/unowned-polymorphic-math-reference-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -123,6 +124,26 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/constrained-reductions.flx"),
                 0,
                 include_str!("../fixtures/consummatio/constrained-reductions.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/open-keyed-rows.flx"),
+                0,
+                include_str!("../fixtures/consummatio/open-keyed-rows.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/attached-keyed-pipeline.flx"),
+                0,
+                include_str!("../fixtures/consummatio/attached-keyed-pipeline.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/attached-keyed-join.flx"),
+                0,
+                include_str!("../fixtures/consummatio/attached-keyed-join.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/attached-keyed-hole.flx"),
+                0,
+                include_str!("../fixtures/consummatio/attached-keyed-hole.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/action-stream-fold-callback.flx"),

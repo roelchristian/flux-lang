@@ -228,7 +228,7 @@ impl CollectionReference {
                     .then_some(Self::TableReshape(operation))
             }
             (_, operands) if GroupSite::supports(operation) => {
-                GroupSite::checked_signature(operation, operands, output, owner)
+                GroupSite::checked_signature(operation, operands, output, owner, None)
                     .then_some(Self::Group(operation))
             }
             (_, operands) if operation.grouped_summary() => {

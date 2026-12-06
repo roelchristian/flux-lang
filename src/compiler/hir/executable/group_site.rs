@@ -28,6 +28,7 @@ impl GroupSite {
         source: &HirProgram,
         origin: ExprId,
         owner: Option<Origin>,
+        lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
     ) -> Option<Self> {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
@@ -59,6 +60,7 @@ impl GroupSite {
                 &inputs,
                 call.result(),
                 owner.and_then(|owner| owner.definition(source)),
+                lexical,
             ))
         .then_some(site)
     }
@@ -68,6 +70,7 @@ impl GroupSite {
         inputs: &[&Type],
         output: &Type,
         owner: Option<&Definition>,
+        lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
     ) -> bool {
         let Some((input, [Type::Fun(key_input, key), rest @ ..])) = inputs.split_last() else {
             return false;
@@ -78,7 +81,7 @@ impl GroupSite {
             _ => return false,
         };
         if !equivalent_type(key_input, row)
-            || !scalar_evidence::structural_class(Class::Hash, key, owner)
+            || !scalar_evidence::structural_class_in(Class::Hash, key, owner, lexical)
         {
             return false;
         }
@@ -124,7 +127,7 @@ mod tests {
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
         let site = (0..source.arena.len())
-            .filter_map(|id| GroupSite::admit(source, ExprId(id), None))
+            .filter_map(|id| GroupSite::admit(source, ExprId(id), None, None))
             .find(|site| site.operation == CoreOp::GroupedReduce)
             .unwrap();
         let ExprKind::Call(_, operands) = &source.node(site.origin).kind else {
@@ -138,6 +141,6 @@ mod tests {
             unreachable!()
         };
         **input = Type::Seq(row.clone());
-        assert!(GroupSite::admit(&forged, site.origin, None).is_none());
+        assert!(GroupSite::admit(&forged, site.origin, None, None).is_none());
     }
 }

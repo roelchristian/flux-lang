@@ -1,0 +1,23 @@
+ascending => >:[.zone, .level]
+descending => <:[.level, .zone]
+compact => =.[.zone]
+sections => =:[.zone]
+
+one := [
+    .{ label := "first tie", level := 2z, zone := "A" }
+    .{ zone := "B", label := "elsewhere", level := 1z }
+    .{ level := 2z, zone := "A", label := "second tie" }
+    .{ zone := "A", level := 1z, label := "earlier in A" }
+]
+two := [
+    .{ zone := 2z, tag := 4n, level := "early" }
+    .{ tag := 3n, level := "second", zone := 1z }
+    .{ tag := 1n, level := "early", zone := 1z }
+]
+
+partition := sections one
+
+!^ =>
+    ! print (@: .label (ascending one), @: .label (descending one))
+    ! print (@: .label (compact one), @: .tag (ascending two))
+    ! print (@: .label (?! .: "A" partition), @: .tag (?! .: 1z (sections two)))

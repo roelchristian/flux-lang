@@ -977,8 +977,8 @@ fn hash_callable_instances_reject_eq_only_keys() {
         slot: slot as u32,
     };
     let body = def.body;
-    assert!(DistinctBySite::admit(&source, body, Some(owner)).is_some());
-    assert!(DistinctBySite::admit(&source, body, None).is_none());
+    assert!(DistinctBySite::admit(&source, body, Some(owner), None).is_some());
+    assert!(DistinctBySite::admit(&source, body, None, None).is_none());
 
     let node = source
         .arena
@@ -1252,7 +1252,7 @@ fn indexed_sequences_reject_forged_grade_keys_and_selection_elements() {
         unreachable!()
     };
     **output = Type::Prim(Prim::B);
-    assert!(SortSite::admit(&forged, grade).is_none());
+    assert!(SortSite::admit(&forged, grade, None).is_none());
 
     let select = source
         .arena
@@ -2648,6 +2648,92 @@ fn eager_groups_and_query_aggregate_share_order_and_work_at_every_cutoff() {
         include_str!("../../../../tests/fixtures/consummatio/eager-grouping.flx"),
         include_bytes!("../../../../tests/fixtures/consummatio/eager-grouping.stdout"),
     );
+}
+
+const OPEN_KEYED_ROWS: &str =
+    include_str!("../../../../tests/fixtures/consummatio/open-keyed-rows.flx");
+
+#[test]
+fn attached_keys_preserve_rows_ties_join_multiplicity_and_work() {
+    for (source, expected) in [
+        (
+            OPEN_KEYED_ROWS,
+            include_bytes!("../../../../tests/fixtures/consummatio/open-keyed-rows.stdout")
+                .as_slice(),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/attached-keyed-pipeline.flx"),
+            include_bytes!("../../../../tests/fixtures/consummatio/attached-keyed-pipeline.stdout"),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/attached-keyed-join.flx"),
+            include_bytes!("../../../../tests/fixtures/consummatio/attached-keyed-join.stdout"),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/attached-keyed-hole.flx"),
+            include_bytes!("../../../../tests/fixtures/consummatio/attached-keyed-hole.stdout"),
+        ),
+    ] {
+        compare_instances(source, expected);
+    }
+}
+
+#[test]
+fn keyed_startup_rechecks_lexical_classes_row_exclusions_and_projection_labels() {
+    use crate::types::Class;
+
+    let parsed = parser::parse(OPEN_KEYED_ROWS).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    for class in [Class::Ord, Class::Hash] {
+        let mut forged = source.clone();
+        let scheme = &mut forged
+            .groups
+            .iter_mut()
+            .flatten()
+            .find(|def| {
+                !def.scheme.row_lacks.is_empty()
+                    && def
+                        .scheme
+                        .constraints
+                        .iter()
+                        .any(|entry| entry.class == class)
+            })
+            .unwrap()
+            .scheme;
+        for constraint in &mut scheme.constraints {
+            if constraint.class == class {
+                constraint.class = Class::Eq;
+            }
+        }
+        assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+    }
+
+    let mut forged = source.clone();
+    let open = forged
+        .groups
+        .iter_mut()
+        .flatten()
+        .find(|def| !def.scheme.row_lacks.is_empty() && !def.scheme.constraints.is_empty())
+        .unwrap();
+    open.scheme.row_lacks.clear();
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+
+    let mut forged = source.clone();
+    let key = forged
+        .arena
+        .iter_mut()
+        .find(|node| {
+            matches!(node.kind, ExprKind::Reference(Target::Projection(_)))
+                && matches!(&node.ty, Type::Fun(row, _) if matches!(row.as_ref(), Type::Record(row) if row.tail.is_some()))
+        })
+        .unwrap();
+    key.kind = ExprKind::Reference(Target::Projection("missing".into()));
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
 }
 
 #[test]

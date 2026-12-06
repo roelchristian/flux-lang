@@ -1494,7 +1494,6 @@ impl<'a> Verify<'a> {
                 && (map_site::leaf_reference(
                     self.source,
                     id,
-                    self.strict_action_claims,
                     self.strict_action_claims || self.image.complete_callables,
                     Some(frame.owner.origin),
                 ) || (self.strict_action_claims || self.image.complete_callables)
@@ -1980,6 +1979,10 @@ impl<'a> Verify<'a> {
                 frame.next_register += args.len();
                 self.site += 1;
                 let callee = call.callee;
+                let lexical = self
+                    .evidence_scopes
+                    .as_ref()
+                    .map(|scopes| (scopes, frame.owner.body));
                 let returns_to_frame = match (target, callee) {
                     (_, Callee::ScalarLift(actual))
                         if self.strict_action_claims || self.image.complete_callables =>
@@ -2256,7 +2259,7 @@ impl<'a> Verify<'a> {
                         Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade),
                         Callee::Sort(actual),
                     ) if self.image.generic_calls()
-                        && SortSite::admit(self.source, id) == Some(actual) =>
+                        && SortSite::admit(self.source, id, lexical) == Some(actual) =>
                     {
                         false
                     }
@@ -2353,8 +2356,12 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(op), Callee::Group(actual))
                         if GroupSite::supports(*op)
                             && (self.strict_action_claims || self.image.complete_callables)
-                            && GroupSite::admit(self.source, id, Some(frame.owner.origin))
-                                == Some(actual) =>
+                            && GroupSite::admit(
+                                self.source,
+                                id,
+                                Some(frame.owner.origin),
+                                lexical,
+                            ) == Some(actual) =>
                     {
                         false
                     }
@@ -2371,8 +2378,12 @@ impl<'a> Verify<'a> {
                     }
                     (Target::Builtin(CoreOp::DistinctBy), Callee::DistinctBy(actual))
                         if (self.strict_action_claims || self.image.complete_callables)
-                            && DistinctBySite::admit(self.source, id, Some(frame.owner.origin))
-                                == Some(actual) =>
+                            && DistinctBySite::admit(
+                                self.source,
+                                id,
+                                Some(frame.owner.origin),
+                                lexical,
+                            ) == Some(actual) =>
                     {
                         false
                     }

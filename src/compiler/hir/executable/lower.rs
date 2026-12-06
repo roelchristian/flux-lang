@@ -774,7 +774,6 @@ impl<'a> Lower<'a> {
                 && (map_site::leaf_reference(
                     self.source,
                     id,
-                    self.strict_action_claims,
                     self.strict_action_claims || self.image.complete_callables,
                     self.active_owner.as_ref().map(|(owner, _, _)| *owner),
                 ) || (self.strict_action_claims || self.image.complete_callables)
@@ -1165,6 +1164,11 @@ impl<'a> Lower<'a> {
                         )
                     })
                     .flatten();
+                let lexical = self
+                    .active_owner
+                    .as_ref()
+                    .zip(self.evidence_scopes.as_ref())
+                    .map(|((_, body, _), scopes)| (scopes, *body));
                 let callee = match target {
                     _ if node.evidence == Some(Operation::ScalarLift)
                         && (self.strict_action_claims || self.image.complete_callables) =>
@@ -1508,7 +1512,7 @@ impl<'a> Lower<'a> {
                     Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade)
                         if self.image.generic_calls() =>
                     {
-                        Callee::Sort(SortSite::admit(self.source, id)?)
+                        Callee::Sort(SortSite::admit(self.source, id, lexical)?)
                     }
                     Target::Builtin(CoreOp::SeqBind) if self.image.generic_calls() => {
                         Callee::SeqBind(SeqBindSite::admit(self.source, id)?)
@@ -1569,6 +1573,7 @@ impl<'a> Lower<'a> {
                             self.source,
                             id,
                             self.active_owner.as_ref().map(|(origin, _, _)| *origin),
+                            lexical,
                         )?)
                     }
                     Target::Builtin(op)
@@ -1588,6 +1593,7 @@ impl<'a> Lower<'a> {
                             self.source,
                             id,
                             self.active_owner.as_ref().map(|(origin, _, _)| *origin),
+                            lexical,
                         )?)
                     }
                     Target::Builtin(
@@ -2348,6 +2354,7 @@ impl<'a> Lower<'a> {
         // Reject a direct unsupported builtin before interning the signature
         // or allocating register scaffolding for a declined body.
         if let ExprKind::Call(Target::Builtin(op), _) = self.source.node(body).kind {
+            let lexical = self.evidence_scopes.as_ref().map(|scopes| (scopes, body));
             let admitted = matches!(op, CoreOp::Apply | CoreOp::ApplyTuple)
                 || op == CoreOp::Default
                     && self.image.generic_calls()
@@ -2365,7 +2372,8 @@ impl<'a> Lower<'a> {
                         self.strict_action_claims || self.image.complete_callables,
                     )
                     .is_some()
-                || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
+                || self.image.generic_calls()
+                    && SortSite::admit(self.source, body, lexical).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && NominalStructureSite::supports(self.source, body)
                 || (self.strict_action_claims || self.image.complete_callables)
@@ -2401,10 +2409,11 @@ impl<'a> Lower<'a> {
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (TableSelectSite::admit(self.source, body).is_some()
                         || GroupSummarySite::admit(self.source, body, Some(origin)).is_some()
-                        || GroupSite::admit(self.source, body, Some(origin)).is_some()
+                        || GroupSite::admit(self.source, body, Some(origin), lexical).is_some()
                         || WindowColumnSite::admit(self.source, body, Some(origin)).is_some()
                         || IterateSite::admit(self.source, body).is_some()
-                        || DistinctBySite::admit(self.source, body, Some(origin)).is_some())
+                        || DistinctBySite::admit(self.source, body, Some(origin), lexical)
+                            .is_some())
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (TableReshapeSite::admit(self.source, body, Some(origin)).is_some()
                         || PairwiseSite::admit(self.source, body).is_some()

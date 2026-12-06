@@ -1,0 +1,6 @@
+a := #[.{ id := 1z, day := 2z, text := "left" } .{ id := 2z, day := 1z, text := "unmatched" }]
+b := #[.{ id := 1z, day := 2z, tag := "one" } .{ id := 1z, day := 3z, tag := "another" }]
+match_id => *=[.id] b
+keyed := *=[.id .day] a b
+!^ =>
+    ! print (# (match_id a), # keyed, # (*= .id .id a b), # (*?[.id] a b))

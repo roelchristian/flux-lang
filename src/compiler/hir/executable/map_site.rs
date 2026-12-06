@@ -431,14 +431,13 @@ fn nominal_map(
 pub(super) fn leaf_reference(
     source: &HirProgram,
     origin: ExprId,
-    open_rows: bool,
     complete_demand: bool,
     owner: Option<Origin>,
 ) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
         return matches!(&node.ty, Type::Fun(input, output)
-            if structural_projection(Some(source), input, field, output, open_rows).is_some())
+            if structural_projection(Some(source), input, field, output, complete_demand).is_some())
             && node.lift_mode.is_none()
             && node.callee_type.is_none();
     }
