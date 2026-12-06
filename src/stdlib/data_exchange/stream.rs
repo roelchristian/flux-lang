@@ -10,75 +10,103 @@ use arrow_schema::ArrowError;
 use std::{
     fmt,
     io::{self, Cursor, Read},
-    ops::ControlFlow,
     rc::Rc,
 };
 
+#[cfg(test)]
 pub(in crate::hir_eval) fn fold_stream(
     opened: OpenedInput,
     path: &str,
     schema: &Rc<TableSchema>,
-    mut consume: impl FnMut(V) -> Result<ControlFlow<()>>,
+    mut consume: impl FnMut(V) -> Result<std::ops::ControlFlow<()>>,
 ) -> Result<()> {
-    if opened.byte_len.is_some_and(|len| len > FILE_BYTES as u64) {
-        return Err(Fault::resource(
-            "Arrow IPC stream input byte limit exceeded",
-        ));
-    }
-    let fields = mapping::fields(schema)?;
-    let source = Frames {
-        host: MeteredRead::new(opened.reader),
-        path,
-        checked: IpcStream::new(&fields),
-        wire: 0,
-        finished: false,
-        frame: Cursor::new(Vec::new()),
-        frame_memory: Memory::default(),
-        metadata_memory: Memory::default(),
-        peak_metadata: 0,
-    };
-    let mut reader = StreamReader::try_new(source, None).map_err(decode_fault)?;
-    let mut seen = 0;
-    let mut budget = Budget::new(FILE_BYTES);
-    for batch in reader.by_ref() {
-        let batch = batch.map_err(decode_fault)?;
-        if batch.num_columns() != fields.len() {
-            return Err(Fault::invalid(
-                "Arrow IPC batch disagrees with checked schema",
-            ));
+    let mut reader = ArrowBatchReader::open(opened, path, schema.clone())?;
+    while let Some(batch) = reader.next_batch()? {
+        // Early success validates the demanded prefix only. Drop the
+        // reader before asking Arrow or the host for the next header.
+        if consume(batch)?.is_break() {
+            return Ok(());
         }
-        let height = batch.num_rows();
-        if height != 0 {
-            let batch = decode_with_budget(
-                schema,
-                &fields,
-                height,
-                std::iter::once(Ok::<_, Fault>(batch)),
-                &mut budget,
-                seen,
-            )?;
-            // Wire/frame scratch and the Flux batch leases stay live through
-            // the consumer. Any escaping table owns its reservations.
-            if consume(batch)?.is_break() {
-                // Early success validates the demanded prefix only. Return
-                // before asking Arrow or the host for even the next header.
-                return Ok(());
-            }
-            seen += height;
-        }
-    }
-    if seen != reader.get_ref().checked.height()? {
-        return Err(Fault::invalid(
-            "decoded stream row count disagrees with its frames",
-        ));
     }
     Ok(())
 }
 
-struct Frames<'a, 'fields> {
+pub(in crate::hir_eval) struct ArrowBatchReader<P: AsRef<str>> {
+    reader: StreamReader<Frames<P>>,
+    schema: Rc<TableSchema>,
+    seen: usize,
+    budget: Budget,
+}
+
+impl<P: AsRef<str>> ArrowBatchReader<P> {
+    pub(in crate::hir_eval) fn open(
+        opened: OpenedInput,
+        path: P,
+        schema: Rc<TableSchema>,
+    ) -> Result<Self> {
+        if opened.byte_len.is_some_and(|len| len > FILE_BYTES as u64) {
+            return Err(Fault::resource(
+                "Arrow IPC stream input byte limit exceeded",
+            ));
+        }
+        let source = Frames {
+            host: MeteredRead::new(opened.reader),
+            path,
+            fields: mapping::fields(&schema)?,
+            checked: IpcStream::default(),
+            wire: 0,
+            finished: false,
+            frame: Cursor::new(Vec::new()),
+            frame_memory: Memory::default(),
+            metadata_memory: Memory::default(),
+            peak_metadata: 0,
+        };
+        let reader = StreamReader::try_new(source, None).map_err(decode_fault)?;
+        Ok(Self {
+            reader,
+            schema,
+            seen: 0,
+            budget: Budget::new(FILE_BYTES),
+        })
+    }
+
+    pub(in crate::hir_eval) fn next_batch(&mut self) -> Result<Option<V>> {
+        while let Some(batch) = self.reader.next() {
+            let batch = batch.map_err(decode_fault)?;
+            let fields = &self.reader.get_ref().fields;
+            if batch.num_columns() != fields.len() {
+                return Err(Fault::invalid(
+                    "Arrow IPC batch disagrees with checked schema",
+                ));
+            }
+            let height = batch.num_rows();
+            if height != 0 {
+                let batch = decode_with_budget(
+                    &self.schema,
+                    fields,
+                    height,
+                    std::iter::once(Ok::<_, Fault>(batch)),
+                    &mut self.budget,
+                    self.seen,
+                )?;
+                self.seen += height;
+                return Ok(Some(batch));
+            }
+        }
+        if self.seen != self.reader.get_ref().checked.height()? {
+            return Err(Fault::invalid(
+                "decoded stream row count disagrees with its frames",
+            ));
+        }
+        Ok(None)
+    }
+}
+
+struct Frames<P> {
     host: MeteredRead<Box<dyn Read>>,
-    path: &'a str,
-    checked: IpcStream<'fields>,
+    path: P,
+    fields: Vec<mapping::Named>,
+    checked: IpcStream,
     wire: usize,
     finished: bool,
     frame: Cursor<Vec<u8>>,
@@ -87,9 +115,9 @@ struct Frames<'a, 'fields> {
     peak_metadata: usize,
 }
 
-impl Frames<'_, '_> {
+impl<P: AsRef<str>> Frames<P> {
     fn io(&self, error: io::Error) -> Fault {
-        FileFault::system(self.path, error, false).into()
+        FileFault::system(self.path.as_ref(), error, false).into()
     }
 
     fn first_byte(&mut self, byte: &mut [u8]) -> Result<bool> {
@@ -174,7 +202,7 @@ impl Frames<'_, '_> {
         extend(&mut frame, size)?;
         frame[..header].copy_from_slice(&prefix[..header]);
         self.exact(&mut frame[header..])?;
-        let body = self.checked.frame(&frame[header..])?;
+        let body = self.checked.frame(&frame[header..], &self.fields)?;
         self.meter(body)?;
         // Wire body, Arrow body, and potential alignment scratch. The
         // reservation remains in Frames until the next frame is requested.
@@ -194,7 +222,7 @@ fn extend(bytes: &mut Vec<u8>, extra: usize) -> Result<()> {
     Ok(())
 }
 
-impl Read for Frames<'_, '_> {
+impl<P: AsRef<str>> Read for Frames<P> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() || self.finished {
             return Ok(0);

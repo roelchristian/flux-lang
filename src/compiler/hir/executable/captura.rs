@@ -116,6 +116,13 @@ impl CapturaBindings {
             ExprKind::Call(Target::Builtin(op), _) if ContextSite::leaf(*op) => {
                 ContextSite::leaf_source(source, id)
             }
+            ExprKind::Call(Target::Builtin(CoreOp::ArrowFold | CoreOp::ArrowFoldUntil), _) => {
+                crate::hir::NativeKernelSite::admit_host_constructor(
+                    ExecutionIr::from_prepared(source),
+                    id,
+                )
+                .is_some()
+            }
             _ => false,
         }
     }

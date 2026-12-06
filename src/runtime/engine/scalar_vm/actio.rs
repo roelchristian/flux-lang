@@ -144,6 +144,7 @@ impl Machine<'_> {
         } else if closed_target.is_none() {
             match hold.as_ref() {
                 Action::Context(_) => return self.start_context_force(eval, at, hold, span),
+                Action::DataFold(_) => return self.start_data_fold_force(eval, at, hold, span),
                 action if super::super::host_leaf::operation(action).is_some() => {
                     let site = self
                         .image

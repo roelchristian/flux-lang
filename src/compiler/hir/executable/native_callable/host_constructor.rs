@@ -5,6 +5,7 @@ use crate::HostCapability;
 
 impl NativeCallableContract {
     pub(crate) fn host_constructor(
+        program: Option<&HirProgram>,
         operation: CoreOp,
         inputs: &[&Type],
         output: &Type,
@@ -13,17 +14,22 @@ impl NativeCallableContract {
         let Some(spec) = crate::builtins::for_operation(operation) else {
             return false;
         };
-        let Some(effect) = operation
-            .native_host_effect()
-            .filter(|effect| effect.complete)
-        else {
+        let Some(effect) = operation.native_host_effect() else {
+            return false;
+        };
+        let folds_data = matches!(operation, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil);
+        let construction = if folds_data {
+            CallbackBehavior::DeferredConstruction
+        } else if effect.complete {
+            CallbackBehavior::NoCallbacks
+        } else {
             return false;
         };
         let contract = spec.execution_contract(inputs, output, None);
         if spec.availability != Availability::Runtime
             || spec.arity != inputs.len()
             || contract.effect != Effect::ConstructAction
-            || contract.callbacks != CallbackBehavior::NoCallbacks
+            || contract.callbacks != construction
             || !passive_input(output, template)
             || !inputs.iter().all(|input| passive_input(input, template))
         {
@@ -157,8 +163,51 @@ impl NativeCallableContract {
                     && standard("dataerr")
                     && primitive(success, Prim::Unit)
             }
+            ArrowFold | ArrowFoldUntil => {
+                let [Type::Prim(Prim::S), seed, Type::Fun(accumulator, tail)] = inputs else {
+                    return false;
+                };
+                let Type::Fun(batch, step) = tail.as_ref() else {
+                    return false;
+                };
+                let next = if operation == ArrowFoldUntil {
+                    let Type::Tuple(items) = step.as_ref() else {
+                        return false;
+                    };
+                    let [next, Type::Prim(Prim::B)] = items.as_slice() else {
+                        return false;
+                    };
+                    next
+                } else {
+                    step.as_ref()
+                };
+                effect.guard == HostCapability::FileRead
+                    && standard("dataerr")
+                    && arrow_batch(program, batch, operation == ArrowFoldUntil)
+                    && equivalent_type(seed, accumulator)
+                    && equivalent_type(seed, next)
+                    && equivalent_type(seed, success)
+            }
             _ => false,
         }
+    }
+}
+
+fn arrow_batch(program: Option<&HirProgram>, batch: &Type, until: bool) -> bool {
+    let Type::Table(row) = batch else {
+        return false;
+    };
+    if let Some(program) = program {
+        return program.instance_schema(batch).is_some_and(|schema| {
+            !until || matches!(schema.as_ref(), crate::hir::TableSchema::Named(fields) if !fields.is_empty())
+        });
+    }
+    // Template instantiation may lack nominal layouts. The source-bound
+    // or live callable check resolves the actual batch schema.
+    match row.as_ref() {
+        Type::Record(row) => row.tail.is_none() && (!until || !row.fields.is_empty()),
+        Type::Tuple(_) => !until,
+        row => row.nominal_parts().is_some(),
     }
 }
 
@@ -206,6 +255,65 @@ mod tests {
     }
     fn outcome(value: Type, error: &str) -> Type {
         action(Type::Result(Box::new(value), Box::new(standard(error))))
+    }
+
+    #[test]
+    fn arrow_fold_constructor_requires_the_batch_and_accumulator_equations() {
+        let z = Type::Prim(Prim::Z);
+        let b = Type::Prim(Prim::B);
+        let path = Type::Prim(Prim::S);
+        let table = Type::Table(Box::new(Type::Record(Row {
+            fields: vec![("id".into(), z.clone())],
+            tail: None,
+        })));
+        let step = |batch: &Type, output: Type| {
+            Type::Fun(
+                Box::new(z.clone()),
+                Box::new(Type::Fun(Box::new(batch.clone()), Box::new(output))),
+            )
+        };
+        let result = outcome(z.clone(), "dataerr");
+        let continuation = Type::Tuple(vec![z.clone(), b.clone()]);
+        for (operation, callback, success, admitted) in [
+            (CoreOp::ArrowFold, step(&table, z.clone()), &result, true),
+            (
+                CoreOp::ArrowFoldUntil,
+                step(&table, continuation.clone()),
+                &result,
+                true,
+            ),
+            (
+                CoreOp::ArrowFold,
+                step(&table, continuation),
+                &result,
+                false,
+            ),
+            (
+                CoreOp::ArrowFoldUntil,
+                step(&table, Type::Tuple(vec![z.clone(), path.clone()])),
+                &result,
+                false,
+            ),
+            (CoreOp::ArrowFold, step(&b, z.clone()), &result, false),
+            (CoreOp::ArrowFold, step(&table, b.clone()), &result, false),
+            (
+                CoreOp::ArrowFold,
+                step(&table, z.clone()),
+                &outcome(z.clone(), "ioerr"),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                NativeCallableContract::host_constructor(
+                    None,
+                    operation,
+                    &[&path, &z, &callback],
+                    success,
+                    false,
+                ),
+                admitted
+            );
+        }
     }
 
     #[test]
@@ -286,15 +394,16 @@ mod tests {
         for (operation, inputs, output) in cases {
             let refs: Vec<_> = inputs.iter().collect();
             assert!(
-                NativeCallableContract::host_constructor(operation, &refs, &output, false),
+                NativeCallableContract::host_constructor(None, operation, &refs, &output, false),
                 "{operation:?}"
             );
             let mut wrong = refs.clone();
             wrong.push(&unit);
             assert!(!NativeCallableContract::host_constructor(
-                operation, &wrong, &output, false
+                None, operation, &wrong, &output, false
             ));
             assert!(!NativeCallableContract::host_constructor(
+                None,
                 operation,
                 &refs,
                 &action(unit.clone()),
@@ -319,7 +428,7 @@ mod tests {
                             owner.id = 7;
                         }
                         assert!(!NativeCallableContract::host_constructor(
-                            operation, &refs, &forged, false
+                            None, operation, &refs, &forged, false
                         ));
                     }
                     assert!(matches!(error.as_ref(), Type::Nominal(_)));
@@ -328,6 +437,7 @@ mod tests {
         }
         for operation in [ArrowFold, ArrowFoldUntil, ActionMap, QueryProfile, Execute] {
             assert!(!NativeCallableContract::host_constructor(
+                None,
                 operation,
                 &[],
                 &outcome(unit.clone(), "dataerr"),

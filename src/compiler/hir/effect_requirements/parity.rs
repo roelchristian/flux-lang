@@ -269,21 +269,28 @@ explode(acc:n, batch:#row):(n,b) := (// acc 0n, 0b)
         checked_entry_effects(&program).unwrap().force,
         EffectRequirements::Unknown
     );
-    for optimize in [false, true] {
-        let (result, probe, _, output) = run(&program, HostCapabilities::NONE, optimize);
-        assert_denial(
-            result.unwrap_err(),
-            HostCapability::FileRead,
-            "dataerr: dataio denied sample.arrow",
-        );
-        assert!(probe.opened.is_empty() && output.is_empty());
-        let (result, probe, _, _) = run(
-            &program,
-            HostCapabilities::NONE.with(HostCapability::FileRead),
-            optimize,
-        );
-        assert_eq!(probe.opened, ["sample.arrow"]);
-        assert!(!result.unwrap_err().message.contains("denied"));
+    for backend in [
+        crate::ExecutionBackend::Default,
+        crate::ExecutionBackend::Vm,
+    ] {
+        backend.during(|| {
+            for optimize in [false, true] {
+                let (result, probe, _, output) = run(&program, HostCapabilities::NONE, optimize);
+                assert_denial(
+                    result.unwrap_err(),
+                    HostCapability::FileRead,
+                    "dataerr: dataio denied sample.arrow",
+                );
+                assert!(probe.opened.is_empty() && output.is_empty());
+                let (result, probe, _, _) = run(
+                    &program,
+                    HostCapabilities::NONE.with(HostCapability::FileRead),
+                    optimize,
+                );
+                assert_eq!(probe.opened, ["sample.arrow"]);
+                assert!(!result.unwrap_err().message.contains("denied"));
+            }
+        });
     }
 }
 

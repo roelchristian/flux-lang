@@ -541,20 +541,24 @@ pub(super) fn action_force_ownership(
     // Retain exact local-factory provenance where available. Other forces
     // consume a live independently verified action owner through the VM's
     // ordinary dynamic force protocol. Construction alone remains inert.
-    let guarded = image
-        .sites
-        .iter()
-        .any(|call| matches!(call.callee, Callee::Context(_)))
-        || image.code.iter().any(|instruction| {
-            matches!(
-                instruction.op,
-                Instruction::Capture(Capture::FunctorMap { .. })
-            ) || matches!(instruction.op, Instruction::Capture(Capture::Native { .. }))
-                && matches!(
-                    source.node(instruction.source).kind,
-                    ExprKind::Reference(Target::Builtin(CoreOp::ActionMap))
-                )
-        });
+    let guarded = image.sites.iter().any(|call| match call.callee {
+        Callee::Context(_) => true,
+        Callee::Native(site) => {
+            matches!(site.operation, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil)
+        }
+        _ => false,
+    }) || image.code.iter().any(|instruction| {
+        matches!(
+            instruction.op,
+            Instruction::Capture(Capture::FunctorMap { .. })
+        ) || matches!(instruction.op, Instruction::Capture(Capture::Native { .. }))
+            && matches!(
+                source.node(instruction.source).kind,
+                ExprKind::Reference(Target::Builtin(
+                    CoreOp::ActionMap | CoreOp::ArrowFold | CoreOp::ArrowFoldUntil
+                ))
+            )
+    });
     if !guarded {
         return Ok((Vec::new(), false));
     }

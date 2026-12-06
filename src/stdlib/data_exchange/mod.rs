@@ -3,7 +3,9 @@ mod compact;
 mod framing;
 mod mapping;
 mod stream;
-pub(super) use stream::fold_stream;
+#[cfg(test)]
+use stream::fold_stream;
+pub(in crate::hir_eval) use stream::ArrowBatchReader;
 
 use super::{resources, Table, TableSchema, V};
 use crate::{

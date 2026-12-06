@@ -274,7 +274,12 @@ pub(crate) fn nominal_map(
 /// an independently checked immediate-value contract may subsequently use
 /// synchronous saturated application. An effect or callback-bearing reference
 /// still needs its own verified demand continuation.
-pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId, open_rows: bool) -> bool {
+pub(super) fn leaf_reference(
+    source: &HirProgram,
+    origin: ExprId,
+    open_rows: bool,
+    allow_data_fold: bool,
+) -> bool {
     let node = source.node(origin);
     if let ExprKind::Reference(Target::Projection(field)) = &node.kind {
         return matches!(&node.ty, Type::Fun(input, output)
@@ -290,6 +295,9 @@ pub(super) fn leaf_reference(source: &HirProgram, origin: ExprId, open_rows: boo
             ContextSite::admit_reference(source, origin).is_some()
         }
         ExprKind::Reference(Target::Builtin(op)) => {
+            if !allow_data_fold && matches!(op, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil) {
+                return false;
+            }
             let schema_verified = op != CoreOp::CsvDecode
                 || node.table_schema.is_some()
                     && source.instance_schema(&node.ty) == node.table_schema;

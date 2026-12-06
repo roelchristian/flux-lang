@@ -15,6 +15,7 @@ pub(super) enum NativeFamily {
     Tuple,
     Stream,
     StreamFold,
+    DataFold,
     Query,
     Traversal,
     Numerical,
@@ -51,6 +52,7 @@ impl NativeFamily {
         match self {
             Self::Tuple => Event::VmTupleApplyStageEnter,
             Self::Stream | Self::StreamFold => Event::VmStreamCallbackEnter,
+            Self::DataFold => Event::VmDataFoldCallbackEnter,
             Self::Query => Event::VmQueryCallbackEnter,
             Self::Traversal => Event::VmTraversalCallbackEnter,
             Self::Numerical => Event::VmNumericalCallbackEnter,
@@ -86,6 +88,7 @@ impl NativeFamily {
         match self {
             Self::Tuple => Event::VmTupleApplyStageReturn,
             Self::Stream | Self::StreamFold => Event::VmStreamCallbackReturn,
+            Self::DataFold => Event::VmDataFoldCallbackReturn,
             Self::Query => Event::VmQueryCallbackReturn,
             Self::Traversal => Event::VmTraversalCallbackReturn,
             Self::Numerical => Event::VmNumericalCallbackReturn,
@@ -122,6 +125,7 @@ impl NativeFamily {
             Self::Tuple => Event::VmTupleApplyPublication,
             Self::Stream => Event::VmStreamPublication,
             Self::StreamFold => Event::VmStreamFoldPublication,
+            Self::DataFold => Event::VmDataFoldPublication,
             Self::Query => Event::VmQueryPublication,
             Self::Traversal => Event::VmTraversalPublication,
             Self::Numerical => Event::VmNumericalPublication,
@@ -162,6 +166,7 @@ pub(super) enum NativePending {
     Stream(super::stream_demand::StreamPending),
     LinearStream(super::stream_demand::LinearStreamPending),
     GraphStream(Box<super::stream_demand::graph::GraphStreamPending>),
+    DataFold(Box<super::data_fold_demand::DataFoldPending>),
     Query(PendingQuery),
     QueryRows(super::query_demand::QueryRowPending),
     QueryProfile(Box<super::query_demand::profile::ProfilePending>),
@@ -203,6 +208,7 @@ impl NativePending {
             Self::Stream(pending) => pending.accept(eval, value),
             Self::LinearStream(pending) => pending.accept(eval, value),
             Self::GraphStream(pending) => pending.accept(machine, eval, value),
+            Self::DataFold(pending) => pending.accept(eval, value),
             Self::Query(pending) => {
                 super::query_demand::query_step(pending.accept(eval, value)?, eval)
             }
@@ -473,6 +479,7 @@ impl NativeReturn {
         match self.family {
             NativeFamily::Tuple => "staged_tuple",
             NativeFamily::Stream | NativeFamily::StreamFold => "stream_demand",
+            NativeFamily::DataFold => "arrow_fold",
             NativeFamily::Query => "query_demand",
             NativeFamily::Numerical => "numerical",
             NativeFamily::Traversal => "sequence_traversal",

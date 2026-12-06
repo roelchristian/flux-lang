@@ -5,7 +5,10 @@ use super::super::{
     call_args::CallArgs,
     contexts::{self, ContextCursor, ContextStep, Demand, PendingReturn},
 };
-use super::{native_demand::NativeFamily, *};
+use super::{
+    native_demand::{NativeFamily, NativeStep},
+    *,
+};
 use crate::{hir::executable::ContextSite, hir_eval::resources};
 
 pub(super) struct ContextReturn {
@@ -20,12 +23,16 @@ pub(super) struct ContextReturn {
 
 pub(super) struct ContextNativeReturn {
     token: PendingReturn,
-    mark: usize,
-    frame_free: bool,
+    child: NativeChild,
     _storage: resources::MemoryReservation,
 }
 
 const _: () = assert!(size_of::<ContextNativeReturn>() <= size_of::<ContextReturn>());
+
+enum NativeChild {
+    Callback { mark: usize, frame_free: bool },
+    Force,
+}
 
 enum Child {
     Block {
@@ -144,6 +151,37 @@ impl Machine<'_> {
                     let value = eval.execute_context_leaf(&action, token.at)?;
                     eval.record(Event::VmContextChildReturned);
                     cursor = token.accept(Ok(value))?;
+                }
+                ContextStep::Request(Demand::Force(V::Action(action)), token)
+                    if matches!(action.as_ref(), Action::DataFold(_)) =>
+                {
+                    let at = token.at;
+                    eval.record(Event::VmContextChildEntered);
+                    let step = super::data_fold_demand::prepare_data_fold(eval, action, at)?;
+                    if let NativeStep::Done(value) = step {
+                        eval.record(Event::VmDataFoldPublication);
+                        eval.record(Event::VmContextChildReturned);
+                        cursor = token.accept(Ok(value))?;
+                    } else {
+                        let storage = resources::reserve_for::<ContextReturn>(1)
+                            .map_err(|why| error(at, why))?;
+                        let Some(next) = self.advance_context_native(
+                            eval,
+                            force,
+                            NativeFamily::DataFold,
+                            step,
+                            Box::new(ContextNativeReturn {
+                                token,
+                                child: NativeChild::Force,
+                                _storage: storage,
+                            }),
+                            at,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        cursor = next;
+                    }
                 }
                 ContextStep::Request(demand, token) => {
                     let Some(next) = self.enter_context_child(eval, force, demand, token)? else {
@@ -271,8 +309,7 @@ impl Machine<'_> {
                             step,
                             Box::new(ContextNativeReturn {
                                 token,
-                                mark,
-                                frame_free,
+                                child: NativeChild::Callback { mark, frame_free },
                                 _storage: storage,
                             }),
                             child_span,
@@ -467,8 +504,7 @@ impl Machine<'_> {
     ) -> R<(ContextCursor, Span)> {
         let ContextNativeReturn {
             token,
-            mark,
-            frame_free,
+            child,
             _storage: storage,
         } = packet;
         if !self.at_context_force(&self.active, force, token.at) {
@@ -478,9 +514,14 @@ impl Machine<'_> {
             ));
         }
         let at = token.at;
-        eval.finish_frame_scope(mark, &value, |_| frame_free);
-        eval.finish_frame_scope(mark, &value, |_| frame_free);
-        eval.record(Event::VmContextCallbackReturned);
+        match child {
+            NativeChild::Callback { mark, frame_free } => {
+                eval.finish_frame_scope(mark, &value, |_| frame_free);
+                eval.finish_frame_scope(mark, &value, |_| frame_free);
+                eval.record(Event::VmContextCallbackReturned);
+            }
+            NativeChild::Force => eval.record(Event::VmContextChildReturned),
+        }
         let cursor = token.accept(Ok(value))?;
         drop(storage);
         Ok((cursor, at))

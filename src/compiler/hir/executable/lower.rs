@@ -740,7 +740,12 @@ impl<'a> Lower<'a> {
             ExprKind::Reference(
                 Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
             ) if self.image.generic_calls()
-                && map_site::leaf_reference(self.source, id, self.strict_action_claims) =>
+                && map_site::leaf_reference(
+                    self.source,
+                    id,
+                    self.strict_action_claims,
+                    self.strict_action_claims || self.image.complete_callables,
+                ) =>
             {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
@@ -1080,6 +1085,7 @@ impl<'a> Lower<'a> {
                             owner,
                             id,
                             &self.image.startup_claim,
+                            self.image.complete_callables,
                         )?)
                     } else {
                         let (owner, root, _) = self.active_owner.as_ref()?;
@@ -1495,6 +1501,7 @@ impl<'a> Lower<'a> {
                                 initializer?,
                                 id,
                                 &self.image.startup_claim,
+                                self.image.complete_callables,
                             )
                             .or_else(|| {
                                 self.image
