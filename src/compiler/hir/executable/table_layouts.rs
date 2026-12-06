@@ -770,10 +770,13 @@ direct := #: (nil ())
             ),
             FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "query.from made,"),
             FIRST_CLASS_EMPTY_MATERIALIZERS
-                .replace("!^ =>", "eligible(row:.{label:s, cell:~t}):b := 1b\n!^ =>")
+                .replace(
+                    "!^ =>",
+                    "reshape(rows:#.{label:s,cell:~t}):#.{label:s,cell:~t} := rows\n!^ =>",
+                )
                 .replace(
                     "df.schema made,",
-                    "df.schema (query.run (query.filter &eligible (query.from made))),",
+                    "df.schema (query.run (query.reshape &reshape (query.from made))),",
                 ),
             FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "converter,"),
         ];

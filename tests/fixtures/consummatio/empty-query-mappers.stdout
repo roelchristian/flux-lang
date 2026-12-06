@@ -1,0 +1,6 @@
+before
+([(label, s) (score, z)], 0)
+[(note, s) (id, z) (payload, ~t0)]
+[(note, s) (payload, ~t34)]
+[(1, s) (2, ~t5)]
+after

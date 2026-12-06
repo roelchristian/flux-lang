@@ -1,0 +1,12 @@
+<< df
+<< query
+empty(unit:()):#.{note:s,id:z,payload:~a} := #[]
+live:#.{note:s,id:z,payload:n} := #[.{note := "live", id := 0z, payload := 7n}]
+checked(row:.{note:s,id:z,payload:~a}):.{score:z} := .{score := // 1z (.id row)}
+select:.{note:s,id:z,payload:~a} -> .{score:z} := &checked
+!^ =>
+    ! print "before"
+    ! print (df.schema (query.run (query.select select (query.from (empty ())))))
+    ! print "live"
+    ! print (query.run (query.select select (query.from live)))
+    ! print "after"

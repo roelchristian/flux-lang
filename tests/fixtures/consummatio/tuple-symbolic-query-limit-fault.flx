@@ -1,0 +1,17 @@
+<< df
+<< query
+count(unit:()):!(n^ioerr) := !^ =>
+    ! print "count"
+    2n
+source(unit:()):!(n^ioerr) := !^ =>
+    ! print "source"
+    0n
+empty(seed:n):#.{tag:s,value:~t} :=
+    =>
+        evaluated := // 1n seed
+        #[]
+!^ =>
+    ! print "before"
+    ready := @@ &query.limit ((^? ! (count ())), (query.from (empty (^? ! (source ())))))
+    ! print (df.schema (query.run ready))
+    ! print "after"
