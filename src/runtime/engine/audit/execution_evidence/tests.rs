@@ -338,7 +338,10 @@ fn host_reentry_is_independent_even_when_the_nested_execution_has_no_audit() {
 
 #[test]
 fn static_unsupported_receipt_cannot_claim_execution_ingress_or_runtime_events() {
-    let source = "!^ =>\n    ! print \"before\"\n    ! print (# [(@@ &@/ (&+, [1z])) (@@ &@/ (&+, [-2z]))])\n";
+    let source = r#"!^ =>
+    ! print "before"
+    ! print (# [(@@ &?: ([1b], [1z])) (@@ &?: ([0b], [-2z]))])
+"#;
     for optimize in [false, true] {
         let syntax = parser::parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();

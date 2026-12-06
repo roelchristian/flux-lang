@@ -1,7 +1,13 @@
 //! Use the checked reference-independent callable primitives, not Eval::eval.
 use super::super::call_args::CallArgs;
-use super::*;
-use crate::hir::CoreOp;
+use super::{
+    native_demand::{NativeFamily, NativeStep},
+    *,
+};
+use crate::hir::{
+    executable::{AxisReductionSite, ReductionReference},
+    CoreOp,
+};
 
 /// Resolve the live callable epoch and residual signature, not merely an
 /// equal source body number or a declared value tag. Both ordinary dynamic
@@ -72,9 +78,13 @@ pub(super) fn instantiate_native_reference(
     let Function::Core(operation, declared, None) = &fun.code else {
         return Ok(value);
     };
+    let admissible = |signature: &Type, template| {
+        NativeCallableContract::admit(*operation, signature, template).is_some()
+            || ReductionReference::admit(*operation, signature).is_some()
+    };
     if fun.bound.is_some()
         || declared.find_map(Type::variable_id).is_none()
-        || NativeCallableContract::admit(*operation, declared, true).is_none()
+        || !admissible(declared, true)
     {
         return Ok(value);
     }
@@ -91,7 +101,7 @@ pub(super) fn instantiate_native_reference(
         !crate::hir::executable::equivalent_type(existing, declared)
             && !crate::hir::executable::equivalent_type(existing, &instance)
     }) || !signature_instance_in(None, declared, &instance)
-        || NativeCallableContract::admit(*operation, &instance, false).is_none()
+        || !admissible(&instance, false)
     {
         return Err(invariant(
             span,
@@ -118,7 +128,7 @@ pub(super) fn checked_native_core_callable(
 
 /// Only a complete consumer scheduler can use this proof. Ordinary native
 /// applications still reject a saturated fold as an immediate value call.
-pub(super) fn checked_fold_callback(callable: &V, signature: &Type, span: Span) -> R<bool> {
+fn checked_fold_callback(callable: &V, signature: &Type, span: Span) -> R<bool> {
     let V::Fun(fun) = callable else {
         return Ok(false);
     };
@@ -134,7 +144,7 @@ pub(super) fn checked_fold_callback(callable: &V, signature: &Type, span: Span) 
     Ok(true)
 }
 
-pub(super) fn is_saturated_eager_map(callable: &V) -> bool {
+fn is_saturated_eager_map(callable: &V) -> bool {
     matches!(callable, V::Fun(fun)
         if fun.bound.is_some()
             && matches!(&fun.code, Function::Core(operation, declared, None)
@@ -184,6 +194,10 @@ fn checked_core_callable(
             || *operation == CoreOp::ActionMap
                 && fun.context_origin.is_none()
                 && crate::hir::executable::action_map_reference(declared));
+    let verified_reduction = (partial || demand_continuation)
+        && schema.is_none()
+        && declared.find_map(Type::variable_id).is_none()
+        && ReductionReference::admit(*operation, declared).is_some();
     if count >= spec.arity
         || *operation == CoreOp::CsvDecode
             && (schema.is_none()
@@ -193,6 +207,7 @@ fn checked_core_callable(
                     != schema.as_ref())
         || !verified_fold
             && !verified_map
+            && !verified_reduction
             && !NativeCallableContract::admit_in(program, *operation, declared, false).is_some_and(
                 |contract| {
                     contract != NativeCallableContract::InertContext
@@ -225,6 +240,12 @@ fn checked_core_callable(
     Ok(partial)
 }
 
+pub(super) enum CoreDemand {
+    StreamFold,
+    Map,
+    Reduction(ReductionReference),
+}
+
 /// Called only after checking the native contract, at an actual application.
 /// A curried prefix constructs a function, not an action.
 pub(super) fn saturated_host_constructor(callable: &V) -> bool {
@@ -254,6 +275,120 @@ pub(super) fn injection(eval: &Eval<'_>, head: u32, env: usize) -> Option<CoreOp
 }
 
 impl Machine<'_> {
+    pub(super) fn checked_core_demand(
+        &self,
+        callable: &V,
+        signature: &Type,
+        span: Span,
+    ) -> R<Option<CoreDemand>> {
+        if !self.image.code.generic_calls() {
+            return Ok(None);
+        }
+        let V::Fun(fun) = callable else {
+            return Ok(None);
+        };
+        let Function::Core(operation, declared, schema) = &fun.code else {
+            return Ok(None);
+        };
+        if checked_fold_callback(callable, signature, span)? {
+            return Ok(Some(CoreDemand::StreamFold));
+        }
+        if is_saturated_eager_map(callable) {
+            if checked_core_callable(None, callable, signature, true, span)? {
+                return Err(invariant(span, "invalid verified map saturation"));
+            }
+            return Ok(Some(CoreDemand::Map));
+        }
+        if schema.is_none()
+            && fun.bound.as_ref().is_some_and(|bound| {
+                crate::builtins::for_operation(*operation)
+                    .is_some_and(|spec| bound.values.len() + 1 == spec.arity)
+            })
+        {
+            if let Some(reduction) = ReductionReference::admit(*operation, declared) {
+                checked_core_callable(None, callable, signature, true, span)?;
+                return Ok(Some(CoreDemand::Reduction(reduction)));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn prepare_core_demand(
+        &self,
+        eval: &mut Eval<'_>,
+        demand: CoreDemand,
+        (callable, argument): (V, V),
+        signature: &Type,
+        tail_target: bool,
+        span: Span,
+    ) -> R<(NativeFamily, NativeStep)> {
+        match demand {
+            CoreDemand::StreamFold => self
+                .prepare_saturated_fold(
+                    eval,
+                    (callable, argument),
+                    signature,
+                    None,
+                    tail_target,
+                    span,
+                )
+                .map(|step| (NativeFamily::StreamFold, step)),
+            CoreDemand::Map => Self::prepare_saturated_map(
+                eval,
+                (callable, argument),
+                signature,
+                tail_target,
+                span,
+            )
+            .map(|step| (NativeFamily::Map, step)),
+            CoreDemand::Reduction(reduction) => {
+                let invalid = || invariant(span, "invalid verified reduction saturation");
+                let (V::Fun(fun), Type::Fun(input, _)) = (callable, signature) else {
+                    return Err(invalid());
+                };
+                eval.record(Event::VmIndirectCall);
+                let crate::hir_eval::value::BoundArgs {
+                    values,
+                    mut types,
+                    _memory,
+                } = eval.prepare_native_saturation(fun, argument, input, tail_target, span)?;
+                match reduction {
+                    ReductionReference::Sequence(operation) => {
+                        let [reducer, V::Sequence(source)] =
+                            <[V; 2]>::try_from(values).map_err(|_| invalid())?
+                        else {
+                            return Err(invalid());
+                        };
+                        let callback = types.into_iter().next().ok_or_else(invalid)?;
+                        super::sequence_reduction_demand::prepare_sequence_reduction(
+                            eval,
+                            operation,
+                            (reducer, source),
+                            |_| (callback, Some(_memory)),
+                            span,
+                        )
+                    }
+                    ReductionReference::Axis(operation) => {
+                        let input = types.pop().ok_or_else(invalid)?;
+                        let callback = types
+                            .into_iter()
+                            .nth(usize::from(!AxisReductionSite::implicit_axis(operation)))
+                            .ok_or_else(invalid)?;
+                        let step = super::axis_reduction_demand::prepare_axis_reduction(
+                            eval,
+                            operation,
+                            &values,
+                            |_| (callback, Some(_memory)),
+                            |_| input,
+                            span,
+                        )?;
+                        Ok((NativeFamily::AxisReduction, step))
+                    }
+                }
+            }
+        }
+    }
+
     /// Resolve a live checked callable in a complete action image. The
     /// independent action-coverage verifier enumerates all authored bodies;
     /// neither producer-flow cardinality nor its lexical capture shape
@@ -280,6 +415,23 @@ impl Machine<'_> {
         let Type::Fun(input, output) = &signature else {
             return Err(invalid());
         };
+        if let Some(demand) = self.checked_core_demand(&callable, &signature, span)? {
+            let owner = self
+                .image
+                .code
+                .indirect_demand_return_site(self.active.function, at)
+                .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
+                .ok_or_else(|| invariant(span, "missing verified indirect native return owner"))?;
+            let (family, step) = self.prepare_core_demand(
+                eval,
+                demand,
+                (callable, argument),
+                &signature,
+                true,
+                span,
+            )?;
+            return self.advance_native(eval, owner, family, step, None, span);
+        }
         let V::Fun(fun) = &callable else {
             return Err(invalid());
         };
@@ -300,46 +452,6 @@ impl Machine<'_> {
                     (function, bound),
                     (callable, argument),
                     mark,
-                    span,
-                )
-            }
-            Function::Core(operation, ..)
-                if operation.stream_fold_seed().is_some()
-                    && fun
-                        .bound
-                        .as_ref()
-                        .is_some_and(|bound| bound.values.len() == 2) =>
-            {
-                let owner = self
-                    .image
-                    .code
-                    .indirect_demand_return_site(self.active.function, at)
-                    .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
-                    .ok_or_else(|| {
-                        invariant(span, "missing verified indirect fold return owner")
-                    })?;
-                self.apply_saturated_fold(eval, owner, (callable, argument), &signature, None, span)
-            }
-            Function::Core(..) if is_saturated_eager_map(&callable) => {
-                let owner = self
-                    .image
-                    .code
-                    .indirect_demand_return_site(self.active.function, at)
-                    .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
-                    .ok_or_else(|| invariant(span, "missing verified indirect map return owner"))?;
-                let step = Self::prepare_saturated_map(
-                    eval,
-                    (callable, argument),
-                    &signature,
-                    true,
-                    span,
-                )?;
-                self.advance_native(
-                    eval,
-                    owner,
-                    super::native_demand::NativeFamily::Map,
-                    step,
-                    None,
                     span,
                 )
             }
@@ -435,7 +547,7 @@ impl Machine<'_> {
         Ok(value)
     }
 
-    pub(super) fn prepare_saturated_map(
+    fn prepare_saturated_map(
         eval: &mut Eval<'_>,
         (callable, argument): (V, V),
         signature: &Type,
@@ -443,18 +555,12 @@ impl Machine<'_> {
         span: Span,
     ) -> R<super::native_demand::NativeStep> {
         let invalid = || invariant(span, "invalid verified map saturation");
-        if checked_core_callable(Some(eval.p), &callable, signature, true, span)? {
-            return Err(invalid());
-        }
         let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
             return Err(invalid());
         };
-        let Function::Core(operation, declared, None) = &fun.code else {
+        let Function::Core(operation, _, None) = &fun.code else {
             return Err(invalid());
         };
-        if !crate::hir::executable::eager_map_reference(*operation, declared) {
-            return Err(invalid());
-        }
         let operation = *operation;
         eval.record(Event::VmIndirectCall);
         let crate::hir_eval::value::BoundArgs {
@@ -483,6 +589,9 @@ impl Machine<'_> {
         tuple: Option<crate::hir_eval::resources::SharedValues<V>>,
         span: Span,
     ) -> R<()> {
+        if !checked_fold_callback(&callable, signature, span)? {
+            return Err(invariant(span, "invalid verified fold saturation"));
+        }
         let step =
             self.prepare_saturated_fold(eval, (callable, argument), signature, tuple, true, span)?;
         self.advance_native(
@@ -495,7 +604,7 @@ impl Machine<'_> {
         )
     }
 
-    pub(super) fn prepare_saturated_fold(
+    fn prepare_saturated_fold(
         &self,
         eval: &mut Eval<'_>,
         (callable, argument): (V, V),
@@ -505,9 +614,6 @@ impl Machine<'_> {
         span: Span,
     ) -> R<super::native_demand::NativeStep> {
         let invalid = || invariant(span, "invalid verified fold saturation");
-        if !checked_fold_callback(&callable, signature, span)? {
-            return Err(invalid());
-        }
         let (V::Fun(fun), Type::Fun(input, _)) = (callable, signature) else {
             return Err(invalid());
         };

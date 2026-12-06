@@ -23,9 +23,9 @@ impl AxisReductionSite {
         }
     }
 
-    pub(crate) fn implicit_axis(self) -> bool {
+    pub(crate) fn implicit_axis(operation: CoreOp) -> bool {
         matches!(
-            self.operation,
+            operation,
             CoreOp::Reduce | CoreOp::Fold | CoreOp::Scan | CoreOp::ArrayScan
         )
     }
@@ -40,9 +40,7 @@ impl AxisReductionSite {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
         let operation = call.operation();
-        let input = call.operands().last().map(|&id| &source.node(id).ty);
-        if !Self::supports(operation, input)
-            || call.lift().is_some()
+        if call.lift().is_some()
             || source.node(origin).callee_type.is_some()
             || !call.source_operation_matches(ir)
         {
@@ -53,8 +51,13 @@ impl AxisReductionSite {
             .iter()
             .map(|&id| &source.node(id).ty)
             .collect();
-        super::super::validate::checked_tensor_signature(operation, &inputs, call.result())
+        Self::checked_signature(operation, &inputs, call.result())
             .then_some(Self { origin, operation })
+    }
+
+    pub(crate) fn checked_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+        Self::supports(operation, inputs.last().copied())
+            && super::super::validate::checked_tensor_signature(operation, inputs, output)
     }
 }
 
@@ -95,7 +98,7 @@ mod tests {
             .filter_map(|id| AxisReductionSite::admit(source, ExprId(id)))
             .find(|site| site.operation == CoreOp::ArrayScan)
             .unwrap();
-        assert!(site.implicit_axis());
+        assert!(AxisReductionSite::implicit_axis(site.operation));
         assert_eq!(site.arity(), 3);
         let ExprKind::Call(_, args) = &source.node(site.origin).kind else {
             unreachable!()

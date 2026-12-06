@@ -214,103 +214,28 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::AxisReduction(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
-        let (axis_value, args, operands) = if site.implicit_axis() {
-            (None, &*args, call.operands())
+        let operands = if AxisReductionSite::implicit_axis(site.operation) {
+            call.operands()
         } else {
-            let (axes, args) = args.split_first().ok_or_else(invalid)?;
-            (Some(axes), args, &call.operands()[1..])
+            call.operands().get(1..).ok_or_else(invalid)?
         };
-        let (callback, seed, input, function, operand) = match (args, operands) {
-            ([callback, V::Dense(input)], [function, operand]) => {
-                (callback, None, input, *function, *operand)
-            }
-            ([callback, seed, V::Dense(input)], [function, _, operand]) => {
-                (callback, Some(seed.clone()), input, *function, *operand)
-            }
+        let (callback, input) = match operands {
+            [callback, input] | [callback, _, input] => (*callback, *input),
             _ => return Err(invalid()),
         };
-        // Witnessed dispatch and dense kernel entry are separate charges.
-        eval.tick(span)?;
-        eval.tick(span)?;
-        let signature = eval.type_at(&eval.p.node(function).ty, self.active.env);
-        let mut state = if matches!(
+        let step = prepare_axis_reduction(
+            eval,
             site.operation,
-            CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes
-        ) {
-            let axes = axis_value.ok_or_else(invalid)?;
-            let lanes = ReductionLanes::new(axes, input, false, eval, span)?;
-            AxisWork::Ordered(AxisReduction {
-                lanes,
-                current: None,
-                seed,
-                span,
-            })
-        } else {
-            let mode = match site.operation {
-                CoreOp::ArrayReduce | CoreOp::Reduce => AxisMode::Reduce,
-                CoreOp::ArrayFold | CoreOp::Fold => AxisMode::Fold,
-                CoreOp::ArrayScanAxis | CoreOp::ArrayScan | CoreOp::Scan => AxisMode::SeededScan,
-                CoreOp::ArrayInclusiveScanAxis => AxisMode::InclusiveScan,
-                _ => return Err(invalid()),
-            };
-            let input_ty = eval.type_at(&eval.p.node(operand).ty, self.active.env);
-            let item = input_ty.array_element().ok_or_else(invalid)?;
-            let Type::Fun(accumulator, _) = &signature else {
-                return Err(invalid());
-            };
-            let op = match mode {
-                AxisMode::Reduce => LaneOp::Reduce { callback, item },
-                AxisMode::InclusiveScan => LaneOp::Inclusive { callback, item },
-                AxisMode::Fold | AxisMode::SeededScan => LaneOp::Seeded {
-                    callback,
-                    seed: seed.as_ref().ok_or_else(invalid)?,
-                    item,
-                    accumulator,
-                    scan: matches!(mode, AxisMode::SeededScan),
-                },
-            };
-            let index = match axis_value {
-                Some(written) => axis(written, input, span)?,
-                None => last_axis(input, span)?,
-            };
-            match prepare_single_axis(input, index, op, eval, span)? {
-                AxisPreparation::Complete(value) => {
-                    return self.advance_native(
-                        eval,
-                        destination,
-                        NativeFamily::AxisReduction,
-                        NativeStep::Done(value),
-                        None,
-                        span,
-                    );
-                }
-                AxisPreparation::Lanes(lanes) => AxisWork::Single(SingleAxisReduction {
-                    input: input.clone(),
-                    lanes,
-                    current: None,
-                    seed,
-                    mode,
-                }),
-            }
-        };
-        let step = if let Some(pair) = state.next(eval, None, span)? {
-            let bytes = type_heap_bytes(&signature)
-                .map_err(|why| error(span, why))?
-                .checked_add(size_of::<AxisReductionPending>())
-                .ok_or_else(|| error(span, resources::TRACKED_MEMORY_LIMIT))?;
-            let storage = resources::reserve(bytes).map_err(|why| error(span, why))?;
-            Box::new(AxisReductionPending {
-                state,
-                span,
-                callback: callback.clone(),
-                signature,
-                stage: DyadicStage::Item { mark: None },
-                _storage: storage,
-            })
-            .request(eval, pair)?
-        } else {
-            NativeStep::Done(state.finish(span)?)
-        };
+            &args,
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(callback).ty, self.active.env),
+                    None,
+                )
+            },
+            |eval| eval.type_at(&eval.p.node(input).ty, self.active.env),
+            span,
+        )?;
         self.advance_native(
             eval,
             destination,
@@ -319,5 +244,107 @@ impl Machine<'_> {
             None,
             span,
         )
+    }
+}
+
+pub(super) fn prepare_axis_reduction(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    args: &[V],
+    callback_type: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    input_type: impl FnOnce(&Eval<'_>) -> Type,
+    span: Span,
+) -> R<NativeStep> {
+    let invalid = || invariant(span, "invalid verified dense axis reduction");
+    let (axis_value, args) = if AxisReductionSite::implicit_axis(operation) {
+        (None, args)
+    } else {
+        let (axes, args) = args.split_first().ok_or_else(invalid)?;
+        (Some(axes), args)
+    };
+    let (callback, seed, input) = match args {
+        [callback, V::Dense(input)] => (callback, None, input),
+        [callback, seed, V::Dense(input)] => (callback, Some(seed.clone()), input),
+        _ => return Err(invalid()),
+    };
+    // Witnessed dispatch and dense kernel entry are separate charges.
+    eval.tick(span)?;
+    eval.tick(span)?;
+    let (signature, argument_storage) = callback_type(eval);
+    let mut state = if matches!(operation, CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes) {
+        let axes = axis_value.ok_or_else(invalid)?;
+        let lanes = ReductionLanes::new(axes, input, false, eval, span)?;
+        AxisWork::Ordered(AxisReduction {
+            lanes,
+            current: None,
+            seed,
+            span,
+        })
+    } else {
+        let mode = match operation {
+            CoreOp::ArrayReduce | CoreOp::Reduce => AxisMode::Reduce,
+            CoreOp::ArrayFold | CoreOp::Fold => AxisMode::Fold,
+            CoreOp::ArrayScanAxis | CoreOp::ArrayScan | CoreOp::Scan => AxisMode::SeededScan,
+            CoreOp::ArrayInclusiveScanAxis => AxisMode::InclusiveScan,
+            _ => return Err(invalid()),
+        };
+        let input_ty = input_type(eval);
+        let item = input_ty.array_element().ok_or_else(invalid)?;
+        let Type::Fun(accumulator, _) = &signature else {
+            return Err(invalid());
+        };
+        let op = match mode {
+            AxisMode::Reduce => LaneOp::Reduce { callback, item },
+            AxisMode::InclusiveScan => LaneOp::Inclusive { callback, item },
+            AxisMode::Fold | AxisMode::SeededScan => LaneOp::Seeded {
+                callback,
+                seed: seed.as_ref().ok_or_else(invalid)?,
+                item,
+                accumulator,
+                scan: matches!(mode, AxisMode::SeededScan),
+            },
+        };
+        let index = match axis_value {
+            Some(written) => axis(written, input, span)?,
+            None => last_axis(input, span)?,
+        };
+        match prepare_single_axis(input, index, op, eval, span)? {
+            AxisPreparation::Complete(value) => {
+                return Ok(NativeStep::Done(value));
+            }
+            AxisPreparation::Lanes(lanes) => AxisWork::Single(SingleAxisReduction {
+                input: input.clone(),
+                lanes,
+                current: None,
+                seed,
+                mode,
+            }),
+        }
+    };
+    if let Some(pair) = state.next(eval, None, span)? {
+        let fail = |why| error(span, why);
+        let storage = if let Some(mut storage) = argument_storage {
+            storage
+                .grow(size_of::<AxisReductionPending>())
+                .map_err(fail)?;
+            storage
+        } else {
+            let bytes = type_heap_bytes(&signature)
+                .map_err(fail)?
+                .checked_add(size_of::<AxisReductionPending>())
+                .ok_or_else(|| fail(resources::TRACKED_MEMORY_LIMIT))?;
+            resources::reserve(bytes).map_err(fail)?
+        };
+        Box::new(AxisReductionPending {
+            state,
+            span,
+            callback: callback.clone(),
+            signature,
+            stage: DyadicStage::Item { mark: None },
+            _storage: storage,
+        })
+        .request(eval, pair)
+    } else {
+        Ok(NativeStep::Done(state.finish(span)?))
     }
 }

@@ -86,6 +86,55 @@ impl SequenceReductionPending {
     }
 }
 
+pub(super) fn prepare_sequence_reduction(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    (reducer, source): (V, SharedValues<V>),
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<(NativeFamily, NativeStep)> {
+    let scan = operation == CoreOp::InclusiveScan;
+    let family = if scan {
+        eval.tick(span)?;
+        eval.record(Event::VmOwnedInclusiveScan);
+        NativeFamily::InclusiveScan
+    } else {
+        // Seedless reduction charges the reducer applications. No prefix
+        // allocation or per-item scan charge is needed.
+        eval.record(Event::VmOwnedSequenceReduce);
+        NativeFamily::SequenceReduce
+    };
+    let step = if source.len() <= 1 {
+        if scan {
+            eval.charge_work(source.len(), span)?;
+            NativeStep::Done(V::Sequence(source))
+        } else {
+            NativeStep::Done(V::Optional(source.first().cloned().map(Rc::new)))
+        }
+    } else {
+        let (signature, signature_storage) = signature(eval);
+        let output = if scan {
+            let prefix = ValueBuilder::try_slots(source.len()).map_err(|why| error(span, why))?;
+            eval.charge_work(1, span)?;
+            ReductionOutput::Prefix(prefix)
+        } else {
+            ReductionOutput::Last
+        };
+        let first = source[0].clone();
+        Reduction {
+            source,
+            output,
+            reducer,
+            signature,
+            signature_storage,
+            next: 1,
+            span,
+        }
+        .append(eval, first)?
+    };
+    Ok((family, step))
+}
+
 impl Machine<'_> {
     pub(super) fn sequence_reduction_operation(
         &mut self,
@@ -111,55 +160,21 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
 
-        let scan = site.operation == CoreOp::InclusiveScan;
-        let family = if scan {
-            eval.tick(span)?;
-            eval.record(Event::VmOwnedInclusiveScan);
-            NativeFamily::InclusiveScan
-        } else {
-            // Seedless reduction charges the reducer applications. No
-            // prefix allocation or per-item scan charge is needed.
-            eval.record(Event::VmOwnedSequenceReduce);
-            NativeFamily::SequenceReduce
+        let [callback, _] = call.operands() else {
+            return Err(invalid());
         };
-        let step = if source.len() <= 1 {
-            if scan {
-                eval.charge_work(source.len(), span)?;
-                NativeStep::Done(V::Sequence(source))
-            } else {
-                NativeStep::Done(V::Optional(source.first().cloned().map(Rc::new)))
-            }
-        } else {
-            let (output, accumulator, item) = match eval.type_at(call.result(), self.active.env) {
-                Type::Seq(item) if scan => {
-                    let prefix =
-                        ValueBuilder::try_slots(source.len()).map_err(|why| error(span, why))?;
-                    eval.charge_work(1, span)?;
-                    (ReductionOutput::Prefix(prefix), item.clone(), item)
-                }
-                Type::Optional(accumulator) if !scan => {
-                    let Type::Seq(item) =
-                        eval.type_at(&eval.p.node(call.operands()[1]).ty, self.active.env)
-                    else {
-                        return Err(invalid());
-                    };
-                    (ReductionOutput::Last, accumulator, item)
-                }
-                _ => return Err(invalid()),
-            };
-            let signature = Type::Fun(accumulator.clone(), Box::new(Type::Fun(item, accumulator)));
-            let first = source[0].clone();
-            Reduction {
-                source,
-                output,
-                reducer,
-                signature,
-                signature_storage: None,
-                next: 1,
-                span,
-            }
-            .append(eval, first)?
-        };
+        let (family, step) = prepare_sequence_reduction(
+            eval,
+            site.operation,
+            (reducer, source),
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(*callback).ty, self.active.env),
+                    None,
+                )
+            },
+            span,
+        )?;
         self.advance_native(eval, destination, family, step, None, span)
     }
 }

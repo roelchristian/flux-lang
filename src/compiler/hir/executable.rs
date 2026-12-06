@@ -80,6 +80,8 @@ mod record_update_site;
 pub(crate) use record_update_site::RecordUpdateSite;
 mod sequence_reduction_site;
 pub(crate) use sequence_reduction_site::SequenceReductionSite;
+mod reduction_reference;
+pub(crate) use reduction_reference::ReductionReference;
 mod iterate_site;
 pub(crate) use iterate_site::IterateSite;
 mod native_callable;

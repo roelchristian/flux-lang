@@ -1335,6 +1335,28 @@ fn reduction_overloads_preserve_callback_order_empty_lanes_and_work() {
 }
 
 #[test]
+fn reduction_references_preserve_work_across_partial_tuple_and_callback_uses() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/reduction-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/reduction-references.stdout"),
+    );
+}
+
+#[test]
+fn generalized_reduction_reference_reifies_each_checked_instance() {
+    compare_instances(
+        r#"pick(a:~item,b:~item):~item := a
+poly : (~item -> ~item -> ~item) -> [~item] -> ?~item := &@/
+pass(xs:[~item]): ?~item := @@ poly (&pick, xs)
+!^ =>
+    ! print (pass [2z 3z])
+    ! print (@@ poly (&pick, ["a" "b"]))
+"#,
+        b"?1 2\n?1 a\n",
+    );
+}
+
+#[test]
 fn optional_defaults_and_counted_iteration_preserve_effect_order_and_work_cutoffs() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/eager-control.flx"),

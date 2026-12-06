@@ -755,6 +755,13 @@ impl<T> Scratch<'_, T> {
         }
     }
 
+    fn last(&self) -> Option<&T> {
+        match self {
+            Self::Tracked(values) => values.last(),
+            Self::Inline { slots, len } => slots.get(len.checked_sub(1)?)?.as_ref(),
+        }
+    }
+
     fn last_mut(&mut self) -> Option<&mut T> {
         let index = self.len().checked_sub(1)?;
         self.get_mut(index)

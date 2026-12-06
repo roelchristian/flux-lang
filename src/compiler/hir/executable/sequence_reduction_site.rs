@@ -19,27 +19,40 @@ impl SequenceReductionSite {
         let [reducer, sequence] = call.operands() else {
             return None;
         };
-        let (Type::Fun(first, residual), Type::Seq(item)) =
-            (&source.node(*reducer).ty, &source.node(*sequence).ty)
-        else {
-            return None;
-        };
-        let output = match (operation, call.result()) {
-            (CoreOp::InclusiveScan, Type::Seq(output)) => output,
-            (CoreOp::Reduce, Type::Optional(output)) if call.source_operation_matches(ir) => output,
-            _ => return None,
-        };
-        let Type::Fun(second, returned) = residual.as_ref() else {
-            return None;
-        };
         let node = source.node(origin);
         (call.lift().is_none()
             && node.callee_type.is_none()
             && equivalent_type(call.result(), &node.ty)
-            && [first, second, returned, output]
-                .into_iter()
-                .all(|part| equivalent_type(part, item)))
+            && (operation != CoreOp::Reduce || call.source_operation_matches(ir))
+            && Self::checked_signature(
+                operation,
+                &source.node(*reducer).ty,
+                &source.node(*sequence).ty,
+                call.result(),
+            ))
         .then_some(Self { origin, operation })
+    }
+
+    pub(crate) fn checked_signature(
+        operation: CoreOp,
+        reducer: &Type,
+        input: &Type,
+        output: &Type,
+    ) -> bool {
+        let (Type::Fun(first, residual), Type::Seq(item)) = (reducer, input) else {
+            return false;
+        };
+        let result = match (operation, output) {
+            (CoreOp::InclusiveScan, Type::Seq(result))
+            | (CoreOp::Reduce, Type::Optional(result)) => result,
+            _ => return false,
+        };
+        let Type::Fun(second, returned) = residual.as_ref() else {
+            return false;
+        };
+        [first, second, returned, result]
+            .into_iter()
+            .all(|part| equivalent_type(part, item))
     }
 }
 

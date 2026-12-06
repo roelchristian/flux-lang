@@ -616,18 +616,10 @@ impl Machine<'_> {
             let Type::Fun(input, output) = signature else {
                 return Err(invariant(span, "native callback has no unary signature"));
             };
-            if !self.checked_fold_demand(value, signature, span)? {
+            if self.checked_core_demand(value, signature, span)?.is_none() {
                 self.check_native_leaf_callback(eval.p, value, input, output, span)?;
             }
             Ok(None)
-        }
-    }
-
-    fn checked_fold_demand(&self, callable: &V, signature: &Type, span: Span) -> R<bool> {
-        if self.image.code.generic_calls() {
-            captura::checked_fold_callback(callable, signature, span)
-        } else {
-            Ok(false)
         }
     }
 
@@ -791,7 +783,13 @@ impl Machine<'_> {
             match step {
                 NativeStep::Done(value) => {
                     if let Some(parent) = drive.pop_parent() {
-                        let value = if matches!(drive.family, NativeFamily::Map) {
+                        let value = if matches!(
+                            drive.family,
+                            NativeFamily::Map
+                                | NativeFamily::AxisReduction
+                                | NativeFamily::SequenceReduce
+                                | NativeFamily::InclusiveScan
+                        ) {
                             wide::guard_embedded(value).map_err(|why| error(drive.span, why))?
                         } else {
                             value
@@ -830,14 +828,10 @@ impl Machine<'_> {
                         span,
                         mode,
                     } = request;
-                    let mut mark = if mode == ApplicationMode::TupleFinal {
-                        self.scopes
-                            .last_mut()
-                            .ok_or_else(|| invariant(span, "missing final tuple expression scope"))?
-                            .mark
-                    } else {
-                        eval.frames.len()
-                    };
+                    // A stage that resumes the caller still needs its lexical
+                    // evidence at Finish. Only an authored tail transfer can
+                    // reclaim the caller's own activation during preparation.
+                    let mut mark = eval.frames.len();
                     let (target, body, env, frame_free, verify_body) = match callable {
                         NativeCallable::StreamTicket(ticket) => {
                             let body = ticket.callback.body();
@@ -919,8 +913,9 @@ impl Machine<'_> {
                                 step = token.accept(self, eval, value)?;
                                 continue;
                             }
-                            let eager_map = captura::is_saturated_eager_map(&callback);
-                            if eager_map || self.checked_fold_demand(&callback, &signature, span)? {
+                            if let Some(demand) =
+                                self.checked_core_demand(&callback, &signature, span)?
+                            {
                                 let frame_free =
                                     Eval::application_frame_free(&callback, 1, Some(&output));
                                 drive.push_parent(
@@ -935,26 +930,14 @@ impl Machine<'_> {
                                 )?;
                                 eval.record(drive.family.entered());
                                 let tail_target = mode == ApplicationMode::TupleFinal;
-                                if eager_map {
-                                    step = Self::prepare_saturated_map(
-                                        eval,
-                                        (callback, argument),
-                                        &signature,
-                                        tail_target,
-                                        span,
-                                    )?;
-                                    drive.family = NativeFamily::Map;
-                                } else {
-                                    step = self.prepare_saturated_fold(
-                                        eval,
-                                        (callback, argument),
-                                        &signature,
-                                        None,
-                                        tail_target,
-                                        span,
-                                    )?;
-                                    drive.family = NativeFamily::StreamFold;
-                                }
+                                (drive.family, step) = self.prepare_core_demand(
+                                    eval,
+                                    demand,
+                                    (callback, argument),
+                                    &signature,
+                                    tail_target,
+                                    span,
+                                )?;
                                 drive.span = span;
                                 continue;
                             }
@@ -966,9 +949,10 @@ impl Machine<'_> {
                             let expected_output = output.clone();
                             let tail = target.filter(|_| !partial).and_then(|target| {
                                 self.dynamic_tuple_tail_site(&drive, mode, target)
-                                    .map(|at| (at, target))
+                                    .map(|(at, mark)| (at, target, mark))
                             });
-                            if let Some((at, target)) = tail {
+                            if let Some((at, target, tail_mark)) = tail {
+                                mark = tail_mark;
                                 self.prepare_return_instance(eval, at, target, span)?;
                             }
                             if captura::saturated_host_constructor(&callback) {
@@ -991,7 +975,7 @@ impl Machine<'_> {
                                 span,
                                 (mode == ApplicationMode::TupleFinal).then_some(&mut mark),
                             )?;
-                            if let Some((at, target)) = tail {
+                            if let Some((at, target, _)) = tail {
                                 drop(token);
                                 drop(reuse);
                                 drop(drive);
@@ -1081,7 +1065,8 @@ impl Machine<'_> {
                             self.preflight_inherited_callable(eval, target, &callback, span)?;
                             eval.record(Event::VmIndirectCall);
                             let tail = self.dynamic_tuple_tail_site(&drive, mode, target);
-                            if let Some(at) = tail {
+                            if let Some((at, tail_mark)) = tail {
+                                mark = tail_mark;
                                 self.prepare_return_instance(eval, at, target, span)?;
                             }
                             let pending = if mode == ApplicationMode::TupleFinal {
@@ -1104,7 +1089,7 @@ impl Machine<'_> {
                                     span,
                                 )?
                             };
-                            if let Some(at) = tail {
+                            if let Some((at, _)) = tail {
                                 drop(token);
                                 drop(reuse);
                                 drop(drive);
@@ -1192,10 +1177,14 @@ impl Machine<'_> {
         drive: &DemandDrive,
         mode: ApplicationMode,
         target: FunctionId,
-    ) -> Option<Pc> {
+    ) -> Option<(Pc, usize)> {
         if mode != ApplicationMode::TupleFinal
             || self.active_is_action()
             || self.scopes.len().checked_sub(1) != Some(self.active.scopes_base)
+            || drive
+                .parents
+                .as_ref()
+                .is_some_and(|parents| !parents.entries.is_empty())
         {
             return None;
         }
@@ -1209,7 +1198,7 @@ impl Machine<'_> {
         } else {
             image.return_site(caller, at, target)
         }?;
-        (site.dest == drive.destination.dest).then_some(at)
+        (site.dest == drive.destination.dest).then_some((at, self.scopes.last()?.mark))
     }
 
     fn enter_dynamic_tuple_tail(
