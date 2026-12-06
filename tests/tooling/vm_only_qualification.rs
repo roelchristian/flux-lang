@@ -561,6 +561,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/fused-symbolic-query-graph.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-query-zero-limit-forms.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-zero-limit-forms.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.flx"),
                 0,
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.stdout"),
@@ -1340,10 +1350,28 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "record columns have unequal lengths",
     );
     assert_vm_only_fault(
+        "vm-only-symbolic-query-reshape-row-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-reshape-row-fault.flx"),
+        b"before\n[(tag, s) (cell, ~t0)]\nselected\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-reshape-upstream-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-reshape-upstream-fault.flx"),
+        b"before\n[(tag, s) (cell, ~t0)]\nselected\n",
+        "cannot unwrap ?0",
+    );
+    assert_vm_only_fault(
         "vm-only-symbolic-query-graph-select-fault",
         include_str!("../fixtures/consummatio/symbolic-query-graph-select-fault.flx"),
         b"before\ndemand\n",
         "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-live-reshape-input",
+        include_str!("../fixtures/consummatio/unowned-symbolic-query-live-reshape-input.flx"),
+        b"",
+        "VM backend cannot own",
     );
     assert_vm_only_fault(
         "vm-only-opaque-symbolic-reshape",

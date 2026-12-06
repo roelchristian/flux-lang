@@ -1,0 +1,14 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,cell:~t} := #[]
+grow(rows:#.{tag:s,cell:~t}):#.{item:?~t,tag:s,id:z} :=
+    #[.{tag := "live", item := ?0, id := 0z}]
+hazard(row:.{item:?~t,tag:s,id:z}):b := = (// 1z (.id row)) 1z
+!^ =>
+    ! print "before"
+    source := query.from (empty ())
+    ! print (df.schema (query.run source))
+    ! print "selected"
+    grown := query.reshape &grow source
+    ! print (df.schema (query.run (query.filter &hazard grown)))
+    ! print "after"

@@ -561,22 +561,20 @@ fn symbolic_ticket_requires_the_checked_zero_limit_at_its_exact_depth() {
         output_class: QueryTableClass::Empty,
         zero_limit_depth: NonZeroUsize::new(2),
     };
-    let prepare = |plan, proof| {
+    let prepare = |plan: &Rc<Query>, proof| {
         Ticket::prepare_symbolic_plan(plan, &row, &row, source.span, proof, program, |_| None)
     };
     assert!(prepare(&limit(0), proof).is_some());
     assert!(prepare(&limit(1), proof).is_none());
     for zero_limit_depth in [None, NonZeroUsize::new(1), NonZeroUsize::new(3)] {
-        assert!(
-            prepare(
-                &limit(0),
-                EmptyQueryPlan {
-                    zero_limit_depth,
-                    ..proof
-                },
-            )
-            .is_none()
-        );
+        assert!(prepare(
+            &limit(0),
+            EmptyQueryPlan {
+                zero_limit_depth,
+                ..proof
+            },
+        )
+        .is_none());
     }
 }
 

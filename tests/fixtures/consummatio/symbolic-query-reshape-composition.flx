@@ -1,0 +1,25 @@
+<< df
+<< query
+empty(unit:()):#.{cell:~t,tag:s} := #[]
+same(rows:#.{tag:s,cell:~t}):#.{tag:s,cell:~t} := rows
+untouched(row:.{tag:s,cell:~t}):b := = (// 1z 0z) 0z
+grow(rows:#.{tag:s,cell:~t}):#.{item:?~t,tag:s,score:z} :=
+    #: .{tag := ["drop" "keep" "later"], score := [0z 1z 2z], item := [?0 ?0 ?0]}
+select_row(row:.{item:?~t,tag:s,score:z}):b := > (.score row) 0z
+fill(rows:#.{tag:s,cell:~t}):#.{id:z} := #[.{id := 8z} .{id := 3z}]
+refill(rows:#.{id:z}):#.{height:n,id:z} := #[.{id := 1z, height := # rows}]
+source := query.from (empty ())
+identity := query.reshape &same source
+!^ =>
+    ! print "before"
+    undemanded := query.run (query.filter &untouched identity)
+    ! print (df.schema undemanded, # undemanded)
+    live := query.reshape &grow identity
+    first := query.run (query.limit 1n (query.filter &select_row live))
+    ! print (df.schema first, # first)
+    ! print first
+    filled := query.reshape &fill source
+    ! print (query.run filled)
+    cleared := query.limit 0n filled
+    ! print (query.run (query.reshape &refill cleared))
+    ! print "after"

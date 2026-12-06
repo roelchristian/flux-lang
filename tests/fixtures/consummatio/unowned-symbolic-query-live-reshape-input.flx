@@ -1,0 +1,11 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+fill(rows:#.{tag:s,cell:~a}):#.{id:z} := #[.{id := 8z} .{id := 3z}]
+refill(rows:#.{id:z}):#.{id:z,height:n} :=
+    #[.{id := 1z, height := # rows}]
+!^ =>
+    ! print "before"
+    grown := query.reshape &fill (query.from (empty ()))
+    ! print (query.run (query.reshape &refill grown))
+    ! print "after"
