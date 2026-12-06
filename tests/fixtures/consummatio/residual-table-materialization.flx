@@ -1,0 +1,42 @@
+<< df
+copy(rows:#.{id:z, | ~r}):#.{id:z, | ~r} := #: (:# rows)
+size(rows:#.{id:z, | ~r}):n := # (#: (:# rows))
+paired(left:#.{id:z, | ~r}, right:#.{id:z, | ~r}):(#.{id:z, | ~r}, #.{id:z, | ~r}) :=
+    (#: (:# left), #: (:# right))
+constructor(witness:#.{id:z, | ~r}):[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:
+compared(first:#.{id:z, | ~r}, second:#.{id:z, | ~r}):(#.{id:z, | ~r}, #.{id:z, | ~r}) :=
+    =>
+        retained := constructor first
+        (#: (:# second), @ retained (:# second))
+from_sequence(rows:[.{id:z, | ~r}]):#.{id:z, | ~r} := #: rows
+computed(rows:#.{id:z, | ~r}, cap:n):#.{id:z, | ~r} := #: (:# (df.take cap (rev rows)))
+nested(rows:#.{id:z, | ~r}):n -> n -> #.{id:z, | ~r} :=
+    \skip -> \cap -> #: (:# (df.take cap (df.drop skip rows)))
+marked(rows:#.{id:z, | ~r}):!(#.{id:z, | ~r}^ioerr) := !^ =>
+    ! print "source"
+    rows
+round(source:!(#.{id:z, | ~r}^ioerr), witness:#.{id:z, | ~r}):!(#.{id:z, | ~r}^ioerr) := !^ =>
+    #: (:# (^? ! source))
+left := #[.{note := "a", id := 1z, flag := 1b} .{flag := 0b, note := "b", id := 2z}]
+right := #[.{flag := 1b, id := 3z, note := "c"}]
+empty:#.{note:s,id:z,flag:b} := #[]
+saved := paired left right
+comparison := compared left right
+part := @ (nested left) 1n
+retained := round (marked left) right
+!^ =>
+    ! print (size left)
+    ! print (df.schema (.1 saved), df.schema (.2 saved))
+    ! print (df.schema (.1 comparison), df.schema (.2 comparison))
+    typed_empty := paired right empty
+    ! print (.2 typed_empty, df.schema (.2 typed_empty))
+    empty_comparison := compared right empty
+    ! print (df.schema (.1 empty_comparison), df.schema (.2 empty_comparison))
+    ! print (df.schema (from_sequence (:# empty)))
+    ! print (@ &copy right)
+    ! print (computed left 1n)
+    ! print (@ part 2n)
+    ! print "before"
+    checked := ^? ! retained
+    ! print (df.schema checked)
+    ! print checked

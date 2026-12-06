@@ -4062,6 +4062,16 @@ fn inherited_row_closures_preserve_query_results_and_checked_work() {
 }
 
 #[test]
+fn residual_table_materialization_preserves_source_schedule_and_layout() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-table-materialization.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/residual-table-materialization.stdout"
+        ),
+    );
+}
+
+#[test]
 fn generic_stream_construction_preserves_deferred_order_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),

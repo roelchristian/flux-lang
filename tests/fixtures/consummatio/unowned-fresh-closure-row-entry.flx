@@ -1,0 +1,8 @@
+<< df
+build(left:#.{x:z, | ~r}):#.{y:s, | ~s} -> n -> n :=
+    \incoming -> \cap -> # (@@ &df.cross (left, @ (@ &df.take cap) incoming))
+step(unit:()):n :=
+    @ (@ (build #[.{note := "a", x := 1z} .{note := "b", x := 2z}]) #[.{flag := 1b, y := "ok"}]) 1n
+!^ =>
+    ! print "before"
+    ! print (step ())

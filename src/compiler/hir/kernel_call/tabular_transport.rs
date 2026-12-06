@@ -45,6 +45,41 @@ use crate::{
     },
 };
 
+/// The layout-free authored table/rows round trip returns its table operand.
+/// Only the outer expression and the original table expression are evaluated.
+pub(in crate::compiler::hir) fn table_roundtrip_source(
+    ir: ExecutionIr<'_>,
+    origin: ExprId,
+) -> Option<ExprId> {
+    let rebuild = ir.kernel_call(origin)?;
+    let [unpack_id] = rebuild.operands() else {
+        return None;
+    };
+    let unpack = ir.kernel_call(*unpack_id)?;
+    let [table] = unpack.operands() else {
+        return None;
+    };
+    let Type::Table(output) = rebuild.result() else {
+        return None;
+    };
+    let Type::Table(input) = &ir.program().node(*table).ty else {
+        return None;
+    };
+    (rebuild.operation() == CoreOp::TableFrom
+        && unpack.operation() == CoreOp::Rows
+        && ir.program().instance_schema(rebuild.result()).is_none()
+        && [&rebuild, &unpack].into_iter().all(|call| {
+            call.lift().is_none()
+                && call.schema().is_none()
+                && call.source.callee_type.is_none()
+                && call.result() == &call.source.ty
+                && call.source_operation_matches(ir)
+        })
+        && matches!(unpack.result(), Type::Seq(item) if equivalent_type(input, item))
+        && equivalent_type(input, output))
+    .then_some(*table)
+}
+
 pub(in crate::compiler::hir) fn window_signature(
     operation: CoreOp,
     inputs: &[&Type],
@@ -123,7 +158,46 @@ pub(in crate::compiler::hir) fn table_from_signature(
     }
 }
 
+pub(in crate::compiler::hir) fn residual_table_from_signature(
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    matches!((inputs, output), ([Type::Seq(input)], Type::Table(row))
+        if matches!(row.as_ref(), Type::Record(_) | Type::Tuple(_))
+            && super::super::executable::has_residual_row(row)
+            && equivalent_type(input, row))
+}
+
 impl NativeKernelSite {
+    pub(in crate::compiler::hir) fn admit_residual_table_from(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        evidence: super::super::executable::ResidualRowEvidence<'_>,
+    ) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [input] = call.operands() else {
+            return None;
+        };
+        let program = ir.program();
+        let input = program.node(*input);
+        let output = call.result();
+        (call.operation() == CoreOp::TableFrom
+            && call.lift().is_none()
+            && call.source.callee_type.is_none()
+            && output == &call.source.ty
+            && call.source_operation_matches(ir)
+            && call.schema() == program.instance_schema(output).as_ref()
+            && !(call.schema().is_none()
+                && matches!(input.kind, ExprKind::Call(Target::Builtin(CoreOp::Rows), _)))
+            && residual_table_from_signature(&[&input.ty], output)
+            && evidence.proves(&[&input.ty], output))
+        .then_some(Self {
+            origin,
+            operation: CoreOp::TableFrom,
+            family: KernelFamily::Leaf,
+        })
+    }
+
     /// A direct extension of a formal table preserves its residual row. The
     /// declaration excludes every retained and appended label from that row.
     pub(crate) fn admit_open_table_extend(
@@ -345,6 +419,63 @@ pub(super) fn schema_matches_row(schema: &TableSchema, row: &Type) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_roundtrip_requires_an_absent_layout_and_matching_rows() {
+        let syntax = crate::parser::parse(
+            "open(rows:#.{x:z, | ~r}):#.{x:z, | ~r} := #: (:# rows)\n\
+             closed(rows:#.{x:z}):#.{x:z} := #: (:# rows)\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let ir = ExecutionIr::from_prepared(program);
+        let mut definitions = program.groups.iter().flatten();
+        let open = definitions.next().unwrap().body;
+        let closed = definitions.next().unwrap().body;
+        let unpack = ir.kernel_call(open).unwrap().operands()[0];
+        let table = ir.kernel_call(unpack).unwrap().operands()[0];
+        assert_eq!(table_roundtrip_source(ir, open), Some(table));
+        assert!(table_roundtrip_source(ir, closed).is_none());
+
+        let mut forged = program.clone();
+        forged.arena[closed.0].table_schema = None;
+        assert!(table_roundtrip_source(ExecutionIr::from_prepared(&forged), closed).is_none());
+
+        let mut forged = program.clone();
+        forged.arena[unpack.0].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(table_roundtrip_source(ExecutionIr::from_prepared(&forged), open).is_none());
+
+        let mut forged = program.clone();
+        forged.arena[open.0].table_schema = Some(Rc::new(TableSchema::Positional(vec![])));
+        assert!(table_roundtrip_source(ExecutionIr::from_prepared(&forged), open).is_none());
+    }
+
+    #[test]
+    fn residual_table_materialization_requires_lexical_evidence_and_exact_layout() {
+        use crate::hir::executable::ResidualRowEvidence;
+
+        let syntax =
+            crate::parser::parse("pack(rows:[.{x:z, | ~r}]):#.{x:z, | ~r} := #: rows").unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let ir = ExecutionIr::from_prepared(program);
+        let definition = &program.groups[0][0];
+        let origin = definition.body;
+        let evidence = ResidualRowEvidence::from_definition(definition);
+        assert!(NativeKernelSite::admit_residual_table_from(ir, origin, evidence).is_some());
+        assert!(
+            NativeKernelSite::admit_residual_table_from(ir, origin, Default::default()).is_none()
+        );
+        let mut forged = program.clone();
+        forged.arena[origin.0].table_schema = Some(Rc::new(TableSchema::Positional(vec![])));
+        assert!(NativeKernelSite::admit_residual_table_from(
+            ExecutionIr::from_prepared(&forged),
+            origin,
+            evidence
+        )
+        .is_none());
+    }
 
     #[test]
     fn open_table_extension_requires_the_formal_and_the_appended_label_exclusion() {

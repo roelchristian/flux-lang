@@ -1029,6 +1029,39 @@ fn closed_root_local_tail_checks_both_edges_and_join_register() {
 }
 
 #[test]
+fn table_roundtrip_move_checks_the_authored_origin_and_operand_register() {
+    let syntax = crate::parser::parse(
+        "keep(rows:#.{x:z, | ~r}):#.{x:z, | ~r} := #: (:# rows)\n\
+         !^ =>\n    ! print (keep #[.{x := 1z, tag := \"a\"}])\n",
+    )
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let origin = ir.program().groups[0][0].body;
+    let skipped = ir.kernel_call(origin).unwrap().operands()[0];
+    let admit = || lower::actions_with_seeded_choices(ir).expect("verified table round trip");
+    let image = admit();
+    verify::module_with_seeded_choices(ir, &image).unwrap();
+    assert!(!image.code.iter().any(|located| located.source == skipped));
+    let (index, dest) = image
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(index, located)| match located.op {
+            Instruction::Move { dest, .. } if located.source == origin => Some((index, dest)),
+            _ => None,
+        })
+        .unwrap();
+
+    let mut forged = admit();
+    forged.code[index].source = skipped;
+    assert!(verify::module_with_seeded_choices(ir, &forged).is_err());
+    let mut forged = admit();
+    forged.code[index].op = Instruction::Move { dest, source: dest };
+    assert!(verify::module_with_seeded_choices(ir, &forged).is_err());
+}
+
+#[test]
 fn closed_root_local_tail_declines_nested_and_multi_predicate_control() {
     for tail in [
         "? (= base 1n) (? (= base 2n) 3n 4n) base",

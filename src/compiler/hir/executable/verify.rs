@@ -1355,6 +1355,20 @@ impl<'a> Verify<'a> {
         };
         self.expect(id, frame, entry)?;
 
+        let roundtrip = (self.strict_action_claims || self.image.complete_callables)
+            && node.table_schema.is_none()
+            && matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::TableFrom), _)
+            );
+        let table = roundtrip
+            .then(|| {
+                super::super::kernel_call::tabular_transport::table_roundtrip_source(
+                    ExecutionIr::from_prepared(self.source),
+                    id,
+                )
+            })
+            .flatten();
         match &node.kind {
             ExprKind::Literal(Literal::String(text)) if self.image.islands => {
                 if node.ty != Type::Prim(Prim::S) {
@@ -1941,6 +1955,17 @@ impl<'a> Verify<'a> {
                     ));
                 }
                 return Ok(dest);
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::TableFrom), _) if table.is_some() => {
+                let table = table.ok_or_else(|| invalid("missing verified table operand"))?;
+                let source = self.expression(table, frame, depth + 1, None)?;
+                if !self
+                    .image
+                    .equivalent_register_types(frame.info.registers[usize::from(source.0)], ty)
+                {
+                    return Err(invalid("table round trip changes its operand type"));
+                }
+                self.expect(id, frame, Instruction::Move { dest, source })?;
             }
             ExprKind::Call(target, args) => {
                 let site = CallId(self.site as u32);

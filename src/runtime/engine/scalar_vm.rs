@@ -2837,6 +2837,20 @@ impl<'a> Machine<'a> {
                 }
                 Instruction::Move { dest, source } => {
                     let value = self.take(source, span)?;
+                    if matches!(
+                        eval.p.node(instruction.source).kind,
+                        ExprKind::Call(Target::Builtin(CoreOp::TableFrom), _)
+                    ) {
+                        // The verified row round trip skips both table kernels,
+                        // but its outer builtin still checks the returned table.
+                        if !matches!(value, V::Table(_)) {
+                            return Err(invariant(span, "checked row round trip needs a table"));
+                        }
+                        self.scopes
+                            .last_mut()
+                            .ok_or_else(|| invariant(span, "missing VM expression scope"))?
+                            .builtin = true;
+                    }
                     self.put(dest, value, span)?;
                 }
                 Instruction::Jump(pc) => self.active.pc = pc,
