@@ -1,0 +1,13 @@
+empty := ?0
+stored := empty
+packed := (stored, "kept")
+selected := ?= (?1 (.{ maybe := ?0, tag := 4n }), 5n) =>
+    (?1 _, count) : count
+    _ : 0n
+
+!^ =>
+    local := ?0
+    alias := local
+    ! print (empty, stored, packed, selected)
+    ! print .{ missing := alias, available := ?1 (\ x -> x) }
+    ! print ?0

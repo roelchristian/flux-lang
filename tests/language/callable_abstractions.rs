@@ -362,13 +362,9 @@ choose : z -> z -> z := &2:(fatal $2)
         assert!(String::from_utf8_lossy(&run.stderr).contains("division by zero"));
     }
 
-    let early = Fixture::new(
-        r#"
-f := &2:(? 1b $1 (@= // 1z 0z))
-!^ =>
-    ! print "not reached"
-"#,
-    );
+    let early = Fixture::new(include_str!(
+        "../fixtures/consummatio/compact-tacit-capture-failure.flx"
+    ));
     assert!(early.cli("check", "").status.success());
     for mode in ["", "run-hir"] {
         let run = early.cli(mode, "");
@@ -588,18 +584,9 @@ action := (& =>
 
 #[test]
 fn expansive_constants_are_eager_not_generalized_and_body_waits_for_saturation() {
-    let early = Fixture::new(
-        r#"
-f := (& =>
-    2: @* + $1 (@= // 1 0)
-)
-! =>
-    (^ =>
-        ^? ! print ( @ f 1 )
-        ()
-    )
-"#,
-    );
+    let early = Fixture::new(include_str!(
+        "../fixtures/consummatio/offside-tacit-capture-failure.flx"
+    ));
     for mode in ["", "run-hir"] {
         let o = early.cli(mode, "");
         assert!(!o.status.success() && o.stdout.is_empty());

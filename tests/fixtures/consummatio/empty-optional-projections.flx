@@ -1,0 +1,8 @@
+wrapped := .{ missing := ?0, keep := 3n }
+selected := .missing wrapped
+
+!^ =>
+    local :=
+        value := .{ ignored := ?0, good := 4n }
+        .ignored value
+    ! print (selected, local)

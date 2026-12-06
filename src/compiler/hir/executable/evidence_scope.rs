@@ -33,7 +33,7 @@ pub(super) struct EvidenceScopes {
 }
 
 impl EvidenceScopes {
-    pub(super) fn derive(source: &HirProgram) -> Option<Self> {
+    pub(super) fn derive(source: &HirProgram, bindings: &captura::CapturaBindings) -> Option<Self> {
         let mut parents = vec![None; source.arena.len()];
         let mut binders = vec![None; source.arena.len()];
         let mut bind = |body: ExprId, declared: &Type, scheme: Option<&Scheme>, arity| {
@@ -118,7 +118,11 @@ impl EvidenceScopes {
                 )?;
             }
         }
+        let mut aliases: HashMap<ExprId, Vec<ExprId>> = HashMap::new();
+        let mut absences = Vec::new();
+        let ir = ExecutionIr::from_prepared(source);
         for (index, node) in source.arena.iter().enumerate() {
+            let origin = ExprId(index);
             let mut child = |id: ExprId| {
                 if id.0 >= index || parents.get_mut(id.0)?.replace(index).is_some() {
                     return None;
@@ -126,6 +130,16 @@ impl EvidenceScopes {
                 Some(())
             };
             match &node.kind {
+                ExprKind::Call(Target::Builtin(CoreOp::Absent), arguments)
+                    if arguments.is_empty()
+                        && node.ty.find_map(Type::variable_id).is_some()
+                        && crate::hir::NativeKernelSite::admit_generic_value_transport(
+                            ir, origin,
+                        )
+                        .is_some() =>
+                {
+                    absences.push(origin);
+                }
                 ExprKind::Call(_, children)
                 | ExprKind::Tuple(children)
                 | ExprKind::Sequence(children) => {
@@ -199,6 +213,14 @@ impl EvidenceScopes {
                         child(arm.body)?;
                     }
                 }
+                ExprKind::Load(symbol) if node.ty.find_map(Type::variable_id).is_some() => {
+                    if let Some(body) = bindings
+                        .immutable_value(*symbol)
+                        .filter(|&body| source.node(body).ty == node.ty)
+                    {
+                        aliases.entry(body).or_default().push(origin);
+                    }
+                }
                 ExprKind::Literal(_) | ExprKind::Load(_) | ExprKind::Reference(_) => {}
             }
         }
@@ -262,43 +284,84 @@ impl EvidenceScopes {
             scopes,
             local_values,
         };
-        result.record_closure_values(source, closures);
+        result.record_value_templates(source, bindings, closures, absences, aliases);
         Some(result)
     }
 
-    fn record_closure_values(&mut self, source: &HirProgram, closures: Vec<(usize, usize)>) {
-        let mut retained = HashMap::<ExprId, BTreeSet<u32>>::new();
+    fn record_value_templates(
+        &mut self,
+        source: &HirProgram,
+        bindings: &captura::CapturaBindings,
+        closures: Vec<(usize, usize)>,
+        absences: Vec<ExprId>,
+        aliases: HashMap<ExprId, Vec<ExprId>>,
+    ) {
+        let mut pending = Vec::new();
         for (index, scope) in closures {
-            if !generic_value_template(&source.arena[index].ty) {
+            if generic_value_template(&source.arena[index].ty) {
+                pending.extend(
+                    self.scopes[scope]
+                        .variables
+                        .iter()
+                        .map(|&id| (ExprId(index), id)),
+                );
+            }
+        }
+        for origin in absences {
+            // Absence carries no value from its element type. The original
+            // checked type still travels with this value and its exact aliases.
+            pending.extend(
+                template_variables(&source.node(origin).ty)
+                    .into_iter()
+                    .map(|id| (origin, id)),
+            );
+        }
+        let mut retained = HashMap::<ExprId, BTreeSet<u32>>::new();
+        while let Some((origin, variable)) = pending.pop() {
+            if !retained.entry(origin).or_default().insert(variable) {
                 continue;
             }
-            // A closure retains its own variables before it is called. The
-            // same value can be held inside a directly constructed aggregate.
-            let mut carrier = Some(index);
-            while let Some(id) = carrier {
-                retained
-                    .entry(ExprId(id))
-                    .or_default()
-                    .extend(&self.scopes[scope].variables);
-                carrier = self.parents[id].filter(|&parent| {
-                    matches!(
-                        source.arena[parent].kind,
-                        ExprKind::Tuple(_)
-                            | ExprKind::Record(_)
-                            | ExprKind::Sequence(_)
-                            | ExprKind::Dictionary(_)
-                            | ExprKind::Call(
-                                Target::Builtin(CoreOp::Present) | Target::Constructor(_),
-                                _
-                            )
-                    )
-                });
+            if let Some(parent) =
+                self.parents[origin.0].filter(|&parent| match &source.arena[parent].kind {
+                    ExprKind::Tuple(_)
+                    | ExprKind::Record(_)
+                    | ExprKind::Sequence(_)
+                    | ExprKind::Dictionary(_)
+                    | ExprKind::Call(
+                        Target::Builtin(CoreOp::Present)
+                        | Target::Constructor(_)
+                        | Target::Projection(_),
+                        _,
+                    ) => true,
+                    ExprKind::Block {
+                        suspended: false,
+                        tail: Some(tail),
+                        ..
+                    } => *tail == origin,
+                    ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
+                        matches!(args.as_slice(), [callee, _] if *callee == origin)
+                            && bindings
+                                .application_flows(source, origin)
+                                .is_some_and(|flows| {
+                                    flows
+                                        .into_iter()
+                                        .flatten()
+                                        .all(|flow| flow.bound + 1 < flow.arity)
+                                })
+                    }
+                    _ => false,
+                })
+            {
+                pending.push((ExprId(parent), variable));
+            }
+            if let Some(aliases) = aliases.get(&origin) {
+                pending.extend(aliases.iter().map(|&alias| (alias, variable)));
             }
         }
         for (origin, retained) in retained {
             let ty = &source.node(origin).ty;
-            // Check every variable against the enclosing scopes and the
-            // closure binders reached through these construction edges.
+            // Check each variable against the enclosing scopes and the
+            // producers reached through these value transfers.
             if generic_value_template(ty)
                 && template_variables(ty).into_iter().all(|id| {
                     retained.contains(&id)
@@ -427,7 +490,8 @@ factory(x:~a):z -> z | num ~a := =>
             }
         }
         ExecutionIr::admit(&raw).expect("ordinary quantified IDs are local to their binder");
-        let scopes = EvidenceScopes::derive(&raw).unwrap();
+        let scopes =
+            EvidenceScopes::derive(&raw, &captura::CapturaBindings::new(&raw, true)).unwrap();
         assert!(scopes.scalar_permits(raw.groups[0][0].body, outer, Class::Num));
         assert!(!scopes.scalar_permits(inner_body, outer, Class::Num));
         for optimize in [false, true] {

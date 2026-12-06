@@ -1,0 +1,9 @@
+failed : ?n := ?0
+
+!^ =>
+    ! print "before"
+    ! print (?= ?0 =>
+        ?0 : ?! failed
+        ?1 _ : 99n
+    )
+    ! print "after"
