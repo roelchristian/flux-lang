@@ -1,0 +1,3 @@
+<< df
+step(rows:#.{x:z, | ~r}):n := # (df.cross rows #[(1z, 2z)])
+collection := step #[.{x := 1z, note := "a"} .{x := 2z, note := "b"}]
