@@ -441,7 +441,10 @@ impl ExecutableModule {
         let compatible = instantiated
             || dest_type == target.result
             || self.generic_calls()
-                && matches!(instruction.op, Instruction::Call { .. })
+                && matches!(
+                    instruction.op,
+                    Instruction::Call { .. } | Instruction::Action(ActionInstruction::Force { .. })
+                )
                 && self.equivalent_register_types(dest_type, target.result);
         if resume.0 <= at.0
             || resume.0 >= owner.end.0
