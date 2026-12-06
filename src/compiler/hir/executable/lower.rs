@@ -777,7 +777,8 @@ impl<'a> Lower<'a> {
                         let declared = self.signature(function)?;
                         if !constructor_evidence::heads(declared).is_empty()
                             && !signature_instance_in(
-                                self.strict_action_claims.then_some(self.source),
+                                (self.strict_action_claims || self.image.complete_callables)
+                                    .then_some(self.source),
                                 declared,
                                 &node.ty,
                             )
@@ -1006,10 +1007,11 @@ impl<'a> Lower<'a> {
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
                 if self.image.islands
                     && (!self.image.generic_calls()
-                        || self.active_owner.as_ref().is_some_and(|(origin, body, _)| {
-                            self.call_evidence.owner_head(self.source, *origin, *body)
-                                == Some(*head)
-                        })) =>
+                        || !(self.strict_action_claims || self.image.complete_callables)
+                            && self.active_owner.as_ref().is_some_and(|(origin, body, _)| {
+                                self.call_evidence.owner_head(self.source, *origin, *body)
+                                    == Some(*head)
+                            })) =>
             {
                 let [child] = args.as_slice() else {
                     return None;
@@ -1284,6 +1286,19 @@ impl<'a> Lower<'a> {
                             id,
                             self.strict_action_claims,
                         )?)
+                    }
+                    Target::Contextual(operation, head)
+                        if *operation != CoreOp::Map
+                            && self.image.generic_calls()
+                            && (self.strict_action_claims || self.image.complete_callables) =>
+                    {
+                        let (site, capability) = WitnessedContextSite::admit(self.source, id)?;
+                        if !self.active_constructors.iter().any(|entry| {
+                            entry.head == *head && entry.capability.entails(capability)
+                        }) {
+                            return None;
+                        }
+                        Callee::WitnessedContext(site)
                     }
                     Target::Builtin(
                         op @ (CoreOp::Map
@@ -1634,7 +1649,8 @@ impl<'a> Lower<'a> {
                         };
                         if generic
                             && !signature_instance_in(
-                                self.strict_action_claims.then_some(self.source),
+                                (self.strict_action_claims || self.image.complete_callables)
+                                    .then_some(self.source),
                                 declared,
                                 signature,
                             )
@@ -1709,7 +1725,7 @@ impl<'a> Lower<'a> {
                                         .is_some())
                     }
                     Callee::Map(site) => site.method.is_some() || site.nominal_witness,
-                    Callee::NominalMethod(_) => true,
+                    Callee::NominalMethod(_) | Callee::WitnessedContext(_) => true,
                     Callee::StagedTuple(plan) => plan.transfers_call(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
                     Callee::Indirect => self.image.generic_calls() || matches!(ty, Ty::Scalar(_)),

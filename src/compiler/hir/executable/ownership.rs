@@ -189,6 +189,7 @@ impl CallClaim {
             Callee::Query(site) => DeferredConstruction(site.callback.map(qualify)),
             Callee::Traversal(site) => VerifiedDemand(Some(qualify(site.callback))),
             Callee::Map(_)
+            | Callee::WitnessedContext(_)
             | Callee::Sort(_)
             | Callee::WindowMap(_)
             | Callee::PartialContext(_)

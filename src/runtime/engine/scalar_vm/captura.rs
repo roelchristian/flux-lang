@@ -50,7 +50,7 @@ pub(super) fn checked_user_callable(
         } else {
             !image.code.generic_calls()
                 || !crate::hir::executable::signature_instance_in(
-                    image.code.general_actions().then_some(program),
+                    Some(program),
                     result_type(&descriptor.declared, bound),
                     signature,
                 )
@@ -1188,7 +1188,7 @@ impl Machine<'_> {
                             }) =>
                     {
                         let context_origin =
-                            if operation.action_combinator() && role != ContextMethod::Map {
+                            if operation.action_combinator() && operation != CoreOp::ActionMap {
                                 Some(
                                     crate::hir::executable::ContextSite::admit_reference_instance(
                                         eval.p, source, operation, &signature,

@@ -167,7 +167,9 @@ impl ContextSite {
             ExprKind::Reference(Target::Contextual(operation, head)) => {
                 Self::witnessed_reference(node, *operation, *head, self.op)
             }
-            ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
+            ExprKind::Call(Target::Contextual(..), _) => {
+                Self::witnessed_call(source, self.origin, self.op)
+            }
             _ => false,
         }
     }
@@ -277,6 +279,35 @@ impl ContextSite {
                 && Some(signature.form) == ContextForm::evidence_form(authored)
                 && super::map_site::lexical_method_reference(node, head).is_some()
         })
+    }
+
+    fn witnessed_call(source: &HirProgram, origin: ExprId, resolved: CoreOp) -> bool {
+        WitnessedContextSite::admit(source, origin).is_some_and(|(site, _)| {
+            resolved.context_signature().is_some_and(|signature| {
+                signature.action()
+                    && Some(signature.form) == ContextForm::evidence_form(site.operation)
+            })
+        })
+    }
+
+    pub(crate) fn admit_witnessed_call(
+        source: &HirProgram,
+        origin: ExprId,
+        op: CoreOp,
+        inputs: &[Type],
+        output: &Type,
+    ) -> Option<Self> {
+        let mut refs = [output; 2];
+        let refs = refs.get_mut(..inputs.len())?;
+        for (reference, input) in refs.iter_mut().zip(inputs) {
+            *reference = input;
+        }
+        (Self::witnessed_call(source, origin, op) && Self::checked_signature(op, refs, output))
+            .then_some(Self {
+                origin,
+                op,
+                callback: None,
+            })
     }
 
     fn supports_dynamic(op: CoreOp) -> bool {

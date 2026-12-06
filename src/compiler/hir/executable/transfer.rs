@@ -151,6 +151,7 @@ impl ExecutableModule {
             Callee::SequenceTraversal(site) => (site.origin, 2),
             Callee::Numerical(site) => (site.origin, site.arity()),
             Callee::Map(site) => (site.origin, 2),
+            Callee::WitnessedContext(site) => (site.origin, site.arity()),
             Callee::Sort(site) => (site.origin, 2),
             Callee::WindowMap(site) => (site.origin, site.arity()),
             Callee::PartialContext(site) => (site.origin, site.arity()),
@@ -192,6 +193,7 @@ impl ExecutableModule {
         };
         let expected_resume = match terminal {
             Callee::Map(site) if site.nominal_witness => Some(Pc(at.0.checked_add(2)?)),
+            Callee::WitnessedContext(_) => Some(Pc(at.0.checked_add(2)?)),
             _ => None,
         };
         if authored_resume != expected_resume {
@@ -310,6 +312,13 @@ impl ExecutableModule {
                             && matches!(target.origin, Origin::Named { .. })
                             && target.arity == 2
                             && descriptor.operands.len() == 2
+                            && resume.0 == at.0.checked_add(2)?
+                    }
+                    Callee::WitnessedContext(site) => {
+                        site.origin == instruction.source
+                            && matches!(target.origin, Origin::Named { .. })
+                            && usize::from(target.arity) == site.arity()
+                            && descriptor.operands.len() == site.arity()
                             && resume.0 == at.0.checked_add(2)?
                     }
                     Callee::CapturedChoice(targets) => targets.iter().any(|t| {

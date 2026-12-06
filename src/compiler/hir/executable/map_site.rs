@@ -4,6 +4,53 @@ use super::*;
 use crate::core::operation::{ContextForm, ContextMethod};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WitnessedContextSite {
+    pub(crate) origin: ExprId,
+    pub(crate) operation: CoreOp,
+    pub(crate) head: u32,
+    pub(crate) role: ContextMethod,
+}
+
+impl WitnessedContextSite {
+    pub(super) fn admit(
+        source: &HirProgram,
+        origin: ExprId,
+    ) -> Option<(Self, crate::types::Class)> {
+        let node = source.arena.get(origin.0)?;
+        let ExprKind::Call(Target::Contextual(operation, head), operands) = &node.kind else {
+            return None;
+        };
+        let role = ContextMethod::from_form(ContextForm::evidence_form(*operation)?)?;
+        if operands.len() != role.arity() || node.lift_mode.is_some() || node.callee_type.is_some()
+        {
+            return None;
+        }
+        let mut inputs = [&node.ty; 2];
+        let inputs = inputs.get_mut(..operands.len())?;
+        for (input, operand) in inputs.iter_mut().zip(operands) {
+            *input = &source.arena.get(operand.0)?.ty;
+        }
+        let capability = super::super::validate::abstract_contextual_signature(
+            *operation, *head, inputs, &node.ty, node.span,
+        )
+        .ok()?;
+        Some((
+            Self {
+                origin,
+                operation: *operation,
+                head: *head,
+                role,
+            },
+            capability,
+        ))
+    }
+
+    pub(crate) fn arity(self) -> usize {
+        self.role.arity()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MapSite {
     pub(crate) origin: ExprId,
     pub(crate) head: Option<u32>,
@@ -478,6 +525,51 @@ mod tests {
         arguments[0] = Type::Prim(Prim::B);
         let declaration = image.functions[function.0 as usize].origin;
         assert!(MapSite::admit_authored(&source, tagged.origin, declaration, function).is_none());
+    }
+
+    #[test]
+    fn witnessed_call_rejects_a_foreign_head_role_or_return_edge() {
+        let source =
+            include_str!("../../../../tests/fixtures/consummatio/witnessed-method-calls.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        let (index, call) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::WitnessedContext(call) if call.role == ContextMethod::Bind => {
+                    Some((index, call))
+                }
+                _ => None,
+            })
+            .expect("verified direct contextual bind");
+        for forged in [
+            WitnessedContextSite {
+                head: call.head ^ 1,
+                ..call
+            },
+            WitnessedContextSite {
+                role: ContextMethod::Apply,
+                ..call
+            },
+        ] {
+            image.sites[index].callee = Callee::WitnessedContext(forged);
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[index].callee = Callee::WitnessedContext(call);
+        let instruction = image.code.iter_mut().find(|instruction| {
+            matches!(instruction.op, Instruction::Call { site, .. } if site.0 as usize == index)
+        }).unwrap();
+        let Instruction::Call { resume, .. } = &mut instruction.op else {
+            unreachable!();
+        };
+        assert!(resume.take().is_some());
+        assert!(verify::module(ir, &image).is_err());
     }
 
     #[test]

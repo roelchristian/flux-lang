@@ -32,6 +32,7 @@ pub(crate) use tuple_call::TuplePlan;
 mod map_site;
 pub(crate) use map_site::{
     action_map_reference, eager_map_reference, method_signature, nominal_method_arrow, MapSite,
+    WitnessedContextSite,
 };
 mod axis_reduction_site;
 mod derived_contraction_site;
@@ -332,6 +333,7 @@ pub(crate) enum Callee {
     Traversal(TraversalSite),
     Map(MapSite),
     NominalMethod(FunctionId),
+    WitnessedContext(WitnessedContextSite),
     Sort(SortSite),
     WindowMap(WindowMapSite),
     PartialContext(PartialContextSite),
@@ -947,6 +949,8 @@ pub(crate) fn signature_instance_in(
                     R::Seq => H::Seq,
                     R::Action => H::Action,
                     R::Result(error) => H::Result(Box::new(error.clone())),
+                    R::ActOpt => H::ActOpt,
+                    R::ActRes(error) => H::ActRes(Box::new(error.clone())),
                     R::Named(owner) | R::NamedFixed(owner, ..)
                         if source.is_some_and(|source| {
                             source.contextual_methods.contains_key(&(
@@ -962,6 +966,9 @@ pub(crate) fn signature_instance_in(
                 let consistent = match heads.get(id) {
                     Some(H::Result(previous)) => {
                         matches!(&head, H::Result(error) if equivalent_type(previous, error))
+                    }
+                    Some(H::ActRes(previous)) => {
+                        matches!(&head, H::ActRes(error) if equivalent_type(previous, error))
                     }
                     Some(H::NamedFixed(previous)) => matches!(&head, H::NamedFixed(current)
                         if previous.owner == current.owner

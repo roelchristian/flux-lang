@@ -2395,6 +2395,22 @@ fn witnessed_method_references_preserve_action_forcing_and_work() {
 }
 
 #[test]
+fn witnessed_method_calls_preserve_callback_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/witnessed-method-calls.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/witnessed-method-calls.stdout"),
+    );
+}
+
+#[test]
+fn witnessed_composed_methods_preserve_force_order_and_short_circuiting() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/witnessed-composed-methods.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/witnessed-composed-methods.stdout"),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"

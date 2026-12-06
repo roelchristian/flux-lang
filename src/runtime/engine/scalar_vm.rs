@@ -42,6 +42,7 @@ mod constructio;
 #[cfg(test)]
 mod constructio_tests;
 mod context_action;
+mod context_calls;
 mod data_fold_demand;
 mod executable_cache;
 pub(super) use executable_cache::explicit_plan;
@@ -267,6 +268,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Indirect
                     | Callee::Map(_)
                     | Callee::NominalMethod(_)
+                    | Callee::WitnessedContext(_)
                     | Callee::Sort(_)
                     | Callee::WindowMap(_)
                     | Callee::PartialContext(_)
@@ -1640,8 +1642,11 @@ impl<'a> Machine<'a> {
                             Some(ContextualMethod::Native(
                                 CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ActionMap,
                             )) => true,
+                            Some(ContextualMethod::Native(
+                                CoreOp::ActOptMap | CoreOp::ActResMap,
+                            )) => self.image.code.generic_calls(),
                             Some(ContextualMethod::Source(method))
-                                if self.image.code.general_actions() =>
+                                if self.image.code.generic_calls() =>
                             {
                                 use crate::core::operation::ContextMethod;
                                 prepared.nominal_parts().is_some_and(|(owner, args)| {
@@ -1777,6 +1782,7 @@ impl<'a> Machine<'a> {
                             }
                             Callee::Map(_) => "sequence_map",
                             Callee::NominalMethod(_) => "authored_contextual",
+                            Callee::WitnessedContext(_) => "witnessed_contextual",
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
                             Callee::PartialContext(_) => "partial_context",
@@ -2217,6 +2223,9 @@ impl<'a> Machine<'a> {
                                 mark,
                                 span,
                             )?;
+                        }
+                        Callee::WitnessedContext(site) => {
+                            self.witnessed_context_call(eval, (at, dest), site, args, mark, span)?;
                         }
                         Callee::Pairwise(site) => {
                             scope.builtin = true;
