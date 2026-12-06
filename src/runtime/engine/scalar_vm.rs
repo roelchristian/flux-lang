@@ -128,8 +128,13 @@ pub(super) struct Image {
     ready_entries: ReadyEntries,
     /// Only functions with a callback-free lexical site are stored here.
     contextual_captures: std::collections::HashMap<FunctionId, Box<[u32]>>,
-    /// Verified producers of a pending native value, including tail returns.
-    native_prefix_results: std::collections::HashMap<FunctionId, ExprId>,
+    /// Producers whose returned value needs a source-specific check.
+    return_producers: std::collections::HashMap<FunctionId, ReturnProducer>,
+}
+
+enum ReturnProducer {
+    NativePrefix(ExprId),
+    EmptyColumns(ExprId),
 }
 
 pub(super) struct Images {
@@ -478,7 +483,7 @@ impl Image {
     fn new(ir: ExecutionIr<'_>, code: ExecutableModule, owners: RegionOwnership) -> Self {
         let mut contextual_captures = std::collections::HashMap::new();
         let mut ready_entries = Vec::new();
-        let native_prefix_results = code
+        let return_producers = code
             .code
             .iter()
             .enumerate()
@@ -490,8 +495,14 @@ impl Image {
                     return None;
                 };
                 let at = Pc(u32::try_from(index).ok()?);
-                code.native_prefix_return(at, target)
-                    .map(|template| (target, template))
+                let producer = code
+                    .native_prefix_return(at, target)
+                    .map(ReturnProducer::NativePrefix)
+                    .or_else(|| {
+                        code.empty_producer_return(at, target)
+                            .map(ReturnProducer::EmptyColumns)
+                    })?;
+                Some((target, producer))
             })
             .collect();
         for index in 0..code.functions.len() {
@@ -511,7 +522,7 @@ impl Image {
             owners,
             ready_entries: ReadyEntries::from_ordered(ready_entries),
             contextual_captures,
-            native_prefix_results,
+            return_producers,
         }
     }
 
@@ -1492,6 +1503,14 @@ impl<'a> Machine<'a> {
             let same_type = crate::hir::executable::equivalent_type(&expected, &returned)
                 || symbolic
                     && (self.image.code.native_prefix_return(at, function).is_some()
+                        || self.image.code.predicate_return(at, function).is_some()
+                        || self
+                            .image
+                            .code
+                            .empty_producer_return(at, function)
+                            .is_some_and(|origin| {
+                                empty_extension::result_instance(eval.p, origin, &returned)
+                            })
                         || self
                             .image
                             .code
@@ -2432,8 +2451,10 @@ impl<'a> Machine<'a> {
                             let descriptor = ir.kernel_call(native.origin).ok_or_else(|| {
                                 invariant(span, "invalid verified native call origin")
                             })?;
-                            let empty_result = if native.family == KernelFamily::CollectionTemplate
-                            {
+                            let empty_result = if matches!(
+                                native.family,
+                                KernelFamily::CollectionTemplate | KernelFamily::EmptyExtension
+                            ) {
                                 let inputs: Vec<_> = descriptor
                                     .operands()
                                     .iter()
@@ -2441,28 +2462,29 @@ impl<'a> Machine<'a> {
                                     .collect();
                                 let inputs: Vec<_> = inputs.iter().collect();
                                 let result = eval.type_at(descriptor.result(), self.active.env);
-                                if crate::hir::NativeKernelSite::passive_collection_signature(
-                                    native.operation,
-                                    &inputs,
-                                    &result,
-                                ) {
-                                    None
-                                } else if native.operation == CoreOp::Extend
-                                    && native.origin == instruction.source
-                                    && crate::hir::NativeKernelSite::passive_empty_extension(
-                                        ir,
-                                        native.origin,
-                                        &inputs,
-                                        &result,
-                                    )
-                                    && empty_extension::matches_operands(&inputs, &args)
-                                {
-                                    Some(result)
-                                } else {
-                                    return Err(invariant(
-                                        span,
-                                        "invalid instantiated collection kernel",
-                                    ));
+                                match native.family {
+                                    KernelFamily::CollectionTemplate
+                                        if crate::hir::NativeKernelSite::passive_collection_signature(
+                                            native.operation,
+                                            &inputs,
+                                            &result,
+                                        ) => None,
+                                    KernelFamily::EmptyExtension
+                                        if native.operation == CoreOp::Extend
+                                            && native.origin == instruction.source
+                                            && crate::hir::NativeKernelSite::passive_empty_extension(
+                                                ir,
+                                                native.origin,
+                                                &inputs,
+                                                &result,
+                                            )
+                                            && empty_extension::matches_operands(&inputs, &args) => Some(result),
+                                    _ => {
+                                        return Err(invariant(
+                                            span,
+                                            "invalid instantiated collection kernel",
+                                        ));
+                                    }
                                 }
                             } else {
                                 None
@@ -2508,9 +2530,9 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
                                 KernelFamily::ClosedOptional => Event::VmClosedOptional,
-                                KernelFamily::Leaf | KernelFamily::CollectionTemplate => {
-                                    Event::VmNativeLeafCall
-                                }
+                                KernelFamily::Leaf
+                                | KernelFamily::CollectionTemplate
+                                | KernelFamily::EmptyExtension => Event::VmNativeLeafCall,
                                 KernelFamily::ValueTransport => Event::VmNativeValueTransport,
                                 KernelFamily::HostConstructor => Event::VmNativeHostConstructorCall,
                                 KernelFamily::DeferredConstructor => {
@@ -2969,25 +2991,40 @@ impl<'a> Machine<'a> {
                         eval.check_shape_return(&mut pending.guard, &value)?;
                         eval.record(Event::VmShapeReturn);
                     }
-                    let value = if let Some(&template) =
-                        self.image.native_prefix_results.get(&self.active.function)
-                    {
-                        let signature = self
-                            .image
-                            .code
-                            .result_type(self.active.function)
-                            .ok_or_else(|| {
-                                invariant(span, "native prefix return lost its checked type")
-                            })?;
-                        captura::checked_native_prefix_result(
-                            eval.p,
-                            value,
-                            template,
-                            eval.type_at(&signature, self.active.env),
-                            span,
-                        )?
-                    } else {
-                        value
+                    let value = match self.image.return_producers.get(&self.active.function) {
+                        Some(&ReturnProducer::NativePrefix(template)) => {
+                            let signature = self
+                                .image
+                                .code
+                                .result_type(self.active.function)
+                                .ok_or_else(|| {
+                                    invariant(span, "native prefix return lost its checked type")
+                                })?;
+                            captura::checked_native_prefix_result(
+                                eval.p,
+                                value,
+                                template,
+                                eval.type_at(&signature, self.active.env),
+                                span,
+                            )?
+                        }
+                        Some(&ReturnProducer::EmptyColumns(producer)) => {
+                            // Finish may already have retired this frame. The
+                            // empty payload is independent of its element type.
+                            if instruction.source != producer
+                                || !empty_extension::matches_producer(
+                                    &eval.p.node(producer).ty,
+                                    &value,
+                                )
+                            {
+                                return Err(invariant(
+                                    span,
+                                    "empty producer changed its checked payload",
+                                ));
+                            }
+                            value
+                        }
+                        None => value,
                     };
                     match self.returns.pop() {
                         Return::Ordinary(resume) => {

@@ -1952,7 +1952,19 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_extension_return(id))
                     .flatten();
-                if empty_extension_return.is_some() && !matches!(callee, Callee::Direct(_)) {
+                let empty_producer_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_producer_return(id))
+                    .flatten();
+                if (empty_extension_return.is_some() || empty_producer_return.is_some())
+                    && !matches!(callee, Callee::Direct(_))
+                {
+                    return None;
+                }
+                let predicate_return = (self.strict_action_claims || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.predicate_return(id))
+                    .flatten();
+                if predicate_return.is_some() && !matches!(callee, Callee::Direct(_)) {
                     return None;
                 }
                 self.image.sites.push(CallSite {
@@ -1962,6 +1974,8 @@ impl<'a> Lower<'a> {
                     evidence: node.evidence.clone(),
                     native_prefix_return,
                     empty_extension_return,
+                    empty_producer_return,
+                    predicate_return,
                 });
                 if callee.direct_function().is_some() {
                     self.emit(id, Instruction::Resolve(site))?;

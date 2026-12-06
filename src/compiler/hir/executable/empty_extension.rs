@@ -1,6 +1,7 @@
 //! An empty extension may retain an ordinary type variable as table
 //! metadata. Its source still needs an independently witnessed layout.
 use super::super::kernel_call::tabular_transport::{structural_table_row, EmptyExtension};
+use super::empty_producer::{checked_arguments, EmptyProducerProof};
 use super::native_prefix::remaining_type;
 use super::*;
 use std::collections::{HashMap, HashSet};
@@ -20,19 +21,20 @@ impl EmptyExtensions {
         scopes: &evidence_scope::EvidenceScopes,
         definitions: &[&Definition],
         aliases: &HashMap<ExprId, Vec<ExprId>>,
+        empty: &mut EmptyProducerProof<'_>,
     ) -> Self {
         let ir = ExecutionIr::from_prepared(source);
         let producers: HashMap<_, _> = definitions
             .iter()
             .filter_map(|&def| {
-                prove_producer(ir, scopes, def).map(|proof| (def.body, (def, proof)))
+                prove_producer(ir, bindings, scopes, empty, def).map(|proof| (def.body, proof))
             })
             .collect();
         if producers.is_empty() {
             return Self::default();
         }
         let mut result = Self {
-            producers: producers.keys().copied().collect(),
+            producers: producers.values().map(|proof| proof.origin).collect(),
             ..Self::default()
         };
         let bindings_with_values: HashSet<_> = definitions
@@ -57,17 +59,27 @@ impl EmptyExtensions {
             let Some(producer) = bindings.callable_body(symbol) else {
                 continue;
             };
-            let Some((def, proof)) = producers.get(&producer) else {
+            let Some(proof) = producers.get(&producer) else {
                 continue;
             };
+            let def = proof.definition;
             match &node.kind {
                 ExprKind::Call(_, args) if args.len() == def.formals.len() => {
-                    let Some(symbolic) = prove_call(source, scopes, origin, def, proof, args)
+                    if proof.contextual {
+                        if !checked_arguments(source, scopes, origin, &def.scheme.ty, args)
+                            || !scopes.witnessed_native_operand(origin, &node.ty)
+                        {
+                            result.rejected.insert(origin);
+                        }
+                        continue;
+                    }
+                    let Some(symbolic) =
+                        prove_call(source, scopes, origin, def, &proof.extension, args)
                     else {
                         result.rejected.insert(origin);
                         continue;
                     };
-                    result.calls.insert(origin, producer);
+                    result.calls.insert(origin, proof.origin);
                     if symbolic {
                         values.push(origin);
                     }
@@ -115,18 +127,44 @@ impl EmptyExtensions {
     }
 }
 
+struct ExtensionProducer<'a> {
+    definition: &'a Definition,
+    origin: ExprId,
+    extension: EmptyExtension<'a>,
+    contextual: bool,
+}
+
 fn prove_producer<'a>(
     ir: ExecutionIr<'a>,
+    bindings: &captura::CapturaBindings,
     scopes: &evidence_scope::EvidenceScopes,
-    def: &Definition,
-) -> Option<EmptyExtension<'a>> {
+    empty: &mut EmptyProducerProof<'_>,
+    def: &'a Definition,
+) -> Option<ExtensionProducer<'a>> {
     if def.formals.is_empty()
         || !def.scheme.constraints.is_empty()
         || ir.program().shape_contracts(def.symbol).is_some()
     {
         return None;
     }
-    let proof = EmptyExtension::at(ir, def.body)?;
+    let source = ir.program();
+    let (body, arity, contextual) = match &source.node(def.body).kind {
+        ExprKind::Closure { body, formals }
+            if checked_returned_row_signature(source, def).is_some() =>
+        {
+            (*body, def.formals.len() + formals.len(), true)
+        }
+        _ => (def.body, def.formals.len(), false),
+    };
+    let origin = extension_origin(source, bindings, body)?;
+    // A local alias may return this activation's authored extension. A
+    // separately published table cannot acquire this activation's layout.
+    if !std::iter::successors(Some(origin), |id| scopes.parents[id.0].map(ExprId))
+        .any(|ancestor| ancestor == body)
+    {
+        return None;
+    }
+    let proof = EmptyExtension::at(ir, origin)?;
     let row = structural_table_row(proof.output)?;
     let vacancy = |variable| {
         def.scheme.vars.contains(&variable)
@@ -137,17 +175,51 @@ fn prove_producer<'a>(
     };
     let evidence = ResidualRowEvidence {
         definition: None,
-        lexical: Some((scopes, def.body)),
+        lexical: Some((scopes, origin)),
     };
-    (equivalent_type(
-        remaining_type(&def.scheme.ty, def.formals.len())?,
-        proof.output,
-    ) && row.fields.iter().any(|(name, _)| {
-        proof
-            .vacant_variable(name)
-            .is_some_and(|id| !scopes.formal_type(def.body, id) && vacancy(id))
-    }) && evidence.proves_types(&[proof.columns_type, proof.input], proof.output, vacancy))
-    .then_some(proof)
+    if !equivalent_type(remaining_type(&def.scheme.ty, arity)?, proof.output)
+        || !row.fields.iter().any(|(name, _)| {
+            proof
+                .vacant_variable(name)
+                .is_some_and(|id| !scopes.formal_type(origin, id) && vacancy(id))
+        })
+        || !evidence.proves_types(&[proof.columns_type, proof.input], proof.output, vacancy)
+        || !empty.prove_columns(proof.columns)
+    {
+        return None;
+    }
+    empty.admit_columns(proof.columns);
+    Some(ExtensionProducer {
+        definition: def,
+        origin,
+        extension: proof,
+        contextual,
+    })
+}
+
+fn extension_origin(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    mut origin: ExprId,
+) -> Option<ExprId> {
+    for _ in 0..32 {
+        let node = source.node(origin);
+        let next = match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::Extend), _) => return Some(origin),
+            ExprKind::Block {
+                suspended: false,
+                tail: Some(next),
+                ..
+            } => *next,
+            ExprKind::Load(symbol) => bindings.immutable_value(*symbol)?,
+            _ => return None,
+        };
+        if !equivalent_type(&source.node(next).ty, &node.ty) {
+            return None;
+        }
+        origin = next;
+    }
+    None
 }
 
 /// Return whether the exact direct call leaves a vacant type unwitnessed.
@@ -160,35 +232,21 @@ fn prove_call(
     args: &[ExprId],
 ) -> Option<bool> {
     let node = source.node(origin);
-    let mut signature = node.callee_type.as_ref()?;
-    if node.lift_mode.is_some()
-        || node.table_schema != source.instance_schema(&node.ty)
-        || !signature_instance_in(Some(source), &def.scheme.ty, signature)
+    if node.table_schema != source.instance_schema(&node.ty)
+        || !checked_arguments(source, scopes, origin, &def.scheme.ty, args)
     {
         return None;
     }
     let witnessed = |ty: &Type| scopes.witnessed_native_operand(origin, ty);
-    for argument in args {
-        let Type::Fun(input, result) = signature else {
-            return None;
-        };
-        let actual = &source.node(*argument).ty;
-        if !equivalent_type(input, actual) || !witnessed(actual) {
-            return None;
-        }
-        signature = result;
-    }
     let output = structural_table_row(&node.ty)?;
-    (equivalent_type(signature, &node.ty)
-        && output.tail.is_none_or(|tail| {
-            scopes.row_exclusions(origin, tail).is_some_and(|excluded| {
-                output
-                    .fields
-                    .iter()
-                    .all(|(name, _)| excluded.contains(name))
-            })
+    (output.tail.is_none_or(|tail| {
+        scopes.row_exclusions(origin, tail).is_some_and(|excluded| {
+            output
+                .fields
+                .iter()
+                .all(|(name, _)| excluded.contains(name))
         })
-        && proof.covers_result_fields(output, witnessed))
+    }) && proof.covers_result_fields(output, witnessed))
     .then(|| !witnessed(&node.ty))
 }
 
@@ -271,8 +329,7 @@ total := # alias
             unreachable!();
         };
         forged.arena[fields[0].1 .0].kind = source.node(args[1]).kind.clone();
-        let ir = ExecutionIr::from_prepared(&forged);
-        assert!(EmptyExtension::at(ir, origin).is_none());
+        assert!(!scopes(&forged).empty_extension_origin(origin));
 
         let mut forged = source.clone();
         forged.arena[origin.0].table_schema =
@@ -301,7 +358,7 @@ total := # alias
                     _ => None,
                 })
                 .unwrap();
-            assert_eq!(kernel.family, KernelFamily::CollectionTemplate);
+            assert_eq!(kernel.family, KernelFamily::EmptyExtension);
             kernel.family = KernelFamily::Leaf;
             call.callee = Callee::Native(kernel);
             assert!(verify::module(ir, &image).is_err());

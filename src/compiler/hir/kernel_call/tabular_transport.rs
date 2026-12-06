@@ -191,14 +191,14 @@ fn unique_field_labels(row: &crate::types::Row) -> bool {
         == row.fields.len()
 }
 
-/// Exact authored columns whose type can remain in the layout when there
-/// are no cells of that type. A native reference or a computed sequence
-/// cannot prove that its result contains no cells.
+/// The checked type and layout of a named table extension. A separate
+/// producer proof establishes that the authored columns contain no cells.
 pub(in crate::compiler::hir) struct EmptyExtension<'a> {
+    pub(in crate::compiler::hir) columns: ExprId,
     pub(in crate::compiler::hir) input: &'a Type,
     pub(in crate::compiler::hir) output: &'a Type,
     pub(in crate::compiler::hir) columns_type: &'a Type,
-    columns: &'a crate::types::Row,
+    column_row: &'a crate::types::Row,
 }
 
 impl<'a> EmptyExtension<'a> {
@@ -208,10 +208,10 @@ impl<'a> EmptyExtension<'a> {
             return None;
         };
         let program = ir.program();
-        let columns = program.node(*columns);
+        let columns_type = &program.node(*columns).ty;
         let input = &program.node(*input).ty;
         let output = call.result();
-        let (ExprKind::Record(fields), Type::Record(row)) = (&columns.kind, &columns.ty) else {
+        let Type::Record(row) = columns_type else {
             return None;
         };
         let residual = structural_table_row(input)?.tail.is_some();
@@ -221,33 +221,19 @@ impl<'a> EmptyExtension<'a> {
             || !call.source_operation_matches(ir)
             || output != &call.source.ty
             || call.schema() != program.instance_schema(output).as_ref()
-            || !table_extension_signature(&[&columns.ty, input], output, residual)
-            || fields.len() != row.fields.len()
-            || fields
-                .iter()
-                .map(|(name, _)| name)
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != fields.len()
-            || !fields.iter().all(|(name, id)| {
-                let field = program.node(*id);
-                matches!(&field.kind, ExprKind::Sequence(items) if items.is_empty())
-                    && row
-                        .fields
-                        .iter()
-                        .any(|(label, ty)| name.as_ref() == label && equivalent_type(&field.ty, ty))
-            })
+            || !table_extension_signature(&[columns_type, input], output, residual)
         {
             return None;
         }
         let proof = Self {
+            columns: *columns,
             input,
             output,
-            columns_type: &columns.ty,
-            columns: row,
+            columns_type,
+            column_row: row,
         };
         proof
-            .columns
+            .column_row
             .fields
             .iter()
             .any(|(name, _)| proof.vacant_variable(name).is_some())
@@ -255,7 +241,11 @@ impl<'a> EmptyExtension<'a> {
     }
 
     pub(in crate::compiler::hir) fn vacant_variable(&self, label: &str) -> Option<u32> {
-        let (_, Type::Seq(item)) = self.columns.fields.iter().find(|(name, _)| name == label)?
+        let (_, Type::Seq(item)) = self
+            .column_row
+            .fields
+            .iter()
+            .find(|(name, _)| name == label)?
         else {
             return None;
         };
@@ -268,7 +258,7 @@ impl<'a> EmptyExtension<'a> {
         };
         (!uses(self.input)
             && self
-                .columns
+                .column_row
                 .fields
                 .iter()
                 .all(|(_, ty)| matches!(ty, Type::Seq(other) if other == item) || !uses(ty)))
@@ -328,7 +318,7 @@ impl NativeKernelSite {
         Some(Self {
             origin,
             operation: CoreOp::Extend,
-            family: KernelFamily::CollectionTemplate,
+            family: KernelFamily::EmptyExtension,
         })
     }
 

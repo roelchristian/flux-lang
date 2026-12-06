@@ -280,6 +280,8 @@ impl ExecutableModule {
         };
         self.native_prefix_return(at, callee).is_some()
             || self.empty_extension_return(at, callee).is_some()
+            || self.empty_producer_return(at, callee).is_some()
+            || self.predicate_return(at, callee).is_some()
             || matches!(
                 self.sites.get(site.0 as usize).map(|site| site.callee),
                 Some(Callee::StagedTuple(TuplePlan::Saturating { target, startup_factory: true, .. }))
@@ -293,6 +295,14 @@ impl ExecutableModule {
 
     pub(crate) fn empty_extension_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
         self.direct_return_call(at, callee)?.empty_extension_return
+    }
+
+    pub(crate) fn empty_producer_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
+        self.direct_return_call(at, callee)?.empty_producer_return
+    }
+
+    pub(crate) fn predicate_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
+        self.direct_return_call(at, callee)?.predicate_return
     }
 
     fn direct_return_call(&self, at: Pc, callee: FunctionId) -> Option<&CallSite> {

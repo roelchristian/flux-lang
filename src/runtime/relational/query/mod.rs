@@ -14,6 +14,47 @@ mod barriers;
 mod column;
 pub(in crate::hir_eval) mod demand;
 
+/// A retained predicate has one remaining formal. Its existing arguments
+/// were checked at their own applications and keep the same backing.
+pub(in crate::hir_eval) fn checked_user_predicate(
+    program: &crate::hir::HirProgram,
+    callback: &crate::hir_eval::value::Fun,
+    signature: &Type,
+) -> bool {
+    use crate::hir::executable::{method_signature, signature_instance_in};
+    use crate::hir_eval::value::Function;
+
+    let Function::User { descriptor, .. } = &callback.code else {
+        return false;
+    };
+    let full;
+    let (bound, declared) = if let Some(prefix) = callback.bound.as_deref() {
+        if prefix.types.is_empty()
+            || prefix.types.len() != prefix.values.len()
+            || prefix
+                .types
+                .iter()
+                .any(|ty| ty.find_map(Type::variable_id).is_some())
+        {
+            return false;
+        }
+        full = method_signature(prefix.types.iter(), signature);
+        (prefix.types.len(), &full)
+    } else {
+        (0, signature)
+    };
+    descriptor.formals.len() == bound + 1
+        && descriptor.shape_contract.is_none()
+        && program
+            .callable_descriptor(descriptor.body)
+            .is_some_and(|checked| Rc::ptr_eq(&checked, descriptor))
+        && signature_instance_in(Some(program), &descriptor.declared, declared)
+        && callback
+            .instance
+            .as_ref()
+            .is_none_or(|earlier| signature_instance_in(Some(program), earlier, signature))
+}
+
 /// Rebind an exact stamped filter prefix to the row supplied by its later
 /// application. The original callback and its bound argument storage stay
 /// shared. The materializer independently checks ownership of the callback.
@@ -47,10 +88,6 @@ pub(in crate::hir_eval) fn retained_filter_predicate(
     let ([V::Fun(callback)], [previous]) = (bound.values.as_slice(), bound.types.as_slice()) else {
         return None;
     };
-    let Function::User { descriptor, .. } = &callback.code else {
-        return None;
-    };
-    let checked = program.callable_descriptor(descriptor.body)?;
     let earlier = function.instance.as_ref()?;
     let earlier_predicate = NativePrefixSite::query_filter_predicate(earlier)?;
     let predicate = NativePrefixSite::query_filter_predicate(signature)?;
@@ -67,21 +104,13 @@ pub(in crate::hir_eval) fn retained_filter_predicate(
     };
     let fits =
         |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
-    if callback.bound.is_some()
-        || descriptor.formals.len() != 1
-        || descriptor.shape_contract.is_some()
-        || !Rc::ptr_eq(&checked, descriptor)
-        || previous.find_map(Type::variable_id).is_none()
+    if previous.find_map(Type::variable_id).is_none()
         || !fits(template, &full(previous, &original))
         || !fits(template, &full(&earlier_predicate, earlier))
         || !fits(previous, &earlier_predicate)
         || !fits(earlier, signature)
         || !fits(previous, &predicate)
-        || !fits(&descriptor.declared, &predicate)
-        || callback
-            .instance
-            .as_ref()
-            .is_some_and(|instance| !fits(instance, &predicate))
+        || !checked_user_predicate(program, callback, &predicate)
     {
         return None;
     }

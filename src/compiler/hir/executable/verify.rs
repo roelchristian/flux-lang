@@ -2029,6 +2029,23 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("empty table extension return source differs"));
                 }
+                let empty_producer_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_producer_return(id))
+                    .flatten();
+                if call.empty_producer_return != empty_producer_return
+                    || empty_producer_return.is_some() && !matches!(call.callee, Callee::Direct(_))
+                {
+                    return Err(invalid("empty column factory return source differs"));
+                }
+                let predicate_return = (self.strict_action_claims || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.predicate_return(id))
+                    .flatten();
+                if call.predicate_return != predicate_return
+                    || predicate_return.is_some() && !matches!(call.callee, Callee::Direct(_))
+                {
+                    return Err(invalid("predicate factory return source differs"));
+                }
                 let native_lift = (self.image.islands
                     && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
                 .then(|| {
