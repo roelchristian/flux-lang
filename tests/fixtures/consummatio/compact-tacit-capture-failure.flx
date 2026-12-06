@@ -1,0 +1,4 @@
+
+f := &2:(? 1b $1 (@= // 1z 0z))
+!^ =>
+    ! print "not reached"

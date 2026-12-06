@@ -282,7 +282,11 @@ fn constrained_operators_reject_forged_operand_and_class_evidence() {
     .unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     let source = prepared.hir();
-    let scopes = evidence_scope::EvidenceScopes::derive(source).unwrap();
+    let scopes = evidence_scope::EvidenceScopes::derive(
+        source,
+        &captura::CapturaBindings::new(source, true),
+    )
+    .unwrap();
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
             let node = source.node(def.body);
@@ -305,7 +309,11 @@ fn constrained_operators_reject_forged_operand_and_class_evidence() {
                 &forged,
                 def.body,
                 forged.node(def.body),
-                &evidence_scope::EvidenceScopes::derive(&forged).unwrap(),
+                &evidence_scope::EvidenceScopes::derive(
+                    &forged,
+                    &captura::CapturaBindings::new(&forged, true),
+                )
+                .unwrap(),
             ));
         }
     }
@@ -3099,7 +3107,7 @@ fn retained_closure_types_cannot_use_a_sibling_binder() {
         })
         .unwrap();
     let accepts = |source| {
-        evidence_scope::EvidenceScopes::derive(source)
+        evidence_scope::EvidenceScopes::derive(source, &captura::CapturaBindings::new(source, true))
             .unwrap()
             .local_value(tuple)
     };
@@ -3124,6 +3132,131 @@ fn retained_closure_types_cannot_use_a_sibling_binder() {
         .unwrap();
     *body = foreign_body;
     assert!(verify::module(ir, &image).is_err());
+}
+
+const EMPTY_OPTIONAL_VALUES: &str =
+    include_str!("../../../../tests/fixtures/consummatio/empty-optional-values.flx");
+
+#[test]
+fn passive_values_keep_aliases_projection_and_partial_application_work() {
+    for (source, expected) in [
+        (
+            EMPTY_OPTIONAL_VALUES,
+            include_bytes!("../../../../tests/fixtures/consummatio/empty-optional-values.stdout")
+                .as_slice(),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/empty-optional-projections.flx"),
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/empty-optional-projections.stdout"
+            ),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/eager-residual-callables.flx"),
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/eager-residual-callables.stdout"
+            ),
+        ),
+    ] {
+        compare_instances(source, expected);
+    }
+}
+
+#[test]
+fn empty_optional_aliases_require_the_checked_producer() {
+    let parsed = parser::parse(EMPTY_OPTIONAL_VALUES).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let first = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| {
+            matches!(
+                source.node(def.body).kind,
+                ExprKind::Call(Target::Builtin(CoreOp::Absent), _)
+            )
+        })
+        .unwrap();
+    let alias = source
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| source.node(def.body).kind == ExprKind::Load(first.symbol))
+        .unwrap()
+        .body;
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let check = |source| {
+        evidence_scope::EvidenceScopes::derive(source, &captura::CapturaBindings::new(source, true))
+            .unwrap()
+            .local_value(alias)
+    };
+    assert!(check(source));
+
+    let mut forged = source.clone();
+    forged.arena[first.body.0].evidence =
+        Some(crate::core::operation::Operation::Builtin("?1".into()));
+    assert!(!check(&forged));
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+}
+
+#[test]
+fn passive_templates_keep_eager_capture_and_selected_match_failures() {
+    for (source, marker, output, message) in [
+        (
+            include_str!(
+                "../../../../tests/fixtures/consummatio/compact-tacit-capture-failure.flx"
+            ),
+            "// 1z 0z",
+            b"".as_slice(),
+            "division by zero",
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/consummatio/offside-tacit-capture-failure.flx"
+            ),
+            "// 1 0",
+            b"",
+            "division by zero",
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/empty-optional-match-failure.flx"),
+            "?! failed",
+            b"before\n",
+            "cannot unwrap ?0",
+        ),
+    ] {
+        let parsed = parser::parse(source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                let mut stdout = Vec::new();
+                let error = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut stdout,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                        )
+                    })
+                    .unwrap_err();
+                (stdout, error)
+            };
+            let hir = run(ExecutionBackend::Hir);
+            assert_eq!(hir.0, output);
+            assert_eq!(hir.1.start, source.find(marker).unwrap());
+            assert!(hir.1.message.contains(message));
+            assert_eq!(run(ExecutionBackend::Vm), hir);
+        }
+    }
 }
 
 #[test]

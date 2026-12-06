@@ -1,0 +1,8 @@
+compact := &2:(? 1b $1 (@= // 8z 2z))
+offside := (& =>
+    2: @* + $1 (@= // 8z 2z)
+)
+saved := @ compact 3z
+
+!^ =>
+    ! print (saved, @ offside 1z)

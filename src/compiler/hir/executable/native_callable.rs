@@ -212,6 +212,7 @@ impl NativeCallableContract {
             return false;
         }
         match (operation, inputs, output) {
+            (CoreOp::Absent, [], Type::Optional(_)) => true,
             (CoreOp::Present, [input], Type::Optional(output)) => equivalent_type(input, output),
             (CoreOp::Has, [Type::Optional(_)], Type::Prim(Prim::B)) => true,
             (CoreOp::Unwrap, [Type::Optional(input)], output) => equivalent_type(input, output),

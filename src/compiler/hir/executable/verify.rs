@@ -557,13 +557,13 @@ impl<'a> Verify<'a> {
                 return Err(invalid("unsupported or duplicate whole register type"));
             }
         }
+        let captura = captura::CapturaBindings::new(source, image.islands);
         let mut result = Self {
             source,
             image,
             owners: Vec::new(),
             globals: HashMap::new(),
             callables: HashMap::new(),
-            captura: captura::CapturaBindings::new(source, image.islands),
             local_stream_aliases: false,
             stream_formals: Default::default(),
             captured_streams: Default::default(),
@@ -590,12 +590,13 @@ impl<'a> Verify<'a> {
             site: 0,
             evidence_scopes: if image.generic_calls() {
                 Some(
-                    evidence_scope::EvidenceScopes::derive(source)
+                    evidence_scope::EvidenceScopes::derive(source, &captura)
                         .ok_or_else(|| invalid("unproved source lexical type-evidence scopes"))?,
                 )
             } else {
                 None
             },
+            captura,
             constructor_scopes: None,
         };
         if image.generic_calls() {
@@ -833,6 +834,13 @@ impl<'a> Verify<'a> {
                         function.origin,
                         def,
                         &self.image.startup_claim,
+                        || {
+                            self.image.complete_callables
+                                && self
+                                    .evidence_scopes
+                                    .as_ref()
+                                    .is_some_and(|scopes| scopes.local_value(def.body))
+                        },
                     )
                     || scalar(&def.scheme.ty)
                         .or_else(|| self.whole_types.get(&def.scheme.ty).copied())

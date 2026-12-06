@@ -221,7 +221,10 @@ impl<'a> Lower<'a> {
         body: ExprId,
     ) -> Option<(Vec<ConstructorEvidence>, Vec<ConstructorEvidence>)> {
         if self.evidence_scopes.is_none() {
-            self.evidence_scopes = Some(evidence_scope::EvidenceScopes::derive(self.source)?);
+            self.evidence_scopes = Some(evidence_scope::EvidenceScopes::derive(
+                self.source,
+                &self.captura,
+            )?);
         }
         if self.constructor_scopes.is_none() {
             self.constructor_scopes = Some(constructor_evidence::ConstructorScopes::derive(
@@ -275,9 +278,6 @@ impl<'a> Lower<'a> {
             .copied()
             .collect();
         let inherited = if self.image.generic_calls() {
-            if self.evidence_scopes.is_none() {
-                self.evidence_scopes = Some(evidence_scope::EvidenceScopes::derive(self.source)?);
-            }
             self.evidence_scopes.as_ref()?.inherited(
                 body,
                 matches!(
@@ -2256,12 +2256,13 @@ impl<'a> Lower<'a> {
     fn add_initializer(&mut self, origin: Origin, def: &'a Definition) -> Option<()> {
         if self.decls.len() >= MAX_NODES
             || !startup::initializer_signature(self.source, def, self.image.complete_callables)
-            || !startup::may_evaluate(
-                ExecutionIr::from_prepared(self.source),
-                origin,
-                def.body,
-                &self.image.startup_claim,
-            )
+            || !self.local_template(def.body)
+                && !startup::may_evaluate(
+                    ExecutionIr::from_prepared(self.source),
+                    origin,
+                    def.body,
+                    &self.image.startup_claim,
+                )
         {
             return None;
         }

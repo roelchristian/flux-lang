@@ -252,6 +252,7 @@ pub(super) fn initializer_value(
     owner: Origin,
     def: &Definition,
     claim: &StartupClaim,
+    lexical_value: impl FnOnce() -> bool,
 ) -> bool {
     value_type(&def.scheme.ty)
         || initializer_template(ir.program(), def)
@@ -260,6 +261,7 @@ pub(super) fn initializer_value(
             .stream()
             .and_then(|proof| proof.kernel(ir, owner, def.body))
             .is_some()
+        || lexical_value()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -547,6 +549,7 @@ impl VerifiedStartup {
             }
         }
         let mut initializers = ids.iter();
+        let evidence = std::cell::OnceCell::new();
         let mut supported = true;
         for binding in &schedule.bindings {
             if binding.install != Install::Initializer {
@@ -599,10 +602,22 @@ impl VerifiedStartup {
                 ));
             }
             supported &= if image.islands {
+                let lexical_value = || {
+                    image.complete_callables
+                        && evidence
+                            .get_or_init(|| {
+                                super::evidence_scope::EvidenceScopes::derive(
+                                    program,
+                                    &super::captura::CapturaBindings::new(program, true),
+                                )
+                            })
+                            .as_ref()
+                            .is_some_and(|scopes| scopes.local_value(def.body))
+                };
                 scalar(&def.scheme.ty) == Some(function.result)
                     || matches!(function.result, Ty::Whole(index)
                         if image.whole_types.get(usize::from(index)) == Some(&def.scheme.ty)
-                            && initializer_value(ir, function.origin, def, &image.startup_claim))
+                            && initializer_value(ir, function.origin, def, &image.startup_claim, lexical_value))
             } else {
                 matches!(function.result, Ty::Scalar(_))
             };
