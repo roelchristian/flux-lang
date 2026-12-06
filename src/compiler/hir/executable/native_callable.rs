@@ -106,7 +106,10 @@ impl NativeCallableContract {
         } else {
             crate::hir::NativeKernelSite::leaf_signature_domain(
                 operation, &inputs, output, template,
-            )
+            ) || operation == CoreOp::EqualWhole
+                && program.is_some_and(|program| {
+                    super::super::validate::closed_table_equality(program, &inputs, output)
+                })
         };
         (contract.effect == Effect::Pure && leaf).then_some(Self::Leaf)
     }
@@ -128,6 +131,14 @@ impl NativeCallableContract {
                     && schema.is_none_or(|schema| expected.as_deref() == Some(schema))
             }
             Self::DeferredConstructor => schema.is_none(),
+            Self::InertHostAction
+                if matches!(
+                    operation,
+                    CoreOp::CsvRead | CoreOp::ArrowRead | CoreOp::ParquetRead
+                ) =>
+            {
+                layout().as_deref() == schema
+            }
             Self::ValueTransport if schema.is_some() => layout().as_deref() == schema,
             _ if operation == CoreOp::CsvDecode => {
                 schema.is_some() && layout().as_deref() == schema

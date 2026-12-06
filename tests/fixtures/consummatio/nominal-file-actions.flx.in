@@ -1,0 +1,20 @@
+<< "FILE_FORMAT" : wire
+
+reading :: { id:n, site:s, note:?z }
+observations:#reading := #[reading { id := 1n, site := "fen", note := ?0 }
+                           reading { id := 2n, site := "marsh", note := ?1 9z }]
+read/1 : s -> !(#reading^FILE_ERROR) := &wire.read
+write/2 : s -> #reading -> !(()^FILE_ERROR) := &wire.write
+same/2 : #reading -> #reading -> b := &==
+
+save := @ (@ write "observations.FILE_FORMAT") observations
+load := @ read "observations.FILE_FORMAT"
+
+!^ =>
+    ! print "constructed"
+    ! print (! save)
+    ! print (^ =>
+        copy := ^? ! load
+        (== observations copy, @@ same (observations, copy))
+    )
+    ! print (! save)

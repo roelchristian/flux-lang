@@ -15,6 +15,24 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 
+pub(in crate::compiler::hir) fn closed_table_equality(
+    program: &HirProgram,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    let [left @ Type::Table(_), right @ Type::Table(_)] = inputs else {
+        return false;
+    };
+    if *output != Type::Prim(Prim::B) || !relational_same(left, right) {
+        return false;
+    }
+    let capabilities = CheckedCapabilities::new(program);
+    capabilities
+        .require(Class::Eq, left, Span::default())
+        .is_ok()
+        && capabilities.pending.into_inner().is_empty()
+}
+
 pub(super) struct CheckedCapabilities<'a> {
     pub(super) program: &'a HirProgram,
     scalar: Capabilities,

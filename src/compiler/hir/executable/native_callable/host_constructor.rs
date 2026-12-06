@@ -2,6 +2,7 @@
 //! I/O. The separate VM force adapter owns grants and actual host execution.
 use super::*;
 use crate::HostCapability;
+use std::borrow::Cow;
 
 impl NativeCallableContract {
     pub(crate) fn host_constructor(
@@ -137,13 +138,13 @@ impl NativeCallableContract {
                     && text(&inputs[0])
                     && effect.guard == HostCapability::FileRead
                     && standard("csverr")
-                    && (csv_table(success)
+                    && (csv_table(program, success)
                         || matches!(success.as_ref(), Type::Seq(row) if sequence_text(row)))
             }
             CsvWrite => {
                 inputs.len() == 2
                     && text(&inputs[0])
-                    && csv_table(inputs[1])
+                    && csv_table(program, inputs[1])
                     && effect.guard == HostCapability::FileWrite
                     && standard("csverr")
                     && primitive(success, Prim::Unit)
@@ -153,12 +154,12 @@ impl NativeCallableContract {
                     && text(&inputs[0])
                     && effect.guard == HostCapability::FileRead
                     && standard("dataerr")
-                    && binary_table(success)
+                    && named_table_row(program, success).is_some()
             }
             ArrowWrite | ParquetWrite => {
                 inputs.len() == 2
                     && text(&inputs[0])
-                    && binary_table(inputs[1])
+                    && named_table_row(program, inputs[1]).is_some()
                     && effect.guard == HostCapability::FileWrite
                     && standard("dataerr")
                     && primitive(success, Prim::Unit)
@@ -211,21 +212,23 @@ fn arrow_batch(program: Option<&HirProgram>, batch: &Type, until: bool) -> bool 
     }
 }
 
-fn binary_table(ty: &Type) -> bool {
-    matches!(ty, Type::Table(row)
-        if matches!(row.as_ref(), Type::Record(row) if row.tail.is_none() && !row.fields.is_empty()))
+fn named_table_row<'a>(
+    program: Option<&HirProgram>,
+    ty: &'a Type,
+) -> Option<Cow<'a, crate::types::Row>> {
+    let Type::Table(row) = ty else {
+        return None;
+    };
+    let row = match row.as_ref() {
+        Type::Record(row) => Cow::Borrowed(row),
+        row => Cow::Owned(program?.nominal_row(row)?),
+    };
+    (row.tail.is_none() && !row.fields.is_empty()).then_some(row)
 }
 
-fn csv_table(ty: &Type) -> bool {
-    let Type::Table(row) = ty else {
-        return false;
-    };
-    let Type::Record(row) = row.as_ref() else {
-        return false;
-    };
-    row.tail.is_none()
-        && !row.fields.is_empty()
-        && row.fields.iter().all(|(_, ty)| {
+fn csv_table(program: Option<&HirProgram>, ty: &Type) -> bool {
+    named_table_row(program, ty).is_some_and(|row| {
+        row.fields.iter().all(|(_, ty)| {
             let ty = match ty {
                 Type::Optional(item) => item.as_ref(),
                 ty => ty,
@@ -237,6 +240,7 @@ fn csv_table(ty: &Type) -> bool {
                 )
             )
         })
+    })
 }
 
 #[cfg(test)]

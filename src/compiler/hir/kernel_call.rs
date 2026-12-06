@@ -695,6 +695,13 @@ impl NativeKernelSite {
                 && call.source_operation_matches(ir)
                 && schema_verified
                 && codec_signature(Some(program), operation, &inputs, call.result())
+        } else if operation == CoreOp::EqualWhole
+            && matches!(inputs.as_slice(), [Type::Table(_), Type::Table(_)])
+        {
+            matches!(call.lift(), None | Some(LiftMode::Scalar))
+                && call.schema().is_none()
+                && call.source_operation_matches(ir)
+                && super::validate::closed_table_equality(ir.program(), &inputs, call.result())
         } else {
             Self::leaf_signature_domain(operation, &inputs, call.result(), template)
         };
