@@ -172,6 +172,14 @@ callbacks for later demand. A shared fixture composes generic sources,
 zip across different element types, concat, interleave, mapping, and
 slicing at startup and at entry. A zero-length take consumes no callback.
 
+Generic query functions can construct plans over an abstract row. The
+constructor checks operand and result types and requires each available
+layout to match the checked type. First-class constructors specialize
+their layout from the checked invocation. Source and row-preserving
+stages retain the live input layout. Qualification covers named and
+positional rows, empty materialization, distinct, projection, and joins
+between independently quantified row types.
+
 Generic stream collection supports Sequence, Range, Repeat, Iterate,
 Unfold, Zip, Concat, Interleave, and dependent FlatMap sources with
 Map, Filter, TakeWhile, Take, Drop, Batch, Window, and Scan stages.

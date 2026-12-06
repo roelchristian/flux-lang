@@ -4030,6 +4030,14 @@ fn terminal_references_preserve_nested_demand_and_work() {
 }
 
 #[test]
+fn abstract_query_plans_specialize_from_checked_rows_and_preserve_live_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/abstract-query-plans.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/abstract-query-plans.stdout"),
+    );
+}
+
+#[test]
 fn generic_stream_construction_preserves_deferred_order_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),

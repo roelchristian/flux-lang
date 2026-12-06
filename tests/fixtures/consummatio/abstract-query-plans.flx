@@ -1,0 +1,32 @@
+<< query
+<< df
+from_rows := &query.from
+select_rows : (~a -> .{name:~b}) -> query[~a] -> query[.{name:~b}] := &query.select
+clip(rows:#~a):query[~a] := query.limit 3n (query.from rows)
+narrow(rows:#~a):query[~a] := @ (@ &query.limit 2n) (@ from_rows rows)
+filter(f:~a -> b, rows:query[~a]):query[~a] := query.filter f rows
+project(f:~a -> .{name:~b}, rows:query[~a]):query[.{name:~b}] :=
+    @@ select_rows (f, rows)
+unique(rows:query[~a]):query[~a] | eq ~a := @ &query.distinct rows
+paired(left:query[~a], right:query[~b], a:~a -> z, b:~b -> z):query[(~a,~b)] :=
+    @@ &query.join (a, b, left, right)
+semipair(left:query[~a], right:query[~b], a:~a -> z, b:~b -> z):query[~a] :=
+    query.semi a b left right
+key(row:.{id:z,label:s}):z := .id row
+pair_key(row:(z,s)):z := .1 row
+valid(row:.{id:z,label:s}):b := > (.id row) 1z
+label(row:.{id:z,label:s}):.{name:s} := .{name := .label row}
+named := #[.{label := "c", id := 3z} .{label := "a", id := 1z} .{label := "c", id := 3z}]
+empty:#.{id:z,label:s} := #[]
+eager := narrow named
+!^ =>
+    ! print (query.run eager)
+    ! print (query.run (unique (clip named)))
+    ! print (query.run (project &label (filter &valid (clip named))))
+    ! print (query.run (clip #[(1z, "a") (2z, "b")]))
+    ! print (query.run (narrow empty))
+    ! print (df.schema (query.run (narrow empty)))
+    ! print (df.schema (query.run (project &label (narrow empty))))
+    pairs := clip #[(3z, "match") (2z, "other")]
+    ! print (query.run (paired (clip named) pairs &key &pair_key))
+    ! print (query.run (semipair (clip named) pairs &key &pair_key))
