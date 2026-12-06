@@ -1,0 +1,12 @@
+#[{note := a; id := 1}]
+#[{id := 8; flag := 1b} {id := 6; flag := 0b}]
+#[{note := a; id := 1} {note := b; id := 3}]
+#[{id := one; note := text}]
+#[{id := 8; flag := 1b}]
+#[{note := a; id := 1} {note := b; id := 3}]
+#[{note := b; id := 3} {note := c; id := 2}]
+#[{id := 8; flag := 1b}]
+[(spare, ?s) (id, z)]
+1
+[(1, .{id:z; spare:?s;}) (2, .{id:z; flag:b;})]
+[[(id, z) (flag, b)] [(id, z) (flag, b)]]

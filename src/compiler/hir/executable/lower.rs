@@ -43,6 +43,7 @@ struct Lower<'a> {
     callable_types: HashMap<&'a Type, Ty>,
     whole_types: HashMap<&'a Type, Ty>,
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
+    active_inherited: Vec<TypeEvidenceCapture>,
     captura: captura::CapturaBindings,
     local_stream_aliases: bool,
     stream_formals: stream_site::formals::FormalSuppliers,
@@ -178,6 +179,7 @@ impl<'a> Lower<'a> {
             callable_types: HashMap::new(),
             whole_types: HashMap::new(),
             active_owner: None,
+            active_inherited: Vec::new(),
             captura: captura::CapturaBindings::new(source, islands),
             local_stream_aliases: false,
             stream_formals: Default::default(),
@@ -289,20 +291,22 @@ impl<'a> Lower<'a> {
             .chain(&inherited_constructors)
             .copied()
             .collect();
-        let inherited = if self.image.generic_calls() {
+        self.active_inherited = if self.image.generic_calls() {
             self.evidence_scopes.as_ref()?.inherited(
                 body,
                 matches!(
                     origin,
                     Origin::Named { .. } | Origin::Scoped { .. } | Origin::Anonymous(_)
                 ),
+                self.strict_action_claims || self.image.complete_callables,
             )?
         } else {
             Vec::new()
         };
-        let mut available = variables.clone();
-        available.extend(inherited.iter().map(|capture| capture.variable));
-        self.active_owner = self.image.islands.then_some((origin, body, available));
+        self.active_owner = self
+            .image
+            .islands
+            .then_some((origin, body, variables.clone()));
         let start = self.pc();
         self.root_locals.clear();
         self.root_locals_frame = false;
@@ -363,7 +367,7 @@ impl<'a> Lower<'a> {
             registers: registers.into_boxed_slice(),
             variables: variables.into_boxed_slice(),
             constructor_variables: constructor_variables.into_boxed_slice(),
-            inherited: inherited.into_boxed_slice(),
+            inherited: std::mem::take(&mut self.active_inherited).into_boxed_slice(),
             constructors: constructors.into_boxed_slice(),
             inherited_constructors: inherited_constructors.into_boxed_slice(),
         })
@@ -397,16 +401,15 @@ impl<'a> Lower<'a> {
         }
         if let Some((owner, _, variables)) = &self.active_owner {
             if self.image.generic_calls()
-                && signature_variables(ty)
-                    .iter()
-                    .any(|id| !variables.contains(id))
+                && !available_signature_evidence(ty, variables, &self.active_inherited)
                 && !local_template
                 && !startup::initializer_template_register(self.source, *owner, ty)
             {
                 return None;
             }
             if let Type::Var(id) = ty {
-                return variables.contains(id).then_some(Ty::Variable(*id));
+                return available_signature_evidence(ty, variables, &self.active_inherited)
+                    .then_some(Ty::Variable(*id));
             }
             let initializer = matches!(self.active_owner, Some((Origin::Initializer { .. }, _, _)));
             return self.intern_whole(ty, initializer);

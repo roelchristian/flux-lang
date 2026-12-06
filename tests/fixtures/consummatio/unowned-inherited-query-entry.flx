@@ -1,8 +1,0 @@
-<< query
-build(rows:#.{x:z, | ~r}):n -> #.{x:z, | ~r} :=
-    \cap -> query.run (query.limit cap (query.from rows))
-step(unit:()):n :=
-    # (@ (build #[.{x := 1z, extra := "a"} .{x := 2z, extra := "b"}]) 2n)
-!^ =>
-    ! print "before"
-    ! print (step ())

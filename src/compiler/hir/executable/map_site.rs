@@ -535,9 +535,14 @@ pub(super) fn leaf_reference(
                     &node.ty,
                     node.table_schema.as_deref(),
                     true,
-                    owner
-                        .filter(|_| complete_demand)
-                        .and_then(|owner| owner.definition(source)),
+                    if complete_demand {
+                        ResidualRowEvidence {
+                            definition: owner.and_then(|owner| owner.definition(source)),
+                            lexical,
+                        }
+                    } else {
+                        ResidualRowEvidence::default()
+                    },
                 )
                 .is_some_and(|contract| {
                     complete_demand || contract != NativeCallableContract::LiftedMath

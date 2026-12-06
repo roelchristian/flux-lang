@@ -188,6 +188,14 @@ typed empty tables. Qualification checks materialized cardinality,
 projection and joins, and the work and cancellation boundaries of a
 faulting sort key.
 
+A returned closure can also use a residual row from its enclosing
+callable. The image records the lexical owner of each inherited row
+separately from ordinary type evidence. Entry checks that the retained
+frame supplies the concrete row and that any row fitted for the
+invocation has the same fields and types. This supports local query and
+table operations inside nested closures and callbacks, even when the
+closure returns a scalar.
+
 Generic stream collection supports Sequence, Range, Repeat, Iterate,
 Unfold, Zip, Concat, Interleave, and dependent FlatMap sources with
 Map, Filter, TakeWhile, Take, Drop, Batch, Window, and Scan stages.

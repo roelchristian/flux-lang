@@ -5,7 +5,7 @@ mod call_evidence;
 mod constructor_evidence;
 mod evidence_scope;
 pub(crate) use constructor_evidence::ConstructorEvidence;
-pub(crate) use evidence_scope::TypeEvidenceCapture;
+pub(crate) use evidence_scope::{TypeEvidenceCapture, TypeEvidenceKind};
 mod captura;
 pub(crate) use call_evidence::{CallWitness, EvidenceSite};
 mod host_leaf;
@@ -895,6 +895,26 @@ fn signature_variables(ty: &Type) -> Vec<u32> {
     collect_variables(ty, true)
 }
 
+fn available_signature_evidence(
+    ty: &Type,
+    variables: &[u32],
+    inherited: &[TypeEvidenceCapture],
+) -> bool {
+    ty.find_map(|part| {
+        let (variable, kind) = match part {
+            Type::Var(id) => (*id, TypeEvidenceKind::Type),
+            Type::Record(row) => (row.tail?, TypeEvidenceKind::Row),
+            _ => return None,
+        };
+        (!variables.contains(&variable)
+            && !inherited
+                .iter()
+                .any(|entry| entry.variable == variable && entry.kind == kind))
+        .then_some(())
+    })
+    .is_none()
+}
+
 fn collect_variables(ty: &Type, rows: bool) -> Vec<u32> {
     let mut variables = Vec::new();
     ty.visit(|part| {
@@ -1286,34 +1306,35 @@ pub(super) fn value_transport_type(ty: &Type) -> bool {
     structural_value_type(ty, true) || generic_value_template(ty)
 }
 
-/// Check that the enclosing callable's formals supply the complete lexical
-/// evidence for a kernel that transports or counts open rows.
-pub(super) fn residual_row_types(owner: &Definition, inputs: &[&Type], output: &Type) -> bool {
-    if owner.scheme.row_lacks.is_empty()
-        || owner
-            .scheme
-            .ty
-            .find_map(Type::constructor_variable_id)
-            .is_some()
-        || !structural_row_contract(owner)
-    {
-        return false;
-    }
+fn formal_type_evidence<'a>(
+    declared: &Type,
+    scheme: Option<&'a crate::types::Scheme>,
+    arity: usize,
+) -> (
+    std::collections::BTreeSet<u32>,
+    std::collections::BTreeMap<u32, &'a std::collections::BTreeSet<String>>,
+) {
+    let row_scheme = scheme.filter(|scheme| {
+        declared == &scheme.ty
+            && !scheme.row_lacks.is_empty()
+            && declared.find_map(Type::constructor_variable_id).is_none()
+            && structural_row_signature(scheme, arity)
+    });
     let mut rows = std::collections::BTreeMap::new();
     let mut types = std::collections::BTreeSet::new();
-    let mut signature = &owner.scheme.ty;
-    for _ in &owner.formals {
+    let mut signature = declared;
+    for _ in 0..arity {
         let Type::Fun(input, rest) = signature else {
-            return false;
+            break;
         };
         input.visit(|part| match part {
-            Type::Var(id) if owner.scheme.vars.contains(id) => {
+            Type::Var(id) if scheme.is_none_or(|scheme| scheme.vars.contains(id)) => {
                 types.insert(*id);
             }
             Type::Record(row) => {
                 if let Some((id, excluded)) = row
                     .tail
-                    .and_then(|id| Some((id, owner.scheme.row_lacks.get(&id)?)))
+                    .and_then(|id| Some((id, row_scheme?.row_lacks.get(&id)?)))
                     .filter(|(_, excluded)| {
                         excluded.len() == row.fields.len()
                             && row.fields.iter().all(|(name, _)| excluded.contains(name))
@@ -1326,22 +1347,68 @@ pub(super) fn residual_row_types(owner: &Definition, inputs: &[&Type], output: &
         });
         signature = rest;
     }
-    !rows.is_empty()
-        && std::iter::once(output)
-            .chain(inputs.iter().copied())
-            .all(|ty| {
-                (value_transport_type(ty) || structural_value_type_in(ty, true, true))
-                    && ty
-                        .find_map(|part| match part {
-                            Type::Record(row) => (!rows.get(&row.tail?).is_some_and(|excluded| {
+    (types, rows)
+}
+
+/// Each residual and ordinary field type must be witnessed by an admitted
+/// formal, either here or in a retained enclosing lexical activation.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ResidualRowEvidence<'a> {
+    definition: Option<&'a Definition>,
+    lexical: Option<(&'a evidence_scope::EvidenceScopes, ExprId)>,
+}
+
+#[cfg(test)]
+impl<'a> ResidualRowEvidence<'a> {
+    pub(super) fn from_definition(definition: &'a Definition) -> Self {
+        Self {
+            definition: Some(definition),
+            lexical: None,
+        }
+    }
+}
+
+impl ResidualRowEvidence<'_> {
+    pub(super) fn proves(self, inputs: &[&Type], output: &Type) -> bool {
+        let types = || std::iter::once(output).chain(inputs.iter().copied());
+        if !types().any(has_residual_row) {
+            return false;
+        }
+        let formal = self
+            .definition
+            .filter(|_| self.lexical.is_none())
+            .map(|definition| {
+                formal_type_evidence(
+                    &definition.scheme.ty,
+                    Some(&definition.scheme),
+                    definition.formals.len(),
+                )
+            });
+        types().all(|ty| {
+            (value_transport_type(ty) || structural_value_type_in(ty, true, true))
+                && ty
+                    .find_map(|part| match part {
+                        Type::Record(row) => {
+                            let id = row.tail?;
+                            let excludes = self
+                                .lexical
+                                .and_then(|(scopes, body)| scopes.row_exclusions(body, id))
+                                .or_else(|| formal.as_ref()?.1.get(&id).copied());
+                            (!excludes.is_some_and(|excluded| {
                                 row.fields.iter().all(|(name, _)| excluded.contains(name))
                             }))
-                            .then_some(()),
-                            Type::Var(id) => (!types.contains(id)).then_some(()),
-                            _ => part.constructor_variable_id().map(|_| ()),
-                        })
-                        .is_none()
-            })
+                            .then_some(())
+                        }
+                        Type::Var(id) => (!self
+                            .lexical
+                            .is_some_and(|(scopes, body)| scopes.formal_type(body, *id))
+                            && !formal.as_ref().is_some_and(|(types, _)| types.contains(id)))
+                        .then_some(()),
+                        _ => part.constructor_variable_id().map(|_| ()),
+                    })
+                    .is_none()
+        })
+    }
 }
 
 fn vm_whole_type(ty: &Type, actions: bool) -> bool {
@@ -2003,6 +2070,10 @@ impl ExecutableModule {
         strict: bool,
         lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
     ) -> Option<super::NativeKernelSite> {
+        let residual_rows = ResidualRowEvidence {
+            definition: owner.definition(ir.program()),
+            lexical,
+        };
         super::NativeKernelSite::admit(ir, source)
             .or_else(|| {
                 (strict
@@ -2080,7 +2151,6 @@ impl ExecutableModule {
                 if !(strict || self.complete_callables) {
                     return None;
                 }
-                let row_owner = owner.definition(ir.program());
                 let signature = match owner {
                     Origin::Anonymous(expr) => {
                         let closure = ir.program().node(expr);
@@ -2090,15 +2160,15 @@ impl ExecutableModule {
                         if formals.is_empty() {
                             return None;
                         }
-                        &closure.ty
+                        Some(&closure.ty)
                     }
-                    _ => &row_owner?.scheme.ty,
+                    _ => residual_rows.definition.map(|def| &def.scheme.ty),
                 };
                 super::NativeKernelSite::admit_collection_template(
                     ir,
                     source,
-                    &signature_variables(signature),
-                    row_owner,
+                    &signature.map(signature_variables).unwrap_or_default(),
+                    residual_rows,
                 )
             })
             .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
@@ -2120,11 +2190,7 @@ impl ExecutableModule {
             .or_else(|| {
                 (strict || self.complete_callables)
                     .then(|| {
-                        super::NativeKernelSite::admit_typed_deferred(
-                            ir,
-                            source,
-                            owner.definition(ir.program()),
-                        )
+                        super::NativeKernelSite::admit_typed_deferred(ir, source, residual_rows)
                     })
                     .flatten()
             })
