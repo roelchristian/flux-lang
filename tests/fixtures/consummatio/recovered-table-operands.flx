@@ -1,0 +1,22 @@
+<< df
+issue ::
+    | rejected n
+    | unavailable s
+raw(mode:n):[.{tag:s,value:?~a,mark:?n}]^issue := ? =>
+    = mode 0n : ^1 [.{mark := ?1 7n, tag := "success", value := ?0}]
+    = mode 1n : ^0 (rejected 13n)
+    _ : ^0 (unavailable "later")
+choose(mode:n):[.{tag:s,value:?~a,mark:?n}] :=
+    ^= (raw mode) =>
+        rejected n : [.{value := ?0, tag := "recovered", mark := ?1 n} .{tag := "next", mark := ?0, value := ?0}]
+        unavailable tag : [.{tag := tag, value := ?0, mark := ?0}]
+make(mode:n):#.{tag:s,value:?~a,mark:?n} := #: (choose mode)
+eager := make 0n
+!^ =>
+    ! print "before"
+    ! print (@ &df.schema eager, .mean (df.describe eager), @ & # eager)
+    repaired := make 1n
+    ! print (df.schema repaired, .missing (@ &df.describe repaired), .mean (df.describe repaired), # repaired)
+    ! print repaired
+    ! print (df.schema (make 2n))
+    ! print "after"

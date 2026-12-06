@@ -1,0 +1,14 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,left:?~a,other:~b,right:?~a} := #[]
+limiter:n -> query[.{tag:s,left:?~a,other:~b,right:?~a}] -> query[.{tag:s,left:?~a,other:~b,right:?~a}] := &query.limit
+limit_alias := limiter
+pending := @ limit_alias 3n
+retained := pending
+source := @ &query.from (empty ())
+prepared := @ retained source
+!^ =>
+    ! print "before"
+    ! print (df.schema (@ &query.run (query.limit 0n prepared)))
+    ! print (df.schema (@ &query.run (@ pending source)), @ & # (@ &query.run prepared))
+    ! print "after"

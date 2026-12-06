@@ -241,6 +241,10 @@ impl<'a> EmptyExtension<'a> {
     }
 
     pub(in crate::compiler::hir) fn vacant_variable(&self, label: &str) -> Option<u32> {
+        self.vacant_column(label).map(|(variable, _)| variable)
+    }
+
+    fn vacant_column(&self, label: &str) -> Option<(u32, usize)> {
         let (_, Type::Seq(item)) = self
             .column_row
             .fields
@@ -249,11 +253,9 @@ impl<'a> EmptyExtension<'a> {
         else {
             return None;
         };
-        let Type::Var(variable) = item.as_ref() else {
-            return None;
-        };
+        let (variable, optionals) = optional_variable_shape(item)?;
         let uses = |ty: &Type| {
-            ty.find_map(|ty| (ty.variable_id() == Some(*variable)).then_some(()))
+            ty.find_map(|ty| (ty.variable_id() == Some(variable)).then_some(()))
                 .is_some()
         };
         (!uses(self.input)
@@ -262,7 +264,7 @@ impl<'a> EmptyExtension<'a> {
                 .fields
                 .iter()
                 .all(|(_, ty)| matches!(ty, Type::Seq(other) if other == item) || !uses(ty)))
-        .then_some(*variable)
+        .then_some((variable, optionals))
     }
 
     pub(in crate::compiler::hir) fn covers_result_fields(
@@ -272,8 +274,23 @@ impl<'a> EmptyExtension<'a> {
     ) -> bool {
         result.fields.iter().all(|(label, field)| {
             witnessed(field)
-                || matches!(field, Type::Var(_)) && self.vacant_variable(label).is_some()
+                || optional_variable_shape(field).is_some_and(|(_, depth)| {
+                    self.vacant_column(label)
+                        .is_some_and(|(_, checked_depth)| depth == checked_depth)
+                })
         })
+    }
+}
+
+fn optional_variable_shape(mut ty: &Type) -> Option<(u32, usize)> {
+    let mut depth = 0;
+    while let Type::Optional(item) = ty {
+        ty = item;
+        depth += 1;
+    }
+    match ty {
+        Type::Var(variable) => Some((*variable, depth)),
+        _ => None,
     }
 }
 

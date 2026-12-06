@@ -1,0 +1,4 @@
+before
+[(tag, s) (left, ?~t0) (other, ~t1) (right, ?~t0)]
+([(tag, s) (left, ?~t0) (other, ~t1) (right, ?~t0)], 0)
+after

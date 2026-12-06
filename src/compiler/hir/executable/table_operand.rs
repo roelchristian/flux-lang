@@ -136,13 +136,39 @@ impl<'a> TableOperandProof<'a> {
             || if absent {
                 node.ty.find_map(Type::variable_id).is_none()
             } else {
-                !sequence_or_columns(&node.ty)
+                !table_operand_shape(&node.ty)
             }
         {
             return None;
         }
         let mut producer = None;
         let dependencies = match &node.kind {
+            ExprKind::Call(
+                Target::Builtin(op @ (CoreOp::ResultSuccess | CoreOp::ResultFailure)),
+                args,
+            ) => {
+                let (Type::Result(success, failure), [payload]) = (&node.ty, args.as_slice())
+                else {
+                    return None;
+                };
+                if !sequence_or_columns(success)
+                    || !self.scopes.witnessed_native_operand(origin, failure)
+                {
+                    return None;
+                }
+                super::super::NativeKernelSite::admit_generic_value_transport(
+                    ExecutionIr::from_prepared(source),
+                    origin,
+                )?;
+                if *op == CoreOp::ResultSuccess {
+                    if !self.prove(*payload, kind, fuel) {
+                        return None;
+                    }
+                    vec![*payload]
+                } else {
+                    Vec::new()
+                }
+            }
             ExprKind::Call(Target::Builtin(CoreOp::Absent), _)
                 if absent && matches!(node.ty, Type::Optional(_)) =>
             {
@@ -227,8 +253,23 @@ impl<'a> TableOperandProof<'a> {
             ExprKind::Match { arms, .. } => {
                 self.children(arms.iter().map(|arm| (arm.body, &node.ty)), kind, fuel)?
             }
+            ExprKind::Recover { result, arms } => {
+                let Type::Result(success, _) = &source.node(*result).ty else {
+                    return None;
+                };
+                if !sequence_or_columns(success)
+                    || !equivalent_type(success, &node.ty)
+                    || !self.prove(*result, kind, fuel)
+                {
+                    return None;
+                }
+                let mut dependencies =
+                    self.children(arms.iter().map(|arm| (arm.body, &node.ty)), kind, fuel)?;
+                dependencies.push(*result);
+                dependencies
+            }
             ExprKind::Call(Target::Symbol(symbol), args) => {
-                if !sequence_or_columns(&node.ty) {
+                if !table_operand_shape(&node.ty) {
                     return None;
                 }
                 let body = self.bindings.callable_body(*symbol)?;
@@ -280,6 +321,13 @@ impl<'a> TableOperandProof<'a> {
     }
 }
 
+fn table_operand_shape(ty: &Type) -> bool {
+    match ty {
+        Type::Result(success, _) => sequence_or_columns(success),
+        _ => sequence_or_columns(ty),
+    }
+}
+
 fn sequence_or_columns(ty: &Type) -> bool {
     match ty {
         Type::Seq(_) => true,
@@ -299,19 +347,32 @@ pub(super) fn checked_arguments(
     declared: &Type,
     args: &[ExprId],
 ) -> bool {
+    checked_arguments_with(source, origin, declared, args, |_, argument| {
+        scopes.witnessed_native_operand(origin, &source.node(argument).ty)
+    })
+}
+
+pub(super) fn checked_arguments_with(
+    source: &HirProgram,
+    origin: ExprId,
+    mut declared: &Type,
+    args: &[ExprId],
+    mut permits: impl FnMut(&Type, ExprId) -> bool,
+) -> bool {
     let node = source.node(origin);
     let mut signature = node.callee_type.as_ref().unwrap_or(declared);
     if node.lift_mode.is_some() || !signature_instance_in(Some(source), declared, signature) {
         return false;
     }
-    for argument in args {
-        let Type::Fun(input, result) = signature else {
+    for &argument in args {
+        let (Type::Fun(formal, declared_result), Type::Fun(input, result)) = (declared, signature)
+        else {
             return false;
         };
-        let actual = &source.node(*argument).ty;
-        if !equivalent_type(input, actual) || !scopes.witnessed_native_operand(origin, actual) {
+        if !equivalent_type(input, &source.node(argument).ty) || !permits(formal, argument) {
             return false;
         }
+        declared = declared_result;
         signature = result;
     }
     equivalent_type(signature, &node.ty)
@@ -399,6 +460,36 @@ kept := grow empty
         let ir = prepared.execution_ir();
         let image = lower::complete_startup(ir).expect("empty producers on both paths");
         verify::module(ir, &image).unwrap();
+
+        let unknown = text.replace("_ : []", "_ : df.take 0n []");
+        let syntax = crate::parser::parse(&unknown).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+    }
+
+    #[test]
+    fn recovered_empty_operands_require_the_checked_result_producer_and_handlers() {
+        let text = SOURCE.replace(
+            "nil(unit:()):[~a] := []",
+            "result(unit:()):[~a]^n := ? 0b (^1 []) (^0 2n)\n\
+             nil(unit:()):[~a] := ^= (result ()) =>\n    _ : []",
+        );
+        let syntax = crate::parser::parse(&text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let result = ir.program().groups.iter().flatten().next().unwrap().body;
+        assert!(matches!(ir.program().node(result).ty, Type::Result(..)));
+        let mut image = lower::complete_startup(ir).expect("checked constructors and handler");
+        verify::module(ir, &image).unwrap();
+        let returned = image
+            .sites
+            .iter_mut()
+            .filter_map(|call| call.table_operand_return.as_mut())
+            .find(|returned| returned.origin == result)
+            .unwrap();
+        assert_eq!(returned.kind, TableValueKind::Empty);
+        returned.kind = TableValueKind::AbsentOptionals;
+        assert!(verify::module(ir, &image).is_err());
 
         let unknown = text.replace("_ : []", "_ : df.take 0n []");
         let syntax = crate::parser::parse(&unknown).unwrap();

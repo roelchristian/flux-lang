@@ -3138,15 +3138,9 @@ impl<'a> Machine<'a> {
                             // Finish may already have retired this frame. The
                             // absent payload is independent of its element type.
                             let ty = &eval.p.node(proof.origin).ty;
-                            let valid = match proof.kind {
-                                TableValueKind::Empty => {
-                                    empty_extension::matches_producer(ty, &value)
-                                }
-                                TableValueKind::AbsentOptionals => {
-                                    empty_extension::matches_absent_producer(ty, &value)
-                                }
-                            };
-                            if instruction.source != proof.origin || !valid {
+                            if instruction.source != proof.origin
+                                || !empty_extension::matches_operand_return(proof.kind, ty, &value)
+                            {
                                 return Err(invariant(
                                     span,
                                     "table operand producer changed its checked payload",

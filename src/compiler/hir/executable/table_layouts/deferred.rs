@@ -78,7 +78,7 @@ impl DeferredExtensions {
             if scopes.witnessed_native_operand(origin, &node.ty)
                 || args.len() != def.formals.len()
                 || node.table_schema != source.instance_schema(&node.ty)
-                || !checked_arguments(source, scopes, origin, &def.scheme.ty, args)
+                || !producer.checked_factory_arguments(source, scopes, origin, args)
                 || !signature_instance_in(Some(source), &source.node(first.origin).ty, &node.ty)
             {
                 continue;

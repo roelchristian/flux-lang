@@ -370,6 +370,71 @@ fn checked_unbound_native_reference<'a>(
     .then_some(fun)
 }
 
+fn check_empty_query_limit(
+    program: &HirProgram,
+    (reference, prefix): (ExprId, ExprId),
+    callable: &V,
+    signature: &Type,
+    span: Span,
+) -> R<()> {
+    use crate::hir::executable::signature_instance_in;
+
+    let invalid = || invariant(span, "empty query lost its verified Limit prefix");
+    let source =
+        native_template_source(program, reference, CoreOp::QueryLimit).ok_or_else(invalid)?;
+    let prefix = program.arena.get(prefix.0).ok_or_else(invalid)?;
+    let ExprKind::Call(Target::Builtin(CoreOp::Apply), operands) = &prefix.kind else {
+        return Err(invalid());
+    };
+    let [_, count] = operands.as_slice() else {
+        return Err(invalid());
+    };
+    let natural = Type::Prim(Prim::N);
+    let V::Fun(fun) = callable else {
+        return Err(invalid());
+    };
+    let Function::Core(CoreOp::QueryLimit, declared, schema) = &fun.code else {
+        return Err(invalid());
+    };
+    let retained = fun
+        .bound
+        .as_deref()
+        .and_then(|args| retained_native_types(args, 2))
+        .filter(|types| *types == std::slice::from_ref(&natural))
+        .ok_or_else(invalid)?;
+    let fits =
+        |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    let whole = signature_with_prefix(retained, signature);
+    if prefix.lift_mode.is_some()
+        || prefix.callee_type.is_some()
+        || program.node(*count).ty != natural
+        || !fits(&prefix.ty, signature)
+        || !fits(&source.ty, &whole)
+    {
+        return Err(invalid());
+    }
+    match fun.origin {
+        CallableOrigin::NativeTemplate(origin)
+            if origin == reference
+                && *declared == source.ty
+                && *schema == source.table_schema
+                && fun.instance.as_ref().is_some_and(|earlier| {
+                    fits(&source.ty, &signature_with_prefix(retained, earlier))
+                        && fits(earlier, signature)
+                }) =>
+        {
+            Ok(())
+        }
+        CallableOrigin::None
+            if signature.find_map(Type::variable_id).is_none()
+                && !checked_native_core_callable(Some(program), callable, signature, span)? =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid()),
+    }
+}
+
 pub(super) fn checked_native_prefix_result(
     program: &HirProgram,
     value: V,
@@ -1262,21 +1327,24 @@ impl Machine<'_> {
         let observer = call_site.empty_table_observer;
         let query_application = call_site.empty_query_application;
         if let Some(application) = query_application {
-            let function = checked_unbound_native_reference(
-                eval.p,
-                application.reference(),
-                &callable,
-                &signature,
-            )
-            .ok_or_else(|| invariant(span, "empty query lost its verified reference"))?;
             if !equivalent_type(
                 input,
                 &eval.type_at(&eval.p.node(*operand).ty, self.active.env),
             ) {
                 return Err(invalid());
             }
+            let check_reference = || {
+                checked_unbound_native_reference(
+                    eval.p,
+                    application.reference(),
+                    &callable,
+                    &signature,
+                )
+                .ok_or_else(|| invariant(span, "empty query lost its verified reference"))
+            };
             match application {
                 EmptyQueryApplication::Source(_) => {
+                    check_reference()?;
                     let (Type::Table(row), V::Table(table)) = (input.as_ref(), &argument) else {
                         return Err(invalid());
                     };
@@ -1285,6 +1353,7 @@ impl Machine<'_> {
                     }
                 }
                 EmptyQueryApplication::Run(_, proof) => {
+                    let function = check_reference()?;
                     let (Type::Table(row), V::Query(plan)) = (output.as_ref(), argument) else {
                         return Err(invalid());
                     };
@@ -1299,6 +1368,21 @@ impl Machine<'_> {
                     let step =
                         super::query_demand::prepare_empty_query(eval, plan, row, proof, span)?;
                     return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
+                }
+                EmptyQueryApplication::Limit { reference, prefix } => {
+                    if !matches!(&argument, V::Query(_))
+                        || input.query_row().is_none()
+                        || !equivalent_type(input, output)
+                    {
+                        return Err(invalid());
+                    }
+                    check_empty_query_limit(
+                        eval.p,
+                        (reference, prefix),
+                        &callable,
+                        &signature,
+                        span,
+                    )?;
                 }
             }
         }

@@ -471,6 +471,21 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/returned-empty-extensions.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/recovered-table-operands.flx"),
+                0,
+                include_str!("../fixtures/consummatio/recovered-table-operands.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/optional-empty-extension-columns.flx"),
+                0,
+                include_str!("../fixtures/consummatio/optional-empty-extension-columns.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/staged-symbolic-query-limit.flx"),
+                0,
+                include_str!("../fixtures/consummatio/staged-symbolic-query-limit.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-plans.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-plans.stdout"),

@@ -113,11 +113,29 @@ pub(super) fn matches_absent_producer(ty: &Type, value: &V) -> bool {
         }
 }
 
+pub(super) fn matches_operand_return(kind: TableValueKind, ty: &Type, value: &V) -> bool {
+    let (ty, value) = match (ty, value) {
+        (Type::Result(success, _), V::Outcome(Ok(payload))) => (success.as_ref(), payload.as_ref()),
+        (Type::Result(_, _), V::Outcome(Err(_))) => return true,
+        _ => (ty, value),
+    };
+    match kind {
+        TableValueKind::Empty => matches_producer(ty, value),
+        TableValueKind::AbsentOptionals => matches_absent_producer(ty, value),
+    }
+}
+
 pub(super) fn result_instance(program: &HirProgram, origin: ExprId, result: &Type) -> bool {
     let Some(producer) = program.arena.get(origin.0) else {
         return false;
     };
-    let same_carrier = match (&producer.ty, result) {
+    let (template, actual) = match (&producer.ty, result) {
+        (Type::Result(template, _), Type::Result(actual, _)) => {
+            (template.as_ref(), actual.as_ref())
+        }
+        (template, actual) => (template, actual),
+    };
+    let same_carrier = match (template, actual) {
         (Type::Seq(_), Type::Seq(_)) => true,
         (Type::Record(template), Type::Record(actual)) => {
             column_types(template) && column_types(actual)
