@@ -145,6 +145,34 @@ impl Lower<'_> {
         Some(())
     }
 
+    pub(super) fn emit_abrupt_aggregate(
+        &mut self,
+        owner: ExprId,
+        locals: &HashMap<SymbolId, Reg>,
+        registers: &mut Vec<Ty>,
+        depth: usize,
+    ) -> Option<()> {
+        let (kind, width, stages) = aggregate_stages(self.source.node(owner))?;
+        // Reserve the authored extent before any operand, as for a normal
+        // aggregate. The lexical failure edge releases the partial builder.
+        self.construct(owner, Construct::Begin { kind, width })?;
+        for (index, part, child) in stages {
+            let operand = self.expr(child, locals, registers, depth + 1, None)?;
+            if self.source.node(child).ty == Type::Never {
+                return Some(());
+            }
+            self.construct(
+                owner,
+                Construct::Push {
+                    index,
+                    part,
+                    operand,
+                },
+            )?;
+        }
+        None
+    }
+
     pub(super) fn emit_aggregate(
         &mut self,
         owner: ExprId,
@@ -165,7 +193,12 @@ impl Lower<'_> {
         let mut push = |this: &mut Self, index: u16, part, child, expected: &Type| -> Option<()> {
             let actual = &this.source.node(child).ty;
             let owner_origin = this.active_owner.as_ref().map(|(origin, _, _)| *origin);
-            if !kind.accepts_child(actual, expected, owner_origin, this.strict_action_claims) {
+            if !kind.accepts_child(
+                actual,
+                expected,
+                owner_origin,
+                this.strict_action_claims || this.image.complete_callables,
+            ) {
                 return None;
             }
             let operand = this.expr(child, locals, registers, depth + 1, None)?;

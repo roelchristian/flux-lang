@@ -1,0 +1,15 @@
+point ::
+    value : z
+    code : s
+sample ::
+    latest : point
+original := sample { latest := point { value := 4z, code := "kept" } }
+replaced := .= .latest.value 9z original
+inc => + . 1z
+updated := .@ .latest.value inc replaced
+correct : sample -> sample => .@ .latest.value (+ _ 2z)
+read : sample -> z := &.latest.value
+tuple_path : (sample, z) -> z := &.1.latest.value
+!^ =>
+    ! print (.latest.value original, @ read replaced, .latest.value updated, .latest.code updated)
+    ! print (.latest.value correct updated, @ tuple_path (original, 0z))

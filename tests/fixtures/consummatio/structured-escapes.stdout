@@ -1,0 +1,7 @@
+(err key, err value, err sequence, err record)
+#{2 : 21}
+first-key
+first-value
+second-key
+err stopped
+#{4 : 41}

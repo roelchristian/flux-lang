@@ -780,6 +780,36 @@ impl NativeKernelSite {
             })
     }
 
+    pub(super) fn admit_dictionary_equality(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use super::executable::{equivalent_type, value_transport_type};
+        use crate::types::Class;
+
+        let call = ir.kernel_call(origin)?;
+        let [left, right] = call.operands() else {
+            return None;
+        };
+        if call.operation() != CoreOp::EqualWhole
+            || call.result() != &Type::Prim(Prim::B)
+            || !matches!(call.lift(), None | Some(LiftMode::Scalar))
+            || call.schema().is_some()
+            || !call.source_operation_matches(ir)
+        {
+            return None;
+        }
+        let source = ir.program();
+        let left = &source.node(*left).ty;
+        let right = &source.node(*right).ty;
+        (matches!(left, Type::Dict(..))
+            && equivalent_type(left, right)
+            && value_transport_type(left)
+            && super::validate::closed_capability(source, Class::Eq, left))
+        .then_some(Self {
+            origin,
+            operation: CoreOp::EqualWhole,
+            family: KernelFamily::Leaf,
+        })
+    }
+
     fn admit_dense_access(
         ir: ExecutionIr<'_>,
         origin: ExprId,

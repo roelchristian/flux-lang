@@ -2,23 +2,7 @@ use flux_lang::run_source;
 
 #[test]
 fn projects_and_updates_without_changing_the_root_or_its_siblings() {
-    let source = r#"
-point ::
-    value : z
-    code : s
-sample ::
-    latest : point
-original := sample {latest := point {value := 4z, code := "kept"}}
-replaced := .= .latest.value 9z original
-inc => + . 1z
-updated := .@ .latest.value inc replaced
-correct : sample -> sample => .@ .latest.value (+ _ 2z)
-read : sample -> z := &.latest.value
-tuple_path : (sample, z) -> z := &.1.latest.value
-!^ =>
-    ! print (.latest.value original, @ read replaced, .latest.value updated, .latest.code updated)
-    ! print (.latest.value correct updated, @ tuple_path (original, 0z))
-"#;
+    let source = include_str!("../fixtures/consummatio/nominal-record-updates.flx");
     assert_eq!(
         run_source(source).unwrap().stdout,
         "(4, 9, 10, kept)\n(12, 4)\n"

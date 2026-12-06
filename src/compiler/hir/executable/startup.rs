@@ -221,6 +221,7 @@ pub(super) fn initializer_kernel(
                         .or_else(|| NativeKernelSite::admit_dense_read(ir, id, true))
                         .or_else(|| NativeKernelSite::admit_dense_form(ir, id, true))
                         .or_else(|| NativeKernelSite::admit_nominal_set(ir, id))
+                        .or_else(|| NativeKernelSite::admit_dictionary_equality(ir, id))
                         .or_else(|| NativeKernelSite::admit_typed_deferred(ir, id))
                 })
                 .flatten()

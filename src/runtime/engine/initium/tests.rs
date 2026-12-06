@@ -1210,7 +1210,7 @@ fn initium_closed_data_preserves_authored_failure_and_work_boundaries() {
 #[test]
 fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
     let declarations = include_str!(
-        "../../../../tests/fixtures/consummatio/unowned-dictionary-key-escape-initializers.flx"
+        "../../../../tests/fixtures/consummatio/unowned-tacit-numeric-aggregation-initializers.flx"
     );
     let unsupported = RANGE_CAST.replace("!^ =>", &format!("{declarations}!^ =>"));
     program(&unsupported, |ready| {

@@ -1315,7 +1315,16 @@ impl<'a> Verify<'a> {
         let Some(ty) = self.frame_type(&node.ty, frame) else {
             return Err(invalid("unsupported value type"));
         };
-        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_)) {
+        let abrupt_aggregate = ty == Ty::Never
+            && (self.strict_action_claims || self.image.complete_callables)
+            && matches!(
+                node.kind,
+                ExprKind::Record(_) | ExprKind::Sequence(_) | ExprKind::Dictionary(_)
+            );
+        if ty == Ty::Never
+            && !abrupt_aggregate
+            && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_))
+        {
             return Err(invalid(
                 "non-returning slot lacks a checked control transfer",
             ));
@@ -1718,6 +1727,10 @@ impl<'a> Verify<'a> {
             ExprKind::Record(_) | ExprKind::Sequence(_) | ExprKind::Dictionary(_)
                 if self.image.islands =>
             {
+                if abrupt_aggregate {
+                    self.verify_abrupt_aggregate(id, frame, depth)?;
+                    return Ok(dest);
+                }
                 self.verify_aggregate(id, dest, frame, depth)?;
             }
             ExprKind::Call(Target::Constructor(_), _) if self.image.islands => {

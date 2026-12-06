@@ -167,6 +167,37 @@ impl Verify<'_> {
         Ok(())
     }
 
+    pub(super) fn verify_abrupt_aggregate(
+        &mut self,
+        owner: ExprId,
+        frame: &mut Frame<'_>,
+        depth: usize,
+    ) -> Result<(), Error> {
+        let node = self.source.node(owner);
+        let (kind, width, stages) = aggregate_stages(node)
+            .ok_or_else(|| diagnose(node.span, "invalid non-returning aggregate"))?;
+        self.construct(owner, frame, Construct::Begin { kind, width })?;
+        for (index, part, child) in stages {
+            let operand = self.expression(child, frame, depth + 1, None)?;
+            if self.source.node(child).ty == Type::Never {
+                return Ok(());
+            }
+            self.construct(
+                owner,
+                frame,
+                Construct::Push {
+                    index,
+                    part,
+                    operand,
+                },
+            )?;
+        }
+        Err(diagnose(
+            node.span,
+            "non-returning aggregate lacks a lexical exit",
+        ))
+    }
+
     pub(super) fn verify_aggregate(
         &mut self,
         owner: ExprId,
@@ -196,7 +227,7 @@ impl Verify<'_> {
                 actual,
                 expected,
                 Some(frame.owner.origin),
-                this.strict_action_claims,
+                this.strict_action_claims || this.image.complete_callables,
             ) {
                 return Err(invalid("aggregate child type mismatch"));
             }

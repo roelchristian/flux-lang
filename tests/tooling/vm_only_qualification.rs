@@ -8,7 +8,7 @@ const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNOWNED: &str =
-    include_str!("../fixtures/consummatio/unowned-dictionary-key-escape-root.flx");
+    include_str!("../fixtures/consummatio/unowned-tacit-numeric-aggregation-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -99,6 +99,21 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/closed-composed-effect-bounds.flx"),
                 0,
                 "?0\nerr kept\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/structured-escapes.flx"),
+                0,
+                include_str!("../fixtures/consummatio/structured-escapes.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/structured-dictionaries.flx"),
+                0,
+                "(1b, 0b, 0b)\n#{{id := 1; flag := 0b} : {count := 7; label := one}; {flag := 1b; id := 2} : {label := two; count := 8}}\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/nominal-record-updates.flx"),
+                0,
+                "(4, 9, 10, kept)\n(12, 4)\n",
             ),
             (
                 include_str!("../fixtures/consummatio/action-stream-fold-callback.flx"),
