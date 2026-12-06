@@ -141,6 +141,7 @@ impl SeededGraph {
             // combining any such body with a legacy native callback bridge.
             Callee::Indirect
             | Callee::Map(_)
+            | Callee::WitnessedContext(_)
             | Callee::Sort(_)
             | Callee::WindowMap(_)
             | Callee::PartialContext(_)

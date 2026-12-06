@@ -251,7 +251,7 @@ pub(super) fn contextual_equations<'a>(
 
 /// An abstract target never carries a concrete identity. Check the head against
 /// every contextual occurrence; the lexical capability is admitted separately.
-pub(super) fn abstract_contextual_signature(
+pub(in crate::compiler::hir) fn abstract_contextual_signature(
     op: CoreOp,
     head: u32,
     inputs: &[&Type],

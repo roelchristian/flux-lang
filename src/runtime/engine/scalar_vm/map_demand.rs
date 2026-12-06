@@ -193,7 +193,6 @@ impl Machine<'_> {
     ) -> R<()> {
         use super::super::evidence::ContextualMethod;
         use crate::core::operation::ContextMethod;
-        use crate::hir::executable::equivalent_type;
         let invalid = || invariant(span, "invalid verified map source or constructor witness");
         let node = eval.p.node(site.origin);
         if node.span != span {
@@ -237,7 +236,9 @@ impl Machine<'_> {
                         operation @ (CoreOp::Map
                         | CoreOp::OptMap
                         | CoreOp::ResMap
-                        | CoreOp::ActionMap),
+                        | CoreOp::ActionMap
+                        | CoreOp::ActOptMap
+                        | CoreOp::ActResMap),
                     )) => (operands, operation),
                     Some(ContextualMethod::Source(method)) if site.nominal_witness => {
                         return self.authored_context_call(
@@ -270,30 +271,19 @@ impl Machine<'_> {
         let signature = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
         let input_type = eval.type_at(&eval.p.node(*input).ty, self.active.env);
         let output_type = eval.type_at(&node.ty, self.active.env);
-        let Type::Fun(from, to) = &signature else {
-            return Err(invalid());
-        };
-        if selected == CoreOp::ActionMap {
-            let (Type::Action(item), Type::Action(mapped)) = (&input_type, &output_type) else {
-                return Err(invalid());
-            };
-            if site.head.is_none() || !equivalent_type(from, item) || !equivalent_type(to, mapped) {
+        if selected.action_combinator() {
+            if site.head.is_none() {
                 return Err(invalid());
             }
             eval.record(Event::VmContextualMapSelection);
-            let mut value = eval.suspend_context(
-                selected,
-                vec![callback_value, source],
+            let value = super::context_calls::construct_witnessed_action(
+                eval,
+                (site.origin, selected),
+                CallArgs::Binary([callback_value, source]),
                 &[signature, input_type],
                 &output_type,
                 span,
             )?;
-            super::super::contexts::own_context(
-                &mut value,
-                crate::hir::executable::ContextSite::action_functor(site.origin),
-                span,
-            )?;
-            eval.record(Event::VmContextActionConstructed);
             return self.put(destination.dest, value, span);
         }
         if site.head.is_some() {

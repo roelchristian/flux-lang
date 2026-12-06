@@ -1,0 +1,33 @@
+<< actopt
+<< actres
+introduce(x:~a):~m[~a] | applicative ~m := @1 x
+apply(f:~m[~a -> ~b], x:~m[~a]):~m[~b] | applicative ~m := @:: f x
+bind(f:~a -> ~m[~b], x:~m[~a]):~m[~b] | monad ~m := @>> f x
+map(f:~a -> ~b, x:~m[~a]):~m[~b] | functor ~m := @: f x
+inject/1 : ~a -> ~m[~a] | applicative ~m := &@1
+applier/2 : ~m[~a -> ~b] -> ~m[~a] -> ~m[~b] | applicative ~m := &@::
+binder/2 : (~a -> ~m[~b]) -> ~m[~a] -> ~m[~b] | monad ~m := &@>>
+mapper/2 : (~a -> ~b) -> ~m[~a] -> ~m[~b] | functor ~m := &@:
+
+inc(x:z):z := + x 1z
+step_action(x:z):!(z^s) := ! =>
+    printed := ! print "step"
+    ^1 (inc x)
+step(x:z):actres[s,z] := !< (step_action x)
+skip_action(x:z):!?z := ! =>
+    printed := ! print "unexpected optional callback"
+    ?1 (inc x)
+skip(x:z):actopt[z] := actopt.wrap (skip_action x)
+nothing:actopt[z] := actopt.from_optional ?0
+on:actopt[z -> z] := @1 &inc
+arg:actopt[z] := introduce 4z
+rn:actres[s,z] := inject 9z
+rf:actres[s,z -> z] := introduce &inc
+bad:z^s := ^0 "stop"
+stopped := actres.from_result bad
+
+!^ =>
+    ! print (! (actopt.unwrap (apply on nothing)), ! (actopt.unwrap (applier on arg)))
+    ! print (! (actres.unwrap (@:: rf rn)), ! (actres.unwrap (binder &step rn)))
+    ! print (! (actopt.unwrap (bind &skip nothing)), ! (actres.unwrap (@>> &step stopped)))
+    ! print (! (actopt.unwrap (map &inc arg)), ! (actres.unwrap (mapper &inc rn)))

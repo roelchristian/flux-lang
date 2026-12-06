@@ -1,7 +1,54 @@
 //! Ordinary eager collection mapping. Source types establish the protocol;
 //! the complete image and live callable epoch establish callback ownership.
 use super::*;
-use crate::core::operation::ContextMethod;
+use crate::core::operation::{ContextForm, ContextMethod};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WitnessedContextSite {
+    pub(crate) origin: ExprId,
+    pub(crate) operation: CoreOp,
+    pub(crate) head: u32,
+    pub(crate) role: ContextMethod,
+}
+
+impl WitnessedContextSite {
+    pub(super) fn admit(
+        source: &HirProgram,
+        origin: ExprId,
+    ) -> Option<(Self, crate::types::Class)> {
+        let node = source.arena.get(origin.0)?;
+        let ExprKind::Call(Target::Contextual(operation, head), operands) = &node.kind else {
+            return None;
+        };
+        let role = ContextMethod::from_form(ContextForm::evidence_form(*operation)?)?;
+        if operands.len() != role.arity() || node.lift_mode.is_some() || node.callee_type.is_some()
+        {
+            return None;
+        }
+        let mut inputs = [&node.ty; 2];
+        let inputs = inputs.get_mut(..operands.len())?;
+        for (input, operand) in inputs.iter_mut().zip(operands) {
+            *input = &source.arena.get(operand.0)?.ty;
+        }
+        let capability = super::super::validate::abstract_contextual_signature(
+            *operation, *head, inputs, &node.ty, node.span,
+        )
+        .ok()?;
+        Some((
+            Self {
+                origin,
+                operation: *operation,
+                head: *head,
+                role,
+            },
+            capability,
+        ))
+    }
+
+    pub(crate) fn arity(self) -> usize {
+        self.role.arity()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MapSite {
@@ -181,17 +228,31 @@ pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
         || dense_map_types(operation, callback, input, output)
 }
 
-pub(super) fn lexical_map_reference(node: &crate::hir::ExprNode, head: u32) -> bool {
-    let Type::Fun(callback, residual) = &node.ty else {
-        return false;
+pub(super) fn lexical_method_reference(
+    node: &crate::hir::ExprNode,
+    head: u32,
+) -> Option<crate::types::Class> {
+    let ExprKind::Reference(Target::Contextual(operation, selected)) = node.kind else {
+        return None;
     };
-    let Type::Fun(input, output) = residual.as_ref() else {
-        return false;
-    };
-    matches!(node.kind, ExprKind::Reference(Target::Contextual(CoreOp::Map, selected)) if selected == head)
-        && node.lift_mode.is_none()
-        && node.callee_type.is_none()
-        && map_types(CoreOp::Map, Some(head), callback, input, output)
+    if selected != head || node.lift_mode.is_some() || node.callee_type.is_some() {
+        return None;
+    }
+    let role = ContextMethod::from_form(ContextForm::evidence_form(operation)?)?;
+    let mut output = &node.ty;
+    let mut inputs = [&node.ty; 2];
+    let inputs = inputs.get_mut(..role.arity())?;
+    for input in inputs.iter_mut() {
+        let Type::Fun(argument, next) = output else {
+            return None;
+        };
+        *input = argument;
+        output = next;
+    }
+    super::super::validate::abstract_contextual_signature(
+        operation, head, inputs, output, node.span,
+    )
+    .ok()
 }
 
 pub(crate) fn action_map_reference(signature: &Type) -> bool {
@@ -467,6 +528,51 @@ mod tests {
     }
 
     #[test]
+    fn witnessed_call_rejects_a_foreign_head_role_or_return_edge() {
+        let source =
+            include_str!("../../../../tests/fixtures/consummatio/witnessed-method-calls.flx");
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        let (index, call) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::WitnessedContext(call) if call.role == ContextMethod::Bind => {
+                    Some((index, call))
+                }
+                _ => None,
+            })
+            .expect("verified direct contextual bind");
+        for forged in [
+            WitnessedContextSite {
+                head: call.head ^ 1,
+                ..call
+            },
+            WitnessedContextSite {
+                role: ContextMethod::Apply,
+                ..call
+            },
+        ] {
+            image.sites[index].callee = Callee::WitnessedContext(forged);
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[index].callee = Callee::WitnessedContext(call);
+        let instruction = image.code.iter_mut().find(|instruction| {
+            matches!(instruction.op, Instruction::Call { site, .. } if site.0 as usize == index)
+        }).unwrap();
+        let Instruction::Call { resume, .. } = &mut instruction.op else {
+            unreachable!();
+        };
+        assert!(resume.take().is_some());
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
     fn nominal_method_rejects_another_owner_with_the_same_arrow() {
         let source = include_str!("../../../../tests/fixtures/consummatio/nominal-methods.flx")
             .replace(
@@ -657,7 +763,7 @@ mod tests {
             .code
             .iter_mut()
             .find_map(|loc| match &mut loc.op {
-                Instruction::Capture(Capture::FunctorMap { head, .. }) => Some(head),
+                Instruction::Capture(Capture::WitnessedMethod { head, .. }) => Some(head),
                 _ => None,
             })
             .unwrap();

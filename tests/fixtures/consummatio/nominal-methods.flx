@@ -33,7 +33,10 @@ value(source:tag[~l, ~a, ~r]):~a := ?= source =>
 inc(x:z):z := + x 1z
 next(x:z):tag[s, z, n] := packed "bind" (inc x) 7n
 
-initial:tag[s, z, n] := @1 4z
+introduce(x:~a):~m[~a] | applicative ~m := @1 x
+apply(f:~m[~a -> ~b], x:~m[~a]):~m[~b] | applicative ~m := @:: f x
+bind(f:~a -> ~m[~b], x:~m[~a]):~m[~b] | monad ~m := @>> f x
+initial:tag[s, z, n] := introduce 4z
 pure_ref:z -> tag[s, z, n] := &@1
 apply_ref:tag[s, z -> z, n] -> tag[s, z, n] -> tag[s, z, n] := &@::
 bind_ref:(z -> tag[s, z, n]) -> tag[s, z, n] -> tag[s, z, n] := &@>>
@@ -45,3 +48,4 @@ twice:z -> tag[s, z, n] := @>. &next &next
     ! print (value initial, value (@ pure_ref 6z))
     ! print (@:: fn_box (packed "arg" 9z 3n), value (@ increment initial))
     ! print (@>> &next initial, @@ bind_ref (&next, initial), @ twice 8z)
+    ! print (apply fn_box initial, bind &next initial)

@@ -148,22 +148,21 @@ impl<'hir> KernelCallDescriptor<'hir> {
         ) {
             return true;
         }
-        if surface == CoreOp::ContextPure && self.operation == CoreOp::SequencePure {
-            return matches!(self.result(), Type::Seq(_));
-        }
-        if matches!(surface, CoreOp::ContextBind | CoreOp::ContextApply) {
-            let selected = match (
-                surface,
-                self.operands.last().map(|id| &ir.program().node(*id).ty),
-            ) {
-                (CoreOp::ContextBind, Some(Type::Optional(_))) => CoreOp::OptBind,
-                (CoreOp::ContextBind, Some(Type::Result(..))) => CoreOp::ResBind,
-                (CoreOp::ContextApply, Some(Type::Optional(_))) => CoreOp::OptAp,
-                (CoreOp::ContextApply, Some(Type::Result(..))) => CoreOp::ResAp,
-                (CoreOp::ContextApply, Some(Type::Seq(_))) => CoreOp::SeqAp,
-                _ => surface,
+        if matches!(
+            surface,
+            CoreOp::ContextPure | CoreOp::ContextBind | CoreOp::ContextApply
+        ) {
+            let (first, second) = match (surface, self.operands) {
+                (CoreOp::ContextPure, [first]) => (first, None),
+                (CoreOp::ContextBind | CoreOp::ContextApply, [first, second]) => {
+                    (first, Some(&ir.program().node(*second).ty))
+                }
+                _ => return false,
             };
-            return self.operation == selected;
+            return surface
+                .context_selector(&ir.program().node(*first).ty, second)
+                .and_then(|argument| surface.context_identity(argument, Some(self.result())))
+                == Some(self.operation);
         }
         if surface == CoreOp::ContextTraverse
             && matches!(

@@ -358,6 +358,7 @@ fn module_with_policy(
                         | Callee::Traversal(_)
                         | Callee::Map(_)
                         | Callee::NominalMethod(_)
+                        | Callee::WitnessedContext(_)
                         | Callee::Sort(_)
                         | Callee::WindowMap(_)
                         | Callee::PartialContext(_)
@@ -1418,17 +1419,21 @@ impl<'a> Verify<'a> {
             {
                 self.expect(id, frame, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
-            ExprKind::Reference(Target::Contextual(CoreOp::Map, head))
-                if self.strict_action_claims
-                    && frame.info.constructor(*head).is_some_and(|entry| {
-                        entry.capability.entails(crate::types::Class::Functor)
-                    })
-                    && map_site::lexical_map_reference(node, *head) =>
+            ExprKind::Reference(Target::Contextual(_, head))
+                if (self.strict_action_claims || self.image.complete_callables)
+                    && map_site::lexical_method_reference(node, *head).is_some_and(
+                        |required| {
+                            frame
+                                .info
+                                .constructor(*head)
+                                .is_some_and(|entry| entry.capability.entails(required))
+                        },
+                    ) =>
             {
                 self.expect(
                     id,
                     frame,
-                    Instruction::Capture(Capture::FunctorMap { dest, head: *head }),
+                    Instruction::Capture(Capture::WitnessedMethod { dest, head: *head }),
                 )?;
             }
             ExprKind::Reference(Target::Builtin(operation))
@@ -1484,7 +1489,8 @@ impl<'a> Verify<'a> {
                             .ok_or_else(|| invalid("missing constructor callable descriptor"))?;
                         if !constructor_evidence::heads(&descriptor.declared).is_empty()
                             && !signature_instance_in(
-                                self.strict_action_claims.then_some(self.source),
+                                (self.strict_action_claims || self.image.complete_callables)
+                                    .then_some(self.source),
                                 &descriptor.declared,
                                 &node.ty,
                             )
@@ -1774,11 +1780,12 @@ impl<'a> Verify<'a> {
             ExprKind::Call(Target::Contextual(CoreOp::ContextPure, head), args)
                 if self.image.islands
                     && (!self.image.generic_calls()
-                        || self.call_evidence.owner_head(
-                            self.source,
-                            frame.owner.origin,
-                            frame.owner.body,
-                        ) == Some(*head)) =>
+                        || !(self.strict_action_claims || self.image.complete_callables)
+                            && self.call_evidence.owner_head(
+                                self.source,
+                                frame.owner.origin,
+                                frame.owner.body,
+                            ) == Some(*head)) =>
             {
                 let [child] = args.as_slice() else {
                     return Err(invalid("invalid contextual injection arity"));
@@ -2048,6 +2055,21 @@ impl<'a> Verify<'a> {
                             ) == Some(actual) =>
                     {
                         actual.nominal_witness
+                    }
+                    (Target::Contextual(operation, head), Callee::WitnessedContext(actual))
+                        if *operation != CoreOp::Map
+                            && self.image.generic_calls()
+                            && (self.strict_action_claims || self.image.complete_callables)
+                            && WitnessedContextSite::admit(self.source, id).is_some_and(
+                                |(expected, capability)| {
+                                    expected == actual
+                                        && frame.info.constructor(*head).is_some_and(|entry| {
+                                            entry.capability.entails(capability)
+                                        })
+                                },
+                            ) =>
+                    {
+                        true
                     }
                     (
                         Target::Builtin(
@@ -2405,7 +2427,8 @@ impl<'a> Verify<'a> {
                         };
                         if generic
                             && !signature_instance_in(
-                                self.strict_action_claims.then_some(self.source),
+                                (self.strict_action_claims || self.image.complete_callables)
+                                    .then_some(self.source),
                                 declared,
                                 signature,
                             )

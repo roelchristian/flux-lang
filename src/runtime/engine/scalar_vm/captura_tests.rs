@@ -679,19 +679,19 @@ matrix := form [2n 3n] [1z 2z 3z 4z 5z 6z]
 }
 
 #[test]
-fn vocatio_returned_callable_retains_concrete_optional_evidence_but_not_open_context() {
+fn vocatio_returned_callables_retain_optional_constructor_evidence() {
     const CLOSED: &str = r#"lift(x:n):?n := @1 x
 make(base:n):n->?n := \delta -> lift (+ base delta)
 run(n:n):n := ?! (@ (make 10n) n)
 ! =>
     run 5n
 "#;
-    const OPEN: &str = r#"make(s:n):(n->~m[n]) | applicative ~m := \x -> @1 (+ s x)
+    const WITNESSED: &str = r#"make(s:n):(n->~m[n]) | applicative ~m := \x -> @1 (+ s x)
 run(n:n):n := ?! (@ (make 10n) n)
 ! =>
     run 5n
 "#;
-    for (source, closed) in [(CLOSED, true), (OPEN, false)] {
+    for (source, witnessed) in [(CLOSED, false), (WITNESSED, true)] {
         let syntax = parse(source).unwrap();
         let prepared = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
         for optimize in [false, true] {
@@ -713,21 +713,15 @@ run(n:n):n := ?! (@ (make 10n) n)
                 })
             };
             let (reference, _, work) = run(crate::ExecutionBackend::Hir).unwrap();
-            let actual = run(crate::ExecutionBackend::Vm);
+            let (result, metrics, actual_work) = run(crate::ExecutionBackend::Vm).unwrap();
             assert_eq!(reference.status, 15);
-            if closed {
-                let (result, metrics, actual_work) = actual.unwrap();
-                assert_eq!(result.status, reference.status);
-                assert_eq!(actual_work.unwrap().work_units, work.unwrap().work_units);
-                assert!(metrics.vm_closed_optional_calls > 0);
-                assert_eq!(metrics.hir_dispatches, 0);
-                assert_eq!(metrics.hir_root_action_entries, 0);
-            } else {
-                assert!(actual
-                    .unwrap_err()
-                    .message
-                    .contains("VM backend cannot own"));
-            }
+            assert_eq!(result.status, reference.status);
+            assert_eq!(actual_work.unwrap().work_units, work.unwrap().work_units);
+            assert!(metrics.vm_closed_optional_calls > 0);
+            assert_eq!(metrics.vm_contextual_injections, usize::from(witnessed));
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
+            assert_eq!(metrics.hir_root_action_entries, 0);
         }
     }
 }

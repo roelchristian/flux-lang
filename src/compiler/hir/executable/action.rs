@@ -164,7 +164,12 @@ impl ContextSite {
                     || self.op == CoreOp::ActionMap
                         && Self::admit_reference(source, self.origin).is_some()
             }
-            ExprKind::Call(Target::Contextual(CoreOp::Map, _), _) => self.op == CoreOp::ActionMap,
+            ExprKind::Reference(Target::Contextual(operation, head)) => {
+                Self::witnessed_reference(node, *operation, *head, self.op)
+            }
+            ExprKind::Call(Target::Contextual(..), _) => {
+                Self::witnessed_call(source, self.origin, self.op)
+            }
             _ => false,
         }
     }
@@ -245,12 +250,64 @@ impl ContextSite {
         operation: CoreOp,
         signature: &Type,
     ) -> Option<Self> {
-        let site = Self::admit_reference(source, origin)?;
-        (site.op == operation
+        let node = source.arena.get(origin.0)?;
+        let source_matches = match node.kind {
+            ExprKind::Reference(Target::Contextual(abstract_operation, head)) => {
+                Self::witnessed_reference(node, abstract_operation, head, operation)
+            }
+            _ => Self::admit_reference(source, origin).is_some_and(|site| site.op == operation),
+        };
+        (source_matches
             && NativeCallableContract::admit(operation, signature, false)
                 == Some(NativeCallableContract::InertContext)
-            && signature_instance_in(Some(source), &source.node(origin).ty, signature))
-        .then_some(site)
+            && signature_instance_in(Some(source), &node.ty, signature))
+        .then_some(Self {
+            origin,
+            op: operation,
+            callback: None,
+        })
+    }
+
+    fn witnessed_reference(
+        node: &crate::hir::ExprNode,
+        authored: CoreOp,
+        head: u32,
+        resolved: CoreOp,
+    ) -> bool {
+        resolved.context_signature().is_some_and(|signature| {
+            signature.action()
+                && Some(signature.form) == ContextForm::evidence_form(authored)
+                && super::map_site::lexical_method_reference(node, head).is_some()
+        })
+    }
+
+    fn witnessed_call(source: &HirProgram, origin: ExprId, resolved: CoreOp) -> bool {
+        WitnessedContextSite::admit(source, origin).is_some_and(|(site, _)| {
+            resolved.context_signature().is_some_and(|signature| {
+                signature.action()
+                    && Some(signature.form) == ContextForm::evidence_form(site.operation)
+            })
+        })
+    }
+
+    pub(crate) fn admit_witnessed_call(
+        source: &HirProgram,
+        origin: ExprId,
+        op: CoreOp,
+        inputs: &[Type],
+        output: &Type,
+    ) -> Option<Self> {
+        let mut refs = [output; 2];
+        let refs = refs.get_mut(..inputs.len())?;
+        for (reference, input) in refs.iter_mut().zip(inputs) {
+            *reference = input;
+        }
+        (Self::witnessed_call(source, origin, op) && Self::checked_signature(op, refs, output))
+            .then_some(Self {
+                origin,
+                op,
+                callback: None,
+            })
     }
 
     fn supports_dynamic(op: CoreOp) -> bool {
@@ -550,7 +607,7 @@ pub(super) fn action_force_ownership(
     }) || image.code.iter().any(|instruction| {
         matches!(
             instruction.op,
-            Instruction::Capture(Capture::FunctorMap { .. })
+            Instruction::Capture(Capture::WitnessedMethod { .. })
         ) || matches!(instruction.op, Instruction::Capture(Capture::Native { .. }))
             && matches!(
                 source.node(instruction.source).kind,
