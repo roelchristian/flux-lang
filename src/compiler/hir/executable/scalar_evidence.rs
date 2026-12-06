@@ -116,16 +116,15 @@ pub(super) fn numeric_reference(
         && node.callee_type.is_none()
         && node.table_schema.is_none()
         && match (operation, &node.ty) {
-            (CoreOp::Sum | CoreOp::Product, Type::Fun(input, output)) => {
-                matches!(input.as_ref(), Type::Seq(item) if item == output)
-                    && matches!(output.as_ref(), Type::Var(id) if numeric(*id))
-            }
             (CoreOp::Add | CoreOp::Sub | CoreOp::Mul, Type::Fun(first, residual)) => {
                 matches!(first.as_ref(), Type::Var(id) if numeric(*id))
                     && matches!(residual.as_ref(), Type::Fun(second, result)
                         if first == second && first == result)
             }
-            _ => NativeCallableContract::numeric_math_template(operation, &node.ty, numeric),
+            _ => {
+                NativeCallableContract::numeric_reduction_template(operation, &node.ty, &numeric)
+                    || NativeCallableContract::numeric_math_template(operation, &node.ty, numeric)
+            }
         }
 }
 

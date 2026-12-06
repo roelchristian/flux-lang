@@ -47,7 +47,7 @@ mod codecs;
 pub(super) use codecs::codec_signature;
 mod host_constructor;
 mod lifted_primitive;
-mod numeric_values;
+pub(super) mod numeric_values;
 mod seeded;
 pub(super) mod tabular_transport;
 pub(crate) use seeded::{SeededMode, SeededSite};
@@ -637,23 +637,30 @@ impl NativeKernelSite {
         numeric: impl FnOnce(u32) -> bool,
     ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
+        let operation = call.operation();
         let element = match call.operation() {
             CoreOp::ArraySumAxis | CoreOp::ArraySumAxes => call.result().array_element()?,
-            CoreOp::Sum | CoreOp::Product => {
+            CoreOp::Sum | CoreOp::Product | CoreOp::Min | CoreOp::Max | CoreOp::StdDev => {
                 let [input] = call.operands() else {
                     return None;
                 };
-                let Type::Seq(item) = &ir.program().node(*input).ty else {
-                    return None;
-                };
-                if item.as_ref() != call.result()
-                    || call.lift().is_some()
-                    || call.schema().is_some()
-                    || !call.source_operation_matches(ir)
-                {
-                    return None;
-                }
-                item.as_ref()
+                let input = &ir.program().node(*input).ty;
+                return (call.lift().is_none()
+                    && call.schema().is_none()
+                    && call.source.callee_type.is_none()
+                    && call.result() == &call.source.ty
+                    && call.source_operation_matches(ir)
+                    && numeric_values::reduction_signature(
+                        operation,
+                        input,
+                        call.result(),
+                        |ty| matches!(ty, Type::Var(id) if numeric(*id)),
+                    ))
+                .then_some(Self {
+                    origin,
+                    operation,
+                    family: KernelFamily::CollectionTemplate,
+                });
             }
             _ => return None,
         };
@@ -1191,11 +1198,12 @@ impl NativeKernelSite {
     ) -> bool {
         if operation == CoreOp::Count {
             Self::leaf_signature_domain(operation, inputs, output, false)
-        } else if matches!(operation, CoreOp::Sum | CoreOp::Product) {
-            matches!(
-                output,
-                Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
-            ) && matches!(inputs, [Type::Seq(item)] if item.as_ref() == output)
+        } else if matches!(
+            operation,
+            CoreOp::Sum | CoreOp::Product | CoreOp::Min | CoreOp::Max | CoreOp::StdDev
+        ) {
+            matches!(inputs, [input] if numeric_values::reduction_signature(operation, input, output,
+                |ty| matches!(ty, Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R))))
         } else if crate::builtins::for_operation(operation)
             .is_some_and(|spec| spec.callback_free_math())
         {
