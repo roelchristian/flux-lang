@@ -22,6 +22,11 @@ enum MapSource {
     Dictionary(SharedValues<(V, V)>),
 }
 
+pub(super) enum WindowInput {
+    Builtin(V),
+    Slices(V, V),
+}
+
 impl MapSource {
     fn len(&self) -> usize {
         match self {
@@ -391,12 +396,11 @@ impl Machine<'_> {
         let signature = eval.type_at(&eval.p.node(*callback).ty, self.active.env);
         let input_type = eval.type_at(&eval.p.node(*input).ty, self.active.env);
         let output = eval.type_at(&node.ty, self.active.env);
-        eval.tick(span)?;
         let (callback, windows) =
-            sequence::stage_window_map(site.operation, args.into_vec(), eval, span)?;
-        if let Some(mapped) = sequence::try_map_staged(&callback, &windows, &output, eval, span) {
-            return self.put(dest, mapped?, span);
-        }
+            match Self::stage_windows(eval, site.operation, args.into_vec(), &output, span)? {
+                WindowInput::Builtin(value) => return self.put(dest, value, span),
+                WindowInput::Slices(callback, windows) => (callback, windows),
+            };
         let next = Self::prepare_eager_map(
             eval,
             CoreOp::Map,
@@ -406,6 +410,21 @@ impl Machine<'_> {
             span,
         )?;
         self.advance_native(eval, destination, NativeFamily::Map, next, None, span)
+    }
+
+    pub(super) fn stage_windows(
+        eval: &mut Eval<'_>,
+        operation: CoreOp,
+        args: Vec<V>,
+        output: &Type,
+        span: Span,
+    ) -> R<WindowInput> {
+        eval.tick(span)?;
+        let (callback, windows) = sequence::stage_window_map(operation, args, eval, span)?;
+        if let Some(mapped) = sequence::try_map_staged(&callback, &windows, output, eval, span) {
+            return mapped.map(WindowInput::Builtin);
+        }
+        Ok(WindowInput::Slices(callback, windows))
     }
 
     pub(super) fn prepare_eager_map(

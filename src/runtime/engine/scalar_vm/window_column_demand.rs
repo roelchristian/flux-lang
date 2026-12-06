@@ -1,6 +1,8 @@
 //! Strict partition, order and value callbacks for row-aligned table windows.
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{
+        retain_native_storage, NativeFamily, NativePending, NativeRequest, NativeStep,
+    },
     *,
 };
 use crate::{
@@ -117,10 +119,21 @@ pub(super) struct WindowColumnPending {
 }
 
 impl WindowColumnPending {
-    fn start(state: State, eval: &Eval<'_>) -> R<NativeStep> {
+    fn start(
+        state: State,
+        eval: &Eval<'_>,
+        argument_storage: Option<resources::MemoryReservation>,
+    ) -> R<NativeStep> {
         let request = state.request(&state.partition, eval)?;
-        let memory =
-            resources::reserve(state.retained_bytes()?).map_err(|why| error(state.span, why))?;
+        let bytes = if argument_storage.is_some() {
+            type_heap_bytes(&state.output)
+                .map_err(|why| error(state.span, why))?
+                .checked_add(size_of::<State>())
+                .ok_or_else(|| error(state.span, resources::TRACKED_MEMORY_LIMIT))?
+        } else {
+            state.retained_bytes()?
+        };
+        let memory = retain_native_storage(bytes, argument_storage, state.span)?;
         Ok(NativeStep::Call(
             request,
             NativePending::WindowColumn(Self {
@@ -159,42 +172,13 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::WindowColumn(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified table window destination"))?;
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedWindowColumn);
-        let source = args.len() - 1;
-        let table_type = eval.type_at(&eval.p.node(call.operands()[source]).ty, self.active.env);
-        window::table(&args[source], &table_type, span)?;
-        let V::Table(table) = &args[source] else {
-            return Err(invariant(span, "verified window lost its checked table"));
-        };
-        let count = window::window_count(site.operation, site.has_count().then(|| &args[0]), span)?;
-        let step = if table.len() == 0 {
-            NativeStep::Done(V::Sequence([].into()))
-        } else {
-            let rows = WindowRows::new(table.len(), span)?;
-            let base = usize::from(site.has_count());
-            let selector = |index: usize| {
-                let operand = call.operands()[index];
-                (
-                    args[index].clone(),
-                    eval.type_at(&eval.p.node(operand).ty, self.active.env),
-                )
-            };
-            let state = State {
-                op: site.operation,
-                table: table.clone(),
-                rows,
-                partition: selector(base),
-                order: selector(base + 1),
-                value: (source == base + 3).then(|| selector(base + 2)),
-                count: count.map(|(value, count)| (value.clone(), count)),
-                output: eval.type_at(call.result(), self.active.env),
-                stage: Stage::Partition,
-                current_row: row_at(table, 0, span)?,
-                span,
-            };
-            WindowColumnPending::start(state, eval)?
-        };
+        let types = CallArgs::from_exact(
+            call.operands()
+                .iter()
+                .map(|&operand| eval.type_at(&eval.p.node(operand).ty, self.active.env)),
+        );
+        let output = eval.type_at(call.result(), self.active.env);
+        let step = prepare_window_column(eval, site.operation, args, types, output, None, span)?;
         self.advance_native(
             eval,
             destination,
@@ -204,4 +188,52 @@ impl Machine<'_> {
             span,
         )
     }
+}
+
+pub(super) fn prepare_window_column(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    args: CallArgs<V>,
+    types: CallArgs<Type>,
+    output: Type,
+    argument_storage: Option<resources::MemoryReservation>,
+    span: Span,
+) -> R<NativeStep> {
+    let invalid = || invariant(span, "verified window lost its checked table or selectors");
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedWindowColumn);
+    let table_value = args.last().ok_or_else(invalid)?;
+    window::table(table_value, types.last().ok_or_else(invalid)?, span)?;
+    let V::Table(table) = table_value else {
+        return Err(invalid());
+    };
+    let has_count = WindowColumnSite::has_count(operation);
+    let count = window::window_count(operation, has_count.then(|| &args[0]), span)?;
+    if table.len() == 0 {
+        return Ok(NativeStep::Done(V::Sequence([].into())));
+    }
+
+    let rows = WindowRows::new(table.len(), span)?;
+    let table = table.clone();
+    let count = count.map(|(value, count)| (value.clone(), count));
+    let base = usize::from(has_count);
+    let selector_count = args.len() - base - 1;
+    let mut selectors = args.into_iter().zip(types).skip(base);
+    let current_row = row_at(&table, 0, span)?;
+    let state = State {
+        op: operation,
+        table,
+        rows,
+        partition: selectors.next().ok_or_else(invalid)?,
+        order: selectors.next().ok_or_else(invalid)?,
+        value: (selector_count == 3)
+            .then(|| selectors.next().ok_or_else(invalid))
+            .transpose()?,
+        count,
+        output,
+        stage: Stage::Partition,
+        current_row,
+        span,
+    };
+    WindowColumnPending::start(state, eval, argument_storage)
 }

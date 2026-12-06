@@ -10,14 +10,16 @@ use flux_lang::{
 use std::{io, panic::catch_unwind, process::Output};
 
 const CLOSED: &str = "base := + 20n 21n\n! =>\n    + base 1n\n";
-const UNOWNED_STARTUP: &str = r#"collection := # [(@@ &@[] (1n, &+/, [1z])) (@@ &@[] (1n, &+/, [-2z]))]
+const UNOWNED_STARTUP: &str = r#"<< stream
+collection := # [(@ &stream.collect (stream.from [1z])) (@ &stream.collect (stream.from [-2z]))]
 !^ =>
     ! print "before"
     ! print collection
 "#;
-const UNOWNED_ROOT: &str = r#"!^ =>
+const UNOWNED_ROOT: &str = r#"<< stream
+!^ =>
     ! print "before"
-    ! print (# [(@@ &@[] (1n, &+/, [1z])) (@@ &@[] (1n, &+/, [-2z]))])
+    ! print (# [(@ &stream.collect (stream.from [1z])) (@ &stream.collect (stream.from [-2z]))])
 "#;
 const GUARDED: &str =
     include_str!("../../benchmarks/qualification/transitus/actio-ii/guarded-pid.flx");
@@ -165,7 +167,7 @@ fn repl_runs_value_presentation_and_timing_in_the_selected_scope() {
 
     let rejected = piped_output(
         flux().env("FLUX_BACKEND", "vm"),
-        b"base := 20z\ncollection := # [(@@ &@[] (1n, &+/, [base])) (@@ &@[] (1n, &+/, [22z]))]\n:type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
+        b"<< stream\nbase := 20z\ncollection := # [(@ &stream.collect (stream.from [base])) (@ &stream.collect (stream.from [22z]))]\n:type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
     );
     assert!(rejected.status.success(), "{rejected:?}");
     assert!(stderr(&rejected).contains("VM backend cannot own an eager initializer"));

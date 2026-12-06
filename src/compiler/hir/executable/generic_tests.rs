@@ -2311,6 +2311,14 @@ fn eager_groups_and_query_aggregate_share_order_and_work_at_every_cutoff() {
 }
 
 #[test]
+fn sequence_and_table_window_references_preserve_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/window-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/window-references.stdout"),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"
