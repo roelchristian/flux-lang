@@ -367,6 +367,7 @@ fn module_with_policy(
                         | Callee::TableReshape(_)
                         | Callee::Pairwise(_)
                         | Callee::CellMap(_)
+                        | Callee::AxisReduction(_)
                         | Callee::MultiInput(_)
                         | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
@@ -2052,6 +2053,14 @@ impl<'a> Verify<'a> {
                         Callee::MultiInput(site),
                     ) if (self.strict_action_claims || self.image.complete_callables)
                         && MultiInputSite::admit(self.source, id) == Some(site) =>
+                    {
+                        false
+                    }
+                    (
+                        Target::Builtin(CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes),
+                        Callee::AxisReduction(site),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && AxisReductionSite::admit(self.source, id) == Some(site) =>
                     {
                         false
                     }

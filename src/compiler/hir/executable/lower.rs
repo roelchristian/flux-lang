@@ -1275,6 +1275,11 @@ impl<'a> Lower<'a> {
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::MultiInput(MultiInputSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        Callee::AxisReduction(AxisReductionSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::DistinctBy)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -2025,7 +2030,8 @@ impl<'a> Lower<'a> {
                     && (TableReshapeSite::admit(self.source, body, Some(origin)).is_some()
                         || PairwiseSite::admit(self.source, body).is_some()
                         || CellMapSite::admit(self.source, body).is_some()
-                        || MultiInputSite::admit(self.source, body).is_some())
+                        || MultiInputSite::admit(self.source, body).is_some()
+                        || AxisReductionSite::admit(self.source, body).is_some())
                 || scalar_kernel(op)
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())

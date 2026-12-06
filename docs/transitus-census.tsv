@@ -24,6 +24,7 @@ policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a
 policy	multi-input-continuation	mixed	The same verified continuation handles dense rank, Cartesian, aligned, and paired collection callbacks. It retains intermediate callable scope until each result completes.	src/runtime/engine/scalar_vm/multi_input_demand.rs	struct MultiInputPending
 policy	aligned-multi-input-owned	mixed	Strict action and complete startup images verify counted aligned and derived paired-map signatures. The VM checks sequence lengths or dense broadcast geometry before any callback and visits elements lazily in curried argument order.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-multi-input-owned	mixed	Strict action and complete startup images check curried arguments for binary rank mapping, wider rank mapping, and counted Cartesian mapping. The VM shares frame and cell validation with HIR and schedules each callback stage through its native continuations.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
+policy	dense-axis-reduction-owned	mixed	Verified startup and action images schedule checked seeded and unseeded dense axis reducers. The VM shares ordered views, lane charges, empty-lane results, and cancellation checkpoints with HIR.	src/runtime/engine/scalar_vm/axis_reduction_demand.rs	fn axis_reduction_operation(
 policy	dense-cell-map-owned	mixed	Strict action and complete startup images verify rank-map and window-map cell and result element types. The VM schedules callbacks over checked shared-storage views and publishes the original frame shape after all cells complete.	src/runtime/engine/scalar_vm/cell_map_demand.rs	fn cell_map_operation(
 policy	dense-pairwise-owned	mixed	Strict action and complete startup images verify dense argument and result cells for zip and outer application. The VM schedules curried applications in row-major order and shares shape checks and output packing with the HIR kernel.	src/runtime/engine/scalar_vm/pairwise_demand.rs	fn pairwise_operation(
 policy	map-owned	mixed	In an independently verified complete callable image, eager Seq/Table/Dict Map owns canonical reservation and ordered publication. Strict images also own typed dense Map and ArrayMap callbacks in logical cell order, retaining the source extents. Optional/Result Map uses the shared zero-or-one payload context protocol, preserving empty/error identity without callback preparation or output slots. Result error mapping invokes only on failure and preserves its provenance while replacing the payload. Exact Map, OptMap, ResMap and ResMapErr source identities and live user epoch/signature/body or a distinct native contract are checked. Contextual selection requires source-scoped Functor authority and a live lexical witness. An admitted Action witness builds an inert map plan; force checks the action and callback separately. Nominal maps have a separate method proof.	src/runtime/engine/scalar_vm/map_demand.rs	fn map_operation(
@@ -134,10 +135,12 @@ operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate ArrayAt
 operation.CoreOp	staged-tuple	ApplyTuple
 operation.CoreOp	core-gap	ArrayBindVector ArrayDerivedContract ArrayDiag
-operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGet ArrayGrade ArrayInclusiveScanAxis
+operation.CoreOp	core-gap	ArrayFold ArrayGet ArrayGrade ArrayInclusiveScanAxis
 operation.CoreOp	core-gap	ArrayPermute ArrayReduce
-operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArraySelect
-operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindows
+operation.CoreOp	core-gap	ArrayReshape ArrayScan ArrayScanAxis ArraySelect
+operation.CoreOp	core-gap	ArrayStack ArrayWindows
+operation.CoreOp	dense-axis-reduction-owned	ArrayReduceAxes ArrayFoldAxes
+operation.CoreOp	native-leaf	ArraySumAxis ArraySumAxes
 operation.CoreOp	dense-cell-map-owned	ArrayRankMap ArrayWindowMap
 operation.CoreOp	aligned-multi-input-owned	AlignedMap SequencePairMap
 operation.CoreOp	dense-multi-input-owned	ArrayRankPair ArrayRankMany ArrayCartesianMany
@@ -279,6 +282,7 @@ image.Callee	stream-owned	Stream
 image.Callee	query-owned	Query
 image.Callee	traversal-owned	Traversal
 image.Callee	map-owned	Map
+image.Callee	dense-axis-reduction-owned	AxisReduction
 image.Callee	dense-cell-map-owned	CellMap
 image.Callee	multi-input-continuation	MultiInput
 image.Callee	dense-pairwise-owned	Pairwise
@@ -327,8 +331,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

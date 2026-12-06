@@ -34,7 +34,9 @@ pub(crate) use map_site::{
     action_map_reference, eager_map_reference, map_signature, nominal_map, nominal_map_arrow,
     MapSite,
 };
+mod axis_reduction_site;
 mod cell_map_site;
+pub(crate) use axis_reduction_site::AxisReductionSite;
 mod multi_input_site;
 pub(crate) use multi_input_site::MultiInputSite;
 mod pairwise_site;
@@ -309,6 +311,7 @@ pub(crate) enum Callee {
     Sort(SortSite),
     Pairwise(PairwiseSite),
     CellMap(CellMapSite),
+    AxisReduction(AxisReductionSite),
     MultiInput(MultiInputSite),
     SeqBind(SeqBindSite),
     Join(JoinSite),
