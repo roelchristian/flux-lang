@@ -286,3 +286,152 @@ fn remaining_type(mut signature: &Type, arity: usize) -> Option<&Type> {
     }
     Some(signature)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PREFIX: &str = r#"<< query
+limit:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+other:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+kept := @ limit 1n
+"#;
+
+    fn evidence(source: &HirProgram) -> evidence_scope::EvidenceScopes {
+        evidence_scope::EvidenceScopes::derive(source, &captura::CapturaBindings::new(source, true))
+            .unwrap()
+    }
+
+    #[test]
+    fn native_prefix_call_requires_the_exact_source_and_template() {
+        let syntax = crate::parser::parse(PREFIX).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let admit = || lower::complete_startup(ir).expect("verified pending prefix startup");
+        let mut image = admit();
+        verify::module(ir, &image).unwrap();
+        let (slot, original) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(slot, call)| match call.callee {
+                Callee::NativePrefix(site) => Some((slot, site)),
+                _ => None,
+            })
+            .unwrap();
+        let scopes = evidence(source);
+        let other = scopes
+            .native_templates()
+            .find(|&origin| origin != original.template)
+            .unwrap();
+        for forged in [
+            NativePrefixSite {
+                origin: other,
+                ..original
+            },
+            NativePrefixSite {
+                template: other,
+                ..original
+            },
+            NativePrefixSite {
+                operation: CoreOp::CrossJoin,
+                ..original
+            },
+        ] {
+            image.sites[slot].callee = Callee::NativePrefix(forged);
+            assert!(verify::module(ir, &image).is_err());
+        }
+        image.sites[slot].callee = Callee::Indirect;
+        assert!(verify::module(ir, &image).is_err());
+        let mut forged = admit();
+        forged.sites[slot].operands.width += 1;
+        assert!(verify::module(ir, &forged).is_err());
+    }
+
+    #[test]
+    fn pending_value_checks_operand_result_and_monotype() {
+        let syntax = crate::parser::parse(PREFIX).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let definition = source.groups.iter().flatten().last().unwrap();
+        let origin = definition.body;
+        let ExprKind::Call(_, args) = &source.node(origin).kind else {
+            unreachable!()
+        };
+        assert!(evidence(source).native_prefix_site(origin).is_some());
+
+        let mut forged = source.clone();
+        forged.arena[args[1].0].ty = Type::Prim(Prim::S);
+        assert!(evidence(&forged).native_prefix_site(origin).is_none());
+        let mut forged = source.clone();
+        let Type::Fun(_, result) = &mut forged.arena[origin.0].ty else {
+            unreachable!()
+        };
+        **result = Type::Prim(Prim::N);
+        assert!(evidence(&forged).native_prefix_site(origin).is_none());
+
+        let mut forged = source.clone();
+        let definition = forged.groups.iter_mut().flatten().last().unwrap();
+        let tail = definition.scheme.ty.find_map(Type::variable_id).unwrap();
+        definition.scheme.vars.push(tail);
+        assert!(evidence(&forged).native_prefix_site(origin).is_none());
+    }
+
+    #[test]
+    fn symbolic_factory_return_requires_its_exact_native_template() {
+        let syntax = crate::parser::parse(
+            r#"<< query
+limit:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+other:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+hold(value:n):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ limit value
+kept := hold 1n
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::complete_startup(ir).expect("verified factory publication");
+        verify::module(ir, &image).unwrap();
+        let (slot, template) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(slot, call)| Some((slot, call.native_prefix_return?)))
+            .unwrap();
+        let scopes = evidence(ir.program());
+        let other = scopes
+            .native_templates()
+            .find(|&origin| origin != template)
+            .unwrap();
+        for forged in [None, Some(other)] {
+            image.sites[slot].native_prefix_return = forged;
+            assert!(verify::module(ir, &image).is_err());
+        }
+    }
+
+    #[test]
+    fn symbolic_retained_columns_require_an_actual_formal_witness() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+attach:.{label:[~a]} -> #.{id:z, | ~r} -> #.{id:z, label:~a, | ~r} := &df.extend
+prepare(labels:[~a]):#.{id:z, | ~r} -> #.{id:z, label:~a, | ~r} :=
+    @ attach .{label := labels}
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let definition = source.groups.iter().flatten().last().unwrap();
+        let origin = definition.body;
+        assert!(evidence(source).native_prefix_site(origin).is_some());
+
+        let mut forged = source.clone();
+        let definition = forged.groups.iter_mut().flatten().last().unwrap();
+        let Type::Fun(input, _) = &mut definition.scheme.ty else {
+            unreachable!()
+        };
+        **input = Type::Prim(Prim::Unit);
+        assert!(evidence(&forged).native_prefix_site(origin).is_none());
+    }
+}
