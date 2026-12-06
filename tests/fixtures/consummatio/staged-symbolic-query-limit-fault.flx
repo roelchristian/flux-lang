@@ -1,0 +1,11 @@
+<< df
+<< query
+produce_count(divisor:n):n := // 1n divisor
+empty(divisor:n):#.{tag:s,value:~t} :=
+    =>
+        evaluated := // 2n divisor
+        #[]
+!^ =>
+    ! print "before"
+    ! print (df.schema (query.run (@ (@ &query.limit (produce_count 0n)) (query.from (empty 0n)))))
+    ! print "after"

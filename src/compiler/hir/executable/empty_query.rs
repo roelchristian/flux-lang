@@ -12,6 +12,7 @@ pub(crate) struct EmptyQueryPlan {
 pub(crate) enum EmptyQueryApplication {
     Source(ExprId),
     Run(ExprId, EmptyQueryPlan),
+    Limit { reference: ExprId, prefix: ExprId },
 }
 
 impl EmptyQueryApplication {
@@ -19,8 +20,14 @@ impl EmptyQueryApplication {
         match self {
             Self::Source(reference) => (reference, CoreOp::QueryFrom),
             Self::Run(reference, _) => (reference, CoreOp::QueryMaterialize),
+            Self::Limit { reference, .. } => (reference, CoreOp::QueryLimit),
         }
     }
+}
+
+struct LimitStage {
+    input: ExprId,
+    prefix: Option<NativePrefixSite>,
 }
 
 #[derive(Default)]
@@ -29,6 +36,8 @@ pub(super) struct EmptyQueries {
     runs: HashMap<ExprId, EmptyQueryPlan>,
     applications: HashMap<ExprId, EmptyQueryApplication>,
     references: HashSet<ExprId>,
+    limit_references: HashSet<ExprId>,
+    limit_prefixes: HashMap<ExprId, NativePrefixSite>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     tables: HashSet<ExprId>,
@@ -92,8 +101,14 @@ impl EmptyQueries {
                 continue;
             }
             let origin = ExprId(index);
-            if let Some(child) = limit_input(ir, origin) {
-                stages.insert(origin, child);
+            let stage = limit_input(ir, origin)
+                .map(|input| LimitStage {
+                    input,
+                    prefix: None,
+                })
+                .or_else(|| staged_limit(source, bindings, origin));
+            if let Some(stage) = stage {
+                stages.insert(origin, stage);
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
@@ -103,8 +118,20 @@ impl EmptyQueries {
             let origin = ExprId(index);
             if let Some(plan) = trace(source, bindings, origin, &result.values, &stages) {
                 result.values.insert(origin, plan);
-                if stages.contains_key(&origin) {
-                    result.constructors.insert(origin, CoreOp::QueryLimit);
+                if let Some(stage) = stages.get(&origin) {
+                    if let Some(prefix) = stage.prefix {
+                        result.limit_references.insert(prefix.template);
+                        result.limit_prefixes.insert(prefix.origin, prefix);
+                        result.applications.insert(
+                            origin,
+                            EmptyQueryApplication::Limit {
+                                reference: prefix.template,
+                                prefix: prefix.origin,
+                            },
+                        );
+                    } else {
+                        result.constructors.insert(origin, CoreOp::QueryLimit);
+                    }
                 }
             }
         }
@@ -157,8 +184,10 @@ impl EmptyQueries {
             });
             let exact_stage = scopes.parents[origin.0].is_some_and(|parent| {
                 let parent = ExprId(parent);
-                result.constructors.get(&parent) == Some(&CoreOp::QueryLimit)
-                    && stages.get(&parent) == Some(&origin)
+                result.values.contains_key(&parent)
+                    && stages
+                        .get(&parent)
+                        .is_some_and(|stage| stage.input == origin)
             });
             if !stored.contains(&origin) && !exact_terminal && !exact_stage {
                 result.rejected.insert(origin);
@@ -179,7 +208,7 @@ impl EmptyQueries {
                 result.rejected.insert(origin);
             }
         }
-        result.check_reference_uses(source, bindings, scopes, definitions);
+        result.check_reference_uses(source, bindings, scopes, definitions, &stored);
         result
     }
 
@@ -189,8 +218,9 @@ impl EmptyQueries {
         bindings: &captura::CapturaBindings,
         scopes: &evidence_scope::EvidenceScopes,
         definitions: &[&Definition],
+        monomorphic: &HashSet<ExprId>,
     ) {
-        if self.references.is_empty() {
+        if self.references.is_empty() && self.limit_references.is_empty() {
             return;
         }
         let stored: HashSet<_> = definitions
@@ -209,14 +239,40 @@ impl EmptyQueries {
             let origin = ExprId(index);
             let mut reference = origin;
             for _ in 0..32 {
-                if self.references.contains(&reference) {
+                let unary_reference = self.references.contains(&reference);
+                let limit_reference = self.limit_references.contains(&reference);
+                let limit_prefix = self.limit_prefixes.contains_key(&reference);
+                if unary_reference || limit_reference || limit_prefix {
                     self.reference_values.insert(origin);
                     let applied = scopes.parents[index].is_some_and(|parent| {
-                        self.applications.contains_key(&ExprId(parent))
-                            && matches!(&source.arena[parent].kind, ExprKind::Call(_, args)
-                                if args.first() == Some(&origin))
+                        if !matches!(&source.arena[parent].kind, ExprKind::Call(_, args)
+                            if args.first() == Some(&origin))
+                        {
+                            return false;
+                        }
+                        let parent = ExprId(parent);
+                        if limit_reference {
+                            return self
+                                .limit_prefixes
+                                .get(&parent)
+                                .is_some_and(|site| site.template == reference);
+                        }
+                        let Some(application) = self.applications.get(&parent) else {
+                            return false;
+                        };
+                        match application {
+                            EmptyQueryApplication::Limit { prefix, .. } => {
+                                limit_prefix && *prefix == reference
+                            }
+                            _ => unary_reference && application.reference().0 == reference,
+                        }
                     });
-                    if !stored.contains(&origin) && !applied {
+                    let stored = if limit_prefix { monomorphic } else { &stored };
+                    // Keep existing abstract and residual prefix lanes where
+                    // this proof happens to reuse their stamped values.
+                    let legacy = limit_reference && scopes.native_template(reference)
+                        || limit_prefix && scopes.native_prefix_site(reference).is_some();
+                    if !stored.contains(&origin) && !applied && !legacy {
                         self.rejected.insert(origin);
                     }
                     break;
@@ -238,6 +294,14 @@ impl EmptyQueries {
 
     pub(super) fn reference(&self, origin: ExprId) -> bool {
         self.references.contains(&origin)
+    }
+
+    pub(super) fn limit_reference(&self, origin: ExprId) -> bool {
+        self.limit_references.contains(&origin)
+    }
+
+    pub(super) fn limit_prefix(&self, origin: ExprId) -> Option<NativePrefixSite> {
+        self.limit_prefixes.get(&origin).copied()
     }
 
     pub(super) fn retains_reference(&self, origin: ExprId) -> bool {
@@ -274,7 +338,7 @@ fn trace(
     bindings: &captura::CapturaBindings,
     mut origin: ExprId,
     proved: &HashMap<ExprId, EmptyQueryPlan>,
-    stages: &HashMap<ExprId, ExprId>,
+    stages: &HashMap<ExprId, LimitStage>,
 ) -> Option<EmptyQueryPlan> {
     let mut limits = 0;
     // Each step follows one immutable source edge. A finite source graph
@@ -286,9 +350,9 @@ fn trace(
                 depth: plan.depth.checked_add(limits)?,
             });
         }
-        if let Some(input) = stages.get(&origin) {
+        if let Some(stage) = stages.get(&origin) {
             limits += 1;
-            origin = *input;
+            origin = stage.input;
         } else {
             origin = alias_input(source, bindings, origin)?;
         }
@@ -413,6 +477,67 @@ fn limit_input(ir: ExecutionIr<'_>, origin: ExprId) -> Option<ExprId> {
     .then_some(*child)
 }
 
+fn staged_limit(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<LimitStage> {
+    let node = source.node(origin);
+    let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &node.kind else {
+        return None;
+    };
+    let &[mut prefix, input] = args.as_slice() else {
+        return None;
+    };
+    let signature = &source.node(prefix).ty;
+    let Type::Fun(plan, output) = signature else {
+        return None;
+    };
+    if node.lift_mode.is_some()
+        || node.callee_type.is_some()
+        || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "@")
+        || !equivalent_type(plan, &source.node(input).ty)
+        || !equivalent_type(plan, output)
+        || !equivalent_type(output, &node.ty)
+        || node.table_schema != source.instance_schema(&node.ty)
+    {
+        return None;
+    }
+
+    for _ in 0..32 {
+        let candidate = source.node(prefix);
+        if let ExprKind::Load(symbol) = candidate.kind {
+            let value = bindings.immutable_value(symbol)?;
+            if !signature_instance_in(Some(source), &source.node(value).ty, &candidate.ty) {
+                return None;
+            }
+            prefix = value;
+            continue;
+        }
+        let checked = native_callable::checked_unary_core_reference(source, bindings, prefix)?;
+        let Type::Fun(before, after) = checked.output else {
+            return None;
+        };
+        return (checked.operation == CoreOp::QueryLimit
+            && *checked.input == Type::Prim(Prim::N)
+            && before.query_row().is_some()
+            && equivalent_type(before, after)
+            && signature_instance_in(Some(source), checked.output, signature))
+        .then_some(LimitStage {
+            input,
+            prefix: Some(NativePrefixSite {
+                origin: prefix,
+                template: checked.reference,
+                operation: CoreOp::QueryLimit,
+                bound: 0,
+                width: 1,
+                predicate: None,
+            }),
+        });
+    }
+    None
+}
+
 pub(super) fn constructor_kernel(
     ir: ExecutionIr<'_>,
     origin: ExprId,
@@ -499,7 +624,7 @@ resolved := @ run (query.limit 2n plan)
             .enumerate()
             .find_map(|(index, call)| match call.empty_query_application? {
                 EmptyQueryApplication::Run(reference, proof) => Some((index, reference, proof)),
-                EmptyQueryApplication::Source(_) => None,
+                EmptyQueryApplication::Source(_) | EmptyQueryApplication::Limit { .. } => None,
             })
             .unwrap();
         assert_eq!(proof.depth, 2);
@@ -513,6 +638,55 @@ resolved := @ run (query.limit 2n plan)
                 ..proof
             },
         ));
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
+    fn staged_empty_query_limit_requires_its_exact_prefix() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+<< query
+empty(unit:()):#.{id:z,cell:~a} := #[]
+!^ =>
+    limit := &query.limit
+    first := @ limit 2n
+    other := @ limit 4n
+    source := query.from (empty ())
+    ! print (df.schema (query.run (@ first source)))
+    ! print (df.schema (query.run (@ other source)))
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir)
+            .unwrap()
+            .expect("verified staged empty Limit");
+        let limits: Vec<_> = image
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, call)| match call.empty_query_application? {
+                EmptyQueryApplication::Limit { reference, prefix } => {
+                    Some((index, reference, prefix))
+                }
+                _ => None,
+            })
+            .collect();
+        let &[(call, reference, prefix), (_, other_reference, other_prefix)] = limits.as_slice()
+        else {
+            panic!("expected two certified Limit applications");
+        };
+        assert_eq!(reference, other_reference);
+        assert_ne!(prefix, other_prefix);
+        assert!(image.sites.iter().any(|call| matches!(call.callee,
+            Callee::NativePrefix(site) if site.origin == prefix && site.template == reference
+                && site.operation == CoreOp::QueryLimit && site.bound == 0 && site.width == 1)));
+        verify::module(ir, &image).unwrap();
+        image.sites[call].empty_query_application = Some(EmptyQueryApplication::Limit {
+            reference,
+            prefix: other_prefix,
+        });
         assert!(verify::module(ir, &image).is_err());
     }
 

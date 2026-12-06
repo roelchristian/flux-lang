@@ -724,7 +724,7 @@ impl EvidenceScopes {
     }
 
     pub(super) fn native_template(&self, origin: ExprId) -> bool {
-        self.native_templates.contains(&origin)
+        self.native_templates.contains(&origin) || self.empty_queries.limit_reference(origin)
     }
 
     pub(super) fn native_templates(&self) -> impl Iterator<Item = ExprId> + '_ {
@@ -746,7 +746,9 @@ impl EvidenceScopes {
     }
 
     pub(super) fn native_prefix_site(&self, origin: ExprId) -> Option<NativePrefixSite> {
-        self.native_prefixes.site(origin)
+        self.native_prefixes
+            .site(origin)
+            .or_else(|| self.empty_queries.limit_prefix(origin))
     }
 
     pub(super) fn native_prefix_return(&self, origin: ExprId, callee: Callee) -> Option<ExprId> {
