@@ -32,7 +32,7 @@ impl NativeCallableContract {
         signature: &Type,
         template: bool,
     ) -> Option<Self> {
-        Self::admit_contract(program, operation, signature, template, None)
+        Self::admit_contract(program, operation, signature, template, Default::default())
     }
 
     fn admit_contract(
@@ -40,7 +40,7 @@ impl NativeCallableContract {
         operation: CoreOp,
         signature: &Type,
         template: bool,
-        row_owner: Option<&Definition>,
+        rows: ResidualRowEvidence<'_>,
     ) -> Option<Self> {
         let spec = crate::builtins::for_operation(operation)?;
         // Formatting and static dense access require evidence at the direct source call.
@@ -76,9 +76,7 @@ impl NativeCallableContract {
         if contract.effect == Effect::Pure
             && contract.callbacks == CallbackBehavior::DeferredConstruction
         {
-            let residual = template
-                && operation.deferred_query()
-                && row_owner.is_some_and(|owner| residual_row_types(owner, &inputs, output));
+            let residual = template && operation.deferred_query() && rows.proves(&inputs, output);
             return ((residual
                 || passive_input(output, template)
                     && inputs.iter().all(|input| passive_input(input, template)))
@@ -100,7 +98,7 @@ impl NativeCallableContract {
                 _ => false,
             }
             && has_residual_row(signature)
-            && row_owner.is_some_and(|owner| residual_row_types(owner, &inputs, output));
+            && rows.proves(&inputs, output);
         let passive_signature = match operation {
             CoreOp::Flatten => Some(
                 super::super::kernel_call::tabular_transport::flatten_signature(inputs[0], output),
@@ -205,7 +203,14 @@ impl NativeCallableContract {
         schema: Option<&crate::hir::TableSchema>,
         template: bool,
     ) -> Option<Self> {
-        Self::reference_contract(program, operation, signature, schema, template, None)
+        Self::reference_contract(
+            program,
+            operation,
+            signature,
+            schema,
+            template,
+            Default::default(),
+        )
     }
 
     pub(super) fn reference_contract(
@@ -214,11 +219,15 @@ impl NativeCallableContract {
         signature: &Type,
         schema: Option<&crate::hir::TableSchema>,
         template: bool,
-        row_owner: Option<&Definition>,
+        rows: ResidualRowEvidence<'_>,
     ) -> Option<Self> {
-        let contract = Self::admit_contract(program, operation, signature, template, row_owner)?;
+        let contract = Self::admit_contract(program, operation, signature, template, rows)?;
         let layout = || program.and_then(|program| program.instance_schema(signature));
-        let residual = || template && row_owner.is_some() && has_residual_row(signature);
+        let residual = || {
+            template
+                && (rows.definition.is_some() || rows.lexical.is_some())
+                && has_residual_row(signature)
+        };
         let matches_layout = match contract {
             Self::DeferredConstructor if operation.deferred_query() => {
                 let expected = layout();

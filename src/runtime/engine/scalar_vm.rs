@@ -17,6 +17,7 @@ use crate::{
             ownership::{self, EntryOwner, Ingress, Region, RegionOwnership, StartupOwner},
             ActionBlock, ActionInstruction, Binding, Callee, Capture, ContextSite,
             ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg, ReturnSite,
+            TypeEvidenceKind,
         },
         CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
@@ -1544,11 +1545,29 @@ impl<'a> Machine<'a> {
                 remaining -= 1;
                 let frame = eval.frames.get(index).ok_or_else(invalid)?;
                 if frame.layout == layout {
-                    found = frame.evidence.owns_type(capture.owner, capture.variable);
-                    if found {
-                        let inherited = eval.type_at(&Type::Var(capture.variable), index);
-                        let prepared = eval.type_at(&Type::Var(capture.variable), env);
-                        found = crate::hir::executable::equivalent_type(&inherited, &prepared);
+                    let template = match capture.kind {
+                        TypeEvidenceKind::Type
+                            if frame.evidence.owns_type(capture.owner, capture.variable) =>
+                        {
+                            Some(Type::Var(capture.variable))
+                        }
+                        TypeEvidenceKind::Row if frame.evidence.owns_row(capture.variable) => {
+                            Some(Type::Record(crate::types::Row {
+                                fields: Vec::new(),
+                                tail: Some(capture.variable),
+                            }))
+                        }
+                        _ => None,
+                    };
+                    if let Some(template) = template {
+                        let inherited = eval.type_at(&template, index);
+                        let prepared = eval.type_at(&template, env);
+                        // A call can fit the same row again from its checked
+                        // result with a different order. The retained owner
+                        // still has to supply the concrete residual shape.
+                        found = (capture.kind == TypeEvidenceKind::Type
+                            || inherited.find_map(Type::variable_id).is_none())
+                            && crate::hir::executable::equivalent_type(&inherited, &prepared);
                     }
                     break;
                 }

@@ -33,6 +33,11 @@ impl FrameEvidence {
         }
     }
 
+    pub(super) fn owns_row(&self, variable: u32) -> bool {
+        self.instance()
+            .is_some_and(|instance| instance.rows.get(&variable).is_some())
+    }
+
     pub(super) fn owns_head(&self, owner: crate::hir::ExprId, head: u32) -> bool {
         match self {
             Self::Compact(descriptor, _) if descriptor.body == owner => self.head(head).is_some(),

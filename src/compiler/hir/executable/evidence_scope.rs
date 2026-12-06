@@ -1,20 +1,29 @@
-//! Lexical authority for ordinary type evidence, independently reconstructed
+//! Lexical authority for ordinary type and residual row evidence, reconstructed
 //! from the checked source tree. A body's own signature remains separate
 //! from the evidence retained by its actual enclosing callable activations.
 use super::*;
 use crate::types::{Class, Scheme};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum TypeEvidenceKind {
+    Type,
+    Row,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TypeEvidenceCapture {
     pub(crate) owner: ExprId,
     pub(crate) variable: u32,
+    pub(crate) kind: TypeEvidenceKind,
 }
 
 struct Scope {
     owner: ExprId,
     variables: Vec<u32>,
     scalar_classes: Vec<(u32, Class)>,
+    formal_types: BTreeSet<u32>,
+    rows: BTreeMap<u32, Option<BTreeSet<String>>>,
     parent: Option<usize>,
 }
 
@@ -29,13 +38,15 @@ pub(super) struct EvidenceScopes {
     active: Vec<Option<usize>>,
     introduced: Vec<Option<usize>>,
     scopes: Vec<Scope>,
+    used_rows: HashMap<ExprId, BTreeSet<u32>>,
     local_values: HashMap<ExprId, LocalValueTemplate>,
 }
 
 impl EvidenceScopes {
     pub(super) fn derive(source: &HirProgram, bindings: &captura::CapturaBindings) -> Option<Self> {
         let mut parents = vec![None; source.arena.len()];
-        let mut binders = vec![None; source.arena.len()];
+        let mut binders = Vec::new();
+        binders.resize_with(source.arena.len(), || None);
         let mut bind = |body: ExprId, declared: &Type, scheme: Option<&Scheme>, arity| {
             let slot = binders.get_mut(body.0)?;
             if slot.is_some() {
@@ -55,10 +66,22 @@ impl EvidenceScopes {
                         })
                         .collect()
                 });
+            let (formal_types, witnessed) = formal_type_evidence(declared, scheme, arity);
+            let rows = scheme
+                .into_iter()
+                .flat_map(|scheme| scheme.row_lacks.keys())
+                .map(|&id| (id, witnessed.get(&id).map(|excludes| (*excludes).clone())))
+                .collect();
             *slot = Some((
-                template_variables(declared),
+                Scope {
+                    owner: body,
+                    variables: template_variables(declared),
+                    scalar_classes,
+                    formal_types,
+                    rows,
+                    parent: None,
+                },
                 scheme.map(|scheme| scheme.vars.clone()),
-                scalar_classes,
             ));
             Some(())
         };
@@ -250,30 +273,20 @@ impl EvidenceScopes {
                 }
                 false
             };
-            let binder =
-                binders[index]
-                    .take()
-                    .and_then(|(variables, quantified, scalar_classes)| {
-                        let variables = variables
-                            .into_iter()
-                            .filter(|variable| {
-                                !inherited(*variable)
-                                    || quantified
-                                        .as_ref()
-                                        .is_some_and(|own| own.contains(variable))
-                            })
-                            .collect::<Vec<_>>();
-                        (!variables.is_empty()).then_some((variables, scalar_classes))
-                    });
+            let binder = binders[index].take().and_then(|(mut scope, quantified)| {
+                scope.variables.retain(|variable| {
+                    !inherited(*variable)
+                        || quantified
+                            .as_ref()
+                            .is_some_and(|own| own.contains(variable))
+                });
+                scope.parent = parent;
+                (!scope.variables.is_empty() || !scope.rows.is_empty()).then_some(scope)
+            });
             active[index] = match binder {
-                Some((variables, scalar_classes)) => {
+                Some(scope) => {
                     let id = scopes.len();
-                    scopes.push(Scope {
-                        owner: ExprId(index),
-                        variables,
-                        scalar_classes,
-                        parent,
-                    });
+                    scopes.push(scope);
                     introduced[index] = Some(id);
                     if let Some(closure) = parents[index].filter(|&parent| {
                         matches!(source.arena[parent].kind,
@@ -291,10 +304,60 @@ impl EvidenceScopes {
             active,
             introduced,
             scopes,
+            used_rows: HashMap::new(),
             local_values,
         };
+        result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
         Some(result)
+    }
+
+    fn record_row_uses(&mut self, source: &HirProgram) {
+        if !self
+            .scopes
+            .iter()
+            .any(|scope| scope.rows.values().any(Option::is_some))
+        {
+            return;
+        }
+        let callables = source.callable_descriptors();
+        for (index, node) in source.arena.iter().enumerate() {
+            let origin = ExprId(index);
+            let mut used = self.used_rows.remove(&origin).unwrap_or_default();
+            let declared = callables
+                .as_ref()
+                .and_then(|callables| callables.get(&origin))
+                .map(|def| &def.declared);
+            for ty in std::iter::once(&node.ty)
+                .chain(node.callee_type.as_ref())
+                .chain(declared)
+            {
+                ty.visit(|part| {
+                    if let Type::Record(row) = part {
+                        if let Some(id) = row
+                            .tail
+                            .filter(|&id| self.row_exclusions(origin, id).is_some())
+                        {
+                            used.insert(id);
+                        }
+                    }
+                });
+            }
+            if used.is_empty() {
+                continue;
+            }
+            if let Some(parent) = self.parents[index].map(ExprId) {
+                let carried: Vec<_> = used
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.row_scope(parent, id) == self.row_scope(origin, id))
+                    .collect();
+                if !carried.is_empty() {
+                    self.used_rows.entry(parent).or_default().extend(carried);
+                }
+            }
+            self.used_rows.insert(origin, used);
+        }
     }
 
     fn record_value_templates(
@@ -412,17 +475,37 @@ impl EvidenceScopes {
         false
     }
 
+    pub(super) fn formal_type(&self, body: ExprId, variable: u32) -> bool {
+        std::iter::successors(self.active[body.0], |&i| self.scopes[i].parent)
+            .map(|i| &self.scopes[i])
+            .find(|scope| scope.variables.contains(&variable))
+            .is_some_and(|scope| scope.formal_types.contains(&variable))
+    }
+
+    pub(super) fn row_exclusions(&self, body: ExprId, row: u32) -> Option<&BTreeSet<String>> {
+        let scope = self.row_scope(body, row)?;
+        self.scopes[scope].rows.get(&row)?.as_ref()
+    }
+
+    fn row_scope(&self, body: ExprId, row: u32) -> Option<usize> {
+        std::iter::successors(self.active[body.0], |&i| self.scopes[i].parent)
+            .find(|&i| self.scopes[i].rows.contains_key(&row))
+    }
+
     pub(super) fn inherited(
         &self,
         body: ExprId,
         callable: bool,
+        residual_rows: bool,
     ) -> Option<Vec<TypeEvidenceCapture>> {
         let mut seen = BTreeSet::new();
+        let mut seen_rows = BTreeSet::new();
         let mut current = *self.active.get(body.0)?;
         if callable {
             if let Some(index) = *self.introduced.get(body.0)? {
                 let scope = self.scopes.get(index)?;
                 seen.extend(scope.variables.iter().copied());
+                seen_rows.extend(scope.rows.keys().copied());
                 current = scope.parent;
             }
         }
@@ -434,12 +517,30 @@ impl EvidenceScopes {
                     captures.push(TypeEvidenceCapture {
                         owner: scope.owner,
                         variable,
+                        kind: TypeEvidenceKind::Type,
                     });
+                }
+            }
+            if residual_rows {
+                for (&variable, witnessed) in &scope.rows {
+                    if seen_rows.insert(variable)
+                        && witnessed.is_some()
+                        && self
+                            .used_rows
+                            .get(&body)
+                            .is_some_and(|rows| rows.contains(&variable))
+                    {
+                        captures.push(TypeEvidenceCapture {
+                            owner: scope.owner,
+                            variable,
+                            kind: TypeEvidenceKind::Row,
+                        });
+                    }
                 }
             }
             current = scope.parent;
         }
-        captures.sort_unstable_by_key(|capture| capture.variable);
+        captures.sort_unstable_by_key(|capture| (capture.variable, capture.kind));
         Some(captures)
     }
 }
@@ -569,6 +670,61 @@ factory(x:~a):z -> z | num ~a := =>
                 verify::module(ir, &changed).is_err(),
                 "accepted forged inheritance {alteration}"
             );
+        }
+    }
+
+    #[test]
+    fn inherited_residual_rows_require_the_exact_owner_and_capture_kind() {
+        let source = r#"<< query
+build(rows:#.{x:z, | ~r}):n -> n :=
+    \cap -> # (query.run (query.limit cap (query.from rows)))
+unrelated(rows:#.{x:z, | ~r}):n -> n := \cap -> cap
+!^ =>
+    ! print (@ (build #[.{x := 1z, extra := "a"}]) 1n)
+    ! print (@ (unrelated #[.{x := 1z, extra := "a"}]) 1n)
+"#;
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut owners = ir.program().groups.iter().flatten();
+        let owner = owners.next().unwrap();
+        let unrelated = owners.next().unwrap();
+        let variable = *owner.scheme.row_lacks.keys().next().unwrap();
+        let admit = || lower::actions_with_seeded_choices(ir).expect("residual evidence lowers");
+        let image = admit();
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let (index, function) = image
+            .functions
+            .iter()
+            .enumerate()
+            .find(|(_, function)| function.origin == Origin::Anonymous(owner.body))
+            .unwrap();
+        assert!(
+            function.variables.is_empty(),
+            "no residual in the returned callable signature"
+        );
+        assert_eq!(
+            function.inherited.as_ref(),
+            &[TypeEvidenceCapture {
+                owner: owner.body,
+                variable,
+                kind: TypeEvidenceKind::Row
+            }]
+        );
+        assert!(image.functions.iter().any(|function| {
+            function.origin == Origin::Anonymous(unrelated.body) && function.inherited.is_empty()
+        }));
+        for alteration in 0..4 {
+            let mut image = admit();
+            let inherited = &mut image.functions[index].inherited;
+            match alteration {
+                0 => inherited[0].kind = TypeEvidenceKind::Type,
+                1 => inherited[0].variable = u32::MAX,
+                2 => inherited[0].owner = unrelated.body,
+                3 => *inherited = Box::new([]),
+                _ => unreachable!(),
+            }
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         }
     }
 }
