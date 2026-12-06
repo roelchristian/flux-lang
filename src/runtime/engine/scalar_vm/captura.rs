@@ -57,6 +57,49 @@ pub(super) fn checked_user_callable(
     Ok((function, u16::try_from(bound).map_err(|_| invalid())?))
 }
 
+/// A startup template retains the declared type. A verified read supplies a
+/// concrete instance before the value can enter a native application.
+pub(super) fn instantiate_native_reference(
+    eval: &Eval<'_>,
+    source: ExprId,
+    env: usize,
+    value: V,
+    span: Span,
+) -> R<V> {
+    use crate::hir::executable::{signature_instance_in, NativeCallableContract};
+
+    let V::Fun(fun) = &value else {
+        return Ok(value);
+    };
+    let Function::Core(operation, declared, None) = &fun.code else {
+        return Ok(value);
+    };
+    if fun.bound.is_some()
+        || declared.find_map(Type::variable_id).is_none()
+        || NativeCallableContract::admit(*operation, declared, true).is_none()
+    {
+        return Ok(value);
+    }
+    let instance = eval.type_at(&eval.p.node(source).ty, env);
+    if instance.find_map(Type::variable_id).is_some() {
+        return Ok(value);
+    }
+    if fun.instance.as_ref().is_some_and(|existing| {
+        !crate::hir::executable::equivalent_type(existing, declared)
+            && !crate::hir::executable::equivalent_type(existing, &instance)
+    }) || !signature_instance_in(None, declared, &instance)
+        || NativeCallableContract::admit(*operation, &instance, false).is_none()
+    {
+        return Err(invariant(
+            span,
+            "invalid instance of a native callable template",
+        ));
+    }
+    Ok(crate::hir_eval::function(Function::Core(
+        *operation, instance, None,
+    )))
+}
+
 /// A native value call uses the same complete contract for a direct dynamic
 /// application and for a native-demand callback. Neither a matching runtime
 /// tag nor a partial prefix grants permission to invoke authored code.
@@ -578,7 +621,13 @@ impl Machine<'_> {
             ),
             Capture::Reify { dest, symbol } => (
                 dest,
-                eval.snapshot_named_reference(eval.load_at(env, source, symbol, span)?),
+                eval.snapshot_named_reference(instantiate_native_reference(
+                    eval,
+                    source,
+                    env,
+                    eval.load_at(env, source, symbol, span)?,
+                    span,
+                )?),
                 Event::VmNamedReification,
             ),
             Capture::NominalMap {

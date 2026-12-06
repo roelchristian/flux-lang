@@ -132,6 +132,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[(1, t, 1b)]\n[(u, 2, 0b)]\n[(1, x, 1b) (1, y, 1b) (2, x, 1b) (2, y, 1b)]\n[[2 3] [3 4]]\n[[hi there]]\n?1 [b a]\n[2 4]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/polymorphic-startup.flx"),
+                0,
+                "[(1, a, 1b) (2, a, 1b)]\n[(a, 4, 0b)]\n[[1 2] [2 3]]\n[[a b]]\nok\n8\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
