@@ -67,6 +67,7 @@ mod join_demand;
 mod map_demand;
 mod multi_input_demand;
 mod pairwise_demand;
+mod partial_context_demand;
 mod record_update_demand;
 mod seeded;
 mod seq_bind_demand;
@@ -259,6 +260,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Map(_)
                     | Callee::Sort(_)
                     | Callee::WindowMap(_)
+                    | Callee::PartialContext(_)
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
                     | Callee::AxisReduction(_)
@@ -1748,6 +1750,7 @@ impl<'a> Machine<'a> {
                             Callee::Map(_) => "sequence_map",
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
+                            Callee::PartialContext(_) => "partial_context",
                             Callee::Pairwise(_) => "array_pairwise",
                             Callee::CellMap(_) => "array_cell_map",
                             Callee::AxisReduction(_) => "array_axis_reduction",
@@ -2175,6 +2178,10 @@ impl<'a> Machine<'a> {
                         Callee::DerivedContraction(site) => {
                             scope.builtin = true;
                             self.derived_contraction_operation(eval, at, site, args, dest, span)?;
+                        }
+                        Callee::PartialContext(site) => {
+                            scope.builtin = true;
+                            self.partial_context_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::WindowMap(site) => {
                             scope.builtin = true;

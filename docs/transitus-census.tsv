@@ -2,6 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	partial-context-owned	mixed	Verified Optional and Result operations select at most one callback and retain the original container until checked return.	src/runtime/engine/scalar_vm/partial_context_demand.rs	fn partial_context_operation(
 policy	context-values-owned	mixed	Checked callback-free Optional, Result and sequence operations preserve carrier types, failure values and collection work through the shared runtime.	src/compiler/hir/kernel_call.rs	fn context_value_signature(
 policy	collection-template-owned	mixed	Strict and complete callable images verify passive collection kernel signatures against lexical type variables and recheck each instantiated carrier signature before entry.	src/compiler/hir/kernel_call.rs	fn admit_collection_template(
 policy	sequence-product-owned	mixed	Source-bound callback-free counted products and entry generation check tuple field types before the shared runtime applies cardinality, allocation, and work limits.	src/compiler/hir/validate/mod.rs	fn checked_sequence_product_signature(
@@ -133,6 +134,7 @@ operation.CoreOp	actio-context	ActionBind ActionBindOptional ActionBindResult Ac
 operation.CoreOp	actio-context-leaf	IoPrint IoRead
 operation.CoreOp	action-form	ArrayForm
 operation.CoreOp	staged-window-map-owned	PrefixWindowMap SequenceBlockMap SequenceWindowMap SuffixWindowMap
+operation.CoreOp	partial-context-owned	OptOrElse OptFilter OptFold OptBind ResBind ResBimap
 operation.CoreOp	context-values-owned	OptCollect OptGuard OptJoin OptResult OptZip ResCollect ResJoin ResPartition SeqCollect SeqJoin SequencePure
 operation.CoreOp	core-gap	ActOptApply ActOptBind ActOptCollect ActOptFromInner ActOptLift ActOptMap ActOptPure
 operation.CoreOp	core-gap	ActOptRecover ActOptTraverse ActOptUnwrap ActOptWrap ActResApply ActResBind ActResCollect
@@ -175,15 +177,15 @@ operation.CoreOp	core-gap	MathCeil MathChoose MathCos MathCosh MathDeg MathDivis
 operation.CoreOp	core-gap	MathFact MathFactor MathFib MathFloor MathFrac MathGamma MathGcd MathHypot MathIsqrt MathLcm
 operation.CoreOp	core-gap	MathLgamma MathLn MathLog MathLog10 MathLog1p MathModPow MathPerm MathPi MathPow MathPrime MathRad
 operation.CoreOp	core-gap	MathRecip MathRoot MathRound MathSign MathSin MathSinh MathTan MathTanh MathTau MathTrunc Max Mean
-operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp OptBind OptFilter
-operation.CoreOp	core-gap	OptFold OptLift2 OptOrElse
+operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton OptAp
+operation.CoreOp	core-gap	OptLift2
 operation.CoreOp	core-gap	Percentile PolyAdd PolyDegree PolyDeriv PolyEval PolyInteg PolyMul PolySub
 operation.CoreOp	core-gap	Quantize QueryAggregate QueryAnti
 operation.CoreOp	core-gap	QueryJoin QueryLeft QuerySemi
 operation.CoreOp	core-gap	Reduce RegMultiple RegOls RegOlsWith RegSimple RegWls
 operation.CoreOp	record-replacement	RecDrop RecGet RecMerge RecPath RecPreview RecSet RecThen
 operation.CoreOp	record-update-owned	RecOver RecOverSome
-operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResBimap ResBind ResLift2
+operation.CoreOp	core-gap	RenderFormat RenderScalar ResAp ResLift2
 operation.CoreOp	core-gap	ResultFailure RngBootstrap
 operation.CoreOp	core-gap	RngDerive RngIndices RngPerm RngPick RngReal RngSample RngSamples RngSeed RngShuffle RngUint RxFind
 operation.CoreOp	core-gap	SeqAp SeqLift2 SeqTraverse
@@ -292,6 +294,7 @@ image.Callee	query-owned	Query
 image.Callee	traversal-owned	Traversal
 image.Callee	map-owned	Map
 image.Callee	dense-derived-contraction-owned	DerivedContraction
+image.Callee	partial-context-owned	PartialContext
 image.Callee	staged-window-map-owned	WindowMap
 image.Callee	dense-axis-reduction-owned	AxisReduction
 image.Callee	dense-cell-map-owned	CellMap
@@ -342,8 +345,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

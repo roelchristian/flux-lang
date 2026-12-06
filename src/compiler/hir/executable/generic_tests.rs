@@ -1753,3 +1753,11 @@ fn passive_contexts_reject_forged_error_and_product_carriers() {
         &flat,
     ));
 }
+
+#[test]
+fn partial_contexts_select_one_callback_and_preserve_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/partial-contexts.flx"),
+        b"(?1 9, ?1 2)\n(?1 3, ?0, ?0)\n(0, 5)\n(?1 2, ?0)\n(ok 5, err failure)\n(ok 5, err marked failure)\n",
+    );
+}

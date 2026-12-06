@@ -2206,3 +2206,37 @@ fn sequence_products_preserve_length_and_cardinality_faults() {
         assert_eq!(v["reference_eval_entries"], 0);
     }
 }
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
+fn partial_contexts_skip_unselected_failure_and_stop_on_selected_fault() {
+    for (operand, status, entered, published) in [("(?1 7z)", 0, 0, 1), ("none", 1, 1, 0)] {
+        let source = format!(
+            "<< opt\nnone : ?z := ?0\nfallback(u:()):?z := ?1 (// 1z 0z)\n!^ =>\n    ! print (opt.or_else &fallback {operand})\n"
+        );
+        let dir = TempDir::with_script("partial-context-audit", "main.flx", &source);
+        let run = |backend: &str, mode: &str| {
+            let proof = dir.join(format!("{backend}.jsonl"));
+            let result = flux()
+                .current_dir(dir.path())
+                .args(["--backend", backend, "main.flx"])
+                .env("FLUX_BACKEND_AUDIT", &proof)
+                .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status));
+            let mut rows = read(&proof);
+            assert_eq!(rows.len(), 1);
+            (result, rows.pop().unwrap())
+        };
+        let (hir, h) = run("hir", "observe");
+        let (vm, v) = run("vm", "strict");
+        assert_eq!(hir.stderr, vm.stderr);
+        assert_eq!(hir.stdout, vm.stdout);
+        assert_eq!(h["logical_charges"], v["logical_charges"]);
+        assert_eq!(v["reference_eval_entries"], 0);
+        assert_eq!(v["paths"]["partial_context_callback_entered"], entered);
+        assert_eq!(v["paths"]["partial_context_callback_returned"], 0);
+        assert_eq!(v["paths"]["partial_context_published"], published);
+    }
+}

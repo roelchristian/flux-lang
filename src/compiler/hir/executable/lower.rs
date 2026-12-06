@@ -1236,6 +1236,16 @@ impl<'a> Lower<'a> {
                         )?)
                     }
                     Target::Builtin(
+                        CoreOp::OptOrElse
+                        | CoreOp::OptFilter
+                        | CoreOp::OptFold
+                        | CoreOp::OptBind
+                        | CoreOp::ResBind
+                        | CoreOp::ResBimap,
+                    ) if self.strict_action_claims || self.image.complete_callables => {
+                        Callee::PartialContext(PartialContextSite::admit(self.source, id)?)
+                    }
+                    Target::Builtin(
                         CoreOp::SequenceWindowMap
                         | CoreOp::SequenceBlockMap
                         | CoreOp::PrefixWindowMap
@@ -2030,6 +2040,8 @@ impl<'a> Lower<'a> {
                     && MapSite::admit_with_witness(self.source, body, self.strict_action_claims)
                         .is_some()
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && PartialContextSite::admit(self.source, body).is_some()
                 || self.strict_action_claims && WindowMapSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && JoinSite::admit(self.source, body).is_some()

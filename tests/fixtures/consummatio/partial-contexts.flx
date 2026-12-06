@@ -1,0 +1,21 @@
+<< opt
+<< res
+
+fallback(u:()):?z := ?1 9z
+zero(u:()):z := 0z
+positive(x:z):b := > x 0z
+increment(x:z):z := + x 1z
+maybe(x:z):?z := ?1 (increment x)
+succeed(x:z):z^s := ^1 (increment x)
+mark(x:s):s := + "marked " x
+none : ?z := ?0
+good : z^s := ^1 4z
+bad : z^s := ^0 "failure"
+
+!^ =>
+    ! print (opt.or_else &fallback none, opt.or_else &fallback (?1 2z))
+    ! print (opt.filter &positive (?1 3z), opt.filter &positive (?1 -3z), opt.filter &positive none)
+    ! print (opt.fold &zero &increment none, opt.fold &zero &increment (?1 4z))
+    ! print (@>> &maybe (?1 1z), @>> &maybe none)
+    ! print (@>> &succeed good, @>> &succeed bad)
+    ! print (res.bimap &increment &mark good, res.bimap &increment &mark bad)
