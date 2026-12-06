@@ -1,0 +1,17 @@
+<< df
+empty:#.{note:s,id:z} := #[]
+grow(rows:#.{id:z, | ~r}):#.{id:z,shallow:?~a,nested:?(?~b),twin:?(?~b), | ~r} :=
+    df.extend .{twin := [], shallow := [], nested := []} rows
+defer(marker:?~unused, rows:#.{id:z, | ~r}):() -> #.{id:z,column:?(?~a), | ~r} :=
+    \unit -> df.extend .{column := []} rows
+saved := grow empty
+alias := saved
+typed:#.{note:s,id:z,shallow:?z,nested:?(?s),twin:?(?s)} := grow empty
+retained := defer ?0 empty
+!^ =>
+    ! print "before"
+    ! print (df.schema alias, .missing (df.describe alias), # alias)
+    ! print (df.schema typed, # typed)
+    made := @ retained ()
+    ! print (@ &df.schema made, .mean (@ &df.describe made), @ & # made)
+    ! print made

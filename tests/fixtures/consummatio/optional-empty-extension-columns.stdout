@@ -1,0 +1,5 @@
+before
+([(note, s) (id, z) (twin, ??~t2) (shallow, ?~t1) (nested, ??~t2)], [0 0 0 0 0], 0)
+([(note, s) (id, z) (twin, ??s) (shallow, ?z) (nested, ??s)], 0)
+([(note, s) (id, z) (column, ??~t11)], [?0 ?0 ?0], 0)
+#[]
