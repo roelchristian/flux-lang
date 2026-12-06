@@ -1,0 +1,9 @@
+deferred layouts
+([(memo, s) (id, z) (column, ~t6)], [0 0 0], 0)
+#[]
+([(id, z) (active, b) (new, ~t13) (again, ~t13) (another, ~t14)], 0)
+source
+apply
+([(memo, s) (id, z) (new, ~t13) (again, ~t13) (another, ~t14)], [0 0 0 0 0], 0)
+([(memo, s) (id, z) (column, ?n)], #[])
+done

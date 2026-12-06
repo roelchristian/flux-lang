@@ -4186,6 +4186,38 @@ fn empty_table_materializers_preserve_named_and_positional_layouts() {
 }
 
 #[test]
+fn selected_table_operands_preserve_layouts_and_direct_rendering() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/selected-table-operands.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/selected-table-operands.stdout"),
+    );
+}
+
+#[test]
+fn returned_empty_extensions_preserve_deferred_layouts_and_direct_rendering() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/returned-empty-extensions.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/returned-empty-extensions.stdout"),
+    );
+}
+
+#[test]
+fn selected_table_producers_preserve_extent_and_argument_fault_order() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/selected-table-extent-fault.flx"),
+        b"before\n([(note, s) (item, ?~t6) (mark, ?n)], [0 1 0], 1)\nselected\n",
+        "record columns have unequal lengths",
+    );
+    compare_instance_failure(
+        include_str!(
+            "../../../../tests/fixtures/consummatio/returned-extension-selected-fault.flx"
+        ),
+        b"before\nsource\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn symbolic_query_plans_preserve_layouts_through_limits_and_references() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/symbolic-query-plans.flx"),
