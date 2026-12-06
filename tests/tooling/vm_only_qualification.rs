@@ -1170,6 +1170,12 @@ fn vm_only_qualification_preserves_absent_table_fault_order() {
         b"",
         "VM backend cannot own",
     );
+    assert_vm_only_fault(
+        "vm-only-absent-table-operand",
+        include_str!("../fixtures/consummatio/unowned-absent-table-operand.flx"),
+        b"",
+        "VM backend cannot own",
+    );
 }
 
 #[test]

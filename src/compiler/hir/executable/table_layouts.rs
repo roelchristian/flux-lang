@@ -150,9 +150,11 @@ impl TableLayouts {
             }
             if !bindings_with_values.contains(&origin)
                 && scopes.parents[origin.0].is_some_and(|parent| {
-                    !passive_observation(source, bindings, ExprId(parent), origin, kind)
-                        && !(kind == TableValueKind::Empty
-                            && empty_query::admits_source(ir, ExprId(parent), origin))
+                    let parent = ExprId(parent);
+                    let allowed = passive_observation(source, bindings, parent, origin, kind)
+                        || kind == TableValueKind::Empty
+                            && empty_query::admits_source(ir, parent, origin);
+                    !allowed
                 })
             {
                 result.rejected.insert(origin);
