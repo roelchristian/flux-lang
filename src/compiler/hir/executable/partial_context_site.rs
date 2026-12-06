@@ -46,58 +46,66 @@ impl PartialContextSite {
         {
             return None;
         }
-        let callback_matches =
-            |id: ExprId, from: &Type, to: &Type| unary_matches(&source.node(id).ty, from, to);
+        let mut inputs = [call.result(); 3];
+        let inputs = &mut inputs[..site.arity()];
+        for (input, id) in inputs.iter_mut().zip(call.operands()) {
+            *input = &source.node(*id).ty;
+        }
+        Self::checked_signature(site.operation, inputs, call.result()).then_some(site)
+    }
+
+    pub(super) fn checked_signature(operation: CoreOp, inputs: &[&Type], result: &Type) -> bool {
         let unit = Type::Prim(Prim::Unit);
-        let source_ty = &source.node(*call.operands().last()?).ty;
-        let result = call.result();
-        let valid = match (site.operation, call.operands(), source_ty, result) {
-            (CoreOp::OptOrElse, [fallback, _], Type::Optional(_), Type::Optional(_)) => {
-                equivalent_type(source_ty, result) && callback_matches(*fallback, &unit, result)
+        match (operation, inputs, result) {
+            (CoreOp::OptOrElse, [fallback, source @ Type::Optional(_)], Type::Optional(_)) => {
+                equivalent_type(source, result) && unary_matches(fallback, &unit, result)
             }
-            (CoreOp::OptFilter, [predicate, _], Type::Optional(item), Type::Optional(_)) => {
-                equivalent_type(source_ty, result)
-                    && callback_matches(*predicate, item, &Type::Prim(Prim::B))
+            (CoreOp::OptFilter, [predicate, source @ Type::Optional(item)], Type::Optional(_)) => {
+                equivalent_type(source, result)
+                    && unary_matches(predicate, item, &Type::Prim(Prim::B))
             }
-            (CoreOp::OptFold, [absent, present, _], Type::Optional(item), _) => {
-                callback_matches(*absent, &unit, result) && callback_matches(*present, item, result)
+            (CoreOp::OptFold, [absent, present, Type::Optional(item)], _) => {
+                unary_matches(absent, &unit, result) && unary_matches(present, item, result)
             }
-            (CoreOp::OptBind, [callback, _], Type::Optional(item), Type::Optional(_)) => {
-                callback_matches(*callback, item, result)
+            (CoreOp::OptBind, [callback, Type::Optional(item)], Type::Optional(_)) => {
+                unary_matches(callback, item, result)
             }
-            (CoreOp::ResBind, [callback, _], Type::Result(item, err), Type::Result(_, out_err)) => {
-                equivalent_type(err, out_err) && callback_matches(*callback, item, result)
+            (CoreOp::ResBind, [callback, Type::Result(item, err)], Type::Result(_, out_err)) => {
+                equivalent_type(err, out_err) && unary_matches(callback, item, result)
             }
-            (CoreOp::ResBimap, [ok, err, _], Type::Result(a, b), Type::Result(c, d)) => {
-                callback_matches(*ok, a, c) && callback_matches(*err, b, d)
-            }
-            (CoreOp::OptAp, [function, _], Type::Optional(item), Type::Optional(out)) => {
-                matches!(&source.node(*function).ty, Type::Optional(callback)
-                    if unary_matches(callback, item, out))
-            }
-            (CoreOp::ResAp, [function, _], Type::Result(item, err), Type::Result(out, out_err)) => {
-                equivalent_type(err, out_err)
-                    && matches!(&source.node(*function).ty, Type::Result(callback, callback_err)
-                        if equivalent_type(callback_err, err) && unary_matches(callback, item, out))
-            }
-            (CoreOp::OptLift2, [callback, left, _], Type::Optional(right), Type::Optional(out)) => {
-                matches!(&source.node(*left).ty, Type::Optional(first)
-                    if binary_matches(&source.node(*callback).ty, first, right, out))
+            (CoreOp::ResBimap, [ok, err, Type::Result(a, b)], Type::Result(c, d)) => {
+                unary_matches(ok, a, c) && unary_matches(err, b, d)
             }
             (
-                CoreOp::ResLift2,
-                [callback, left, _],
-                Type::Result(right, err),
+                CoreOp::OptAp,
+                [Type::Optional(callback), Type::Optional(item)],
+                Type::Optional(out),
+            ) => unary_matches(callback, item, out),
+            (
+                CoreOp::ResAp,
+                [Type::Result(callback, callback_err), Type::Result(item, err)],
                 Type::Result(out, out_err),
             ) => {
                 equivalent_type(err, out_err)
-                    && matches!(&source.node(*left).ty, Type::Result(first, left_err)
-                        if equivalent_type(left_err, err)
-                            && binary_matches(&source.node(*callback).ty, first, right, out))
+                    && equivalent_type(callback_err, err)
+                    && unary_matches(callback, item, out)
+            }
+            (
+                CoreOp::OptLift2,
+                [callback, Type::Optional(first), Type::Optional(right)],
+                Type::Optional(out),
+            ) => binary_matches(callback, first, right, out),
+            (
+                CoreOp::ResLift2,
+                [callback, Type::Result(first, left_err), Type::Result(right, err)],
+                Type::Result(out, out_err),
+            ) => {
+                equivalent_type(err, out_err)
+                    && equivalent_type(left_err, err)
+                    && binary_matches(callback, first, right, out)
             }
             _ => false,
-        };
-        valid.then_some(site)
+        }
     }
 }
 

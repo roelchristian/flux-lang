@@ -14,22 +14,22 @@ impl SeqBindSite {
         let [callback, collection] = call.operands() else {
             return None;
         };
-        let (Type::Fun(input, mapped), Type::Seq(item), Type::Seq(output)) = (
-            &source.node(*callback).ty,
-            &source.node(*collection).ty,
-            call.result(),
-        ) else {
-            return None;
-        };
-        let Type::Seq(mapped) = mapped.as_ref() else {
-            return None;
-        };
         (call.operation() == CoreOp::SeqBind
             && call.lift().is_none()
             && source.node(origin).callee_type.is_none()
-            && equivalent_type(input, item)
-            && equivalent_type(mapped, output))
+            && Self::checked_signature(
+                &source.node(*callback).ty,
+                &source.node(*collection).ty,
+                call.result(),
+            ))
         .then_some(Self { origin })
+    }
+
+    pub(super) fn checked_signature(callback: &Type, source: &Type, result: &Type) -> bool {
+        matches!((callback, source, result),
+            (Type::Fun(input, mapped), Type::Seq(item), Type::Seq(output))
+                if matches!(mapped.as_ref(), Type::Seq(mapped)
+                    if equivalent_type(input, item) && equivalent_type(mapped, output)))
     }
 }
 

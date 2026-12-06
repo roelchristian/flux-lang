@@ -19,35 +19,39 @@ impl SequenceApplicativeSite {
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
-        let ty = |id| &source.node(id).ty;
-        if call.lift().is_some()
+        let site = Self {
+            origin,
+            operation: call.operation(),
+        };
+        if call.operands().len() != site.arity()
+            || call.lift().is_some()
             || source.node(origin).callee_type.is_some()
             || !call.source_operation_matches(ir)
         {
             return None;
         }
-        let Type::Seq(output) = call.result() else {
-            return None;
+        let mut inputs = [call.result(); 3];
+        let inputs = &mut inputs[..site.arity()];
+        for (input, id) in inputs.iter_mut().zip(call.operands()) {
+            *input = &source.node(*id).ty;
+        }
+        Self::checked_signature(site.operation, inputs, call.result()).then_some(site)
+    }
+
+    pub(super) fn checked_signature(operation: CoreOp, inputs: &[&Type], result: &Type) -> bool {
+        let Type::Seq(output) = result else {
+            return false;
         };
         let unary = |callback: &Type, input: &Type| {
             matches!(callback, Type::Fun(from, to)
             if equivalent_type(from, input) && equivalent_type(to, output))
         };
-        let valid = match (call.operation(), call.operands()) {
-            (CoreOp::SeqAp, [functions, source]) => {
-                matches!((ty(*functions), ty(*source)), (Type::Seq(callback), Type::Seq(item))
-                    if unary(callback, item))
-            }
-            (CoreOp::SeqLift2, [callback, left, right]) => {
-                matches!((ty(*callback), ty(*left), ty(*right)),
-                    (Type::Fun(from, to), Type::Seq(a), Type::Seq(b))
-                    if equivalent_type(from, a) && unary(to, b))
+        match (operation, inputs) {
+            (CoreOp::SeqAp, [Type::Seq(callback), Type::Seq(item)]) => unary(callback, item),
+            (CoreOp::SeqLift2, [Type::Fun(from, to), Type::Seq(a), Type::Seq(b)]) => {
+                equivalent_type(from, a) && unary(to, b)
             }
             _ => false,
-        };
-        valid.then_some(Self {
-            origin,
-            operation: call.operation(),
-        })
+        }
     }
 }
