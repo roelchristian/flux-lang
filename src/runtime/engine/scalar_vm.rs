@@ -85,6 +85,7 @@ mod staged_packed;
 mod staged_tuple;
 mod startup_range_form;
 mod stream_demand;
+mod structural_fold_demand;
 mod table_reshape_demand;
 mod table_select_demand;
 mod traversal_demand;
@@ -269,6 +270,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::Map(_)
                     | Callee::NominalMethod(_)
                     | Callee::NominalStructure(_)
+                    | Callee::StructuralFold(_)
                     | Callee::WitnessedContext(_)
                     | Callee::Sort(_)
                     | Callee::WindowMap(_)
@@ -1603,7 +1605,6 @@ impl<'a> Machine<'a> {
         own: bool,
         span: Span,
     ) -> R<()> {
-        use super::evidence::ContextualMethod;
         let info = &self.image.code.functions[function.0 as usize];
         let invalid = || {
             invariant(
@@ -1638,39 +1639,13 @@ impl<'a> Machine<'a> {
                         );
                         let captured = eval.type_at(&template, index);
                         let prepared = eval.type_at(&template, env);
-                        if capture.capability.is_none() {
-                            found = !matches!(prepared, Type::ApplyCtor(..))
-                                && crate::hir::executable::equivalent_type(&captured, &prepared);
-                            break;
-                        }
-                        let method = eval.contextual_method(CoreOp::Map, capture.head, env);
-                        let supported = match method {
-                            Some(ContextualMethod::Native(
-                                CoreOp::Map | CoreOp::OptMap | CoreOp::ResMap | CoreOp::ActionMap,
-                            )) => true,
-                            Some(ContextualMethod::Native(
-                                CoreOp::ActOptMap | CoreOp::ActResMap,
-                            )) => self.image.code.generic_calls(),
-                            Some(ContextualMethod::Source(method))
-                                if self.image.code.generic_calls() =>
-                            {
-                                use crate::core::operation::ContextMethod;
-                                prepared.nominal_parts().is_some_and(|(owner, args)| {
-                                    eval.p
-                                        .nominal_payload_positions
-                                        .get(owner)
-                                        .is_some_and(|position| *position < args.len())
-                                        && eval
-                                            .p
-                                            .contextual_methods
-                                            .get(&(owner.clone(), ContextMethod::Map))
-                                            == Some(&method)
-                                })
-                            }
-                            _ => false,
-                        };
-                        found = supported
-                            && crate::hir::executable::equivalent_type(&captured, &prepared);
+                        found = !matches!(prepared, Type::ApplyCtor(..))
+                            && crate::hir::executable::equivalent_type(&captured, &prepared)
+                            && capture.capabilities.iter().all(|capability| {
+                                context_calls::supports_constructor_capability(
+                                    eval.p, &prepared, capability,
+                                )
+                            });
                     }
                     break;
                 }
@@ -1790,6 +1765,7 @@ impl<'a> Machine<'a> {
                             Callee::NominalMethod(_) | Callee::NominalStructure(_) => {
                                 "authored_contextual"
                             }
+                            Callee::StructuralFold(_) => "structural_fold",
                             Callee::WitnessedContext(_) => "witnessed_contextual",
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
@@ -2234,6 +2210,9 @@ impl<'a> Machine<'a> {
                         }
                         Callee::NominalStructure(site) => {
                             self.authored_structure_call(eval, (at, dest), site, args, mark, span)?;
+                        }
+                        Callee::StructuralFold(site) => {
+                            self.structural_fold_call(eval, (at, dest), site, args, mark, span)?;
                         }
                         Callee::WitnessedContext(site) => {
                             self.witnessed_context_call(eval, (at, dest), site, args, mark, span)?;

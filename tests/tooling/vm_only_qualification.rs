@@ -275,6 +275,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/nominal-structure-references.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/polymorphic-structures.flx"),
+                0,
+                include_str!("../fixtures/consummatio/polymorphic-structures.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/ordered-authored.flx"),
+                0,
+                include_str!("../fixtures/consummatio/ordered-authored.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/witnessed-traversal.flx"),
                 0,
                 include_str!("../fixtures/consummatio/witnessed-traversal.stdout"),

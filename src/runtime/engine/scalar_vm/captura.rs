@@ -268,7 +268,7 @@ pub(super) enum CoreDemand {
     Collection(CollectionReference),
 }
 
-fn nominal_structure_args(
+pub(super) fn nominal_structure_args(
     args: CallArgs<V>,
     inputs: CallArgs<Type>,
     identity_item: Option<Type>,
@@ -445,6 +445,16 @@ impl Machine<'_> {
                             Some(_memory),
                             span,
                         ),
+                    CollectionReference::StructuralFold => {
+                        let step = super::structural_fold_demand::prepare(
+                            eval,
+                            (CallArgs::Owned(values), CallArgs::Owned(types)),
+                            output,
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::StructuralFold, step))
+                    }
                     CollectionReference::Spectral => {
                         let step = super::spectral_demand::prepare_spectral(
                             eval,
@@ -1150,10 +1160,10 @@ impl Machine<'_> {
     ) -> R<()> {
         let invalid = || invariant(span, "invalid verified nominal structural call");
         let node = eval.p.node(site.origin);
-        let ExprKind::Call(Target::Builtin(operation), operands) = &node.kind else {
+        let ExprKind::Call(target, operands) = &node.kind else {
             return Err(invalid());
         };
-        if *operation != site.operation || operands.len() != args.len() || node.span != span {
+        if operands.len() != args.len() || node.span != span {
             return Err(invalid());
         }
         let inputs = CallArgs::from_exact(
@@ -1162,8 +1172,32 @@ impl Machine<'_> {
                 .map(|id| eval.type_at(&eval.p.node(*id).ty, self.active.env)),
         );
         let output = eval.type_at(&node.ty, self.active.env);
+        let operation = match (target, site.effect_head) {
+            (Target::Builtin(operation), None) if *operation == site.operation => *operation,
+            (Target::OrderedContext(operation, owner), None)
+                if *operation == site.operation
+                    && eval.ordered_effect_owner(*operation, &output) == Some(owner) =>
+            {
+                *operation
+            }
+            (Target::Contextual(operation, head), Some(expected))
+                if *operation == site.operation && *head == expected =>
+            {
+                use super::super::evidence::ContextualMethod;
+                match eval.contextual_method(*operation, *head, self.active.env) {
+                    Some(ContextualMethod::Native(selected)) => selected,
+                    Some(ContextualMethod::Ordered(owner))
+                        if eval.ordered_effect_owner(*operation, &output) == Some(&owner) =>
+                    {
+                        *operation
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            _ => return Err(invalid()),
+        };
         let identity = site
-            .checked_inputs(eval.p, &inputs, &output)
+            .checked_inputs(eval.p, operation, &inputs, &output)
             .ok_or_else(invalid)?
             .cloned();
         let (args, inputs) = nominal_structure_args(args, inputs, identity, span)?;
@@ -1177,7 +1211,7 @@ impl Machine<'_> {
         )
     }
 
-    fn transfer_authored_context_call(
+    pub(super) fn transfer_authored_context_call(
         &mut self,
         eval: &mut Eval<'_>,
         (at, dest): (Pc, Reg),

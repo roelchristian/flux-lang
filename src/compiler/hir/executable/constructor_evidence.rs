@@ -1,5 +1,6 @@
 //! Source-scoped constructor representations and capability grants.
 use super::*;
+use crate::core::operation::ContextCapability;
 use crate::types::{Class, ConstructorHead};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,12 +8,36 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct ConstructorEvidence {
     pub(crate) owner: ExprId,
     pub(crate) head: u32,
-    pub(crate) capability: Option<Class>,
+    pub(crate) capabilities: ConstructorCapabilities,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ConstructorCapabilities(u8);
+
+impl ConstructorCapabilities {
+    pub(super) fn insert(&mut self, capability: ContextCapability) {
+        self.0 |= 1 << capability as u8;
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = ContextCapability> {
+        [
+            ContextCapability::Functor,
+            ContextCapability::Applicative,
+            ContextCapability::Monad,
+            ContextCapability::Foldable,
+            ContextCapability::Traversable,
+            ContextCapability::TraversalEffect,
+        ]
+        .into_iter()
+        .filter(move |capability| self.0 & (1 << *capability as u8) != 0)
+    }
 }
 
 impl ConstructorEvidence {
     pub(super) fn entails(self, required: Class) -> bool {
-        self.capability.is_some_and(|class| class.entails(required))
+        required
+            .contextual()
+            .is_some_and(|required| self.capabilities.iter().any(|have| have.entails(required)))
     }
 }
 
@@ -28,26 +53,19 @@ pub(super) fn heads(ty: &Type) -> Vec<u32> {
 
 pub(super) fn definition(def: &Definition) -> Option<Vec<ConstructorEvidence>> {
     let heads = heads(&def.scheme.ty);
-    let mut granted: BTreeMap<u32, Class> = BTreeMap::new();
+    let mut granted: BTreeMap<u32, ConstructorCapabilities> = BTreeMap::new();
     for constraint in &def.scheme.constraints {
+        let capability = constraint.class.contextual()?;
         let Type::ApplyCtor(head, payload) = &constraint.ty else {
             return None;
         };
-        if !constraint.class.entails(Class::Functor)
-            || **payload != Type::Prim(Prim::Unit)
+        if **payload != Type::Prim(Prim::Unit)
             || !def.scheme.vars.contains(head)
             || !heads.contains(head)
         {
             return None;
         }
-        granted
-            .entry(*head)
-            .and_modify(|old| {
-                if constraint.class.entails(*old) {
-                    *old = constraint.class;
-                }
-            })
-            .or_insert(constraint.class);
+        granted.entry(*head).or_default().insert(capability);
     }
     Some(
         heads
@@ -56,7 +74,7 @@ pub(super) fn definition(def: &Definition) -> Option<Vec<ConstructorEvidence>> {
             .map(|head| ConstructorEvidence {
                 owner: def.body,
                 head,
-                capability: granted.get(&head).copied(),
+                capabilities: granted.get(&head).copied().unwrap_or_default(),
             })
             .collect(),
     )
@@ -367,7 +385,9 @@ outer(seed:~m[z]):n | functor ~m := =>
             match alteration {
                 0 => function.constructors[0].head = u32::MAX,
                 1 => function.constructors[0].owner = foreign.owner,
-                2 => function.constructors[0].capability = Some(Class::Applicative),
+                2 => function.constructors[0]
+                    .capabilities
+                    .insert(ContextCapability::Applicative),
                 3 => function.constructors = Box::new([]),
                 4 => function.constructor_variables = Box::new([]),
                 5 => function.constructors[0] = foreign,
@@ -412,7 +432,9 @@ outer(seed:~m[z]):n | functor ~m := =>
             })
             .unwrap();
         def.scheme.constraints[0].class = Class::Foldable;
-        assert!(definition(def).is_none());
+        let grants = definition(def).expect("Foldable is a structural capability");
+        assert!(grants.iter().any(|entry| entry.entails(Class::Foldable)));
+        assert!(grants.iter().all(|entry| !entry.entails(Class::Functor)));
         assert!(ExecutionIr::admit(&raw).is_err());
     }
 }

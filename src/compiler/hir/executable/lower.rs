@@ -718,10 +718,12 @@ impl<'a> Lower<'a> {
             ExprKind::Reference(Target::Contextual(_, head))
                 if (self.strict_action_claims || self.image.complete_callables)
                     && map_site::lexical_method_reference(self.source, node, *head)
-                        .is_some_and(|required| {
-                            self.active_constructors
-                                .iter()
-                                .any(|entry| entry.head == *head && entry.entails(required))
+                        .is_some_and(|evidence| {
+                            evidence.supplied_by(|head, required| {
+                                self.active_constructors
+                                    .iter()
+                                    .any(|entry| entry.head == head && entry.entails(required))
+                            })
                         }) =>
             {
                 self.emit(
@@ -741,13 +743,18 @@ impl<'a> Lower<'a> {
             ExprKind::Reference(
                 Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
             ) if self.image.generic_calls()
-                && map_site::leaf_reference(
+                && (map_site::leaf_reference(
                     self.source,
                     id,
                     self.strict_action_claims,
                     self.strict_action_claims || self.image.complete_callables,
                     self.active_owner.as_ref().map(|(owner, _, _)| *owner),
-                ) =>
+                ) || (self.strict_action_claims || self.image.complete_callables)
+                    && StructuralFoldSite::reference_head(node).is_some_and(|head| {
+                        self.active_constructors.iter().any(|entry| {
+                            entry.head == head && entry.entails(crate::types::Class::Foldable)
+                        })
+                    })) =>
             {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
@@ -1110,16 +1117,24 @@ impl<'a> Lower<'a> {
                 };
                 let structure = (self.strict_action_claims || self.image.complete_callables)
                     .then(|| {
-                        NominalStructureSite::admit(self.source, id, |method| {
-                            let target = *self.symbols.get(&method)?;
-                            Some((self.decls.get(target.0 as usize)?.origin, target))
-                        })
+                        NominalStructureSite::admit(
+                            self.source,
+                            id,
+                            |head| {
+                                self.active_constructors.iter().any(|entry| {
+                                    entry.head == head
+                                        && entry.entails(crate::types::Class::TraversalEffect)
+                                })
+                            },
+                            |method| {
+                                let target = *self.symbols.get(&method)?;
+                                Some((self.decls.get(target.0 as usize)?.origin, target))
+                            },
+                        )
                     })
                     .flatten();
                 let callee = match target {
-                    Target::Builtin(_) if structure.is_some() => {
-                        Callee::NominalStructure(structure?)
-                    }
+                    _ if structure.is_some() => Callee::NominalStructure(structure?),
                     Target::Builtin(op)
                         if scalar_kernel(*op)
                             && (scalar(&node.ty).is_some()
@@ -1215,11 +1230,7 @@ impl<'a> Lower<'a> {
                     {
                         Callee::AxisReduction(AxisReductionSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(CoreOp::Fold | CoreOp::Scan) if self.image.islands => {
-                        let site = super::super::SeededSite::admit(
-                            ExecutionIr::from_prepared(self.source),
-                            id,
-                        )?;
+                    Target::Builtin(op @ (CoreOp::Fold | CoreOp::Scan)) if self.image.islands => {
                         let target = |flow: super::captura::CallableFlow| {
                             let function = *self.bodies.get(&flow.body)?;
                             let decl = &self.decls[function.0 as usize];
@@ -1235,12 +1246,36 @@ impl<'a> Lower<'a> {
                                     .is_some_and(|shape| shape.output.is_some()),
                             })
                         };
-                        Callee::Seeded(self.captura.seeded_plan(
-                            self.source,
-                            site,
-                            self.admit_seeded_choices,
-                            target,
-                        )?)
+                        let seeded = super::super::SeededSite::admit(
+                            ExecutionIr::from_prepared(self.source),
+                            id,
+                        )
+                        .and_then(|site| {
+                            self.captura.seeded_plan(
+                                self.source,
+                                site,
+                                self.admit_seeded_choices,
+                                target,
+                            )
+                        });
+                        match seeded {
+                            Some(plan) => Callee::Seeded(plan),
+                            None if *op == CoreOp::Fold
+                                && (self.strict_action_claims || self.image.complete_callables) =>
+                            {
+                                Callee::StructuralFold(StructuralFoldSite::admit(
+                                    self.source,
+                                    id,
+                                    |head| {
+                                        self.active_constructors.iter().any(|entry| {
+                                            entry.head == head
+                                                && entry.entails(crate::types::Class::Foldable)
+                                        })
+                                    },
+                                )?)
+                            }
+                            None => return None,
+                        }
                     }
                     Target::Builtin(op)
                         if self.image.generic_calls()
@@ -1308,17 +1343,17 @@ impl<'a> Lower<'a> {
                             self.strict_action_claims,
                         )?)
                     }
-                    Target::Contextual(operation, head)
+                    Target::Contextual(operation, _)
                         if *operation != CoreOp::Map
                             && self.image.generic_calls()
                             && (self.strict_action_claims || self.image.complete_callables) =>
                     {
-                        let (site, capability) = WitnessedContextSite::admit(self.source, id)?;
-                        if !self
-                            .active_constructors
-                            .iter()
-                            .any(|entry| entry.head == *head && entry.entails(capability))
-                        {
+                        let (site, evidence) = WitnessedContextSite::admit(self.source, id)?;
+                        if !evidence.supplied_by(|head, required| {
+                            self.active_constructors
+                                .iter()
+                                .any(|entry| entry.head == head && entry.entails(required))
+                        }) {
                             return None;
                         }
                         Callee::WitnessedContext(site)
@@ -1766,6 +1801,7 @@ impl<'a> Lower<'a> {
                     Callee::Map(site) => site.method.is_some() || site.nominal_witness,
                     Callee::NominalMethod(_)
                     | Callee::NominalStructure(_)
+                    | Callee::StructuralFold(_)
                     | Callee::WitnessedContext(_) => true,
                     Callee::StagedTuple(plan) => plan.transfers_call(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
@@ -2234,6 +2270,8 @@ impl<'a> Lower<'a> {
                 || self.image.generic_calls() && SortSite::admit(self.source, body).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && NominalStructureSite::supports(self.source, body)
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && StructuralFoldSite::admit(self.source, body, |_| true).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (PartialContextSite::admit(self.source, body).is_some()
                         || SequenceApplicativeSite::admit(self.source, body).is_some()

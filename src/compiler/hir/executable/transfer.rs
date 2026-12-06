@@ -149,6 +149,7 @@ impl ExecutableModule {
             }) => (origin, 3),
             Callee::Traversal(site) => (site.origin, 2),
             Callee::ContextTraversal(site) => (site.origin, 2),
+            Callee::StructuralFold(site) => (site.origin, 3),
             Callee::Numerical(site) => (site.origin, site.arity()),
             Callee::Map(site) => (site.origin, 2),
             Callee::WitnessedContext(site) => (site.origin, site.arity()),
@@ -193,7 +194,9 @@ impl ExecutableModule {
         };
         let expected_resume = match terminal {
             Callee::Map(site) if site.nominal_witness => Some(Pc(at.0.checked_add(2)?)),
-            Callee::WitnessedContext(_) => Some(Pc(at.0.checked_add(2)?)),
+            Callee::WitnessedContext(_) | Callee::StructuralFold(_) => {
+                Some(Pc(at.0.checked_add(2)?))
+            }
             _ => None,
         };
         if authored_resume != expected_resume {
@@ -313,6 +316,16 @@ impl ExecutableModule {
                             && matches!(target.origin, Origin::Named { .. })
                             && resume.0 == at.0.checked_add(2)?
                     }
+                    Callee::StructuralFold(site) => {
+                        matches!(
+                            site.shape,
+                            crate::core::operation::TraversalShape::Abstract(_)
+                        ) && site.origin == instruction.source
+                            && target.arity == 3
+                            && descriptor.operands.len() == 3
+                            && matches!(target.origin, Origin::Named { .. })
+                            && resume.0 == at.0.checked_add(2)?
+                    }
                     Callee::Map(site) => {
                         site.origin == instruction.source
                             && (site.nominal_witness
@@ -325,7 +338,13 @@ impl ExecutableModule {
                     Callee::WitnessedContext(site) => {
                         site.origin == instruction.source
                             && matches!(target.origin, Origin::Named { .. })
-                            && usize::from(target.arity) == site.arity()
+                            && usize::from(target.arity)
+                                == site.arity()
+                                    + usize::from(
+                                        site.source_head.is_some()
+                                            && site.form
+                                                == crate::core::operation::ContextForm::Collect,
+                                    )
                             && descriptor.operands.len() == site.arity()
                             && resume.0 == at.0.checked_add(2)?
                     }

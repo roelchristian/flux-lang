@@ -2429,6 +2429,22 @@ fn authored_nominal_structures_preserve_stored_calls_and_work_cutoffs() {
 }
 
 #[test]
+fn constructor_polymorphic_structures_preserve_direct_and_stored_calls() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/polymorphic-structures.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/polymorphic-structures.stdout"),
+    );
+}
+
+#[test]
+fn authored_structures_preserve_ordered_nominal_effects() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/ordered-authored.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/ordered-authored.stdout"),
+    );
+}
+
+#[test]
 fn witnessed_method_references_preserve_action_forcing_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/witnessed-method-references.flx"),
