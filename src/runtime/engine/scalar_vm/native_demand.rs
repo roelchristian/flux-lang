@@ -172,7 +172,7 @@ impl NativePending {
             Self::Map(pending) => pending.accept(eval, value),
             Self::Sort(pending) => Ok(super::sort_demand::sort_step(pending.accept(eval, value)?)),
             Self::Grade(pending) => pending.accept(eval, value),
-            Self::PartialContext(pending) => pending.accept(value),
+            Self::PartialContext(pending) => pending.accept(eval, value),
             Self::SeqBind(pending) => pending.accept(eval, value),
             Self::Pairwise(pending) => pending.accept(eval, value),
             Self::CellMap(pending) => pending.accept(eval, value),

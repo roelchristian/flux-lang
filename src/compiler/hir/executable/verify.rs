@@ -1995,18 +1995,10 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (
-                        Target::Builtin(
-                            CoreOp::OptOrElse
-                            | CoreOp::OptFilter
-                            | CoreOp::OptFold
-                            | CoreOp::OptBind
-                            | CoreOp::ResBind
-                            | CoreOp::ResBimap,
-                        ),
-                        Callee::PartialContext(actual),
-                    ) if (self.strict_action_claims || self.image.complete_callables)
-                        && PartialContextSite::admit(self.source, id) == Some(actual) =>
+                    (Target::Builtin(op), Callee::PartialContext(actual))
+                        if PartialContextSite::supports(*op)
+                            && (self.strict_action_claims || self.image.complete_callables)
+                            && PartialContextSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

@@ -1235,14 +1235,10 @@ impl<'a> Lower<'a> {
                             self.strict_action_claims,
                         )?)
                     }
-                    Target::Builtin(
-                        CoreOp::OptOrElse
-                        | CoreOp::OptFilter
-                        | CoreOp::OptFold
-                        | CoreOp::OptBind
-                        | CoreOp::ResBind
-                        | CoreOp::ResBimap,
-                    ) if self.strict_action_claims || self.image.complete_callables => {
+                    Target::Builtin(op)
+                        if PartialContextSite::supports(*op)
+                            && (self.strict_action_claims || self.image.complete_callables) =>
+                    {
                         Callee::PartialContext(PartialContextSite::admit(self.source, id)?)
                     }
                     Target::Builtin(
