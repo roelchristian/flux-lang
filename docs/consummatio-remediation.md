@@ -442,6 +442,14 @@ checked instance for tuple or partial application. The shared kernel
 keeps left-major product order and checks the output row limit before
 materializing rows.
 
+Named callables with checked residual-row evidence can use first-class
+table inspection, cross product, cardinality, row extraction, reversal,
+concatenation, and slicing. The verifier checks the exact type relation
+for each operation. Direct application fits residual rows from the
+checked operands, preserving nested column order in cross-product
+schemas when either input is empty. The qualification fixture also
+counts the positional product inside the generic callable.
+
 Verified table assembly also owns column-record construction with
 optional or structural cells, disjoint named extension, and collection
 concatenation. The site verifies each column-to-field type and the

@@ -1,0 +1,16 @@
+#[({tag := north; id := 2; sample := ?1 4}, {label := a; enabled := 1b}) ({tag := north; id := 2; sample := ?1 4}, {label := b; enabled := 0b}) ({id := 1; sample := ?0; tag := south}, {label := a; enabled := 1b}) ({id := 1; sample := ?0; tag := south}, {label := b; enabled := 0b})]
+[(1, .{tag:s; id:z; sample:?z;}) (2, .{label:s; enabled:b;})]
+#[({id := 3; balance := 6}, {label := a; enabled := 1b}) ({id := 3; balance := 6}, {label := b; enabled := 0b})]
+#[({id := 3; balance := 6}, (9, position))]
+2
+2
+[{tag := north; id := 2; sample := ?1 4} {id := 1; sample := ?0; tag := south}]
+[(1, .{label_missing:?s; id:z;}) (2, .{label:s; enabled:b;})]
+[(1, .{tag:s; id:z; sample:?z;}) (2, .{ready:b; label:s;})]
+[(tag, s) (id, z) (sample, ?z)]
+[(id, z) (balance, n)]
+[(label_missing, ?s) (id, z)]
+#[{column := tag; type := s; rows := 2; missing := 0; mean := ?0} {column := id; type := z; rows := 2; missing := 0; mean := ?1 3/2} {column := sample; type := ?z; rows := 2; missing := 1; mean := ?1 4}]
+#[{column := label_missing; type := ?s; rows := 0; missing := 0; mean := ?0} {column := id; type := z; rows := 0; missing := 0; mean := ?0}]
+[(column, s) (type, s) (rows, n) (missing, n) (mean, ?s)]
+#[{tag := south; id := 1; sample := ?0} {tag := north; id := 2; sample := ?1 4}]

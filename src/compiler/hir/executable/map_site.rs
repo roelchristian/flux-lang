@@ -604,6 +604,57 @@ mod tests {
     }
 
     #[test]
+    fn residual_table_references_prove_the_result_layout_and_formal_row() {
+        for (definition, operation) in [
+            (
+                "pair(left:#.{x:z, | ~r}, right:#.{y:z, | ~s}):#(.{x:z, | ~r}, .{y:z, | ~s}) := @@ &df.cross (left, right)",
+                CoreOp::CrossJoin,
+            ),
+            (
+                "reverse(rows:#.{x:z, | ~r}):#.{x:z, | ~r} := @ &rev rows",
+                CoreOp::Reverse,
+            ),
+            (
+                "prefix(rows:#.{x:z, | ~r}):#.{x:z, | ~r} := @@ &df.take (1n, rows)",
+                CoreOp::Take,
+            ),
+            (
+                "count(rows:#.{x:z, | ~r}):n := @ & # rows",
+                CoreOp::Count,
+            ),
+            (
+                "unpack(rows:#.{x:z, | ~r}):[.{x:z, | ~r}] := @ & :# rows",
+                CoreOp::Rows,
+            ),
+        ] {
+            let syntax = crate::parser::parse(&format!("<< df\n{definition}\n")).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let program = prepared.hir();
+            let origin = program
+                .arena
+                .iter()
+                .position(|node| matches!(
+                    node.kind,
+                    ExprKind::Reference(Target::Builtin(actual)) if actual == operation
+                ))
+                .map(ExprId)
+                .unwrap();
+            let owner = Some(Origin::Named { group: 0, slot: 0 });
+            assert!(leaf_reference(program, origin, true, owner, None), "{operation:?}");
+            assert!(!leaf_reference(program, origin, false, owner, None));
+            assert!(!leaf_reference(program, origin, true, None, None));
+
+            let mut forged = program.clone();
+            forged.arena[origin.0].table_schema =
+                Some(std::rc::Rc::new(crate::hir::TableSchema::Positional(
+                    vec![Type::Prim(Prim::N)],
+                )));
+            assert!(!leaf_reference(&forged, origin, true, owner, None));
+        }
+    }
+
+    #[test]
     fn map_protocol_rejects_foreign_origin_operands_return_and_callable_reference() {
         let syntax = crate::parser::parse(SOURCE).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();

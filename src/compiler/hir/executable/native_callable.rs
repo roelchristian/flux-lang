@@ -90,6 +90,17 @@ impl NativeCallableContract {
         if contract.callbacks != CallbackBehavior::NoCallbacks {
             return None;
         }
+        let residual_table = template
+            && match operation {
+                CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::CrossJoin => true,
+                CoreOp::Count | CoreOp::Rows => matches!(inputs.as_slice(), [Type::Table(_)]),
+                CoreOp::Concat | CoreOp::Reverse | CoreOp::Take | CoreOp::Drop | CoreOp::Slice => {
+                    matches!(output, Type::Table(_))
+                }
+                _ => false,
+            }
+            && has_residual_row(signature)
+            && row_owner.is_some_and(|owner| residual_row_types(owner, &inputs, output));
         let passive_signature = match operation {
             CoreOp::Flatten => Some(
                 super::super::kernel_call::tabular_transport::flatten_signature(inputs[0], output),
@@ -104,6 +115,13 @@ impl NativeCallableContract {
             ),
             CoreOp::CrossJoin => Some(
                 super::super::kernel_call::tabular_transport::cross_join_signature(&inputs, output),
+            ),
+            CoreOp::Count if residual_table => Some(
+                matches!(inputs.as_slice(), [Type::Table(_)]) && *output == Type::Prim(Prim::N),
+            ),
+            CoreOp::Rows if residual_table || !template => Some(
+                matches!((inputs.as_slice(), output), ([Type::Table(row)], Type::Seq(items))
+                    if equivalent_type(row, items)),
             ),
             CoreOp::Concat | CoreOp::Extend | CoreOp::Reverse => Some(
                 super::super::kernel_call::tabular_transport::collection_assembly_signature(
@@ -128,8 +146,9 @@ impl NativeCallableContract {
         if let Some(valid) = passive_signature {
             return (contract.effect == Effect::Pure
                 && valid
-                && inputs.iter().all(|input| passive_input(input, template))
-                && passive_input(output, template))
+                && (residual_table
+                    || inputs.iter().all(|input| passive_input(input, template))
+                        && passive_input(output, template)))
             .then_some(Self::ValueTransport);
         }
         if Self::value_transport(operation, &inputs, output, template) {
@@ -199,6 +218,7 @@ impl NativeCallableContract {
     ) -> Option<Self> {
         let contract = Self::admit_contract(program, operation, signature, template, row_owner)?;
         let layout = || program.and_then(|program| program.instance_schema(signature));
+        let residual = || template && row_owner.is_some() && has_residual_row(signature);
         let matches_layout = match contract {
             Self::DeferredConstructor if operation.deferred_query() => {
                 let expected = layout();
@@ -228,10 +248,26 @@ impl NativeCallableContract {
             {
                 schema.is_some() && layout().as_deref() == schema
             }
-            Self::ValueTransport if operation == CoreOp::TableSchemaInfo => schema.is_none(),
+            Self::ValueTransport
+                if matches!(
+                    operation,
+                    CoreOp::TableSchemaInfo | CoreOp::Count | CoreOp::Rows
+                ) =>
+            {
+                schema.is_none()
+            }
             Self::ValueTransport if matches!(operation, CoreOp::Concat | CoreOp::Reverse) => {
                 let table = matches!(signature, Type::Fun(input, _) if matches!(input.as_ref(), Type::Table(_)));
-                schema.is_some() == table && layout().as_deref() == schema
+                let open_table = residual()
+                    && matches!(signature, Type::Fun(input, _) if matches!(input.as_ref(),
+                        Type::Table(row) if matches!(row.as_ref(), Type::Record(row) if row.tail.is_some())));
+                (schema.is_some() == table || open_table) && layout().as_deref() == schema
+            }
+            Self::ValueTransport
+                if matches!(operation, CoreOp::Take | CoreOp::Drop | CoreOp::Slice)
+                    && residual() =>
+            {
+                layout().as_deref() == schema
             }
             Self::InertHostAction
                 if matches!(

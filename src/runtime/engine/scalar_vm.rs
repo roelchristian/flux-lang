@@ -2473,34 +2473,51 @@ impl<'a> Machine<'a> {
                             let mut callable = scope.resolved.take().ok_or_else(|| {
                                 invariant(span, "missing verified resolved callable")
                             })?;
+                            let node = eval.p.node(instruction.source);
                             if self.image.code.functions[function.0 as usize]
                                 .has_signature_evidence()
                             {
-                                let checked = eval
-                                    .p
-                                    .node(instruction.source)
-                                    .callee_type
-                                    .as_ref()
-                                    .ok_or_else(|| {
-                                        invariant(
-                                            span,
-                                            "generic direct call lacks checked specialization",
-                                        )
-                                    })?;
+                                let checked = node.callee_type.as_ref().ok_or_else(|| {
+                                    invariant(
+                                        span,
+                                        "generic direct call lacks checked specialization",
+                                    )
+                                })?;
                                 callable = eval.specialize_fun(callable, checked, self.active.env);
                             }
                             self.preflight_inherited_callable(eval, function, &callable, span)?;
+                            // As in reference application, fit residual rows from
+                            // the checked operand types. The callee's signature can
+                            // put the required fields in a different order.
+                            let (input, output) = if matches!(&callable, V::Fun(fun)
+                                if matches!(&fun.code, Function::User { descriptor, .. }
+                                    if descriptor.open_rows))
+                            {
+                                let ExprKind::Call(Target::Symbol(_), operands) = &node.kind else {
+                                    return Err(invariant(span, "open-row call lost its operands"));
+                                };
+                                let env = self.active.env;
+                                (
+                                    Some(CallArgs::from_exact(
+                                        operands
+                                            .iter()
+                                            .map(|id| eval.type_at(&eval.p.node(*id).ty, env)),
+                                    )),
+                                    Some(eval.type_at(&node.ty, env)),
+                                )
+                            } else {
+                                (None, None)
+                            };
                             if args.len()
                                 < usize::from(self.image.code.functions[function.0 as usize].arity)
                             {
-                                let output = self
+                                let register_output = self
                                     .image
                                     .code
                                     .register_callable(self.active.function, dest)
                                     .ok_or_else(|| {
                                         invariant(span, "missing verified partial result signature")
                                     })?;
-                                let node = eval.p.node(instruction.source);
                                 let callable = if let Some(sig) = &node.callee_type {
                                     eval.specialize_fun(callable, sig, self.active.env)
                                 } else {
@@ -2509,8 +2526,10 @@ impl<'a> Machine<'a> {
                                 let pending = eval.prepare_apply(
                                     callable,
                                     args,
-                                    None,
-                                    Some(eval.type_at(output, self.active.env)),
+                                    input,
+                                    output.or_else(|| {
+                                        Some(eval.type_at(register_output, self.active.env))
+                                    }),
                                     span,
                                     Some(&mut mark),
                                 )?;
@@ -2560,8 +2579,8 @@ impl<'a> Machine<'a> {
                                 let pending = eval.prepare_apply(
                                     callable,
                                     args,
-                                    None,
-                                    None,
+                                    input,
+                                    output,
                                     span,
                                     Some(&mut mark),
                                 )?;
