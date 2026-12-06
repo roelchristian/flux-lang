@@ -409,7 +409,7 @@ stream.CollectStep	stream-protocol	Done Call
 stream.UnsupportedStreamSource	native-protocol-gap	Unfold Iterate Merge FlatMap
 
 query.Plan	query-plan	Aggregate Distinct Filter Join Limit Project Reshape Sort Source Window
-query_demand.Protocol	query-owned	Barriers Distinct GenericUnary GenericGraph EmptyUnary
+query_demand.Protocol	query-owned	Barriers Distinct GenericUnary GenericGraph EmptyUnary AbsentUnaryFilter EmptyReshape ClosedReshape
 query_demand.Step	query-owned	Done Call Rows Join
 query_demand.Visit	query-plan	Enter Execute FilterProject
 sort_demand.SortStep	sort-owned	Done Call

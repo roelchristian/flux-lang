@@ -211,8 +211,7 @@ impl TableLayouts {
             let allowed = match scopes.parents[origin.0].map(ExprId) {
                 Some(parent) => {
                     passive_observation(source, bindings, parent, origin, kind)
-                        || kind == TableValueKind::Empty
-                            && empty_query::admits_source_operand(ir, bindings, parent, origin)
+                        || empty_query::admits_source_operand(ir, bindings, parent, origin, kind)
                 }
                 // A direct function return still needs an independently
                 // verified producer and return site.
@@ -770,7 +769,10 @@ direct := #: (nil ())
         assert!(actions.sites.iter().any(|call| {
             matches!(
                 call.empty_query_application,
-                Some(EmptyQueryApplication::Run(..))
+                Some(EmptyQueryApplication::Terminal {
+                    operation: CoreOp::QueryMaterialize,
+                    ..
+                })
             )
         }));
     }
@@ -786,7 +788,7 @@ direct := #: (nil ())
             FIRST_CLASS_EMPTY_MATERIALIZERS
                 .replace(
                     "!^ =>",
-                    "reshape(rows:#.{label:s,cell:~t}):#.{label:s,cell:~t} := rows\n!^ =>",
+                    "reshape(rows:#.{label:s,cell:~t}):#.{label:s,cell:~t} := df.take 0n rows\n!^ =>",
                 )
                 .replace(
                     "df.schema made,",

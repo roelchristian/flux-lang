@@ -495,6 +495,7 @@ fn empty_plan_ticket_requires_the_original_empty_callback_free_source() {
     let prepare = |plan: &Rc<Query>, span, depth| {
         let proof = EmptyQueryPlan {
             source: crate::hir::ExprId(0),
+            source_kind: TableValueKind::Empty,
             depth,
             last_callback: None,
         };
@@ -526,6 +527,43 @@ fn empty_plan_ticket_requires_the_original_empty_callback_free_source() {
     };
     let source = node(&row(2), schema, Plan::Source(nonempty), 10);
     assert!(prepare(&source, Span::new(10, 11), 1).is_none());
+}
+
+#[test]
+fn absent_filter_source_requires_missing_cells_in_the_authored_symbolic_columns() {
+    use crate::types::Row;
+
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let symbolic = Type::Optional(Box::new(Type::Var(1)));
+    let concrete = Type::Optional(Box::new(Type::Prim(Prim::Z)));
+    let authored_row = Type::Record(Row {
+        fields: vec![
+            ("ghost".into(), symbolic.clone()),
+            ("known".into(), concrete.clone()),
+        ],
+        tail: None,
+    });
+    let live_layout = Rc::new(TableSchema::Named(vec![
+        ("known".into(), concrete),
+        ("ghost".into(), symbolic),
+    ]));
+    let present = V::Optional(Some(Rc::new(exact_i128(7, Domain::Integer))));
+    let row = |ghost| {
+        V::named_record(SharedValues::from([
+            ("known".into(), present.clone()),
+            ("ghost".into(), ghost),
+        ]))
+    };
+    for (rows, matches) in [
+        (vec![row(V::Optional(None))], true),
+        (vec![row(V::Optional(None)), row(present.clone())], false),
+        (Vec::new(), false),
+    ] {
+        let V::Table(table) = Table::from_rows(rows.into(), live_layout.clone()) else {
+            unreachable!()
+        };
+        assert_eq!(matches_absent_source(&table, &authored_row), matches);
+    }
 }
 
 #[test]

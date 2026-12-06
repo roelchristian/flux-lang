@@ -1,0 +1,8 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t} := #[.{value := ?0,id := 2z}]
+select_row(row:.{id:z,value:?~t}):.{next:z} := .{next := + (.id row) 1z}
+!^ =>
+    ! print "before"
+    ! print (query.run (query.select &select_row (query.from (make ()))))
+    ! print "after"

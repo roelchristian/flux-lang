@@ -9,8 +9,9 @@ use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
         equivalent_type, method_signature, AxisReductionSite, CollectionReference,
-        EmptyQueryApplication, EmptyQueryMapper, EmptyQueryMapperApplication, EmptyTableObserver,
-        NativeCallableContract, NativePrefixSite, NominalStructureSite, TableValueKind,
+        EmptyQueryApplication, EmptyQueryCallbackSource, EmptyQueryMapper,
+        EmptyQueryMapperApplication, EmptyTableObserver, NativeCallableContract, NativePrefixSite,
+        NominalStructureSite, QuerySite, TableValueKind,
     },
     CoreOp, ExprNode,
 };
@@ -1457,10 +1458,32 @@ impl Machine<'_> {
                         return Err(invalid());
                     }
                 }
-                EmptyQueryApplication::Run(_, proof) => {
+                EmptyQueryApplication::Terminal {
+                    operation,
+                    plan: proof,
+                    ..
+                } => {
                     let function = check_reference()?;
-                    let (Type::Table(row), V::Query(plan)) = (output.as_ref(), argument) else {
+                    let V::Query(plan) = argument else {
                         return Err(invalid());
+                    };
+                    if !QuerySite::terminal_signature(operation, input, output)
+                        || proof.source_kind != TableValueKind::Empty
+                        || proof
+                            .last_callback
+                            .and_then(|origin| self.image.code.empty_query_callback(origin))
+                            .is_some_and(|stage| {
+                                matches!(stage.source, EmptyQueryCallbackSource::Reshape(_))
+                            })
+                    {
+                        return Err(invalid());
+                    }
+                    let row = match (operation, output.as_ref()) {
+                        (CoreOp::QueryMaterialize, Type::Table(row)) => row.as_ref(),
+                        (CoreOp::QueryProfile, Type::Record(_)) => {
+                            input.query_row().ok_or_else(invalid)?
+                        }
+                        _ => return Err(invalid()),
                     };
                     let owner = self
                         .image
@@ -1473,7 +1496,7 @@ impl Machine<'_> {
                     let step = super::query_demand::prepare_empty_query(
                         eval,
                         &self.image.code,
-                        CoreOp::QueryMaterialize,
+                        operation,
                         plan,
                         row,
                         proof,

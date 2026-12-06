@@ -448,7 +448,7 @@ impl EvidenceScopes {
         result.table_layouts = table_layouts;
         result.empty_queries =
             empty_query::EmptyQueries::derive(source, bindings, &result, &definitions, |id| {
-                result.verified_empty_table(id)
+                result.verified_table_layout(id)
             });
         result.empty_table_observers =
             empty_table_observer::EmptyTableObservers::derive(source, bindings, |id| {
@@ -604,7 +604,7 @@ impl EvidenceScopes {
             || self.table_layouts.retains_reference(origin)
             || self.empty_table_observers.retains(origin)
             || self.empty_queries.retains_query(origin)
-            || self.empty_queries.retains_table(origin)
+            || self.empty_queries.table_kind(origin).is_some()
             || self.empty_queries.retains_profile(origin)
             || self.empty_queries.retains_reference(origin)
     }
@@ -631,15 +631,9 @@ impl EvidenceScopes {
     }
 
     pub(super) fn verified_table_layout(&self, origin: ExprId) -> Option<TableValueKind> {
-        self.table_layouts.value(origin).or_else(|| {
-            self.empty_queries
-                .retains_table(origin)
-                .then_some(TableValueKind::Empty)
-        })
-    }
-
-    pub(super) fn verified_empty_table(&self, origin: ExprId) -> bool {
-        self.verified_table_layout(origin) == Some(TableValueKind::Empty)
+        self.table_layouts
+            .value(origin)
+            .or_else(|| self.empty_queries.table_kind(origin))
     }
 
     pub(super) fn empty_table_materializer(&self, origin: ExprId) -> Option<ExprId> {

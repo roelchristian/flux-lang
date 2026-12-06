@@ -136,7 +136,7 @@ impl QuerySite {
         Some(site)
     }
 
-    pub(super) fn terminal_signature(operation: CoreOp, input: &Type, output: &Type) -> bool {
+    pub(crate) fn terminal_signature(operation: CoreOp, input: &Type, output: &Type) -> bool {
         let Some(input_row) = input.query_row() else {
             return false;
         };

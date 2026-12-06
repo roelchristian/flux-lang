@@ -1273,8 +1273,14 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-symbolic-query-reshape",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-reshape.flx"),
+        "vm-only-symbolic-query-reshape-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-reshape-fault.flx"),
+        b"before\n[(tag, s) (value, ~t0)]\nselected\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-growing-symbolic-reshape",
+        include_str!("../fixtures/consummatio/unowned-growing-symbolic-reshape.flx"),
         b"",
         "VM backend cannot own",
     );
@@ -1290,7 +1296,13 @@ fn vm_only_qualification_preserves_absent_table_fault_order() {
     );
     assert_vm_only_fault(
         "vm-only-absent-table-query",
-        include_str!("../fixtures/consummatio/unowned-absent-table-query.flx"),
+        include_str!("../fixtures/consummatio/absent-table-query-fault.flx"),
+        b"before\n([(id, z) (value, ?~t0)], 2)\ndemand\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-live-symbolic-select",
+        include_str!("../fixtures/consummatio/unowned-live-symbolic-select.flx"),
         b"",
         "VM backend cannot own",
     );

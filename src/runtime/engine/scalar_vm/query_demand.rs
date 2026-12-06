@@ -10,7 +10,7 @@ use super::*;
 use crate::hir_eval::{relational::query::demand::RowResume, resources, value::collection};
 use crate::{
     hir::{
-        executable::{query_window_signature, EmptyQueryPlan, QuerySite},
+        executable::{query_window_signature, EmptyQueryPlan, QuerySite, TableValueKind},
         CoreOp,
     },
     hir_eval::{
@@ -297,7 +297,7 @@ pub(super) fn prepare_empty_query(
 ) -> R<NativeStep> {
     use crate::hir::{executable::equivalent_type, ExprKind, Target};
 
-    let invalid = || invariant(span, "verified empty query lost its source plan");
+    let invalid = || invariant(span, "verified symbolic query lost its source plan");
     let source = eval.p.arena.get(proof.source.0).ok_or_else(invalid)?;
     let authored_row = source.ty.query_row().ok_or_else(invalid)?;
     let valid_source = match &source.kind {
@@ -307,19 +307,34 @@ pub(super) fn prepare_empty_query(
                 call.operation() == CoreOp::QueryFrom && call.operands().len() == 1
             }),
         ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
-            matches!(args.as_slice(), [_, table] if matches!(&eval.p.node(*table).ty,
-                Type::Table(row) if equivalent_type(row, authored_row)))
+            proof.source_kind == TableValueKind::Empty
+                && matches!(args.as_slice(), [_, table] if matches!(&eval.p.node(*table).ty,
+                    Type::Table(row) if equivalent_type(row, authored_row)))
         }
         _ => false,
     };
     if !valid_source || source.lift_mode.is_some() || source.callee_type.is_some() {
         return Err(invalid());
     }
-    let ticket =
-        Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof, eval.p, |id| {
-            image.empty_query_callback(id)
-        })
-        .ok_or_else(invalid)?;
+    let link = |id| image.empty_query_callback(id);
+    let ticket = match proof.source_kind {
+        TableValueKind::Empty => {
+            Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof, eval.p, link)
+        }
+        TableValueKind::AbsentOptionals if operation == CoreOp::QueryMaterialize => {
+            Ticket::prepare_absent_filter_plan(
+                &plan,
+                row,
+                authored_row,
+                source.span,
+                proof,
+                eval.p,
+                link,
+            )
+        }
+        TableValueKind::AbsentOptionals => None,
+    }
+    .ok_or_else(invalid)?;
     open_query_terminal(eval, operation, plan, ticket, span)
 }
 
