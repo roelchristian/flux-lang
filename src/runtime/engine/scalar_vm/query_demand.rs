@@ -2,6 +2,7 @@
 //! protocol. A suspended barrier cannot re-enter the HIR evaluator.
 use super::super::call_args::CallArgs;
 use super::filter_demand::{start_filter, FilterPending, FilterStep};
+use super::group_demand::{GroupPending, GroupStep, Summarizer};
 use super::join_demand::key_request;
 use super::native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep};
 use super::sort_demand::{start_sort, SortPending, SortStep};
@@ -24,10 +25,8 @@ struct RowStorage {
     _memory: resources::MemoryReservation,
 }
 
-mod aggregate;
 pub(super) mod profile;
 use super::table_select_demand::{ProjectPending, ProjectStep};
-use aggregate::AggregatePending;
 use profile::Profile;
 
 enum RowPending {
@@ -35,7 +34,7 @@ enum RowPending {
     Filter(FilterPending),
     Project(ProjectPending),
     Join(Box<JoinCursor>, resources::MemoryReservation),
-    Aggregate(AggregatePending),
+    Aggregate(GroupPending),
 }
 
 enum RowStep {
@@ -72,6 +71,17 @@ impl From<ProjectStep> for RowStep {
     }
 }
 
+impl From<GroupStep> for RowStep {
+    fn from(step: GroupStep) -> Self {
+        match step {
+            GroupStep::Done(value) => Self::Done(value),
+            GroupStep::Call(request, pending) => {
+                Self::Call(request, RowPending::Aggregate(pending))
+            }
+        }
+    }
+}
+
 pub(super) struct QueryRowPending {
     row: RowPending,
     storage: Box<RowStorage>,
@@ -83,7 +93,7 @@ impl QueryRowPending {
             RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
             RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
             RowPending::Project(project) => RowStep::from(project.accept(eval, value)?),
-            RowPending::Aggregate(aggregate) => aggregate.accept(eval, value)?,
+            RowPending::Aggregate(aggregate) => RowStep::from(aggregate.accept(eval, value)?),
             RowPending::Join(mut join, memory) => {
                 join.accept(eval, value)?;
                 match join.step(eval)? {
@@ -307,14 +317,19 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                         summarize,
                         signature: summary_signature,
                         target,
-                    } => AggregatePending::start(
+                    } => RowStep::from(GroupPending::start(
                         eval,
                         (callback, signature),
-                        (summarize, summary_signature),
-                        source,
-                        target,
+                        Some(Summarizer {
+                            callback: summarize,
+                            signature: summary_signature,
+                            target,
+                            keyed: false,
+                        }),
+                        collection(source, span)?,
+                        false,
                         span,
-                    )?,
+                    )?),
                 };
                 match row {
                     RowStep::Done(value) => step = resume.accept(eval, value)?,

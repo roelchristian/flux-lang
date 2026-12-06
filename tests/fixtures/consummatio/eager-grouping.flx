@@ -1,0 +1,16 @@
+<< df
+<< query
+t := #: .{key := [1.20d 2.0d 1.200d 7d 0.00d], id := [10z 20z 30z 40z 50z]}
+rows := rev (?: [1b 1b 1b 0b 1b] t)
+summ(k:d):(#.{key:d,id:z}->.{key:d,total:z}) := \ rs -> .{key := k, total := +/ .id rs}
+members(rs:#.{key:d,id:z}):[z] := .id rs
+partition := =: &| [2z -1z -2z]
+plan := query.aggregate &.key &summ (query.from rows)
+!^ =>
+    ! print partition
+    ! print (=: &.1 #[(1z, "a") (2z, "b") (1z, "c")])
+    grouped := =:/ &.key &members rows
+    ! print (.key grouped, .summary grouped)
+    ! print (df.agg &.key &summ rows)
+    ! print (query.run plan)
+    ! print (df.schema (df.agg &.key &summ ([: 0n rows)))

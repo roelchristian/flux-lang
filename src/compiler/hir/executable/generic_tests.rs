@@ -2105,3 +2105,11 @@ value(r:.{k:s,x:z,y:z}):z := + (.x r) 1z
         b"([b a], [2 1])\n[?1 2 ?1 0]\n",
     );
 }
+
+#[test]
+fn eager_groups_and_query_aggregate_share_order_and_work_at_every_cutoff() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/eager-grouping.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/eager-grouping.stdout"),
+    );
+}
