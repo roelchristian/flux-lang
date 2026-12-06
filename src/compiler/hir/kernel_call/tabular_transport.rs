@@ -130,6 +130,14 @@ impl NativeKernelSite {
             return None;
         }
         let valid = match (operation, call.operands(), result) {
+            (CoreOp::Take | CoreOp::Drop, [count, input], Type::Table(_)) => {
+                *ty(*count) == Type::Prim(Prim::N) && equivalent_type(ty(*input), result)
+            }
+            (CoreOp::Slice, [start, count, input], Type::Table(_)) => {
+                *ty(*start) == Type::Prim(Prim::N)
+                    && *ty(*count) == Type::Prim(Prim::N)
+                    && equivalent_type(ty(*input), result)
+            }
             (CoreOp::Reverse, [input], Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S)) => {
                 equivalent_type(ty(*input), result)
             }

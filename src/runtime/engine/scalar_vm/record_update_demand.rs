@@ -4,7 +4,10 @@ use super::{
     native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
     *,
 };
-use crate::{hir::executable::RecordUpdateSite, hir_eval::records::RecordUpdate};
+use crate::{
+    hir::executable::RecordUpdateSite,
+    hir_eval::{records::RecordUpdate, resources},
+};
 
 impl Machine<'_> {
     pub(super) fn record_update_operation(
@@ -26,7 +29,7 @@ impl Machine<'_> {
         let CallArgs::Owned(args) = args else {
             return Err(invariant(span, "verified record update lost its operands"));
         };
-        let [lens, callback, row]: [V; 3] = args
+        let operands = args
             .try_into()
             .map_err(|_| invariant(span, "invalid verified record update operands"))?;
         let destination = self
@@ -36,17 +39,18 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified record update destination"))?;
 
-        eval.tick(span)?;
-        eval.record(Event::VmOwnedRecordUpdate);
-        let next = match RecordUpdate::prepare(&lens, &row, site.optional, eval, span)? {
-            Some((focus, update)) => {
-                let signature = eval.type_at(&eval.p.node(*callback_source).ty, self.active.env);
-                let request =
-                    NativeRequest::checked(&callback, &signature, focus, span, eval.backend)?;
-                NativeStep::Call(request, NativePending::RecordUpdate(update, span))
-            }
-            None => NativeStep::Done(V::Optional(None)),
-        };
+        let next = prepare_record_update(
+            eval,
+            site.optional,
+            operands,
+            |eval| {
+                (
+                    eval.type_at(&eval.p.node(*callback_source).ty, self.active.env),
+                    None,
+                )
+            },
+            span,
+        )?;
         self.advance_native(
             eval,
             destination,
@@ -56,4 +60,24 @@ impl Machine<'_> {
             span,
         )
     }
+}
+
+pub(super) fn prepare_record_update(
+    eval: &mut Eval<'_>,
+    optional: bool,
+    [lens, callback, row]: [V; 3],
+    signature: impl FnOnce(&Eval<'_>) -> (Type, Option<resources::MemoryReservation>),
+    span: Span,
+) -> R<NativeStep> {
+    eval.tick(span)?;
+    eval.record(Event::VmOwnedRecordUpdate);
+    let Some((focus, update)) = RecordUpdate::prepare(&lens, &row, optional, eval, span)? else {
+        return Ok(NativeStep::Done(V::Optional(None)));
+    };
+    let (signature, argument_storage) = signature(eval);
+    let request = NativeRequest::checked(&callback, &signature, focus, span, eval.backend)?;
+    Ok(NativeStep::Call(
+        request,
+        NativePending::RecordUpdate(update, span, argument_storage),
+    ))
 }

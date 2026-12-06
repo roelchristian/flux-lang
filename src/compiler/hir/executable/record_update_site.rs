@@ -14,11 +14,6 @@ impl RecordUpdateSite {
         let [lens, callback, row] = call.operands() else {
             return None;
         };
-        let optional = match call.operation() {
-            CoreOp::RecOver => false,
-            CoreOp::RecOverSome => true,
-            _ => return None,
-        };
         let node = source.node(origin);
         let Some(crate::core::operation::Operation::Builtin(name)) = &node.evidence else {
             return None;
@@ -35,20 +30,35 @@ impl RecordUpdateSite {
             &source.node(*callback).ty,
             &source.node(*row).ty,
         ];
+        let optional = Self::checked_signature(source, call.operation(), &inputs, call.result())?;
+        Some(Self { origin, optional })
+    }
+
+    pub(super) fn checked_signature(
+        source: &HirProgram,
+        operation: CoreOp,
+        inputs: &[&Type; 3],
+        result: &Type,
+    ) -> Option<bool> {
+        let optional = match operation {
+            CoreOp::RecOver => false,
+            CoreOp::RecOverSome => true,
+            _ => return None,
+        };
         let (root, _) = inputs[0].lens_parts()?;
-        if !matches!(root, Type::Record(_)) {
+        if !matches!(root, Type::Record(_)) && source.nominal_row(root).is_none() {
             return None;
         }
         super::super::validate::records::signature(
             source,
-            call.operation(),
-            &inputs,
-            call.result(),
-            Some(call.operands()),
-            call.span(),
+            operation,
+            inputs,
+            result,
+            None,
+            Span::default(),
         )
         .ok()?;
-        Some(Self { origin, optional })
+        Some(optional)
     }
 }
 

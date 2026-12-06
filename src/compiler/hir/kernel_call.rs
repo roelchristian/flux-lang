@@ -353,8 +353,14 @@ impl NativeKernelSite {
             }
             _ => return None,
         };
-        let Type::Record(row) = root else {
-            return None;
+        let row = match root {
+            Type::Record(row) => std::borrow::Cow::Borrowed(row),
+            _ if strict => std::borrow::Cow::Owned(program.nominal_row(root)?),
+            _ => return None,
+        };
+        let field_type = |ty| {
+            Self::leaf_type_domain(ty, strict)
+                || strict && super::executable::value_transport_type(ty)
         };
         let open = row.tail.is_some();
         if call.lift().is_some()
@@ -362,11 +368,8 @@ impl NativeKernelSite {
             || call.result() != &call.source.ty
             || !call.source_operation_matches(ir)
             || open && !strict
-            || !row
-                .fields
-                .iter()
-                .all(|(_, field)| Self::leaf_type_domain(field, strict))
-            || !Self::leaf_type_domain(focus, strict)
+            || !row.fields.iter().all(|(_, field)| field_type(field))
+            || !field_type(focus)
         {
             return None;
         }
@@ -608,7 +611,9 @@ impl NativeKernelSite {
                 | CoreOp::Reverse
                 | CoreOp::Flatten
                 | CoreOp::Transpose
-        ) {
+        ) || matches!(operation, CoreOp::Take | CoreOp::Drop | CoreOp::Slice)
+            && matches!(call.result(), Type::Table(_))
+        {
             return Self::admit_collection_transport(ir, origin, call);
         }
         if matches!(operation, CoreOp::ArrayGet | CoreOp::ArrayBindVector) {

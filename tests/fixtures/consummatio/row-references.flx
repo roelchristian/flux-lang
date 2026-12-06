@@ -1,0 +1,29 @@
+<< df
+<< rec
+rows := #: .{key := ["b" "a" "b"], info := [.{value := 3z} .{value := 4z} .{value := 8z}]}
+focus : lens[.{value:z},z] := rec.path &.value
+bump(x:z):z := + x 1z
+fault(x:z):z := // x 0z
+replace : lens[.{value:z},z] -> (z -> z) -> .{value:z} -> .{value:z} := &rec.over
+modify := @ (@ replace focus) &bump
+enrich(row:.{key:s, info:.{value:z}}):.{value:z} := @ modify (.info row)
+select : (.{key:s, info:.{value:z}} -> .{value:z}) -> #.{key:s, info:.{value:z}} -> #.{value:z} := &df.select
+pick := @ select &.info
+entry[~a] ::
+    value : ~a
+named_focus : lens[entry[z],z] := rec.path &.value
+rewrite : lens[entry[z],z] -> (z -> z) -> entry[z] -> entry[z] := &rec.over
+modify_entry := @ (@ rewrite named_focus) &bump
+named_project : (entry[z] -> entry[z]) -> #entry[z] -> #entry[z] := &df.select
+entries : #entry[z] := #[entry {value := 2z} entry {value := 4z}]
+updated_entry := rec.over named_focus &bump (entry {value := 8z})
+!^ =>
+    ! print (@ pick rows)
+    ! print (@@ select (&enrich, rows))
+    ! print (@: pick [rows ([: 0n rows)])
+    ! print (@@ &rec.over_some (focus, &fault, ?0))
+    ! print (@@ &rec.over_some (focus, &bump, ?1 .{value := 9z}))
+    ! print (.value (@@ named_project (modify_entry, entries)))
+    ! print (.value (@@ named_project (modify_entry, ([: 0n entries))))
+    ! print (.value (:] 1n entries), .value (sect 2n 1n entries))
+    ! print updated_entry

@@ -227,7 +227,11 @@ pub(super) enum NativePending {
     GroupSummary(super::group_summary_demand::SummaryPending),
     Group(super::group_demand::GroupPending),
     WindowColumn(super::window_column_demand::WindowColumnPending),
-    RecordUpdate(crate::hir_eval::records::RecordUpdate, Span),
+    RecordUpdate(
+        crate::hir_eval::records::RecordUpdate,
+        Span,
+        Option<resources::MemoryReservation>,
+    ),
 }
 
 impl NativePending {
@@ -273,7 +277,7 @@ impl NativePending {
             Self::GroupSummary(pending) => pending.accept(eval, value),
             Self::Group(pending) => Ok(pending.accept(eval, value)?.into()),
             Self::WindowColumn(pending) => pending.accept(eval, value),
-            Self::RecordUpdate(update, span) => {
+            Self::RecordUpdate(update, span, _argument_storage) => {
                 Ok(NativeStep::Done(update.finish(value, eval, span)?))
             }
         }
@@ -826,6 +830,8 @@ impl Machine<'_> {
                                 | NativeFamily::Join
                                 | NativeFamily::Filter
                                 | NativeFamily::DropNa
+                                | NativeFamily::TableSelect
+                                | NativeFamily::RecordUpdate
                                 | NativeFamily::Sort
                                 | NativeFamily::Grade
                                 | NativeFamily::Group

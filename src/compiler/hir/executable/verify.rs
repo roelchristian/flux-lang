@@ -2127,7 +2127,7 @@ impl<'a> Verify<'a> {
                     (
                         Target::Builtin(CoreOp::RecOver | CoreOp::RecOverSome),
                         Callee::RecordUpdate(actual),
-                    ) if self.strict_action_claims
+                    ) if (self.strict_action_claims || self.image.complete_callables)
                         && RecordUpdateSite::admit(self.source, id) == Some(actual) =>
                     {
                         false

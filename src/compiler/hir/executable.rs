@@ -1866,7 +1866,13 @@ impl ExecutableModule {
         strict_lenses: bool,
     ) -> Option<super::NativeKernelSite> {
         self.generic_calls()
-            .then(|| super::NativeKernelSite::admit_record_lens(ir, source, strict_lenses))
+            .then(|| {
+                super::NativeKernelSite::admit_record_lens(
+                    ir,
+                    source,
+                    strict_lenses || self.complete_callables,
+                )
+            })
             .flatten()
     }
 

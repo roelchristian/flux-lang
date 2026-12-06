@@ -13,6 +13,8 @@ pub(crate) enum CollectionReference {
     RankPair,
     Join(CoreOp),
     Filter(FilterMode),
+    TableSelect,
+    RecordUpdate { optional: bool },
     Sort(CoreOp),
     Group(CoreOp),
     GroupSummary(CoreOp),
@@ -39,6 +41,9 @@ impl CollectionReference {
                     | CoreOp::Scan
                     | CoreOp::Filter
                     | CoreOp::DropNa
+                    | CoreOp::TableSelect
+                    | CoreOp::RecOver
+                    | CoreOp::RecOverSome
                     | CoreOp::SortAsc
                     | CoreOp::SortDesc
                     | CoreOp::ArrayGrade
@@ -65,6 +70,7 @@ impl CollectionReference {
                 operation,
                 CoreOp::Aggregate
                     | CoreOp::GroupedReduce
+                    | CoreOp::TableSelect
                     | CoreOp::TableExplode
                     | CoreOp::TableUnpivot
                     | CoreOp::TablePivot
@@ -117,6 +123,19 @@ impl CollectionReference {
             (CoreOp::Filter | CoreOp::DropNa, [predicate, source]) => {
                 FilterSite::checked_signature(operation, predicate, source, output)
                     .map(Self::Filter)
+            }
+            (CoreOp::TableSelect, [callback, source]) => {
+                TableSelectSite::checked_signature(callback, source, output)
+                    .then_some(Self::TableSelect)
+            }
+            (CoreOp::RecOver | CoreOp::RecOverSome, [lens, callback, source]) => {
+                RecordUpdateSite::checked_signature(
+                    program,
+                    operation,
+                    &[*lens, *callback, *source],
+                    output,
+                )
+                .map(|optional| Self::RecordUpdate { optional })
             }
             (CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade, [selector, source]) => {
                 SortSite::checked_signature(operation, selector, source, output)

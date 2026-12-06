@@ -2335,6 +2335,14 @@ fn deferred_plan_references_preserve_inert_construction_and_work() {
 }
 
 #[test]
+fn row_references_preserve_layout_work_and_nested_updates() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/row-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/row-references.stdout"),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"

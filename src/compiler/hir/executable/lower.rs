@@ -1347,7 +1347,7 @@ impl<'a> Lower<'a> {
                         )?)
                     }
                     Target::Builtin(CoreOp::RecOver | CoreOp::RecOverSome)
-                        if self.strict_action_claims =>
+                        if self.strict_action_claims || self.image.complete_callables =>
                     {
                         Callee::RecordUpdate(RecordUpdateSite::admit(self.source, id)?)
                     }

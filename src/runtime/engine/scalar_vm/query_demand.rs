@@ -339,7 +339,12 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                         span,
                     )?),
                     RowOperation::Project(target) => RowStep::from(ProjectPending::start(
-                        eval, callback, signature, source, target, span,
+                        eval,
+                        callback,
+                        (signature, None),
+                        source,
+                        target,
+                        span,
                     )?),
                     RowOperation::Aggregate {
                         summarize,
