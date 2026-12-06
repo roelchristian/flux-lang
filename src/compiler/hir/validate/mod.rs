@@ -26,6 +26,7 @@ use crate::{core::operation::Operation, resolve::SymbolId};
 pub(super) use contextual::contextual_signature;
 use contextual::{abstract_contextual_signature, uses_contextual_signature};
 use lexical::validate_lexical_ownership;
+pub(super) use nominal_functors::nominal_method_arrow;
 pub(super) use operations::{algebra_signature, dense_signature, mathesis_signature};
 use operations::{
     complex_arithmetic_signature, is_complex_arithmetic, is_new_dense_operation, layout_matches,

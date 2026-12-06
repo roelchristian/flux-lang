@@ -1,0 +1,47 @@
+tag[~l, ~a, ~r] ::
+    | packed ~l ~a ~r
+    | injected ~a
+
+point(x:~a):tag[~l, ~a, ~r] := injected x
+
+map_tag(f:~a -> ~b, source:tag[~l, ~a, ~r]):tag[~l, ~b, ~r] := ?= source =>
+    packed left x right : packed left (@ f x) right
+    injected x : injected (@ f x)
+
+apply_tag(f:tag[~l, ~a -> ~b, ~r], source:tag[~l, ~a, ~r]):tag[~l, ~b, ~r] := ?= f =>
+    packed _ callback _ : map_tag callback source
+    injected callback : map_tag callback source
+
+bind_tag(f:~a -> tag[~l, ~b, ~r], source:tag[~l, ~a, ~r]):tag[~l, ~b, ~r] := ?= source =>
+    packed _ x _ : @ f x
+    injected x : @ f x
+
+functor tag[2] ::
+    map := &map_tag
+
+applicative tag[2] ::
+    pure := &point
+    apply := &apply_tag
+
+monad tag[2] ::
+    bind := &bind_tag
+
+value(source:tag[~l, ~a, ~r]):~a := ?= source =>
+    packed _ x _ : x
+    injected x : x
+
+inc(x:z):z := + x 1z
+next(x:z):tag[s, z, n] := packed "bind" (inc x) 7n
+
+initial:tag[s, z, n] := @1 4z
+pure_ref:z -> tag[s, z, n] := &@1
+apply_ref:tag[s, z -> z, n] -> tag[s, z, n] -> tag[s, z, n] := &@::
+bind_ref:(z -> tag[s, z, n]) -> tag[s, z, n] -> tag[s, z, n] := &@>>
+fn_box:tag[s, z -> z, n] := @1 &inc
+increment := @ apply_ref fn_box
+twice:z -> tag[s, z, n] := @>. &next &next
+
+!^ =>
+    ! print (value initial, value (@ pure_ref 6z))
+    ! print (@:: fn_box (packed "arg" 9z 3n), value (@ increment initial))
+    ! print (@>> &next initial, @@ bind_ref (&next, initial), @ twice 8z)

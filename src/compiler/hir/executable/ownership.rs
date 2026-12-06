@@ -146,7 +146,7 @@ impl CallClaim {
                 | CoreOp::QueryLimit => DeferredConstruction(None),
                 _ => NativeLeaf,
             },
-            Callee::Direct(id) => Ordinary(qualify(id)),
+            Callee::Direct(id) | Callee::NominalMethod(id) => Ordinary(qualify(id)),
             Callee::Shaped(site) => Ordinary(qualify(site.target)),
             Callee::WithEvidence(site) => Ordinary(qualify(site.function)),
             Callee::CapturedIndirect { function, bound } => Captured {

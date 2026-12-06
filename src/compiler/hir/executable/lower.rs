@@ -750,18 +750,18 @@ impl<'a> Lower<'a> {
             {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
-            ExprKind::Reference(Target::NominalContext(
-                crate::core::operation::ContextMethod::Map,
-                method,
-            )) if self.strict_action_claims => {
+            ExprKind::Reference(Target::NominalContext(role, method))
+                if (self.strict_action_claims || self.image.complete_callables)
+                    && role.form().is_some() =>
+            {
                 let function = *self.symbols.get(method)?;
                 let declaration = self.decls.get(function.0 as usize)?.origin;
-                if !map_site::nominal_map_reference(self.source, id, declaration, *method) {
+                if !map_site::nominal_method_reference(self.source, id, declaration, *method) {
                     return None;
                 }
                 self.emit(
                     id,
-                    Instruction::Capture(Capture::NominalMap {
+                    Instruction::Capture(Capture::NominalMethod {
                         dest,
                         method: *method,
                         function,
@@ -1259,6 +1259,17 @@ impl<'a> Lower<'a> {
                             function,
                         )?)
                     }
+                    Target::NominalContext(role, method)
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && role.form().is_some() =>
+                    {
+                        let function = *self.symbols.get(method)?;
+                        let declaration = self.decls.get(function.0 as usize)?.origin;
+                        if !map_site::nominal_method_call(self.source, id, declaration) {
+                            return None;
+                        }
+                        Callee::NominalMethod(function)
+                    }
                     Target::Contextual(CoreOp::Map, head)
                         if self.image.generic_calls()
                             && self.active_constructors.iter().any(|entry| {
@@ -1696,6 +1707,7 @@ impl<'a> Lower<'a> {
                                         .is_some())
                     }
                     Callee::Map(site) => site.method.is_some() || site.nominal_witness,
+                    Callee::NominalMethod(_) => true,
                     Callee::StagedTuple(plan) => plan.transfers_call(),
                     Callee::WithEvidence(site) => self.decls[site.function.0 as usize].result == ty,
                     Callee::Indirect => self.image.generic_calls() || matches!(ty, Ty::Scalar(_)),

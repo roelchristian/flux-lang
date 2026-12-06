@@ -48,7 +48,7 @@ policy	dense-axis-reduction-owned	mixed	Verified startup and action images sched
 policy	dense-cell-map-owned	mixed	Strict action and complete startup images verify rank-map and window-map cell and result element types at direct calls and staged reference saturation. The VM schedules callbacks over checked shared-storage views and publishes the original frame shape after all cells complete.	src/runtime/engine/scalar_vm/cell_map_demand.rs	fn cell_map_operation(
 policy	dense-pairwise-owned	mixed	Strict action and complete startup images verify dense argument and result cells for direct and staged zip and outer application. The VM schedules curried applications in row-major order and shares shape checks and output packing with the HIR kernel.	src/runtime/engine/scalar_vm/pairwise_demand.rs	fn pairwise_operation(
 policy	map-owned	mixed	In an independently verified complete callable image, eager Seq/Table/Dict Map owns canonical reservation and ordered publication. Strict images also own typed dense Map and ArrayMap callbacks in logical cell order, retaining the source extents. Optional/Result Map uses the shared zero-or-one payload context protocol, preserving empty/error identity without callback preparation or output slots. Result error mapping invokes only on failure and preserves its provenance while replacing the payload. Exact Map, OptMap, ResMap and ResMapErr source identities and live user epoch/signature/body or a distinct native contract are checked. Contextual selection requires source-scoped Functor authority and a live lexical witness. An admitted Action witness builds an inert map plan; force checks the action and callback separately. Nominal maps have a separate method proof.	src/runtime/engine/scalar_vm/map_demand.rs	fn map_operation(
-policy	nominal-map	mixed	Strict complete action images can call an authored Functor Map method selected by a concrete type or a lexical constructor witness. Fixed arguments retain their checked identities. Nominal references selected by a concrete type or a lexical witness use the same carrier and payload checks. Other contextual roles retain separate obligations.	src/runtime/engine/scalar_vm/map_demand.rs	fn authored_map(
+policy	nominal-map	mixed	Complete images can call and retain authored Functor Map, Applicative Pure and Apply, and Monad Bind selected by concrete types. Functor Map can also use a lexical constructor witness. These paths verify the declared payload position and fixed arguments.	src/runtime/engine/scalar_vm/captura.rs	fn authored_context_call(
 policy	pipeline-owned	vm-owned	Admitted explicit pipelines evaluate reached stages in written order. Each later stage binds the previous value in its checked lexical frame. The VM transfers the final expression scope and unwinds typed exits through the ordinary control stack.	src/runtime/engine/scalar_vm/constructio.rs	Construct::OpenPipelineStage
 policy	sort-owned	mixed	In complete callable images, direct and staged stable Seq/Table Sort evaluate selectors and keys in authored order, retain the canonical row/key reservation, and publish through the shared VM callback scheduler and stable permutation. Staged references recheck the stored argument prefix and the selector signature at saturation. Sequence grade references use the same cursor under the grade policy.	src/runtime/engine/scalar_vm/sort_demand.rs	fn sort_operation(
 policy	sequence-bind-owned	mixed	Complete callable images schedule direct and stored strict sequence Bind callbacks through the shared VM return stack. The canonical output buffer preserves per-input work, append ordering, and collection limits. Callback guards, operand and result types, and live epoch remain independently checked.	src/runtime/engine/scalar_vm/seq_bind_demand.rs	fn prepare_seq_bind(
@@ -322,7 +322,7 @@ image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
-image.Callee	vm-calls	Direct Indirect
+image.Callee	vm-calls	Direct Indirect NominalMethod
 image.Callee	captura-flow	CapturedIndirect CapturedChoice
 image.Callee	staged-tuple	StagedTuple
 tuple_call.TuplePlan	staged-tuple	Staged Saturating StreamFold Dynamic
@@ -349,7 +349,7 @@ image.Instruction	actio-plain	Action
 image.ActionInstruction	actio-plain	Body Suspend Force
 image.Origin	actio-plain	ActionBody
 actio.ForceSlots	actio-storage	Disabled Inline Tracked
-image.Capture	captura-step	Make Reify Pure NominalMap FunctorMap
+image.Capture	captura-step	Make Reify Pure NominalMethod FunctorMap
 image.Capture	startup-keyed-inner-join	JoinKey
 image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf

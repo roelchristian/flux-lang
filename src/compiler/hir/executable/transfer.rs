@@ -297,6 +297,12 @@ impl ExecutableModule {
                             && matches!(target.origin, Origin::Named { .. })
                             && resume.0 == at.0.checked_add(2)?
                     }
+                    Callee::NominalMethod(function) => {
+                        function == callee
+                            && descriptor.operands.len() == usize::from(target.arity)
+                            && matches!(target.origin, Origin::Named { .. })
+                            && resume.0 == at.0.checked_add(2)?
+                    }
                     Callee::Map(site) => {
                         site.origin == instruction.source
                             && (site.nominal_witness
