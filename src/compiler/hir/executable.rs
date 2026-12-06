@@ -1174,9 +1174,10 @@ fn structural_row_contract(def: &Definition) -> bool {
 }
 
 fn checked_row_contract(source: &HirProgram, def: &Definition) -> bool {
+    let ir = ExecutionIr::from_prepared(source);
     structural_row_contract(def)
-        || super::NativeKernelSite::admit_record_prefix(ExecutionIr::from_prepared(source), def)
-            .is_some()
+        || super::NativeKernelSite::admit_record_prefix(ir, def).is_some()
+        || super::NativeKernelSite::admit_open_table_extend(ir, def).is_some()
 }
 
 fn structural_value_type(ty: &Type, actions: bool) -> bool {
@@ -1710,7 +1711,7 @@ impl ExecutableModule {
         // Transporting an inert action is an ordinary value operation. Its
         // eventual force still requires a separately verified action owner.
         vm_whole_type(ty, self.islands)
-            || open_rows && structural_value_type_in(ty, true, true)
+            || (open_rows || self.complete_callables) && structural_value_type_in(ty, true, true)
             || self.generic_calls()
                 && (generic_value_template(ty) || constructor_evidence::carrier_template(ty))
             || self.query_window_lane() && query_site::window_register(ty)
@@ -1928,8 +1929,9 @@ impl ExecutableModule {
             })
             .or_else(|| {
                 let def = owner.definition(ir.program())?;
-                if strict && def.body == source {
+                if (strict || self.complete_callables) && def.body == source {
                     super::NativeKernelSite::admit_record_prefix(ir, def)
+                        .or_else(|| super::NativeKernelSite::admit_open_table_extend(ir, def))
                 } else {
                     None
                 }
@@ -1940,6 +1942,11 @@ impl ExecutableModule {
                     let owner = strict.then(|| owner.definition(ir.program())).flatten();
                     scalar_evidence::structural_class(crate::types::Class::Eq, item, owner)
                 })
+            })
+            .or_else(|| {
+                (strict || self.complete_callables)
+                    .then(|| super::NativeKernelSite::admit_nominal_set(ir, source))
+                    .flatten()
             })
             .or_else(|| {
                 if !(strict || self.complete_callables) {
@@ -1982,7 +1989,7 @@ impl ExecutableModule {
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
             .or_else(|| {
                 (strict || self.complete_callables)
-                    .then(|| super::NativeKernelSite::admit_structural_unfold(ir, source))
+                    .then(|| super::NativeKernelSite::admit_typed_deferred(ir, source))
                     .flatten()
             })
     }

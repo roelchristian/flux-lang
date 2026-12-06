@@ -41,7 +41,7 @@ use crate::{
     core::semantics::CallbackBehavior,
     hir::{
         executable::{equivalent_type, table_row_type, value_transport_type},
-        KernelFamily,
+        Definition, KernelFamily,
     },
 };
 
@@ -76,6 +76,58 @@ pub(in crate::compiler::hir) fn flatten_signature(input: &Type, output: &Type) -
 }
 
 impl NativeKernelSite {
+    /// A direct extension of a formal table preserves its residual row. The
+    /// declaration excludes every retained and appended label from that row.
+    pub(crate) fn admit_open_table_extend(
+        ir: ExecutionIr<'_>,
+        definition: &Definition,
+    ) -> Option<Self> {
+        let [formal] = definition.formals.as_slice() else {
+            return None;
+        };
+        let Type::Fun(input_type, output_type) = &definition.scheme.ty else {
+            return None;
+        };
+        let (Type::Table(input), Type::Table(output)) = (input_type.as_ref(), output_type.as_ref())
+        else {
+            return None;
+        };
+        let (Type::Record(input), Type::Record(output)) = (input.as_ref(), output.as_ref()) else {
+            return None;
+        };
+        let tail = input.tail?;
+        let excludes = definition.scheme.row_lacks.get(&tail)?;
+        let call = ir.kernel_call(definition.body)?;
+        let &[columns, source] = call.operands() else {
+            return None;
+        };
+        let node = ir.program().node(source);
+        let Type::Record(columns) = &ir.program().node(columns).ty else {
+            return None;
+        };
+        (call.operation() == CoreOp::Extend
+            && call.lift().is_none()
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && call.source_operation_matches(ir)
+            && matches!(node.kind, ExprKind::Load(symbol) if symbol == *formal)
+            && equivalent_type(&node.ty, input_type)
+            && equivalent_type(call.result(), output_type)
+            && definition.scheme.vars.contains(&tail)
+            && definition.scheme.row_lacks.len() == 1
+            && excludes.len() == output.fields.len()
+            && output
+                .fields
+                .iter()
+                .all(|(label, _)| excludes.contains(label))
+            && extension_signature(columns, input, output))
+        .then_some(Self {
+            origin: definition.body,
+            operation: CoreOp::Extend,
+            family: KernelFamily::Leaf,
+        })
+    }
+
     pub(crate) fn admit_tabular_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let [input] = call.operands() else {
@@ -204,15 +256,7 @@ impl NativeKernelSite {
                 let Type::Record(input) = input.as_ref() else {
                     return None;
                 };
-                input.tail.is_none()
-                    && input.fields.len() + columns.fields.len() == output.fields.len()
-                    && input.fields.iter().all(|(name, field)| {
-                        !columns.fields.iter().any(|(other, _)| name == other)
-                            && output.fields.iter().any(|(other, actual)| {
-                                name == other && equivalent_type(field, actual)
-                            })
-                    })
-                    && columns_match(columns, output)
+                input.tail.is_none() && extension_signature(columns, input, output)
             }
             _ => false,
         };
@@ -226,8 +270,28 @@ impl NativeKernelSite {
 }
 
 fn columns_match(columns: &crate::types::Row, output: &crate::types::Row) -> bool {
+    output.tail.is_none() && columns_match_fields(columns, output)
+}
+
+fn extension_signature(
+    columns: &crate::types::Row,
+    input: &crate::types::Row,
+    output: &crate::types::Row,
+) -> bool {
+    input.tail == output.tail
+        && input.fields.len() + columns.fields.len() == output.fields.len()
+        && input.fields.iter().all(|(name, field)| {
+            !columns.fields.iter().any(|(other, _)| name == other)
+                && output
+                    .fields
+                    .iter()
+                    .any(|(other, actual)| name == other && equivalent_type(field, actual))
+        })
+        && columns_match_fields(columns, output)
+}
+
+fn columns_match_fields(columns: &crate::types::Row, output: &crate::types::Row) -> bool {
     columns.tail.is_none()
-        && output.tail.is_none()
         && !columns.fields.is_empty()
         && columns.fields.iter().all(|(name, column)| {
             matches!(column, Type::Seq(item) if output.fields.iter().any(|(label, field)|
@@ -260,6 +324,31 @@ pub(super) fn schema_matches_row(schema: &TableSchema, row: &Type) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_table_extension_requires_the_formal_and_the_appended_label_exclusion() {
+        let syntax =
+            crate::parser::parse(include_str!("../../../../examples/tables/open-rows.flx"))
+                .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let ir = ExecutionIr::from_prepared(source);
+        let definition = source
+            .groups
+            .iter()
+            .flatten()
+            .find(|definition| NativeKernelSite::admit_open_table_extend(ir, definition).is_some())
+            .unwrap();
+        let mut forged = definition.clone();
+        let excluded = forged.scheme.row_lacks.values_mut().next().unwrap();
+        assert!(excluded.remove("squared"));
+        excluded.insert("station".into());
+        assert!(NativeKernelSite::admit_open_table_extend(ir, &forged).is_none());
+
+        let mut forged = definition.clone();
+        forged.formals[0] = definition.symbol;
+        assert!(NativeKernelSite::admit_open_table_extend(ir, &forged).is_none());
+    }
 
     #[test]
     fn table_assembly_rejects_forged_column_types_and_result_layouts() {
