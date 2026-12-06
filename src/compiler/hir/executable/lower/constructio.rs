@@ -261,8 +261,9 @@ impl Lower<'_> {
             return None;
         }
         let fields = OperandWindow::new(registers.len(), args.len())?;
+        let checked = self.strict_action_claims || self.image.complete_callables;
         for (&arg, expected) in args.iter().zip(expected) {
-            if self.source.node(arg).ty != expected {
+            if !control_types_match(&self.source.node(arg).ty, &expected, checked) {
                 return None;
             }
             registers.push(self.ty(&self.source.node(arg).ty, self.local_template(arg))?);
