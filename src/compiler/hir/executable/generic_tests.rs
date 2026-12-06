@@ -1790,6 +1790,61 @@ fn scalar_lift_stops_at_the_first_geometry_or_callback_fault() {
     }
 }
 
+#[test]
+fn closed_record_calls_preserve_the_authored_field_order_in_every_application() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/closed-record-calls.flx"),
+        b"{flag := 1b; id := 8}\n{flag := 0b; id := 9}\n{flag := 1b; id := 11}\n{flag := 0b; id := 12}\n{flag := 1b; id := 13}\n",
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/transitus/structural.flx"),
+        b"(19, 22, 24)\n24/5\n",
+    );
+}
+
+#[test]
+fn closed_record_call_equivalence_still_requires_the_same_labels_and_field_types() {
+    let parsed = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/closed-record-calls.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let record = ir
+        .program()
+        .groups
+        .iter()
+        .flatten()
+        .find_map(|def| {
+            if !def.formals.is_empty() {
+                return None;
+            }
+            let ExprKind::Call(Target::Symbol(_), args) = &ir.program().node(def.body).kind else {
+                return None;
+            };
+            args.iter()
+                .copied()
+                .find(|arg| matches!(ir.program().node(*arg).ty, Type::Record(_)))
+        })
+        .unwrap();
+    for (label, ty) in [("other", Prim::B), ("flag", Prim::Z)] {
+        let mut forged = ir.program().clone();
+        let Type::Record(row) = &mut forged.arena[record.0].ty else {
+            unreachable!()
+        };
+        let field = row
+            .fields
+            .iter_mut()
+            .find(|(name, _)| name == "flag")
+            .unwrap();
+        *field = (label.into(), Type::Prim(ty));
+        assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+    }
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

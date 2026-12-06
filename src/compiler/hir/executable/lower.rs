@@ -1762,6 +1762,10 @@ impl<'a> Lower<'a> {
                                 .signature(target)?
                                 .find_map(Type::variable_id)
                                 .is_some();
+                        let structural = self.strict_action_claims || self.image.complete_callables;
+                        let compatible = |left: &Type, right: &Type| {
+                            left == right || (generic || structural) && equivalent_type(left, right)
+                        };
                         let shape = self
                             .image
                             .islands
@@ -1799,7 +1803,7 @@ impl<'a> Lower<'a> {
                                 && node
                                     .callee_type
                                     .as_ref()
-                                    .is_some_and(|checked| checked != signature)
+                                    .is_some_and(|checked| !compatible(checked, signature))
                         {
                             return None;
                         }
@@ -1808,14 +1812,12 @@ impl<'a> Lower<'a> {
                             let Type::Fun(input, next) = result else {
                                 return None;
                             };
-                            if **input != self.source.node(*arg).ty
-                                && !(generic && equivalent_type(input, &self.source.node(*arg).ty))
-                            {
+                            if !compatible(input, &self.source.node(*arg).ty) {
                                 return None;
                             }
                             result = next;
                         }
-                        if *result != node.ty && !(generic && equivalent_type(result, &node.ty)) {
+                        if !compatible(result, &node.ty) {
                             return None;
                         }
                         shape.map_or(Callee::Direct(target), Callee::Shaped)
@@ -1859,6 +1861,8 @@ impl<'a> Lower<'a> {
                         let decl = &self.decls[function.0 as usize];
                         args.len() == decl.formals.len()
                             && (decl.result == ty
+                                || (self.strict_action_claims || self.image.complete_callables)
+                                    && self.image.equivalent_register_types(decl.result, ty)
                                 || self.image.generic_calls()
                                     && self
                                         .signature(function)?
@@ -2253,11 +2257,15 @@ impl<'a> Lower<'a> {
             && (def.scheme.row_lacks.is_empty()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && checked_row_contract(self.source, def))
-            && !self
-                .source
-                .action_effect_contracts()
-                .contains_key(&def.symbol)
+            && (self.strict_action_claims
+                || self.image.complete_callables
+                || !self
+                    .source
+                    .action_effect_contracts()
+                    .contains_key(&def.symbol))
         {
+            // HIR admission has proved construction and force requirements.
+            // Strict images still verify each native constructor and force.
             self.add_island(
                 origin,
                 def.body,

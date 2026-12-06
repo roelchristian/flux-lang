@@ -1,5 +1,0 @@
-tagged(n:z): !{console_output} (()^ioerr) := print n
-
-!^ =>
-    ! print "before"
-    ! print (# [(tagged 1z) (tagged 2z)])

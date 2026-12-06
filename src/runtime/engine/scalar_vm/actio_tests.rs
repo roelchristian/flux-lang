@@ -134,6 +134,73 @@ fn the_nested_vm_force_uses_current_host_grants_and_preserves_fault_checkpoints(
     });
 }
 
+#[cfg(not(feature = "vm-only-qualification"))]
+#[test]
+fn checked_effect_bounds_preserve_current_grants_and_force_checkpoints() {
+    use crate::ExecutionBackend;
+
+    const SOURCE: &str = r#"<< "sys"
+pass(plan: !{~e} n): !{~e} n := plan
+process(tag:n): !{process_id} n := sys.pid
+pending : !{process_id} n := pass (process 1n)
+!^ =>
+    first := ! pending
+    second := ! pending
+    19n
+"#;
+    let parsed = parse(SOURCE).unwrap();
+    let checked = semantic::prepare(&parsed, semantic::Mode::Script).unwrap();
+    let allow = HostCapabilities::NONE.with(HostCapability::ProcessId);
+    for optimize in [false, true] {
+        let options = RuntimeOptions {
+            optimize,
+            ..RuntimeOptions::default()
+        };
+        let run = |backend: ExecutionBackend, capabilities, poll| {
+            let token = CancellationToken::new();
+            let mut output = Vec::new();
+            let host = HostEnvironment {
+                files: &mut FsInput,
+                stdin: &mut std::io::empty(),
+                arguments: &[],
+                stdout: &mut output,
+                capabilities,
+            };
+            let result = backend.during(|| match poll {
+                None => checked.run_in_host(host, options),
+                Some(count) => during_poll_countdown(count, || {
+                    checked.run_in_host_cancellation(host, options, &token)
+                }),
+            });
+            assert!(output.is_empty());
+            result.map(|exit| exit.status)
+        };
+        for grants in [HostCapabilities::NONE, allow, HostCapabilities::NONE] {
+            let actual = run(ExecutionBackend::Vm, grants, None);
+            assert_eq!(actual, run(ExecutionBackend::Hir, grants, None));
+            if grants == allow {
+                assert_eq!(actual, Ok(19));
+            } else {
+                let denied = actual.unwrap_err();
+                assert!(denied
+                    .message
+                    .contains("host capability denied: process ID"));
+            }
+        }
+        let mut completed = false;
+        for count in 0..64 {
+            let actual = run(ExecutionBackend::Vm, allow, Some(count));
+            assert_eq!(
+                actual,
+                run(ExecutionBackend::Hir, allow, Some(count)),
+                "cancellation poll {count}"
+            );
+            completed |= actual.is_ok();
+        }
+        assert!(completed);
+    }
+}
+
 #[test]
 fn exceptio_failure_is_settled_before_the_action_result_reaches_its_caller() {
     let source =

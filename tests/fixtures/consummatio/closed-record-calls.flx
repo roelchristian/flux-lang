@@ -1,0 +1,12 @@
+keep(seed:n, row:.{id:z, flag:b}):.{id:z, flag:b} := row
+nested(row:.{rank:z, wrap:.{id:z, flag:b}}):.{id:z, flag:b} := .wrap row
+
+first:.{flag:b, id:z} := keep 1n .{flag := 1b, id := 8z}
+retained := @ &keep 2n
+
+!^ =>
+    ! print first
+    ! print (keep 3n .{flag := 0b, id := 9z})
+    ! print (@ retained .{flag := 1b, id := 11z})
+    ! print (@@ &keep (4n, .{flag := 0b, id := 12z}))
+    ! print (nested .{wrap := .{flag := 1b, id := 13z}, rank := 1z})

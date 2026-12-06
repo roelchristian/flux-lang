@@ -412,9 +412,15 @@ impl ExecutableModule {
             }
             _ => return None,
         };
+        let dest_type = *owner.registers.get(usize::from(dest.0))?;
+        let compatible = instantiated
+            || dest_type == target.result
+            || self.generic_calls()
+                && matches!(instruction.op, Instruction::Call { .. })
+                && self.equivalent_register_types(dest_type, target.result);
         if resume.0 <= at.0
             || resume.0 >= owner.end.0
-            || !instantiated && owner.registers.get(usize::from(dest.0)) != Some(&target.result)
+            || !compatible
             || self.code.get(index + 1)?.op != Instruction::Finish(dest)
             || self.code.get(index + 1)?.source != instruction.source
         {

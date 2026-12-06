@@ -1,2 +1,0 @@
-tagged(n:z): !{console_output} (()^ioerr) := print n
-collection := # [(tagged 1z) (tagged 2z)]

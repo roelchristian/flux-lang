@@ -1,0 +1,3 @@
+reject(u:()):{z:z}^s := ^ =>
+    #{ (^: "bad key") : 8z }
+collection := # [(reject ()) (reject ())]
