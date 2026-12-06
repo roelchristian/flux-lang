@@ -65,8 +65,12 @@ pub(super) fn checked_tensor_signature(op: CoreOp, inputs: &[&Type], output: &Ty
             | CoreOp::ArrayReshape
             | CoreOp::ArrayReduce
             | CoreOp::ArrayFold
+            | CoreOp::ArrayScan
             | CoreOp::ArrayScanAxis
             | CoreOp::ArrayInclusiveScanAxis
+            | CoreOp::Reduce
+            | CoreOp::Fold
+            | CoreOp::Scan
     ) {
         return *output != Type::Never
             && operations::dense_signature(op, inputs, output, Span::default()).is_ok();

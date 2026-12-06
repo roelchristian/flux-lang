@@ -531,6 +531,23 @@ pub(in crate::compiler::hir) fn dense_signature(
         },
         _ => false,
     };
+    let dense_reduce = |callback: &Type, input: &Type| {
+        input.array_element().is_some_and(|item| {
+            reducer(callback, item)
+                && matches!(output.array_element(), Some(Type::Optional(out))
+                    if relational_same(item, out))
+        })
+    };
+    let dense_seeded = |callback: &Type, seed: &Type, input: &Type| {
+        matches!(callback, Type::Fun(accumulator, rest)
+            if relational_same(accumulator, seed)
+                && matches!(rest.as_ref(), Type::Fun(item, result)
+                    if relational_same(result, seed)
+                        && input.array_element().is_some_and(|element| relational_same(item, element))))
+            && output
+                .array_element()
+                .is_some_and(|out| relational_same(out, seed))
+    };
     let checked = match (op, inputs) {
         (ArrayRavel, [input]) => input.array_element().is_some_and(
             |item| matches!(output, Type::Seq(actual) if relational_same(item, actual)),
@@ -586,34 +603,12 @@ pub(in crate::compiler::hir) fn dense_signature(
                 && relational_same(input, output)
                 && input.array_element().is_some_and(numeric)
         }
-        (ArrayReduce, [axis, callback, input]) => {
-            natural(axis)
-                && input.array_element().is_some_and(|item| {
-                    reducer(callback, item)
-                        && matches!(output.array_element(), Some(Type::Optional(out))
-                            if relational_same(item, out))
-                })
-        }
+        (ArrayReduce, [axis, callback, input]) => natural(axis) && dense_reduce(callback, input),
+        (Reduce, [callback, input]) => dense_reduce(callback, input),
         (ArrayFold | ArrayScanAxis, [axis, callback, seed, input]) => {
-            let typed_reducer = match callback {
-                Type::Fun(accumulator, rest) => match rest.as_ref() {
-                    Type::Fun(item, result) => {
-                        relational_same(accumulator, seed)
-                            && relational_same(result, seed)
-                            && input
-                                .array_element()
-                                .is_some_and(|element| relational_same(item, element))
-                    }
-                    _ => false,
-                },
-                _ => false,
-            };
-            natural(axis)
-                && typed_reducer
-                && output
-                    .array_element()
-                    .is_some_and(|out| relational_same(out, seed))
+            natural(axis) && dense_seeded(callback, seed, input)
         }
+        (Fold | Scan | ArrayScan, [callback, seed, input]) => dense_seeded(callback, seed, input),
         (ArrayDot | ArrayMatMul, [left, right]) => {
             left.array_element().is_some_and(numeric)
                 && right.array_element().is_some_and(numeric)

@@ -1,42 +1,66 @@
-//! Source proof for the eager, seedless sequence scan.
+//! Source proof for eager, seedless sequence reduction and scanning.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct InclusiveScanSite {
+pub(crate) struct SequenceReductionSite {
     pub(crate) origin: ExprId,
+    pub(crate) operation: CoreOp,
 }
 
-impl InclusiveScanSite {
+impl SequenceReductionSite {
+    pub(super) fn supports(operation: CoreOp, complete: bool) -> bool {
+        operation == CoreOp::InclusiveScan || complete && operation == CoreOp::Reduce
+    }
+
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
-        let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
+        let ir = ExecutionIr::from_prepared(source);
+        let call = ir.kernel_call(origin)?;
+        let operation = call.operation();
         let [reducer, sequence] = call.operands() else {
             return None;
         };
-        let (Type::Fun(first, residual), Type::Seq(item), Type::Seq(output)) = (
-            &source.node(*reducer).ty,
-            &source.node(*sequence).ty,
-            call.result(),
-        ) else {
+        let (Type::Fun(first, residual), Type::Seq(item)) =
+            (&source.node(*reducer).ty, &source.node(*sequence).ty)
+        else {
             return None;
+        };
+        let output = match (operation, call.result()) {
+            (CoreOp::InclusiveScan, Type::Seq(output)) => output,
+            (CoreOp::Reduce, Type::Optional(output)) if call.source_operation_matches(ir) => output,
+            _ => return None,
         };
         let Type::Fun(second, returned) = residual.as_ref() else {
             return None;
         };
         let node = source.node(origin);
-        (call.operation() == CoreOp::InclusiveScan
-            && call.lift().is_none()
+        (call.lift().is_none()
             && node.callee_type.is_none()
             && equivalent_type(call.result(), &node.ty)
             && [first, second, returned, output]
                 .into_iter()
                 .all(|part| equivalent_type(part, item)))
-        .then_some(Self { origin })
+        .then_some(Self { origin, operation })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seedless_reduction_requires_a_checked_optional_result() {
+        let syntax = crate::parser::parse("a := @/ &+ [1z 2z]\n").unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let site = (0..source.arena.len())
+            .filter_map(|id| SequenceReductionSite::admit(source, ExprId(id)))
+            .find(|site| site.operation == CoreOp::Reduce)
+            .unwrap();
+        assert!(AxisReductionSite::admit(source, site.origin).is_none());
+        let mut forged = source.clone();
+        forged.arena[site.origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::Z)));
+        assert!(SequenceReductionSite::admit(&forged, site.origin).is_none());
+    }
 
     #[test]
     fn inclusive_scan_verifies_its_signature_operand_order_and_finish() {
@@ -51,7 +75,7 @@ mod tests {
             .iter()
             .enumerate()
             .filter_map(|(index, site)| match site.callee {
-                Callee::InclusiveScan(proof) => Some((index, proof)),
+                Callee::SequenceReduction(proof) => Some((index, proof)),
                 _ => None,
             })
             .collect();
@@ -64,14 +88,14 @@ mod tests {
         };
         let callback = operands[0];
         operands.swap(0, 1);
-        assert!(InclusiveScanSite::admit(&forged, site.origin).is_none());
+        assert!(SequenceReductionSite::admit(&forged, site.origin).is_none());
         let mut forged = ir.program().clone();
         forged.arena[callback.0].ty = Type::Prim(Prim::Z);
-        assert!(InclusiveScanSite::admit(&forged, site.origin).is_none());
+        assert!(SequenceReductionSite::admit(&forged, site.origin).is_none());
 
-        image.sites[*index].callee = Callee::InclusiveScan(*foreign);
+        image.sites[*index].callee = Callee::SequenceReduction(*foreign);
         assert!(verify::module(ir, &image).is_err());
-        image.sites[*index].callee = Callee::InclusiveScan(*site);
+        image.sites[*index].callee = Callee::SequenceReduction(*site);
         let window = image.sites[*index].operands;
         image.sites[*index].operands.first.0 += 1;
         assert!(verify::module(ir, &image).is_err());

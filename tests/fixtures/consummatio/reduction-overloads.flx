@@ -1,0 +1,18 @@
+<< arr
+digits(a:z):z->z := \ x -> + (* a 10z) x
+broken(a:z,b:z):z := :z (/ a b)
+flip(flag:b,x:z):b := /= flag (= (% x 2z) 0z)
+empty:[z] := []
+a := form [2n 3n] [1z 2z 3z 4z 5z 6z]
+view := arr.axes [2n 1n] a
+zero_width := form [2n 0n] empty
+saved_sequence := @/ &digits [1z 2z 3z]
+saved_array := @/ &digits view
+!^ =>
+    ! print (@/ &broken empty, @/ &broken [9z], saved_sequence, @/ &+ [2z 3z 4z])
+    ! print saved_array
+    ! print (/: &flip 0b view)
+    ! print (\: &digits 7z view)
+    ! print (arr.scan &+ 7z view)
+    ! print (@/ &broken zero_width)
+    ! print (\: &broken 7z zero_width)

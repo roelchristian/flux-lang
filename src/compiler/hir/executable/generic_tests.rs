@@ -1327,6 +1327,42 @@ fn dense_axis_reductions_preserve_axis_order_empty_lanes_and_work() {
 }
 
 #[test]
+fn reduction_overloads_preserve_callback_order_empty_lanes_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/reduction-overloads.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/reduction-overloads.stdout"),
+    );
+}
+
+#[test]
+fn implicit_dense_reducers_validate_rank_before_entering_a_callback() {
+    for call in [
+        "@/ &broken scalar",
+        "/: &broken 7z scalar",
+        "arr.scan &broken 7z scalar",
+    ] {
+        let source = format!(
+            "<< arr\nbroken(a:z,b:z):z := :z (/ a 0z)\nscalar := form [] [2z]\n!^ =>\n    ! print ({call})\n"
+        );
+        for optimize in [false, true] {
+            let options = RuntimeOptions {
+                optimize,
+                ..RuntimeOptions::default()
+            };
+            let fault = |backend: ExecutionBackend| {
+                let error = backend
+                    .during(|| crate::run_source_with_options(&source, options))
+                    .unwrap_err();
+                (error.structured().unwrap().primary, error.message)
+            };
+            let hir = fault(ExecutionBackend::Hir);
+            assert!(hir.1.contains("rank zero has none"), "{hir:?}");
+            assert_eq!(fault(ExecutionBackend::Vm), hir);
+        }
+    }
+}
+
+#[test]
 fn dense_native_kernels_preserve_geometry_payloads_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-native-kernels.flx"),

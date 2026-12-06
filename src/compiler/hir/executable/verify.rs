@@ -367,7 +367,7 @@ fn module_with_policy(
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
                         | Callee::Filter(_)
-                        | Callee::InclusiveScan(_)
+                        | Callee::SequenceReduction(_)
                         | Callee::DistinctBy(_)
                         | Callee::GroupSummary(_)
                         | Callee::Group(_)
@@ -2115,18 +2115,10 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (
-                        Target::Builtin(
-                            CoreOp::ArrayReduceAxes
-                            | CoreOp::ArrayFoldAxes
-                            | CoreOp::ArrayReduce
-                            | CoreOp::ArrayFold
-                            | CoreOp::ArrayScanAxis
-                            | CoreOp::ArrayInclusiveScanAxis,
-                        ),
-                        Callee::AxisReduction(site),
-                    ) if (self.strict_action_claims || self.image.complete_callables)
-                        && AxisReductionSite::admit(self.source, id) == Some(site) =>
+                    (Target::Builtin(op), Callee::AxisReduction(site))
+                        if *op == site.operation
+                            && (self.strict_action_claims || self.image.complete_callables)
+                            && AxisReductionSite::admit(self.source, id) == Some(site) =>
                     {
                         false
                     }
@@ -2192,9 +2184,13 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (Target::Builtin(CoreOp::InclusiveScan), Callee::InclusiveScan(actual))
+                    (Target::Builtin(op), Callee::SequenceReduction(actual))
                         if self.image.generic_calls()
-                            && InclusiveScanSite::admit(self.source, id) == Some(actual) =>
+                            && SequenceReductionSite::supports(
+                                *op,
+                                self.strict_action_claims || self.image.complete_callables,
+                            )
+                            && SequenceReductionSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

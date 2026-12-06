@@ -65,7 +65,6 @@ mod dyadic_demand;
 mod filter_demand;
 mod group_demand;
 mod group_summary_demand;
-mod inclusive_scan_demand;
 mod join_demand;
 mod map_demand;
 mod multi_input_demand;
@@ -76,6 +75,7 @@ mod record_update_demand;
 mod seeded;
 mod seq_bind_demand;
 mod sequence_applicative_demand;
+mod sequence_reduction_demand;
 mod sort_demand;
 mod spectral_demand;
 mod staged_packed;
@@ -279,7 +279,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::SeqBind(_)
                     | Callee::Join(_)
                     | Callee::Filter(_)
-                    | Callee::InclusiveScan(_)
+                    | Callee::SequenceReduction(_)
                     | Callee::RecordUpdate(_)
                     | Callee::TableSelect(_)
                     | Callee::TableReshape(_)
@@ -1777,7 +1777,13 @@ impl<'a> Machine<'a> {
                             Callee::SeqBind(_) => "sequence_bind",
                             Callee::Join(_) => "join_keys",
                             Callee::Filter(_) => "filter_rows",
-                            Callee::InclusiveScan(_) => "inclusive_scan",
+                            Callee::SequenceReduction(site) => {
+                                if site.operation == CoreOp::InclusiveScan {
+                                    "inclusive_scan"
+                                } else {
+                                    "sequence_reduce"
+                                }
+                            }
                             Callee::RecordUpdate(_) => "record_update",
                             Callee::TableSelect(_) => "table_select",
                             Callee::TableReshape(_) => "table_reshape",
@@ -2260,9 +2266,9 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.record_update_operation(eval, at, site, args, dest, span)?;
                         }
-                        Callee::InclusiveScan(site) => {
+                        Callee::SequenceReduction(site) => {
                             scope.builtin = true;
-                            self.inclusive_scan_operation(eval, at, site, args, dest, span)?;
+                            self.sequence_reduction_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Numerical(site) => {
                             scope.builtin = true;

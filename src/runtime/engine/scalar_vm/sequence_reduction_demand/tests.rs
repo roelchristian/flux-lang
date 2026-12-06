@@ -22,6 +22,12 @@ const FAULT: &str = r#"divide(a:z,b:z):z := :z (/ a b)
     ! print (divide\ [8z 2z 0z 2z])
 "#;
 
+const REDUCE_FAULT: &str = r#"divide(a:z,b:z):z := :z (/ a b)
+!^ =>
+    ! print "before"
+    ! print (@/ &divide [8z 2z 0z 2z])
+"#;
+
 #[test]
 fn inclusive_scan_preserves_prefix_order_and_skips_empty_and_singleton_callbacks() {
     let parsed = parser::parse(SCANS).unwrap();
@@ -63,8 +69,8 @@ fn inclusive_scan_preserves_prefix_order_and_skips_empty_and_singleton_callbacks
 }
 
 #[test]
-fn inclusive_scan_matches_first_failure_and_each_work_and_cancellation_cutoff() {
-    for source in [SCANS, FAULT] {
+fn sequence_reductions_match_first_failure_and_each_work_and_cancellation_cutoff() {
+    for source in [SCANS, FAULT, REDUCE_FAULT] {
         let parsed = parser::parse(source).unwrap();
         let prepared = prepare(&parsed, Mode::Script).unwrap();
         for optimize in [false, true] {
@@ -100,7 +106,7 @@ fn inclusive_scan_matches_first_failure_and_each_work_and_cancellation_cutoff() 
             let full_work = base.resources.max_work;
             let expected = run(ExecutionBackend::Hir, full_work, None);
             assert_eq!(run(ExecutionBackend::Vm, full_work, None), expected);
-            if source == FAULT {
+            if source != SCANS {
                 assert_eq!(expected.0, b"before\n");
                 assert!(expected
                     .1
@@ -145,8 +151,8 @@ fn abandoned_inclusive_scan_releases_the_reserved_prefix_and_signature() {
         ));
         let source: SharedValues<V> = vec![first.clone(), first.clone()].into();
         let total = source.len() * size_of::<V>() + type_heap_bytes(&signature).unwrap();
-        let scan = Scan {
-            output: ValueBuilder::try_slots(source.len()).unwrap(),
+        let scan = Reduction {
+            output: ReductionOutput::Prefix(ValueBuilder::try_slots(source.len()).unwrap()),
             source,
             reducer: function(Function::Core(CoreOp::Add, signature.clone(), None)),
             signature,
@@ -160,7 +166,7 @@ fn abandoned_inclusive_scan_releases_the_reserved_prefix_and_signature() {
             .unwrap();
         assert!(matches!(
             step,
-            NativeStep::Call(_, NativePending::InclusiveScan(_))
+            NativeStep::Call(_, NativePending::SequenceReduction(_))
         ));
         assert_eq!(scope.tracked_live_bytes(), total);
         drop(step);

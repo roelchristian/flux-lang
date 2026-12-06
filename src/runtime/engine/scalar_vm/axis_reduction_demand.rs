@@ -9,8 +9,8 @@ use crate::{
     hir::executable::AxisReductionSite,
     hir_eval::{
         array::{
-            axis, prepare_single_axis, AxisLane, AxisPreparation, Dense, LaneOp, ReductionLanes,
-            SingleAxisLanes,
+            axis, last_axis, prepare_single_axis, AxisLane, AxisPreparation, Dense, LaneOp,
+            ReductionLanes, SingleAxisLanes,
         },
         resources,
     },
@@ -214,27 +214,21 @@ impl Machine<'_> {
             .demand_return_site(self.active.function, at, Callee::AxisReduction(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
-        let (axis_value, callback, seed, input, function, operand) =
-            match (site.operation, &*args, call.operands()) {
-                (
-                    CoreOp::ArrayReduceAxes | CoreOp::ArrayReduce | CoreOp::ArrayInclusiveScanAxis,
-                    [axes, callback, V::Dense(input)],
-                    [_, function, operand],
-                ) => (axes, callback, None, input, *function, *operand),
-                (
-                    CoreOp::ArrayFoldAxes | CoreOp::ArrayFold | CoreOp::ArrayScanAxis,
-                    [axes, callback, seed, V::Dense(input)],
-                    [_, function, _, operand],
-                ) => (
-                    axes,
-                    callback,
-                    Some(seed.clone()),
-                    input,
-                    *function,
-                    *operand,
-                ),
-                _ => return Err(invalid()),
-            };
+        let (axis_value, args, operands) = if site.implicit_axis() {
+            (None, &*args, call.operands())
+        } else {
+            let (axes, args) = args.split_first().ok_or_else(invalid)?;
+            (Some(axes), args, &call.operands()[1..])
+        };
+        let (callback, seed, input, function, operand) = match (args, operands) {
+            ([callback, V::Dense(input)], [function, operand]) => {
+                (callback, None, input, *function, *operand)
+            }
+            ([callback, seed, V::Dense(input)], [function, _, operand]) => {
+                (callback, Some(seed.clone()), input, *function, *operand)
+            }
+            _ => return Err(invalid()),
+        };
         // Witnessed dispatch and dense kernel entry are separate charges.
         eval.tick(span)?;
         eval.tick(span)?;
@@ -243,7 +237,8 @@ impl Machine<'_> {
             site.operation,
             CoreOp::ArrayReduceAxes | CoreOp::ArrayFoldAxes
         ) {
-            let lanes = ReductionLanes::new(axis_value, input, false, eval, span)?;
+            let axes = axis_value.ok_or_else(invalid)?;
+            let lanes = ReductionLanes::new(axes, input, false, eval, span)?;
             AxisWork::Ordered(AxisReduction {
                 lanes,
                 current: None,
@@ -252,9 +247,9 @@ impl Machine<'_> {
             })
         } else {
             let mode = match site.operation {
-                CoreOp::ArrayReduce => AxisMode::Reduce,
-                CoreOp::ArrayFold => AxisMode::Fold,
-                CoreOp::ArrayScanAxis => AxisMode::SeededScan,
+                CoreOp::ArrayReduce | CoreOp::Reduce => AxisMode::Reduce,
+                CoreOp::ArrayFold | CoreOp::Fold => AxisMode::Fold,
+                CoreOp::ArrayScanAxis | CoreOp::ArrayScan | CoreOp::Scan => AxisMode::SeededScan,
                 CoreOp::ArrayInclusiveScanAxis => AxisMode::InclusiveScan,
                 _ => return Err(invalid()),
             };
@@ -274,7 +269,11 @@ impl Machine<'_> {
                     scan: matches!(mode, AxisMode::SeededScan),
                 },
             };
-            match prepare_single_axis(input, axis(axis_value, input, span)?, op, eval, span)? {
+            let index = match axis_value {
+                Some(written) => axis(written, input, span)?,
+                None => last_axis(input, span)?,
+            };
+            match prepare_single_axis(input, index, op, eval, span)? {
                 AxisPreparation::Complete(value) => {
                     return self.advance_native(
                         eval,

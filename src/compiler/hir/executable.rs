@@ -78,8 +78,8 @@ mod table_select_site;
 pub(crate) use table_select_site::TableSelectSite;
 mod record_update_site;
 pub(crate) use record_update_site::RecordUpdateSite;
-mod inclusive_scan_site;
-pub(crate) use inclusive_scan_site::InclusiveScanSite;
+mod sequence_reduction_site;
+pub(crate) use sequence_reduction_site::SequenceReductionSite;
 mod native_callable;
 pub(crate) use native_callable::NativeCallableContract;
 mod traversal_site;
@@ -343,7 +343,7 @@ pub(crate) enum Callee {
     SeqBind(SeqBindSite),
     Join(JoinSite),
     Filter(FilterSite),
-    InclusiveScan(InclusiveScanSite),
+    SequenceReduction(SequenceReductionSite),
     RecordUpdate(RecordUpdateSite),
     TableSelect(TableSelectSite),
     TableReshape(TableReshapeSite),

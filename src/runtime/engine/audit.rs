@@ -444,6 +444,7 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
                 metrics.vm_filter_callback_entries,
                 metrics.vm_dropna_callback_entries,
                 metrics.vm_inclusive_scan_callback_entries,
+                metrics.vm_sequence_reduce_callback_entries,
                 metrics.vm_record_update_callback_entries,
                 metrics.vm_table_select_callback_entries,
                 metrics.vm_table_reshape_callback_entries,
@@ -669,6 +670,19 @@ fn extend_vm_feature_paths(witness: &mut Value, metrics: ExecutionMetrics) {
         (
             "inclusive_scan_callback_returned",
             metrics.vm_inclusive_scan_callback_returns,
+        ),
+        ("sequence_reduce_owned", metrics.vm_sequence_reduce_owned),
+        (
+            "sequence_reduce_published",
+            metrics.vm_sequence_reduce_publications,
+        ),
+        (
+            "sequence_reduce_callback_entered",
+            metrics.vm_sequence_reduce_callback_entries,
+        ),
+        (
+            "sequence_reduce_callback_returned",
+            metrics.vm_sequence_reduce_callback_returns,
         ),
         ("sort_owned", metrics.vm_sort_owned),
         ("sort_published", metrics.vm_sort_publications),
