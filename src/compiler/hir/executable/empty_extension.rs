@@ -195,7 +195,7 @@ fn prove_call(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hir::TableSchema;
+    use crate::hir::{KernelFamily, TableSchema};
 
     const SOURCE: &str = r#"<< df
 grow(rows:#.{id:z, | ~r}):#.{id:z,x:~a,y:~a,z:~b, | ~r} := df.extend .{y := [], z := [], x := []} rows
@@ -278,6 +278,34 @@ total := # alias
         forged.arena[origin.0].table_schema =
             Some(std::rc::Rc::new(TableSchema::Named(Vec::new())));
         assert!(EmptyExtension::at(ExecutionIr::from_prepared(&forged), origin).is_none());
+    }
+
+    #[test]
+    fn open_and_closed_empty_extension_producers_keep_the_live_layout_guard() {
+        let closed = SOURCE
+            .replace(", | ~r", "")
+            .replace("empty:#.{tag:s,id:z}", "empty:#.{id:z}");
+        for text in [SOURCE, closed.as_str()] {
+            let syntax = crate::parser::parse(text).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let ir = prepared.execution_ir();
+            let grow = ir.program().groups.iter().flatten().next().unwrap().body;
+            let mut image = lower::complete_startup(ir).expect("certified empty extension");
+            verify::module(ir, &image).unwrap();
+            let (call, mut kernel) = image
+                .sites
+                .iter_mut()
+                .find_map(|call| match call.callee {
+                    Callee::Native(kernel) if kernel.origin == grow => Some((call, kernel)),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(kernel.family, KernelFamily::CollectionTemplate);
+            kernel.family = KernelFamily::Leaf;
+            call.callee = Callee::Native(kernel);
+            assert!(verify::module(ir, &image).is_err());
+        }
     }
 
     #[test]

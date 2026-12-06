@@ -2231,11 +2231,20 @@ impl ExecutableModule {
                 .map(|def| (def, def.formals.len())),
             lexical,
         };
-        super::NativeKernelSite::admit(ir, source)
-            .or_else(|| {
-                let (scopes, _) = lexical.filter(|_| strict || self.complete_callables)?;
-                scopes.empty_extension_count(ir, source)
-            })
+        let complete_scopes = lexical
+            .filter(|_| strict || self.complete_callables)
+            .map(|(scopes, _)| scopes);
+        // An exact empty extension needs the live layout check even when its
+        // input row was already closed in the authored signature.
+        let empty_extension = complete_scopes.and_then(|scopes| {
+            if !scopes.empty_extension_origin(source) {
+                return None;
+            }
+            super::NativeKernelSite::admit_empty_extension(ir, source)
+        });
+        empty_extension
+            .or_else(|| super::NativeKernelSite::admit(ir, source))
+            .or_else(|| complete_scopes?.empty_extension_count(ir, source))
             .or_else(|| {
                 (strict
                     || self.complete_callables
@@ -2368,13 +2377,6 @@ impl ExecutableModule {
                                 source,
                                 residual_rows,
                             )
-                        })
-                        .or_else(|| {
-                            let (scopes, _) = lexical?;
-                            if !scopes.empty_extension_origin(source) {
-                                return None;
-                            }
-                            super::NativeKernelSite::admit_empty_extension(ir, source)
                         })
                     })
                     .flatten()
