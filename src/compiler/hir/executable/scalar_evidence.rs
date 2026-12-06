@@ -24,11 +24,82 @@ pub(super) fn value_definition(source: &HirProgram, def: &Definition) -> bool {
     }
     let node = source.node(def.body);
     node.ty == def.scheme.ty
-        && matches!(&node.kind, ExprKind::Closure { formals, .. }
+        && (matches!(&node.kind, ExprKind::Closure { formals, .. }
             if signature(&def.scheme, formals.len()))
+            || closure_factory(source, def).is_some())
+}
+
+pub(super) struct ClosureFactory<'a> {
+    pub(super) returned: ExprId,
+    pub(super) arguments: &'a [ExprId],
+}
+
+/// A saturated literal factory evaluates its arguments and constructs a
+/// closure. Its quantified evidence becomes concrete when that closure runs.
+pub(super) fn closure_factory<'a>(
+    source: &'a HirProgram,
+    def: &Definition,
+) -> Option<ClosureFactory<'a>> {
+    let node = source.node(def.body);
+    let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &node.kind else {
+        return None;
+    };
+    let [factory, bundle] = operands.as_slice() else {
+        return None;
+    };
+    let factory = source.node(*factory);
+    let ExprKind::Closure { formals, body } = &factory.kind else {
+        return None;
+    };
+    let returned = source.node(*body);
+    let ExprKind::Closure {
+        formals: result_formals,
+        ..
+    } = &returned.kind
+    else {
+        return None;
+    };
+    let bundle = source.node(*bundle);
+    let (ExprKind::Tuple(items), Type::Tuple(types)) = (&bundle.kind, &bundle.ty) else {
+        return None;
+    };
+    if !def.formals.is_empty()
+        || def.scheme.vars.is_empty()
+        || !def.scheme.row_lacks.is_empty()
+        || node.ty != def.scheme.ty
+        || node.ty != returned.ty
+        || node.lift_mode.is_some()
+        || node.table_schema.is_some()
+        || node.callee_type.is_some()
+        || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "@@")
+        || items.len() < 2
+        || items.len() != types.len()
+        || items.len() != formals.len()
+        || !def.scheme.constraints.is_empty() && !signature(&def.scheme, result_formals.len())
+    {
+        return None;
+    }
+    let mut residual = &factory.ty;
+    for (&item, ty) in items.iter().zip(types) {
+        let Type::Fun(input, output) = residual else {
+            return None;
+        };
+        if input.as_ref() != ty || &source.node(item).ty != ty {
+            return None;
+        }
+        residual = output;
+    }
+    (residual == &node.ty).then_some(ClosureFactory {
+        returned: *body,
+        arguments: items,
+    })
 }
 
 pub(super) fn signature(scheme: &Scheme, arity: usize) -> bool {
+    signature_for(&scheme.ty, scheme, arity)
+}
+
+pub(super) fn signature_for(declared: &Type, scheme: &Scheme, arity: usize) -> bool {
     if arity == 0 || scheme.constraints.is_empty() || !scheme.row_lacks.is_empty() {
         return false;
     }
@@ -39,7 +110,7 @@ pub(super) fn signature(scheme: &Scheme, arity: usize) -> bool {
         if !scheme.vars.contains(&id) {
             return false;
         }
-        let mut signature = &scheme.ty;
+        let mut signature = declared;
         for _ in 0..arity {
             let Type::Fun(input, output) = signature else {
                 return false;

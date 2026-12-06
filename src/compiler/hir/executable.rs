@@ -1892,6 +1892,7 @@ impl ExecutableModule {
         owner: Origin,
         source: ExprId,
         strict: bool,
+        lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
     ) -> Option<super::NativeKernelSite> {
         super::NativeKernelSite::admit(ir, source)
             .or_else(|| {
@@ -1951,6 +1952,12 @@ impl ExecutableModule {
                 (strict || self.complete_callables)
                     .then(|| super::NativeKernelSite::admit_nominal_set(ir, source))
                     .flatten()
+            })
+            .or_else(|| {
+                let (scopes, body) = lexical.filter(|_| strict || self.complete_callables)?;
+                super::NativeKernelSite::admit_dense_sum_template(ir, source, |head| {
+                    scopes.scalar_permits(body, head, crate::types::Class::Num)
+                })
             })
             .or_else(|| {
                 if !(strict || self.complete_callables) {

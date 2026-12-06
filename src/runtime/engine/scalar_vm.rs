@@ -1456,6 +1456,7 @@ impl<'a> Machine<'a> {
             let returned = eval.type_at(&returned, env);
             if !crate::hir::executable::equivalent_type(&expected, &returned)
                 || expected.find_map(Type::variable_id).is_some()
+                    && !self.image.code.permits_symbolic_return(at, function)
             {
                 return Err(invalid());
             }
@@ -1498,6 +1499,7 @@ impl<'a> Machine<'a> {
         let authored = eval.type_at(&eval.p.node(source).ty, self.active.env);
         if !crate::hir::executable::equivalent_type(&expected, &authored)
             || expected.find_map(Type::variable_id).is_some()
+                && !self.image.code.permits_symbolic_return(at, function)
         {
             return Err(invalid());
         }

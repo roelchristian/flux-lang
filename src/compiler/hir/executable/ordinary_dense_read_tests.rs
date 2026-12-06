@@ -247,7 +247,8 @@ fn exact_root_reads_verify_owner_overload_and_authored_operands() {
             ir,
             Origin::Anonymous(original.origin),
             original.origin,
-            false
+            false,
+            None
         )
         .is_some_and(|site| site.origin == original.origin && site.family == KernelFamily::Leaf));
 

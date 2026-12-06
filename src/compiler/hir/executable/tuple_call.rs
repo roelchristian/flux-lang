@@ -24,6 +24,7 @@ pub(crate) enum TuplePlan {
     Saturating {
         target: CapturedTarget,
         width: u16,
+        startup_factory: bool,
     },
 }
 
@@ -68,7 +69,7 @@ impl TuplePlan {
                 saturated & (1 << index) != 0,
             )),
             Self::StreamFold { .. } | Self::Dynamic { .. } => None,
-            Self::Saturating { target, width } => Some((
+            Self::Saturating { target, width, .. } => Some((
                 CapturedTarget {
                     bound: target.bound.checked_add(index as u16)?,
                     ..target
@@ -98,6 +99,30 @@ impl TuplePlan {
             complete
                 .then(|| Self::admit_dynamic(source, origin))
                 .flatten()
+        })
+    }
+
+    pub(super) fn initializer_factory(
+        source: &HirProgram,
+        owner: Origin,
+        origin: ExprId,
+        body: impl FnOnce(ExprId) -> Option<FunctionId>,
+    ) -> Option<Self> {
+        if !matches!(owner, Origin::Initializer { .. }) {
+            return None;
+        }
+        let definition = owner.definition(source)?;
+        if definition.body != origin {
+            return None;
+        }
+        let factory = scalar_evidence::closure_factory(source, definition)?;
+        Some(Self::Saturating {
+            target: CapturedTarget {
+                function: body(factory.returned)?,
+                bound: 0,
+            },
+            width: u16::try_from(factory.arguments.len()).ok()?,
+            startup_factory: true,
         })
     }
 
@@ -216,6 +241,7 @@ impl TuplePlan {
                     bound: flow.bound,
                 },
                 width,
+                startup_factory: false,
             });
         }
 
@@ -405,7 +431,7 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let TuplePlan::Saturating { target, width } = plan else {
+        let TuplePlan::Saturating { target, width, .. } = plan else {
             unreachable!();
         };
         assert_eq!(width, 5);
@@ -414,10 +440,12 @@ mod tests {
             TuplePlan::Saturating {
                 target,
                 width: width + 1,
+                startup_factory: false,
             },
             TuplePlan::Saturating {
                 target: CapturedTarget { bound: 1, ..target },
                 width,
+                startup_factory: false,
             },
             TuplePlan::Saturating {
                 target: CapturedTarget {
@@ -425,6 +453,12 @@ mod tests {
                     ..target
                 },
                 width,
+                startup_factory: false,
+            },
+            TuplePlan::Saturating {
+                target,
+                width,
+                startup_factory: true,
             },
         ] {
             image.sites[index].callee = Callee::StagedTuple(forged);
