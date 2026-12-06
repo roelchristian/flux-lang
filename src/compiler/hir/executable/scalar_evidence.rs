@@ -320,7 +320,7 @@ pub(super) fn scalar_call(
     let has_class =
         |ty: &Type, class| matches!(ty, Type::Var(id) if scopes.scalar_permits(body, *id, class));
     let comparison_class = match op {
-        CoreOp::EqualWhole => Some(Class::Eq),
+        CoreOp::Equal | CoreOp::NotEqual | CoreOp::EqualWhole => Some(Class::Eq),
         CoreOp::Lt | CoreOp::Le | CoreOp::Gt | CoreOp::Ge => Some(Class::Ord),
         _ => None,
     };

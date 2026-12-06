@@ -338,6 +338,44 @@ earlier(x:~a,y:~a):b | ord ~a := < x y
 }
 
 #[test]
+fn constrained_equality_owns_original_operators_across_startup_and_calls() {
+    compare_instances(
+        r#"
+same(x:~a,y:~a):b | eq ~a := = x y
+different(x:~a,y:~a):b | eq ~a := /= x y
+saved := same 9223372036854775808z 9223372036854775808z
+!^ =>
+    ! print saved
+    ! print (same -0r 0r, different "left" "right")
+    ! print (@@ &same ([1z 2z], [1z 3z]))
+    partial := @ &different .{a := 1z,b := "same"}
+    ! print (@ partial .{b := "same",a := 1z})
+"#,
+        b"1b\n(1b, 1b)\n0b\n0b\n",
+    );
+}
+
+#[test]
+fn constrained_equality_requires_the_source_operator_and_lexical_class() {
+    let parsed = parser::parse("same(x:~a,y:~a):b | eq ~a := = x y").unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let body = source.groups[0][0].body;
+    let check = |program: &HirProgram| {
+        let bindings = captura::CapturaBindings::new(program, true);
+        let scopes = evidence_scope::EvidenceScopes::derive(program, &bindings).unwrap();
+        scalar_evidence::scalar_call(program, body, program.node(body), &scopes)
+    };
+    assert!(check(source));
+    let mut forged = source.clone();
+    forged.arena[body.0].evidence = Some(crate::core::operation::Operation::Builtin("/=".into()));
+    assert!(!check(&forged));
+    let mut forged = source.clone();
+    forged.groups[0][0].scheme.constraints.clear();
+    assert!(!check(&forged));
+}
+
+#[test]
 fn ordering_callable_instances_reject_forged_boolean_specialization() {
     let parsed = parser::parse(
         "earlier(x:~a,y:~a):b | ord ~a := < x y\n!^ =>\n    ! print (earlier 2z 3z)\n",

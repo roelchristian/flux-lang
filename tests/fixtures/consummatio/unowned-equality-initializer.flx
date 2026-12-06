@@ -1,2 +1,0 @@
-step(x:~a):n | eq ~a := ? (= x x) 2n 0n
-collection := step 7z

@@ -1,0 +1,4 @@
+step(xs:[~a]):n | eq ~a := # (@ &=. xs)
+!^ =>
+    ! print "before"
+    ! print (step [1z 1z 2z])
