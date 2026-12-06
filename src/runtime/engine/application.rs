@@ -771,7 +771,9 @@ impl Eval<'_> {
             Function::Core(op, ty, schema) => {
                 let values = values.into_vec();
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
-                let value = if let Some(owner) = self.ordered_effect_owner(op, out) {
+                let value = if let Some(origin) = f.context_origin {
+                    self.construct_referenced_context((op, &ty, origin), values, &types, out, span)?
+                } else if let Some(owner) = self.ordered_effect_owner(op, out) {
                     self.ordered_context(op, owner, values, &types, out, span)?
                 } else if let Some(op) = witnessed_op(op) {
                     self.witnessed_core(op, values, &types, out, schema.as_ref(), span)?

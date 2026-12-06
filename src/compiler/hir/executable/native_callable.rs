@@ -12,6 +12,7 @@ mod host_constructor;
 pub(crate) enum NativeCallableContract {
     Leaf,
     InertHostAction,
+    InertContext,
     ValueTransport,
 }
 
@@ -48,6 +49,12 @@ impl NativeCallableContract {
             };
             inputs.push(input.as_ref());
             output = next;
+        }
+        if operation.action_combinator() {
+            return (matches!(spec.effect, Effect::ConstructAction | Effect::Pure)
+                && (template || signature.find_map(Type::variable_id).is_none())
+                && ContextSite::checked_signature(operation, &inputs, output))
+            .then_some(Self::InertContext);
         }
         let contract = spec.execution_contract(&inputs, output, None);
         if contract.callbacks != CallbackBehavior::NoCallbacks {
