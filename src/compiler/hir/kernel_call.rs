@@ -615,6 +615,29 @@ impl NativeKernelSite {
         Some(site)
     }
 
+    pub(super) fn admit_dense_sum_template(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        numeric: impl FnOnce(u32) -> bool,
+    ) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        if !matches!(
+            call.operation(),
+            CoreOp::ArraySumAxis | CoreOp::ArraySumAxes
+        ) {
+            return None;
+        }
+        let Type::Var(element) = call.result().array_element()? else {
+            return None;
+        };
+        if !numeric(*element) {
+            return None;
+        }
+        let mut site = Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality)?;
+        site.family = KernelFamily::CollectionTemplate;
+        Some(site)
+    }
+
     fn admit_leaf_in_domain(
         ir: ExecutionIr<'_>,
         origin: ExprId,
@@ -1057,7 +1080,10 @@ impl NativeKernelSite {
             }))
         } else if operation == CoreOp::ArrayForm {
             matches!(inputs, [dims, items] if form_signature(dims, items, output, true, false))
-        } else if matches!(operation, CoreOp::ArrayStack | CoreOp::ArrayAxes) {
+        } else if matches!(
+            operation,
+            CoreOp::ArrayStack | CoreOp::ArrayAxes | CoreOp::ArraySumAxis | CoreOp::ArraySumAxes
+        ) {
             std::iter::once(output)
                 .chain(inputs.iter().copied())
                 .all(|ty| ty.find_map(Type::variable_id).is_none())

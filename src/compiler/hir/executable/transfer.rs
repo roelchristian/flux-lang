@@ -271,6 +271,19 @@ impl ExecutableModule {
         self.checked_return_site(caller, at, callee, true)
     }
 
+    pub(crate) fn permits_symbolic_return(&self, at: Pc, callee: FunctionId) -> bool {
+        let Some(Instruction::Call { site, .. }) =
+            self.code.get(at.0 as usize).map(|node| &node.op)
+        else {
+            return false;
+        };
+        matches!(
+            self.sites.get(site.0 as usize).map(|site| site.callee),
+            Some(Callee::StagedTuple(TuplePlan::Saturating { target, startup_factory: true, .. }))
+                if target.function == callee
+        )
+    }
+
     fn checked_return_site(
         &self,
         caller: FunctionId,

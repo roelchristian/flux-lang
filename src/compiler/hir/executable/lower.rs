@@ -1192,19 +1192,28 @@ impl<'a> Lower<'a> {
                         Callee::Scalar(*op)
                     }
                     Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
-                        Callee::StagedTuple(TuplePlan::admit(
-                            self.source,
-                            id,
-                            &self.captura,
-                            self.image.generic_calls(),
-                            |flow| {
-                                let function = *self.bodies.get(&flow.body)?;
-                                let decl = &self.decls[function.0 as usize];
-                                (decl.variables.is_empty()
-                                    && decl.formals.len() == usize::from(flow.arity))
-                                .then_some(function)
-                            },
-                        )?)
+                        let factory = initializer
+                            .filter(|_| self.image.complete_callables)
+                            .and_then(|owner| {
+                                TuplePlan::initializer_factory(self.source, owner, id, |body| {
+                                    self.bodies.get(&body).copied()
+                                })
+                            });
+                        Callee::StagedTuple(factory.or_else(|| {
+                            TuplePlan::admit(
+                                self.source,
+                                id,
+                                &self.captura,
+                                self.image.generic_calls(),
+                                |flow| {
+                                    let function = *self.bodies.get(&flow.body)?;
+                                    let decl = &self.decls[function.0 as usize];
+                                    (decl.variables.is_empty()
+                                        && decl.formals.len() == usize::from(flow.arity))
+                                    .then_some(function)
+                                },
+                            )
+                        })?)
                     }
                     Target::Builtin(CoreOp::Apply) if self.image.islands => {
                         let [callee, operand] = args.as_slice() else {
@@ -1696,13 +1705,15 @@ impl<'a> Lower<'a> {
                         {
                             Callee::Traversal(site)
                         } else {
+                            let &(owner, body, _) = self.active_owner.as_ref()?;
                             Callee::Native(
                                 self.image
                                     .post_operand_site(
                                         ExecutionIr::from_prepared(self.source),
-                                        self.active_owner.as_ref()?.0,
+                                        owner,
                                         id,
                                         self.strict_action_claims,
+                                        self.evidence_scopes.as_ref().map(|scopes| (scopes, body)),
                                     )
                                     .or(native_lift)?,
                             )
@@ -2399,6 +2410,7 @@ impl<'a> Lower<'a> {
                         origin,
                         body,
                         self.strict_action_claims,
+                        self.evidence_scopes.as_ref().map(|scopes| (scopes, body)),
                     )
                     .is_some();
             if !admitted {

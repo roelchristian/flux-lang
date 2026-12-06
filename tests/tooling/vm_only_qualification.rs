@@ -719,6 +719,7 @@ fn vm_only_qualification_owns_dense_math_and_composition() {
         "examples/mathematics/matrix-products.flx",
         "examples/mathematics/multidimensional-math.flx",
         "examples/mathematics/numerical-plans.flx",
+        "examples/mathematics/shape-frames.flx",
         "examples/mathematics/tensor.flx",
         "examples/tacit/modifiers.flx",
         "examples/tacit/windows.flx",

@@ -47,7 +47,8 @@ fn ordinary_action_form_rejects_foreign_origin_window_finish_and_startup_tag() {
             ir,
             Origin::Anonymous(original.origin),
             original.origin,
-            false
+            false,
+            None
         )
         .is_none());
 

@@ -35,7 +35,7 @@ impl EvidenceScopes {
                 return None;
             }
             let scalar_classes = scheme
-                .filter(|scheme| scalar_evidence::signature(scheme, arity))
+                .filter(|scheme| scalar_evidence::signature_for(declared, scheme, arity))
                 .map_or_else(Vec::new, |scheme| {
                     scheme
                         .constraints
@@ -68,9 +68,20 @@ impl EvidenceScopes {
                 _ => None,
             })
         });
-        for def in source.groups.iter().flatten().chain(local_definitions) {
+        let global_definitions = source.groups.iter().flatten().map(|def| (def, true));
+        for (def, global) in global_definitions.chain(local_definitions.map(|def| (def, false))) {
             if def.formals.is_empty() {
-                if scalar_evidence::value_definition(source, def) {
+                if let Some(factory) = global
+                    .then(|| scalar_evidence::closure_factory(source, def))
+                    .flatten()
+                {
+                    value_schemes.insert(factory.returned, &def.scheme);
+                    for &argument in factory.arguments {
+                        if matches!(source.node(argument).kind, ExprKind::Closure { .. }) {
+                            value_schemes.insert(argument, &def.scheme);
+                        }
+                    }
+                } else if scalar_evidence::value_definition(source, def) {
                     value_schemes.insert(def.body, &def.scheme);
                 }
             } else {

@@ -1730,6 +1730,19 @@ patch(row:.{value:z, flag:b}):.{value:z, flag:b} :=
     );
 }
 
+#[test]
+fn composed_dense_factory_instantiates_its_captured_callables_independently() {
+    compare_instances(
+        r#"
+rows := @. &(+/[1]) &(|:[2 1])
+!^ =>
+    ! print (,. (@ rows [|[1z 2z] [3z 4z]]))
+    ! print (,. (@ rows [|[(/ 1q 2q) 1q] [2q 3q]]))
+"#,
+        b"[3 7]\n[3/2 5]\n",
+    );
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

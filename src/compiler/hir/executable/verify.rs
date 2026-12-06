@@ -2458,6 +2458,9 @@ impl<'a> Verify<'a> {
                                         frame.owner.origin,
                                         id,
                                         self.strict_action_claims,
+                                        self.evidence_scopes
+                                            .as_ref()
+                                            .map(|scopes| (scopes, frame.owner.body)),
                                     )
                                     .or(native_lift)
                             }) == Some(actual) =>
@@ -2578,20 +2581,34 @@ impl<'a> Verify<'a> {
                     (Target::Builtin(CoreOp::ApplyTuple), Callee::StagedTuple(actual))
                         if self.image.islands =>
                     {
-                        let expected = TuplePlan::admit(
-                            self.source,
-                            id,
-                            &self.captura,
-                            self.image.generic_calls(),
-                            |flow| {
-                                let function = *self.bodies.get(&flow.body)?;
-                                let decl = self.image.functions.get(function.0 as usize)?;
-                                (decl.variables.is_empty()
-                                    && self.image.capture_heads(function).next().is_none()
-                                    && decl.arity == flow.arity)
-                                    .then_some(function)
-                            },
-                        );
+                        let factory = self
+                            .image
+                            .complete_callables
+                            .then(|| {
+                                TuplePlan::initializer_factory(
+                                    self.source,
+                                    frame.owner.origin,
+                                    id,
+                                    |body| self.bodies.get(&body).copied(),
+                                )
+                            })
+                            .flatten();
+                        let expected = factory.or_else(|| {
+                            TuplePlan::admit(
+                                self.source,
+                                id,
+                                &self.captura,
+                                self.image.generic_calls(),
+                                |flow| {
+                                    let function = *self.bodies.get(&flow.body)?;
+                                    let decl = self.image.functions.get(function.0 as usize)?;
+                                    (decl.variables.is_empty()
+                                        && self.image.capture_heads(function).next().is_none()
+                                        && decl.arity == flow.arity)
+                                        .then_some(function)
+                                },
+                            )
+                        });
                         if expected != Some(actual)
                             || actual.final_target().is_some_and(|last| {
                                 let returned =
