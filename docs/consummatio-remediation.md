@@ -531,11 +531,19 @@ unresolved, the VM preserves the producer's type in the empty table
 layout. Schema, description, and count can read that checked table
 through immutable bindings. The operation still checks the input
 height and reports the original fault for an incompatible extension.
+Empty column evidence also follows immutable aliases and exact named
+producers of empty sequences or records of empty sequences. A caller
+can supply the column type when it applies a returned extension
+closure. Producer arguments finish evaluating before the kernel checks
+the extension length.
 
 A pending `query.filter` can retain a checked named predicate or
 closure while the query row is unresolved. When the query arrives,
 the VM checks the predicate against its concrete row. Materialization
 owns predicate application and preserves the original demand order.
+An exact factory can return a predicate with its captured values. A
+partially applied predicate keeps its checked arguments when the
+query is constructed, and the predicate runs at demand.
 
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic

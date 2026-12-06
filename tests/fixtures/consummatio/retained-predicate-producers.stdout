@@ -1,0 +1,10 @@
+before
+(<function>, <function>, <function>)
+factory argument
+partial argument
+demand
+#[{note := first; id := 1} {note := second; id := 2}]
+#[{note := second; id := 2}]
+[(active, b) (id, z)]
+#[{note := first; id := 1}]
+after

@@ -1,0 +1,18 @@
+<< df
+live := #[.{note := "first", id := 1z} .{id := 2z, note := "second"}]
+load(rows:#~a):!(#~a^ioerr) := !^ =>
+    ! print "table"
+    rows
+cells(unit:()):[~t] := []
+grow(rows:#.{id:z, | ~r}):() -> #.{id:z,column:~t, | ~r} :=
+    \unit -> df.extend .{column := cells ()} rows
+
+!^ =>
+    ! print "before"
+    source := ^? ! (load live)
+    held := grow source
+    ! print held
+    ! print "apply"
+    result:#.{note:s,id:z,column:?n} := @ held ()
+    ! print result
+    ! print "after"
