@@ -9,9 +9,8 @@ use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
         equivalent_type, method_signature, AxisReductionSite, CollectionReference,
-        EmptyQueryApplication, EmptyQueryCallbackSource, EmptyQueryMapper,
-        EmptyQueryMapperApplication, EmptyTableObserver, NativeCallableContract, NativePrefixSite,
-        NominalStructureSite, QuerySite, TableValueKind,
+        EmptyQueryApplication, EmptyQueryMapper, EmptyQueryMapperApplication, EmptyTableObserver,
+        NativeCallableContract, NativePrefixSite, NominalStructureSite, QuerySite, TableValueKind,
     },
     CoreOp, ExprNode,
 };
@@ -1468,13 +1467,9 @@ impl Machine<'_> {
                         return Err(invalid());
                     };
                     if !QuerySite::terminal_signature(operation, input, output)
-                        || proof.source_kind != TableValueKind::Empty
-                        || proof
-                            .last_callback
-                            .and_then(|origin| self.image.code.empty_query_callback(origin))
-                            .is_some_and(|stage| {
-                                matches!(stage.source, EmptyQueryCallbackSource::Reshape(_))
-                            })
+                        || !proof.supports_terminal(eval.p, operation, true, |id| {
+                            self.image.code.empty_query_callback(id)
+                        })
                     {
                         return Err(invalid());
                     }

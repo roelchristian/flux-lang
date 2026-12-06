@@ -1,0 +1,3 @@
+before
+#[{next := 3}]
+after

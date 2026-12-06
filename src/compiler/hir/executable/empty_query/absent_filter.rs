@@ -1,13 +1,23 @@
-//! A live symbolic row may be passed to a predicate that only projects closed fields.
+//! Exact Filter and Select callbacks over live rows with certified absent payloads.
 use super::*;
 use crate::{
     hir::{ExprNode, TableSchema},
     resolve::SymbolId,
 };
 
-pub(super) fn checked_predicate(source: &HirProgram, mapper: EmptyQueryMapper) -> bool {
-    let EmptyQueryMapper::User(body) = mapper else {
-        return false;
+pub(super) fn checked_live_mapper(
+    source: &HirProgram,
+    operation: CoreOp,
+    mapper: EmptyQueryMapper,
+) -> bool {
+    let body = match mapper {
+        EmptyQueryMapper::User(body) => body,
+        EmptyQueryMapper::Projection(reference) => {
+            return operation == CoreOp::QuerySelect
+                && matches!(&source.node(reference).ty, Type::Fun(_, output)
+                    if closed_output_row(output))
+                && map_site::leaf_reference(source, reference, true, None, None);
+        }
     };
     let Some(descriptor) = source.callable_descriptor(body) else {
         return false;
@@ -16,8 +26,13 @@ pub(super) fn checked_predicate(source: &HirProgram, mapper: EmptyQueryMapper) -
     else {
         return false;
     };
-    if **output != Type::Prim(Prim::B)
-        || source.node(body).ty != Type::Prim(Prim::B)
+    let has_checked_result = match operation {
+        CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
+        CoreOp::QuerySelect => closed_output_row(output),
+        _ => false,
+    };
+    if !has_checked_result
+        || !equivalent_type(&source.node(body).ty, output)
         || descriptor.open_rows
         || descriptor.shape_contract.is_some()
         || !matches!(row.as_ref(), Type::Record(_) | Type::Tuple(_))
@@ -27,6 +42,9 @@ pub(super) fn checked_predicate(source: &HirProgram, mapper: EmptyQueryMapper) -
     let mut pending = vec![body];
     while let Some(origin) = pending.pop() {
         let node = source.node(origin);
+        if checked_optional_tag(source, origin, *formal, row) {
+            continue;
+        }
         if let ExprKind::Call(Target::Projection(field), operands) = &node.kind {
             if reads_closed_field(source, *formal, row, field, operands, node) {
                 continue;
@@ -46,6 +64,10 @@ pub(super) fn checked_predicate(source: &HirProgram, mapper: EmptyQueryMapper) -
         }
         match &node.kind {
             ExprKind::Literal(_) | ExprKind::Load(_) => {}
+            ExprKind::Tuple(items) if operation == CoreOp::QuerySelect => pending.extend(items),
+            ExprKind::Record(fields) if operation == CoreOp::QuerySelect => {
+                pending.extend(fields.iter().map(|(_, value)| *value));
+            }
             ExprKind::Call(target, operands) => {
                 if matches!(target, Target::Contextual(..) | Target::OrderedContext(..)) {
                     return false;
@@ -88,11 +110,47 @@ pub(super) fn checked_predicate(source: &HirProgram, mapper: EmptyQueryMapper) -
     true
 }
 
+fn closed_output_row(ty: &Type) -> bool {
+    matches!(ty, Type::Record(_) | Type::Tuple(_)) && table_row_type(ty) && closed(ty)
+}
+
 fn closed(ty: &Type) -> bool {
     ty.find_map(Type::variable_id).is_none()
 }
 
 fn reads_closed_field(
+    source: &HirProgram,
+    formal: SymbolId,
+    row: &Type,
+    field: &str,
+    operands: &[ExprId],
+    projection: &ExprNode,
+) -> bool {
+    closed(&projection.ty) && reads_checked_field(source, formal, row, field, operands, projection)
+}
+
+fn checked_optional_tag(source: &HirProgram, origin: ExprId, formal: SymbolId, row: &Type) -> bool {
+    let ir = ExecutionIr::from_prepared(source);
+    let Some(call) = ir.kernel_call(origin) else {
+        return false;
+    };
+    let [field] = call.operands() else {
+        return false;
+    };
+    if call.operation() != CoreOp::Has
+        || crate::hir::NativeKernelSite::admit_generic_value_transport(ir, origin).is_none()
+    {
+        return false;
+    }
+    let projection = source.node(*field);
+    let ExprKind::Call(Target::Projection(label), operands) = &projection.kind else {
+        return false;
+    };
+    matches!(&projection.ty, Type::Optional(item) if !closed(item))
+        && reads_checked_field(source, formal, row, label, operands, projection)
+}
+
+fn reads_checked_field(
     source: &HirProgram,
     formal: SymbolId,
     row: &Type,
@@ -106,7 +164,6 @@ fn reads_closed_field(
     let read = source.node(operand);
     if !matches!(read.kind, ExprKind::Load(symbol) if symbol == formal)
         || !equivalent_type(&read.ty, row)
-        || !closed(&projection.ty)
         || projection.lift_mode.is_some()
         || projection.table_schema.is_some()
     {
@@ -138,16 +195,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn live_predicate_requires_closed_selected_fields() {
-        for (body, admissible) in [("> (.id row) 1z", true), ("?+ (.value row)", false)] {
-            let syntax =
-                crate::parser::parse(&format!("test(row:.{{value:?~a,id:z}}):b := {body}\n"))
-                    .unwrap();
+    fn live_mappers_can_observe_closed_fields_and_symbolic_optional_tags() {
+        for (operation, output, body, admissible) in [
+            (CoreOp::QueryFilter, "b", "> (.id row) 1z", true),
+            (CoreOp::QueryFilter, "b", "?+ (.value row)", true),
+            (CoreOp::QueryFilter, "b", "?+ (?1 (?! (.value row)))", false),
+            (CoreOp::QuerySelect, ".{id:z}", ".{id := .id row}", true),
+            (
+                CoreOp::QuerySelect,
+                "(z,b)",
+                "(.id row, ?+ (.value row))",
+                true,
+            ),
+            (
+                CoreOp::QuerySelect,
+                ".{value:?~a}",
+                ".{value := .value row}",
+                false,
+            ),
+        ] {
+            let syntax = crate::parser::parse(&format!(
+                "test(row:.{{value:?~a,id:z}}):{output} := {body}\n"
+            ))
+            .unwrap();
             let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
             let source = ready.hir();
             let predicate = &source.groups[0][0];
             assert_eq!(
-                checked_predicate(source, EmptyQueryMapper::User(predicate.body)),
+                checked_live_mapper(source, operation, EmptyQueryMapper::User(predicate.body)),
                 admissible
             );
         }

@@ -322,6 +322,29 @@ impl Table {
         self.len() == 0 && self.matches_schema_instance(program, row)
     }
 
+    pub(super) fn matches_absent_optionals(&self, authored_row: &Type) -> bool {
+        if self.len() == 0 || authored_row.find_map(Type::variable_id).is_none() {
+            return false;
+        }
+        let checked_column = |slot, ty: &Type| {
+            ty.find_map(Type::variable_id).is_none()
+                || matches!(ty, Type::Optional(_))
+                    && (0..self.len())
+                        .all(|index| matches!(self.cell(index, slot), Some(V::Optional(None))))
+        };
+        match (authored_row, self.schema().as_ref()) {
+            (Type::Record(row), TableSchema::Named(_)) if row.tail.is_none() => row
+                .fields
+                .iter()
+                .all(|(name, ty)| self.slot(name).is_some_and(|slot| checked_column(slot, ty))),
+            (Type::Tuple(fields), TableSchema::Positional(_)) => fields
+                .iter()
+                .enumerate()
+                .all(|(slot, ty)| checked_column(slot, ty)),
+            _ => false,
+        }
+    }
+
     pub(super) fn matches_schema_instance(
         &self,
         program: &crate::hir::HirProgram,

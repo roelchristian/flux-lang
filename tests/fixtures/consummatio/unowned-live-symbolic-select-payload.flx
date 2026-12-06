@@ -1,0 +1,9 @@
+<< df
+<< query
+make(unit:()):#.{label:s,absent:?~t} := #[.{absent := ?0,label := "seen"}]
+pick(row:.{label:s,absent:?~a}):.{present:b} :=
+    .{present := ?+ (?1 (?! (.absent row)))}
+!^ =>
+    ! print "before"
+    ! print (query.run (query.select &pick (query.from (make ()))))
+    ! print "after"

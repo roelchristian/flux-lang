@@ -196,12 +196,12 @@ impl Machine<'_> {
             .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
             let step = if let Some(proof) = site.empty_plan {
                 let invalid = || invariant(span, "verified empty query lost its source plan");
-                if !matches!(
-                    site.operation,
-                    CoreOp::QueryMaterialize | CoreOp::QueryProfile
-                ) || site.callback.is_some()
+                if site.callback.is_some()
                     || site.distinct_terminal
                     || !self.image.code.generic_calls()
+                    || !proof.supports_terminal(eval.p, site.operation, false, |id| {
+                        self.image.code.empty_query_callback(id)
+                    })
                 {
                     return Err(invalid());
                 }
@@ -321,18 +321,15 @@ pub(super) fn prepare_empty_query(
         TableValueKind::Empty => {
             Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof, eval.p, link)
         }
-        TableValueKind::AbsentOptionals if operation == CoreOp::QueryMaterialize => {
-            Ticket::prepare_absent_filter_plan(
-                &plan,
-                row,
-                authored_row,
-                source.span,
-                proof,
-                eval.p,
-                link,
-            )
-        }
-        TableValueKind::AbsentOptionals => None,
+        TableValueKind::AbsentOptionals => Ticket::prepare_absent_row_plan(
+            &plan,
+            row,
+            authored_row,
+            source.span,
+            proof,
+            eval.p,
+            link,
+        ),
     }
     .ok_or_else(invalid)?;
     open_query_terminal(eval, operation, plan, ticket, span)

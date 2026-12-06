@@ -24,8 +24,9 @@ enum Protocol {
     GenericUnary,
     GenericGraph,
     EmptyUnary,
-    AbsentUnaryFilter,
+    AbsentUnary,
     EmptyReshape,
+    AbsentReshape,
     ClosedReshape,
 }
 
@@ -33,7 +34,7 @@ impl Protocol {
     fn generic(self) -> bool {
         matches!(
             self,
-            Self::GenericUnary | Self::GenericGraph | Self::EmptyUnary | Self::AbsentUnaryFilter
+            Self::GenericUnary | Self::GenericGraph | Self::EmptyUnary | Self::AbsentUnary
         )
     }
 }
@@ -179,6 +180,7 @@ impl Ticket {
                     }
                     protocol = match output {
                         ReshapeOutput::Empty => Protocol::EmptyReshape,
+                        ReshapeOutput::AbsentOptionals => Protocol::AbsentReshape,
                         ReshapeOutput::Closed => Protocol::ClosedReshape,
                     };
                     checked_empty_reshape(node, stage, program, same_row, output)?
@@ -215,9 +217,9 @@ impl Ticket {
         })
     }
 
-    /// This lease can run one predicate on live rows. Only absent Optional
-    /// cells may carry an unresolved type into its checked formal.
-    pub(in crate::hir_eval) fn prepare_absent_filter_plan(
+    /// One verified Filter or closed-output Select can inspect live rows.
+    /// Only absent Optional cells may carry unresolved input types.
+    pub(in crate::hir_eval) fn prepare_absent_row_plan(
         input: &Rc<Query>,
         row: &Type,
         authored_row: &Type,
@@ -244,11 +246,19 @@ impl Ticket {
             || stage.depth != 2
             || stage.previous.is_some()
             || stage.source != EmptyQueryCallbackSource::Direct
-            || !matches!(stage.mapper, EmptyQueryMapper::User(_))
-            || !matches!(input.kind, Plan::Filter(..))
             || !same_row(row, &input.row)
         {
             return None;
+        }
+        match &input.kind {
+            Plan::Filter(..) if matches!(stage.mapper, EmptyQueryMapper::User(_)) => {}
+            Plan::Project(..)
+                if input.row.find_map(Type::variable_id).is_none()
+                    && program
+                        .instance_schema(&Type::Table(Box::new(input.row.clone())))
+                        .as_deref()
+                        == Some(input.schema().as_ref()) => {}
+            _ => return None,
         }
         let source = checked_empty_mapper(input, stage, program, same_row)?;
         let Plan::Source(table) = &source.kind else {
@@ -259,12 +269,12 @@ impl Ticket {
             && Rc::ptr_eq(table.schema(), source.schema())
             && signature_instance_in(Some(program), authored_row, &source.row)
             && table.matches_schema_instance(program, &source.row)
-            && matches_absent_source(table, authored_row))
+            && table.matches_absent_optionals(authored_row))
         .then(|| Self {
             input: input.clone(),
             owned_extent: NonZeroUsize::new(2),
             owned_values: NonZeroUsize::MIN,
-            protocol: Protocol::AbsentUnaryFilter,
+            protocol: Protocol::AbsentUnary,
         })
     }
 
@@ -353,7 +363,7 @@ fn checked_empty_reshape<'a>(
         && same_row(before, &child.row)
         && same_row(after, &node.row)
         && schema_matches_row(program, &node.row, node.schema())
-        && (extent == ReshapeOutput::Empty || after.find_map(Type::variable_id).is_none())
+        && (extent != ReshapeOutput::Closed || after.find_map(Type::variable_id).is_none())
         && signature_instance_in(Some(program), &program.node(*argument).ty, &mapper.ty)
         && function.bound.is_none()
         && descriptor.body == body
@@ -451,32 +461,6 @@ fn checked_empty_mapper<'a>(
             Some(child)
         }
         _ => None,
-    }
-}
-
-fn matches_absent_source(table: &Table, authored_row: &Type) -> bool {
-    if table.len() == 0 || authored_row.find_map(Type::variable_id).is_none() {
-        return false;
-    }
-    let checked_column = |slot, ty: &Type| {
-        ty.find_map(Type::variable_id).is_none()
-            || matches!(ty, Type::Optional(_))
-                && (0..table.len())
-                    .all(|index| matches!(table.cell(index, slot), Some(V::Optional(None))))
-    };
-    match (authored_row, table.schema().as_ref()) {
-        (Type::Record(row), TableSchema::Named(_)) if row.tail.is_none() => {
-            row.fields.iter().all(|(name, ty)| {
-                table
-                    .slot(name)
-                    .is_some_and(|slot| checked_column(slot, ty))
-            })
-        }
-        (Type::Tuple(fields), TableSchema::Positional(_)) => fields
-            .iter()
-            .enumerate()
-            .all(|(slot, ty)| checked_column(slot, ty)),
-        _ => false,
     }
 }
 
@@ -868,8 +852,8 @@ const _: () =
     assert!(std::mem::size_of::<Pending>() == std::mem::size_of::<OriginalPendingQueryLayout>());
 
 impl Pending {
-    pub(in crate::hir_eval) fn empty_reshape_body(&self) -> Option<crate::hir::ExprId> {
-        self.returned.empty_reshape_body()
+    pub(in crate::hir_eval) fn symbolic_reshape_body(&self) -> Option<crate::hir::ExprId> {
+        self.returned.symbolic_reshape_body()
     }
 
     /// This is the only way to move past a requested barrier. The VM must
@@ -971,7 +955,7 @@ impl Cursor {
                         };
                         let matching_input = match self.protocol {
                             Protocol::EmptyUnary => table.matches_empty_schema(eval.p, &child.row),
-                            Protocol::AbsentUnaryFilter => {
+                            Protocol::AbsentUnary => {
                                 table.matches_schema_instance(eval.p, &child.row)
                             }
                             _ => schema_matches_row(eval.p, &child.row, table.schema().as_ref()),
@@ -1012,6 +996,7 @@ impl Cursor {
                     if matches!(node.kind, Plan::Reshape(..) | Plan::Window(..)) {
                         let reshape = match self.protocol {
                             Protocol::EmptyReshape => Some(ReshapeOutput::Empty),
+                            Protocol::AbsentReshape => Some(ReshapeOutput::AbsentOptionals),
                             Protocol::ClosedReshape => Some(ReshapeOutput::Closed),
                             _ => None,
                         };
