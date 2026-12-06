@@ -737,15 +737,22 @@ pub(super) fn action_force_type(
     composed: bool,
 ) -> bool {
     let node = source.node(id);
-    let exact_payload = match (&source.node(operand).ty, &node.ty) {
-        (Type::Action(item), output) => item.as_ref() == output,
+    let same_payload = |authored: &Type, output: &Type| {
+        authored == output || composed && equivalent_type(authored, output)
+    };
+    let checked_payload = match (&source.node(operand).ty, &node.ty) {
+        (Type::Action(item), output) => same_payload(item, output),
         (input, Type::Result(item, error)) if composed => {
-            input.actres_parts() == Some((error.as_ref(), item.as_ref()))
+            input.actres_parts().is_some_and(|(failure, payload)| {
+                failure == error.as_ref() && same_payload(payload, item)
+            })
         }
-        (input, Type::Optional(item)) if composed => input.actopt_item() == Some(item.as_ref()),
+        (input, Type::Optional(item)) if composed => input
+            .actopt_item()
+            .is_some_and(|payload| same_payload(payload, item)),
         _ => false,
     };
-    exact_payload
+    checked_payload
         && node.lift_mode.is_none()
         && matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "!")
 }
@@ -761,6 +768,84 @@ mod tests {
 
     const SOURCE: &str =
         include_str!("../../../../tests/fixtures/effects/control/local-factory-force.flx");
+
+    #[test]
+    fn strict_force_allows_the_checked_table_payload_in_another_field_order() {
+        let source = r#"<< df
+source(unit:()):!(#.{rank:n, tag:s} ^ ioerr) := !^ =>
+    ! print "source"
+    #[.{rank := 1n, tag := "present"}]
+!^ =>
+    combine:#.{id:z, | ~r} -> #.{tag:s, | ~s} -> #(.{id:z, | ~r}, .{tag:s, | ~s}) := &df.cross
+    part := @ combine #[.{id := 2z}]
+    ! print "before"
+    ! print (@ part (^? ! (source ())))
+"#;
+        let syntax = parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        let program = prepared.hir();
+        let (force, operand) = program
+            .arena
+            .iter()
+            .enumerate()
+            .find_map(|(index, node)| {
+                let ExprKind::Call(Target::Builtin(CoreOp::Execute), operands) = &node.kind else {
+                    return None;
+                };
+                let &[operand] = operands.as_slice() else {
+                    return None;
+                };
+                let Type::Action(payload) = &program.node(operand).ty else {
+                    return None;
+                };
+                (payload.as_ref() != &node.ty && equivalent_type(payload, &node.ty))
+                    .then_some((ExprId(index), operand))
+            })
+            .unwrap();
+
+        assert!(!action_force_type(program, force, operand, false));
+        assert!(action_force_type(program, force, operand, true));
+        let mut forged = program.clone();
+        let Type::Result(payload, _) = &mut forged.arena[force.0].ty else {
+            panic!("the forced action must return a Result");
+        };
+        **payload = Type::Prim(Prim::Unit);
+        assert!(!action_force_type(&forged, force, operand, true));
+
+        let image = ExecutableModule::admit_strict_actions(prepared.execution_ir())
+            .unwrap()
+            .expect("strict action image owns the inline table force");
+        let at = image
+            .code
+            .iter()
+            .position(|located| {
+                located.source == force
+                    && matches!(
+                        located.op,
+                        Instruction::Action(ActionInstruction::Force { .. })
+                    )
+            })
+            .map(|index| Pc(index as u32))
+            .unwrap();
+        let caller = image
+            .functions
+            .iter()
+            .position(|function| function.start.0 <= at.0 && at.0 < function.end.0)
+            .map(|index| FunctionId(index as u32))
+            .unwrap();
+        let body = program.groups[0][0].body;
+        let target = image
+            .functions
+            .iter()
+            .position(|function| function.origin == Origin::ActionBody { scope: body })
+            .map(|index| FunctionId(index as u32))
+            .unwrap();
+        assert_ne!(
+            image.result_type(target).as_ref(),
+            Some(&program.node(force).ty)
+        );
+        assert!(image.return_site(caller, at, target).is_some());
+    }
 
     #[test]
     fn composed_force_requires_its_exact_optional_or_result_payload() {

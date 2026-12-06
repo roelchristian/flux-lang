@@ -4106,6 +4106,36 @@ fn residual_native_prefixes_retain_unspecialized_callables_and_saturate_later() 
 }
 
 #[test]
+fn inline_native_table_operands_preserve_authored_force_order_and_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/forced-native-table-inputs.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/forced-native-table-inputs.stdout"),
+    );
+}
+
+#[test]
+fn residual_slice_prefixes_retain_two_stages_until_table_saturation() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-slice-prefixes.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/residual-slice-prefixes.stdout"),
+    );
+}
+
+#[test]
+fn native_table_saturation_faults_preserve_operand_effects() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/forced-native-table-fault.flx"),
+        b"before\ncolumns\n<function>\ntable\n",
+        "extension column length does not match table height",
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/residual-slice-prefix-fault.flx"),
+        b"before\nstart\nsize\n<function>\ntable\n",
+        "slice start is one-based",
+    );
+}
+
+#[test]
 fn residual_optional_and_result_values_preserve_layout_and_laziness() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/residual-optional-results.flx"),

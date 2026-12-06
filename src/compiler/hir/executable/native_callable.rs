@@ -281,9 +281,9 @@ impl NativeCallableContract {
             return false;
         };
         let residual = has_residual_row(&node.ty);
-        let abstract_prefix = NativePrefixSite::supports(operation)
-            && spec.arity == 2
-            && matches!(&node.ty, Type::Fun(_, rest) if native_prefix::abstract_future_row(rest));
+        let abstract_prefix = NativePrefixSite::arity(operation)
+            .and_then(|arity| native_prefix::remaining_type(&node.ty, usize::from(arity - 1)))
+            .is_some_and(native_prefix::abstract_future_row);
         let open_signature = if residual {
             !def.scheme.row_lacks.is_empty()
         } else {

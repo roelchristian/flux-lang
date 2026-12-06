@@ -1,0 +1,14 @@
+<< df
+extend:.{label:[s]} -> #.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := &df.extend
+labels(unit:()):!([s]^ioerr) := !^ =>
+    ! print "columns"
+    ["short"]
+source(unit:()):!(#.{note:s,id:z}^ioerr) := !^ =>
+    ! print "table"
+    #[.{note := "first", id := 1z} .{id := 2z, note := "second"}]
+!^ =>
+    ! print "before"
+    retained := @ extend .{label := ^? ! (labels ())}
+    ! print retained
+    ! print (@ retained (^? ! (source ())))
+    ! print "after"

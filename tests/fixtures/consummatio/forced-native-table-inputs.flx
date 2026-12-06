@@ -1,0 +1,25 @@
+<< df
+cross:#.{id:z, | ~r} -> #.{tag:s, | ~s} -> #(.{id:z, | ~r}, .{tag:s, | ~s}) := &df.cross
+take:n -> #.{id:z, | ~r} -> #.{id:z, | ~r} := &df.take
+extend:.{label:[s]} -> #.{id:z, | ~r} -> #.{id:z,label:s, | ~r} := &df.extend
+load(mark:s, rows:#~a):!(#~a^ioerr) := !^ =>
+    ! print mark
+    rows
+live := #[.{note := "left", id := 1z} .{id := 2z, note := "second"}]
+right := #[.{weight := 1n, tag := "right"}]
+blank:#.{active:b,id:z} := #[]
+blank_right:#.{weight:n,tag:s} := #[]
+kept := @ cross live
+limited := @ take 1n
+!^ =>
+    ! print "before"
+    inert := @ cross (^? ! (load "initial" live))
+    ! print inert
+    ! print (df.schema (@ kept (^? ! (load "later empty" blank_right))))
+    ! print (@@ cross (
+        (@ (@ extend .{label := ["one" "two"]}) (^? ! (load "first live" live))),
+        (^? ! (load "second live" right))
+    ))
+    ! print (@ limited (^? ! (load "take source" live)))
+    ! print (df.schema (@ (@ extend .{label := []}) (^? ! (load "extend empty" blank))))
+    ! print "after"

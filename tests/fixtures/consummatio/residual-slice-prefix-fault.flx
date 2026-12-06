@@ -1,0 +1,15 @@
+<< df
+slice:n -> n -> #.{id:z, | ~r} -> #.{id:z, | ~r} := &sect
+index(mark:s, value:n):!(n^ioerr) := !^ =>
+    ! print mark
+    value
+source(unit:()):!(#.{active:b,id:z}^ioerr) := !^ =>
+    ! print "table"
+    empty:#.{active:b,id:z} := #[]
+    empty
+!^ =>
+    ! print "before"
+    retained := @@ slice ((^? ! (index "start" 0n)), (^? ! (index "size" 2n)))
+    ! print retained
+    ! print (@ retained (^? ! (source ())))
+    ! print "after"

@@ -1,0 +1,32 @@
+<< df
+slice:n -> n -> #.{id:z, | ~r} -> #.{id:z, | ~r} := &sect
+window:n -> n -> #~a -> #~a := &sect
+first(start:n):n -> #~a -> #~a := @ window start
+retain(start:n, count:n):#.{id:z, | ~r} -> #.{id:z, | ~r} :=
+    =>
+        begun := @ slice start
+        @ begun count
+number(mark:s, value:n):!(n^ioerr) := !^ =>
+    ! print mark
+    value
+load(mark:s, rows:#~a):!(#~a^ioerr) := !^ =>
+    ! print mark
+    rows
+live := #[.{note := "left", id := 1z} .{id := 2z, note := "later"}]
+blank:#.{active:b,id:z} := #[]
+initial := @ slice 1n
+alias := initial
+sequential := @ alias 2n
+from_tuple := @@ slice (2n, 1n)
+second := @ (first 1n) 1n
+saved := (initial, sequential, from_tuple, retain 2n 1n, second)
+prepared := retain 2n 1n
+!^ =>
+    ! print "before"
+    ! print saved
+    waiting := @@ slice ((^? ! (number "start" 1n)), (^? ! (number "size" 2n)))
+    ! print waiting
+    ! print (@ prepared (^? ! (load "live rows" live)))
+    ! print (df.schema (@@ (first 1n) (2n, (^? ! (load "typed empty" blank)))))
+    ! print (@ (@ (first 1n) 1n) #[(5z, "positional")])
+    ! print "after"
