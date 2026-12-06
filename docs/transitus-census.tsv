@@ -2,6 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	numerical-solver-owned	mixed	Checked scalar solvers and interpolation share arithmetic, callback order, and failure rules with the reference evaluator. The VM resumes each solver probe through its verified return destination.	src/compiler/hir/executable/numerical_site.rs	fn admit(
 policy	regression-owned	mixed	Callback-free regression and inference verify their closed registry signatures, including result records and statistical error identity.	src/compiler/hir/kernel_call.rs	fn leaf_signature_domain(
 policy	probability-owned	mixed	Closed probability and seeded random operations verify the registry identities of distributions, RNG states, and outcomes. Shared kernels retain ordered grid failures, shape and resource checks, and immutable state transitions.	src/compiler/hir/kernel_call.rs	fn leaf_signature_domain(
 policy	statistics-owned	mixed	Closed statistical signatures verify strict sequences and dense series and require structural equality for frequency keys. Shared kernels preserve rank checks, numeric failures, and work accounting.	src/compiler/hir/kernel_call.rs	fn leaf_signature_domain(
@@ -185,7 +186,8 @@ operation.CoreOp	spectral-demand	LinEigshApply
 operation.CoreOp	map-owned	Map ArrayMap OptMap ResMap ResMapErr
 operation.CoreOp	core-gap	MaterializeSequence
 operation.CoreOp	core-gap	Max Mean
-operation.CoreOp	core-gap	Median Min NumBisect NumDiff NumIntegrate NumInterp NumNewton
+operation.CoreOp	core-gap	Median Min NumIntegrate
+operation.CoreOp	numerical-solver-owned	NumBisect NumDiff NumInterp NumNewton
 operation.CoreOp	core-gap	Percentile
 operation.CoreOp	core-gap	Quantize QueryAggregate QueryAnti
 operation.CoreOp	core-gap	QueryJoin QueryLeft QuerySemi
@@ -296,6 +298,7 @@ image.Callee	traversal-owned	Traversal
 image.Callee	map-owned	Map
 image.Callee	dense-derived-contraction-owned	DerivedContraction
 image.Callee	sequence-traversal-owned	SequenceTraversal
+image.Callee	numerical-solver-owned	Numerical
 image.Callee	sequence-applicative-owned	SequenceApplicative
 image.Callee	partial-context-owned	PartialContext
 image.Callee	staged-window-map-owned	WindowMap
@@ -348,8 +351,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot SequenceTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic

@@ -1240,6 +1240,11 @@ impl<'a> Lower<'a> {
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::SequenceTraversal(SequenceTraversalSite::admit(self.source, id)?)
                     }
+                    Target::Builtin(
+                        CoreOp::NumBisect | CoreOp::NumNewton | CoreOp::NumDiff | CoreOp::NumInterp,
+                    ) if self.strict_action_claims || self.image.complete_callables => {
+                        Callee::Numerical(NumericalSite::admit(self.source, id)?)
+                    }
                     Target::Builtin(CoreOp::SeqAp | CoreOp::SeqLift2)
                         if self.strict_action_claims || self.image.complete_callables =>
                     {
@@ -2081,7 +2086,8 @@ impl<'a> Lower<'a> {
                 || QuerySite::can_stage(op, self.image.query_window_lane())
                 || TraversalSite::supports(op)
                 || (self.strict_action_claims || self.image.complete_callables)
-                    && SequenceTraversalSite::admit(self.source, body).is_some()
+                    && (SequenceTraversalSite::admit(self.source, body).is_some()
+                        || NumericalSite::admit(self.source, body).is_some())
                 || SpectralSite::supports(op)
                 || ready_packed::body(self.source, origin, body)
                 || super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)

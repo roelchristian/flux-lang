@@ -7,7 +7,7 @@ use super::{
 mod elementary;
 pub(super) mod linear;
 mod number_theory;
-mod numerical;
+pub(in crate::hir_eval) mod numerical;
 mod polynomial;
 mod probability;
 mod random;

@@ -362,6 +362,7 @@ fn module_with_policy(
                         | Callee::PartialContext(_)
                         | Callee::SequenceApplicative(_)
                         | Callee::SequenceTraversal(_)
+                        | Callee::Numerical(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
                         | Callee::Filter(_)
@@ -2154,6 +2155,12 @@ impl<'a> Verify<'a> {
                         Callee::SequenceTraversal(actual),
                     ) if (self.strict_action_claims || self.image.complete_callables)
                         && SequenceTraversalSite::admit(self.source, id) == Some(actual) =>
+                    {
+                        false
+                    }
+                    (Target::Builtin(_), Callee::Numerical(actual))
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && NumericalSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }
