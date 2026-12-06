@@ -506,6 +506,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/verified-query-mapper-chains.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/live-absent-query-filter.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-absent-query-filter.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.flx"),
                 0,
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.stdout"),

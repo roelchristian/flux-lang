@@ -1,0 +1,19 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t,mark:?n,tag:s} :=
+    #[.{tag := "discard",value := ?0,id := 1z,mark := ?1 7n}
+      .{tag := "keep",mark := ?0,id := 3z,value := ?0}]
+keep(row:.{mark:?n,id:z,tag:s,value:?~t}):b := > (.id row) 1z
+discard(row:.{id:z,mark:?n,value:?~t,tag:s}):b := > (.id row) 4z
+saved := make ()
+alias := saved
+!^ =>
+    ! print "before"
+    ! print (df.schema saved, # saved)
+    useful := query.run (query.filter &keep (query.from alias))
+    ! print (df.schema useful, # useful)
+    ! print useful
+    gone := query.run (query.filter &discard (query.from alias))
+    ! print (@ &df.schema gone, @ & # gone)
+    ! print gone
+    ! print "after"

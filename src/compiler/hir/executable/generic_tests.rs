@@ -4285,6 +4285,19 @@ fn composed_query_mappers_profile_exact_layouts_and_keep_ordinary_routes() {
 }
 
 #[test]
+fn live_query_filters_preserve_absent_cells_layouts_and_callback_faults() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/live-absent-query-filter.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/live-absent-query-filter.stdout"),
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/live-absent-query-filter-fault.flx"),
+        b"before\n([(id, z) (value, ?~t0)], 3)\ndemand\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn exact_empty_query_mappers_preserve_layout_and_live_callback_faults() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-query-mappers.flx"),
