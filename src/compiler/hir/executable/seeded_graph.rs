@@ -131,7 +131,8 @@ impl SeededGraph {
             Callee::Map(MapSite {
                 method: Some((_, target)),
                 ..
-            }) => {
+            })
+            | Callee::NominalMethod(target) => {
                 self.seeded[owner] = true;
                 edge(target);
             }

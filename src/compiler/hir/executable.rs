@@ -31,8 +31,7 @@ mod tuple_call;
 pub(crate) use tuple_call::TuplePlan;
 mod map_site;
 pub(crate) use map_site::{
-    action_map_reference, eager_map_reference, map_signature, nominal_map, nominal_map_arrow,
-    MapSite,
+    action_map_reference, eager_map_reference, method_signature, nominal_method_arrow, MapSite,
 };
 mod axis_reduction_site;
 mod derived_contraction_site;
@@ -332,6 +331,7 @@ pub(crate) enum Callee {
     Query(QuerySite),
     Traversal(TraversalSite),
     Map(MapSite),
+    NominalMethod(FunctionId),
     Sort(SortSite),
     WindowMap(WindowMapSite),
     PartialContext(PartialContextSite),
@@ -492,7 +492,7 @@ pub(crate) enum Capture {
         dest: Reg,
         symbol: SymbolId,
     },
-    NominalMap {
+    NominalMethod {
         dest: Reg,
         method: SymbolId,
         function: FunctionId,

@@ -5,8 +5,9 @@ use super::{
     numerical_demand::{prepare_numerical, NumericalArgs},
     *,
 };
+use crate::core::operation::ContextMethod;
 use crate::hir::{
-    executable::{AxisReductionSite, CollectionReference},
+    executable::{method_signature, AxisReductionSite, CollectionReference},
     CoreOp,
 };
 
@@ -994,16 +995,17 @@ impl Machine<'_> {
         )
     }
 
-    fn reify_nominal_map(
+    fn checked_nominal_method(
         &self,
         eval: &Eval<'_>,
+        role: ContextMethod,
         method: crate::resolve::SymbolId,
         known: Option<FunctionId>,
-        signature: Type,
+        signature: &Type,
         span: Span,
-    ) -> R<V> {
-        let invalid = || invariant(span, "invalid verified authored map reference");
-        if !crate::hir::executable::nominal_map_arrow(eval.p, method, &signature) {
+    ) -> R<(V, FunctionId)> {
+        let invalid = || invariant(span, "invalid verified authored contextual method");
+        if !crate::hir::executable::nominal_method_arrow(eval.p, role, method, signature) {
             return Err(invalid());
         }
         let callable = eval.load(0, method, span)?;
@@ -1012,7 +1014,7 @@ impl Machine<'_> {
             eval.p,
             eval.callable_descriptors.as_deref(),
             &callable,
-            &signature,
+            signature,
             span,
         )?;
         if bound != 0
@@ -1025,7 +1027,67 @@ impl Machine<'_> {
         {
             return Err(invalid());
         }
-        Ok(Eval::specialize_result(callable, signature))
+        Ok((callable, function))
+    }
+
+    pub(super) fn authored_context_call(
+        &mut self,
+        eval: &mut Eval<'_>,
+        (origin, at, dest): (ExprId, Pc, Reg),
+        (role, method, known): (ContextMethod, crate::resolve::SymbolId, Option<FunctionId>),
+        args: CallArgs<V>,
+        mut mark: usize,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || invariant(span, "invalid verified authored contextual call");
+        let node = eval.p.node(origin);
+        let ExprKind::Call(_, operands) = &node.kind else {
+            return Err(invalid());
+        };
+        if operands.len() != role.arity() || args.len() != operands.len() {
+            return Err(invalid());
+        }
+        let inputs = CallArgs::from_exact(
+            operands
+                .iter()
+                .map(|id| eval.type_at(&eval.p.node(*id).ty, self.active.env)),
+        );
+        let output = eval.type_at(&node.ty, self.active.env);
+        let signature = method_signature(inputs.iter(), &output);
+        let (callable, function) =
+            self.checked_nominal_method(eval, role, method, known, &signature, span)?;
+        self.preflight_inherited_callable(eval, function, &callable, span)?;
+        let frame_free = self.call_result_frame_free(eval, dest);
+        self.prepare_return_instance(eval, at, function, span)?;
+        let pending = eval.prepare_apply(
+            callable,
+            args,
+            Some(inputs),
+            Some(output),
+            span,
+            Some(&mut mark),
+        )?;
+        let (body, env, guarded, shape) = match pending {
+            Evaluation::Next(body, env) => (body, env, false, None),
+            Evaluation::Guarded(body, env) => (body, env, true, None),
+            Evaluation::ShapeReturn(body, env, guard) => (body, env, false, Some(guard)),
+            _ => return Err(invalid()),
+        };
+        if self.image.body(body) != Some(function) {
+            return Err(invalid());
+        }
+        if role == ContextMethod::Map {
+            eval.record(Event::VmContextualMapSelection);
+        }
+        eval.record(Event::VmDirectCall);
+        self.enter_checked_call(
+            eval,
+            function,
+            env,
+            at,
+            (mark, guarded, frame_free, shape),
+            span,
+        )
     }
 
     pub(super) fn capture(
@@ -1047,20 +1109,34 @@ impl Machine<'_> {
                 eval.snapshot_named_reference(eval.load_at(env, source, symbol, span)?),
                 Event::VmNamedReification,
             ),
-            Capture::NominalMap {
+            Capture::NominalMethod {
                 dest,
                 method,
                 function,
             } => {
-                use crate::core::operation::ContextMethod;
                 let node = eval.p.node(source);
-                if !matches!(node.kind, ExprKind::Reference(Target::NominalContext(ContextMethod::Map, selected)) if selected == method)
-                {
-                    return Err(invariant(span, "invalid verified authored map reference"));
+                let ExprKind::Reference(Target::NominalContext(role, selected)) = node.kind else {
+                    return Err(invariant(
+                        span,
+                        "invalid authored contextual reference source",
+                    ));
+                };
+                if selected != method {
+                    return Err(invariant(
+                        span,
+                        "invalid authored contextual reference owner",
+                    ));
                 }
                 let signature = eval.type_at(&node.ty, env);
-                let value =
-                    self.reify_nominal_map(eval, method, Some(function), signature, span)?;
+                let (callable, _) = self.checked_nominal_method(
+                    eval,
+                    role,
+                    method,
+                    Some(function),
+                    &signature,
+                    span,
+                )?;
+                let value = Eval::specialize_result(callable, signature);
                 (dest, value, Event::VmNamedReification)
             }
             Capture::FunctorMap { dest, head } => {
@@ -1079,7 +1155,15 @@ impl Machine<'_> {
                 eval.record(Event::VmContextualMapSelection);
                 match method {
                     ContextualMethod::Source(method) => {
-                        let value = self.reify_nominal_map(eval, method, None, signature, span)?;
+                        let (callable, _) = self.checked_nominal_method(
+                            eval,
+                            ContextMethod::Map,
+                            method,
+                            None,
+                            &signature,
+                            span,
+                        )?;
+                        let value = Eval::specialize_result(callable, signature);
                         (dest, value, Event::VmNamedReification)
                     }
                     ContextualMethod::Native(operation)

@@ -266,6 +266,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                 Callee::WithEvidence(_)
                     | Callee::Indirect
                     | Callee::Map(_)
+                    | Callee::NominalMethod(_)
                     | Callee::Sort(_)
                     | Callee::WindowMap(_)
                     | Callee::PartialContext(_)
@@ -1775,6 +1776,7 @@ impl<'a> Machine<'a> {
                                 "traversal_demand"
                             }
                             Callee::Map(_) => "sequence_map",
+                            Callee::NominalMethod(_) => "authored_contextual",
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
                             Callee::PartialContext(_) => "partial_context",
@@ -2197,6 +2199,24 @@ impl<'a> Machine<'a> {
                         }
                         Callee::Map(site) => {
                             self.map_operation(eval, (at, dest), site, args, mark, span)?;
+                        }
+                        Callee::NominalMethod(function) => {
+                            let ExprKind::Call(Target::NominalContext(role, method), _) =
+                                eval.p.node(instruction.source).kind
+                            else {
+                                return Err(invariant(
+                                    span,
+                                    "missing verified nominal method source",
+                                ));
+                            };
+                            self.authored_context_call(
+                                eval,
+                                (instruction.source, at, dest),
+                                (role, method, Some(function)),
+                                args,
+                                mark,
+                                span,
+                            )?;
                         }
                         Callee::Pairwise(site) => {
                             scope.builtin = true;

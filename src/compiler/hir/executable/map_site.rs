@@ -1,6 +1,7 @@
 //! Ordinary eager collection mapping. Source types establish the protocol;
 //! the complete image and live callable epoch establish callback ownership.
 use super::*;
+use crate::core::operation::ContextMethod;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MapSite {
@@ -43,7 +44,7 @@ impl MapSite {
         }
         signature_instance(
             &definition.scheme.ty,
-            &map_signature(callback, collection, &node.ty),
+            &method_signature([callback, collection].into_iter(), &node.ty),
         )
         .then_some(Self {
             origin,
@@ -201,28 +202,75 @@ pub(crate) fn action_map_reference(signature: &Type) -> bool {
                     if equivalent_type(from, item) && equivalent_type(to, mapped))))
 }
 
-pub(super) fn nominal_map_reference(
+pub(super) fn nominal_method_reference(
     source: &HirProgram,
     origin: ExprId,
     declaration: Origin,
     method: SymbolId,
 ) -> bool {
-    use crate::core::operation::ContextMethod;
     let node = source.node(origin);
-    matches!(node.kind, ExprKind::Reference(Target::NominalContext(ContextMethod::Map, selected))
-        if selected == method)
+    let ExprKind::Reference(Target::NominalContext(role, selected)) = node.kind else {
+        return false;
+    };
+    selected == method
+        && role.form().is_some()
         && node.lift_mode.is_none()
         && node.callee_type.is_none()
-        && nominal_map_arrow(source, method, &node.ty)
-        && matches!(declaration, Origin::Named { .. })
+        && nominal_method_arrow(source, role, method, &node.ty)
+        && authored_method_declaration(source, declaration, role, method, &node.ty)
+}
+
+pub(super) fn nominal_method_call(
+    source: &HirProgram,
+    origin: ExprId,
+    declaration: Origin,
+) -> bool {
+    let node = source.node(origin);
+    let ExprKind::Call(Target::NominalContext(role, method), operands) = &node.kind else {
+        return false;
+    };
+    if operands.len() != role.arity() || node.lift_mode.is_some() || node.callee_type.is_some() {
+        return false;
+    }
+    let signature = method_signature(operands.iter().map(|id| &source.node(*id).ty), &node.ty);
+    nominal_method_arrow(source, *role, *method, &signature)
+        && authored_method_declaration(source, declaration, *role, *method, &signature)
+}
+
+fn authored_method_declaration(
+    source: &HirProgram,
+    declaration: Origin,
+    role: ContextMethod,
+    method: SymbolId,
+    signature: &Type,
+) -> bool {
+    matches!(declaration, Origin::Named { .. })
         && declaration.definition(source).is_some_and(|definition| {
             definition.symbol == method
-                && definition.formals.len() == 2
-                && signature_instance(&definition.scheme.ty, &node.ty)
+                && definition.formals.len() == role.arity()
+                && signature_instance(&definition.scheme.ty, signature)
         })
 }
 
-pub(crate) fn nominal_map_arrow(source: &HirProgram, method: SymbolId, signature: &Type) -> bool {
+pub(crate) fn method_signature<'a>(
+    inputs: impl DoubleEndedIterator<Item = &'a Type>,
+    output: &Type,
+) -> Type {
+    inputs.rev().fold(output.clone(), |tail, input| {
+        Type::Fun(Box::new(input.clone()), Box::new(tail))
+    })
+}
+
+pub(crate) fn nominal_method_arrow(
+    source: &HirProgram,
+    role: ContextMethod,
+    method: SymbolId,
+    signature: &Type,
+) -> bool {
+    if role != ContextMethod::Map {
+        return role.form().is_some()
+            && super::super::validate::nominal_method_arrow(source, role, method, signature);
+    }
     let Type::Fun(callback, remaining) = signature else {
         return false;
     };
@@ -238,14 +286,7 @@ fn map_evidence(evidence: &Option<Operation>, operation: CoreOp) -> bool {
             || crate::builtins::lookup(name).is_some_and(|spec| spec.op == Some(operation)))
 }
 
-pub(crate) fn map_signature(callback: &Type, input: &Type, output: &Type) -> Type {
-    Type::Fun(
-        Box::new(callback.clone()),
-        Box::new(Type::Fun(Box::new(input.clone()), Box::new(output.clone()))),
-    )
-}
-
-pub(crate) fn nominal_map(
+fn nominal_map(
     source: &HirProgram,
     method: crate::resolve::SymbolId,
     callback: &Type,
@@ -426,6 +467,59 @@ mod tests {
     }
 
     #[test]
+    fn nominal_method_rejects_another_owner_with_the_same_arrow() {
+        let source = include_str!("../../../../tests/fixtures/consummatio/nominal-methods.flx")
+            .replace(
+                "functor tag[2] ::",
+                "other_point(x:~a):tag[~l, ~a, ~r] := injected x\n\nfunctor tag[2] ::",
+            );
+        let syntax = crate::parser::parse(&source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .unwrap();
+        verify::module(ir, &image).unwrap();
+        let (at, function) = image
+            .code
+            .iter()
+            .find_map(|loc| match loc.op {
+                Instruction::Call { site, .. }
+                    if matches!(
+                        ir.program().node(loc.source).kind,
+                        ExprKind::Call(Target::NominalContext(ContextMethod::Pure, _), _)
+                    ) =>
+                {
+                    let Callee::NominalMethod(function) = image.sites[site.0 as usize].callee
+                    else {
+                        return None;
+                    };
+                    Some((site.0 as usize, function))
+                }
+                _ => None,
+            })
+            .expect("owned authored injection");
+        let registered = image.functions[function.0 as usize]
+            .origin
+            .definition(ir.program())
+            .unwrap();
+        let foreign = image
+            .functions
+            .iter()
+            .enumerate()
+            .find_map(|(index, entry)| {
+                let definition = entry.origin.definition(ir.program())?;
+                (definition.symbol != registered.symbol
+                    && signature_instance(&definition.scheme.ty, &registered.scheme.ty)
+                    && signature_instance(&registered.scheme.ty, &definition.scheme.ty))
+                .then_some(FunctionId(index as u32))
+            })
+            .expect("same-arrow authored function");
+        image.sites[at].callee = Callee::NominalMethod(foreign);
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
     fn nominal_map_reference_rejects_a_foreign_method_or_return_register() {
         let source = include_str!("../../../../tests/fixtures/consummatio/nominal-map.flx");
         let syntax = crate::parser::parse(source).unwrap();
@@ -437,7 +531,7 @@ mod tests {
             .iter()
             .enumerate()
             .filter_map(|(index, loc)| match loc.op {
-                Instruction::Capture(Capture::NominalMap {
+                Instruction::Capture(Capture::NominalMethod {
                     dest,
                     method,
                     function,
@@ -449,17 +543,17 @@ mod tests {
             panic!("expected references to both nominal methods");
         };
         for bad in [
-            Capture::NominalMap {
+            Capture::NominalMethod {
                 dest: *dest,
                 method: *foreign,
                 function: *foreign_body,
             },
-            Capture::NominalMap {
+            Capture::NominalMethod {
                 dest: *dest,
                 method: *method,
                 function: *foreign_body,
             },
-            Capture::NominalMap {
+            Capture::NominalMethod {
                 dest: Reg(u16::MAX),
                 method: *method,
                 function: *function,

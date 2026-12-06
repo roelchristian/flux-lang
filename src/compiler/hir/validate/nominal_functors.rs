@@ -10,6 +10,40 @@ use crate::{
 };
 use std::collections::HashMap;
 
+fn checked_selector<'ty>(
+    program: &HirProgram,
+    role: ContextMethod,
+    method: SymbolId,
+    inputs: &[&'ty Type],
+    output: &'ty Type,
+) -> Option<&'ty Type> {
+    let selector = if role == ContextMethod::Pure {
+        output
+    } else {
+        *inputs.get(1)?
+    };
+    let (owner, fixed_template) = selector.nominal_parts()?;
+    let position = *program.nominal_payload_positions.get(owner)?;
+    if position >= fixed_template.len()
+        || program.contextual_methods.get(&(owner.clone(), role)) != Some(&method)
+    {
+        return None;
+    }
+    if *output == Type::Never && inputs.contains(&&Type::Never) {
+        return Some(selector);
+    }
+    let result = super::contextual::contextual_equations(
+        role.form()?,
+        inputs,
+        output,
+        checked_nominal_payload(output, owner, position, fixed_template, relational_same)?,
+        |ty| checked_nominal_payload(ty, owner, position, fixed_template, relational_same),
+        |_| None,
+        false,
+    );
+    (result == Some(true)).then_some(selector)
+}
+
 pub(super) fn signature(
     capabilities: &CheckedCapabilities<'_>,
     role: ContextMethod,
@@ -28,38 +62,15 @@ pub(super) fn signature(
             },
         )
     };
-    let p = capabilities.program;
-    let selector = if role == ContextMethod::Pure {
-        output
-    } else {
-        inputs.get(1).copied().ok_or_else(invalid)?
-    };
-    let (owner, fixed_template) = selector.nominal_parts().ok_or_else(invalid)?;
-    let position = p
-        .nominal_payload_positions
-        .get(owner)
-        .copied()
-        .ok_or_else(invalid)?;
-    if capabilities.nominal_arity(owner) != Some(fixed_template.len())
-        || position >= fixed_template.len()
-        || p.contextual_methods.get(&(owner.clone(), role)) != Some(&method)
-    {
+    let selector =
+        checked_selector(capabilities.program, role, method, inputs, output).ok_or_else(invalid)?;
+    let (owner, arguments) = selector.nominal_parts().ok_or_else(invalid)?;
+    if capabilities.nominal_arity(owner) != Some(arguments.len()) {
         return Err(invalid());
     }
     if *output == Type::Never && inputs.contains(&&Type::Never) {
         return Ok(());
     }
-    let result = super::contextual::contextual_equations(
-        role.form().ok_or_else(invalid)?,
-        inputs,
-        output,
-        checked_nominal_payload(output, owner, position, fixed_template, relational_same)
-            .ok_or_else(invalid)?,
-        |ty| checked_nominal_payload(ty, owner, position, fixed_template, relational_same),
-        |_| None,
-        false,
-    );
-    (result == Some(true)).then_some(()).ok_or_else(invalid)?;
     capabilities.require_nominal_role(role, selector, span)
 }
 
@@ -82,6 +93,26 @@ pub(super) fn reference(
         ty = next;
     }
     signature(capabilities, role, method, &inputs, ty, at)
+}
+
+pub(in crate::compiler::hir) fn nominal_method_arrow(
+    program: &HirProgram,
+    role: ContextMethod,
+    method: SymbolId,
+    mut signature: &Type,
+) -> bool {
+    let mut inputs = [signature; 2];
+    let Some(inputs) = inputs.get_mut(..role.arity()) else {
+        return false;
+    };
+    for operand in inputs.iter_mut() {
+        let Type::Fun(input, next) = signature else {
+            return false;
+        };
+        *operand = input;
+        signature = next;
+    }
+    checked_selector(program, role, method, inputs, signature).is_some()
 }
 
 pub(super) fn validate(capabilities: &CheckedCapabilities<'_>) -> Result<(), Error> {

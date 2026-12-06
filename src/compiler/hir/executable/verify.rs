@@ -357,6 +357,7 @@ fn module_with_policy(
                         | Callee::Query(_)
                         | Callee::Traversal(_)
                         | Callee::Map(_)
+                        | Callee::NominalMethod(_)
                         | Callee::Sort(_)
                         | Callee::WindowMap(_)
                         | Callee::PartialContext(_)
@@ -1452,22 +1453,22 @@ impl<'a> Verify<'a> {
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
-            ExprKind::Reference(Target::NominalContext(
-                crate::core::operation::ContextMethod::Map,
-                method,
-            )) if self.strict_action_claims => {
+            ExprKind::Reference(Target::NominalContext(role, method))
+                if (self.strict_action_claims || self.image.complete_callables)
+                    && role.form().is_some() =>
+            {
                 let function = *self
                     .callables
                     .get(method)
-                    .ok_or_else(|| invalid("missing authored map reference owner"))?;
+                    .ok_or_else(|| invalid("missing authored contextual reference owner"))?;
                 let declaration = self.owners[function.0 as usize].origin;
-                if !map_site::nominal_map_reference(self.source, id, declaration, *method) {
-                    return Err(invalid("invalid authored map reference signature"));
+                if !map_site::nominal_method_reference(self.source, id, declaration, *method) {
+                    return Err(invalid("invalid authored contextual reference signature"));
                 }
                 self.expect(
                     id,
                     frame,
-                    Instruction::Capture(Capture::NominalMap {
+                    Instruction::Capture(Capture::NominalMethod {
                         dest,
                         method: *method,
                         function,
@@ -2020,6 +2021,18 @@ impl<'a> Verify<'a> {
                         if expected != Some(actual) {
                             return Err(invalid("invalid authored map method or signature"));
                         }
+                        true
+                    }
+                    (Target::NominalContext(role, method), Callee::NominalMethod(function))
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && role.form().is_some()
+                            && !(self.strict_action_claims
+                                && *role == crate::core::operation::ContextMethod::Map)
+                            && self.callables.get(method) == Some(&function)
+                            && self.owners.get(function.0 as usize).is_some_and(|owner| {
+                                map_site::nominal_method_call(self.source, id, owner.origin)
+                            }) =>
+                    {
                         true
                     }
                     (Target::Contextual(CoreOp::Map, head), Callee::Map(actual))
