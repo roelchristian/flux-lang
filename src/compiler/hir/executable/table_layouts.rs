@@ -780,7 +780,7 @@ direct := #: (nil ())
         let alternatives = [
             FIRST_CLASS_EMPTY_MATERIALIZERS.replace(
                 "made := @ converter rows",
-                "unrelated := # rows\nmade := @ converter rows",
+                "unrelated := @ & # rows\nmade := @ converter rows",
             ),
             FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "query.from made,"),
             FIRST_CLASS_EMPTY_MATERIALIZERS
@@ -1068,7 +1068,7 @@ retained := build witness
     }
 
     #[test]
-    fn sibling_operand_use_requires_a_concrete_result_type() {
+    fn sibling_operand_reads_require_a_witness_or_exact_count() {
         const SOURCE: &str = r#"<< df
 rows(unit:()):[.{tag:s,cell:?~t}] := [.{tag := "row", cell := ?0}]
 make(unit:()):#.{tag:s,cell:?~t} :=
@@ -1079,6 +1079,21 @@ make(unit:()):#.{tag:s,cell:?~t} :=
 retained := make ()
 "#;
         let syntax = crate::parser::parse(SOURCE).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let count = ir
+            .program()
+            .arena
+            .iter()
+            .position(|node| matches!(node.kind, ExprKind::Call(Target::Builtin(CoreOp::Count), _)))
+            .map(ExprId)
+            .unwrap();
+        assert!(scopes(ir.program()).table_layout_count(ir, count).is_some());
+        let image = lower::complete_startup(ir).expect("certified length observation");
+        verify::module(ir, &image).unwrap();
+
+        let text = SOURCE.replace("# held", "@ & # held");
+        let syntax = crate::parser::parse(&text).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
         let retained = source.groups.iter().flatten().last().unwrap().body;

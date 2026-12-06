@@ -1,0 +1,12 @@
+<< df
+<< query
+select_rows : (~a -> .{name:~b}) -> query[~a] -> query[.{name:~b}] := &query.select
+project(f:~a -> .{name:~b}, rows:query[~a]):query[.{name:~b}] := @@ select_rows (f, rows)
+empty(unit:()):#.{label:s,cell:~a} := #[]
+pick(row:.{label:s,cell:~a}):.{name:s} := .{name := .label row}
+!^ =>
+    ! print "before"
+    ! print (query.run (project &pick (query.from #[.{label := "live", cell := 7z}])))
+    held := @ select_rows &pick
+    ! print (df.schema (query.run (@ held (query.from (empty ())))))
+    ! print "after"
