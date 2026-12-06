@@ -10,7 +10,7 @@ const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
 const REPL_UNOWNED_EAGER: &[u8] =
-    b"<< num\nopts := .{tol := 0.1r, max := 5n}\ncollection := # [(@@ &num.bisect (&-:, 0r, 1r, opts)) (@@ &num.bisect (&-:, -1r, 0r, opts))]\ncollection\n:quit\n";
+    b"<< lin\nopts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}\ncollection := # [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))]\ncollection\n:quit\n";
 const STREAM: &str = r#"<< stream
 drain(xs: stream[z]): [z] := stream.collect xs
 addone(x:z):z := + x 1z
@@ -476,6 +476,47 @@ fn invalid_explicit_reference_mode_refuses_before_execution() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("must be observe or strict"));
     assert!(!path.exists());
+}
+
+#[test]
+fn strict_stored_solver_preserves_callback_fault_and_output_prefix() {
+    let source = r#"<< num
+fault(x:r):r := / x 0r
+check := &num.diff
+!^ =>
+    ! print "before"
+    ! print (@@ check (&fault, 1r, 0.25r))
+    ! print "after"
+"#;
+    let file = "solver.flx";
+    let dir = TempDir::with_script("probatio-stored-solver", file, source);
+    for optimize in [0, 1] {
+        let run = |backend: &str, mode: &str| {
+            let audit = dir.join(format!("{backend}-{optimize}.jsonl"));
+            let output = flux()
+                .args(["--backend", backend, file])
+                .current_dir(dir.path())
+                .env("FLUX_OPTIMIZE", optimize.to_string())
+                .env(SIDECAR, &audit)
+                .env(MODE, mode)
+                .env(TRACE, "64")
+                .output()
+                .unwrap();
+            (output, row(&audit))
+        };
+        let (hir, reference) = run("hir", "observe");
+        let (vm, strict) = run("vm", "strict");
+        assert_eq!(hir.status.code(), Some(1));
+        assert_eq!(hir.stdout, b"before\n");
+        assert!(String::from_utf8_lossy(&hir.stderr).contains("division by zero"));
+        assert_eq!(vm.status, hir.status);
+        assert_eq!(vm.stdout, hir.stdout);
+        assert_eq!(vm.stderr, hir.stderr);
+        assert_eq!(strict["logical_charges"], reference["logical_charges"]);
+        assert_eq!(strict["backend"], "vm");
+        assert_eq!(strict["unsupported_entries"], 0);
+        assert!(traced(&strict, 0).is_empty());
+    }
 }
 
 fn traced(record: &Value, total: u64) -> &[Value] {

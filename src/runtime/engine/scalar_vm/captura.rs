@@ -2,6 +2,7 @@
 use super::super::call_args::CallArgs;
 use super::{
     native_demand::{CallbackSignature, NativeFamily, NativeStep},
+    numerical_demand::{prepare_numerical, NumericalArgs},
     *,
 };
 use crate::hir::{
@@ -453,6 +454,18 @@ impl Machine<'_> {
                             span,
                         )?;
                         Ok((NativeFamily::PartialContext, step))
+                    }
+                    CollectionReference::Numerical(operation) => {
+                        let step = prepare_numerical(
+                            eval,
+                            operation,
+                            NumericalArgs::Stored {
+                                values,
+                                storage: _memory,
+                            },
+                            span,
+                        )?;
+                        Ok((NativeFamily::Numerical, step))
                     }
                     CollectionReference::SequenceReduction(operation) => {
                         let [reducer, V::Sequence(source)] =

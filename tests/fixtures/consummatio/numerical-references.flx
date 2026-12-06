@@ -1,0 +1,31 @@
+<< num
+<< infer
+<< rng
+
+line(x:r):r := - x 1r
+one(x:r):r := 1r
+zero(x:r):r := 0r
+square(x:r):r := * x x
+fault(x:r):r := / x 0r
+statistic(xs:[r]):r := +/ xs
+opts := .{tol:=1e-10r, max:=8n}
+
+bisect := &num.bisect
+find_line := @ bisect &line
+start := @@ find_line (0r, 2r, opts)
+difference := @ (@ &num.diff &line) 3r
+sample := &infer.bootstrap
+
+!^ =>
+    ! print (start, @@ &num.newton (&line, &one, 0r, opts))
+    ! print (@: difference [0.125r 0.25r], @@ &num.interp ([0r 1r], [0r 2r], 0.5r))
+    ! print (@@ find_line (2r, 3r, opts), @@ &num.newton (&line, &zero, 0r, opts))
+    ! print (@@ &num.integrate (&square, 1r, 0r, opts), @@ &num.integrate (&fault, 1r, 1r, opts))
+    ! print (^ =>
+        seed := ^? rng.seed 17n
+        a := ^? @@ sample (seed, 3n, 0.5r, &statistic, [1r 4r])
+        b := ^? @@ sample (seed, 3n, 0.5r, &statistic, [1r 4r])
+        x := rng.real .2 a
+        y := rng.real .2 b
+        (.1 a, == .1 a .1 b, == .1 x .1 y)
+    )

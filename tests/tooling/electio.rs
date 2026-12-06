@@ -10,18 +10,18 @@ use flux_lang::{
 use std::{io, panic::catch_unwind, process::Output};
 
 const CLOSED: &str = "base := + 20n 21n\n! =>\n    + base 1n\n";
-const UNOWNED_STARTUP: &str = r#"<< num
-opts := .{tol := 0.1r, max := 5n}
-collection := # [(@@ &num.bisect (&-:, 0r, 1r, opts)) (@@ &num.bisect (&-:, -1r, 0r, opts))]
+const UNOWNED_STARTUP: &str = r#"<< lin
+opts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}
+collection := # [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))]
 !^ =>
     ! print "before"
     ! print collection
 "#;
-const UNOWNED_ROOT: &str = r#"<< num
-opts := .{tol := 0.1r, max := 5n}
+const UNOWNED_ROOT: &str = r#"<< lin
 !^ =>
+    opts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}
     ! print "before"
-    ! print (# [(@@ &num.bisect (&-:, 0r, 1r, opts)) (@@ &num.bisect (&-:, -1r, 0r, opts))])
+    ! print (# [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))])
 "#;
 const GUARDED: &str =
     include_str!("../../benchmarks/qualification/transitus/actio-ii/guarded-pid.flx");
@@ -169,7 +169,7 @@ fn repl_runs_value_presentation_and_timing_in_the_selected_scope() {
 
     let rejected = piped_output(
         flux().env("FLUX_BACKEND", "vm"),
-        b"<< num\nopts := .{tol := 0.1r, max := 5n}\ncollection := # [(@@ &num.bisect (&-:, 0r, 1r, opts)) (@@ &num.bisect (&-:, -1r, 0r, opts))]\n:type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
+        b"<< lin\nopts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}\ncollection := # [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))]\n:type collection\ncollection\n:reset\n+ 2n 3n\n:quit\n",
     );
     assert!(rejected.status.success(), "{rejected:?}");
     assert!(stderr(&rejected).contains("VM backend cannot own an eager initializer"));
