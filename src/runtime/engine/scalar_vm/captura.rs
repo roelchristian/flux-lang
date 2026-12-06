@@ -1033,13 +1033,16 @@ impl Machine<'_> {
             whole = signature_with_prefix(retained, &signature);
             &whole
         };
+        let fits = |pattern: &Type, instance: &Type| {
+            signature_instance_in(Some(eval.p), pattern, instance)
+        };
         if *operation != site.operation
             || retained.len() != bound
             || inputs
                 .iter()
                 .any(|input| input.find_map(Type::variable_id).is_some())
             || !matches!(&output, Type::Fun(..))
-            || !signature_instance_in(Some(eval.p), &template.ty, checked)
+            || !fits(&template.ty, checked)
         {
             return Err(invalid());
         }
@@ -1049,10 +1052,15 @@ impl Machine<'_> {
                     && *declared == template.ty
                     && *schema == template.table_schema
                     && output.find_map(Type::variable_id).is_some()
-                    && fun
-                        .instance
-                        .as_ref()
-                        .is_some_and(|ty| equivalent_type(ty, &signature)) => {}
+                    && fun.instance.as_ref().is_some_and(|ty| {
+                        // A verified factory can return a pending arrow whose
+                        // unresolved row has a different name at the next site.
+                        equivalent_type(ty, &signature)
+                            || bound != 0
+                                && fits(ty, &signature)
+                                && fits(&signature, ty)
+                                && fits(declared, &signature_with_prefix(retained, ty))
+                    }) => {}
             CallableOrigin::None
                 if checked_native_core_callable(Some(eval.p), &callable, &signature, span)? => {}
             _ => return Err(invalid()),
