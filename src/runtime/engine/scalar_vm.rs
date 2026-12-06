@@ -274,7 +274,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::PartialContext(_)
                     | Callee::SequenceApplicative(_)
                     | Callee::DictionaryComprehension(_)
-                    | Callee::SequenceTraversal(_)
+                    | Callee::ContextTraversal(_)
                     | Callee::Numerical(_)
                     | Callee::Pairwise(_)
                     | Callee::CellMap(_)
@@ -1777,7 +1777,7 @@ impl<'a> Machine<'a> {
                             Callee::Stream(_) => "stream_demand",
                             Callee::Query(_) => "query_demand",
                             Callee::Numerical(_) => "numerical_demand",
-                            Callee::Traversal(_) | Callee::SequenceTraversal(_) => {
+                            Callee::Traversal(_) | Callee::ContextTraversal(_) => {
                                 "traversal_demand"
                             }
                             Callee::Map(_) => "sequence_map",
@@ -2319,9 +2319,9 @@ impl<'a> Machine<'a> {
                             scope.builtin = true;
                             self.numerical_operation(eval, at, site, args, dest, span)?;
                         }
-                        Callee::SequenceTraversal(site) => {
+                        Callee::ContextTraversal(site) => {
                             scope.builtin = true;
-                            self.sequence_traversal_operation(eval, at, site, args, dest, span)?;
+                            self.context_traversal_operation(eval, at, site, args, dest, span)?;
                         }
                         Callee::Traversal(site) => {
                             scope.builtin = true;

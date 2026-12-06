@@ -6,9 +6,14 @@ use super::{
     *,
 };
 use crate::{
+    core::operation::TraversalShape,
     hir::executable::TraversalSite,
     hir_eval::{
-        combinators::{PartialPending, PartialSequence, PartialStep, SequenceChoices},
+        array::Dense,
+        combinators::{
+            PartialPending, PartialSequence, PartialStep, PartialTraversal, SequenceChoices,
+            SingleTraversal,
+        },
         resources::SharedValues,
     },
 };
@@ -103,14 +108,16 @@ impl Machine<'_> {
 #[cfg(test)]
 mod tests;
 
-struct SequenceCallback {
+struct TraversalCallback {
     value: V,
     signature: CallbackSignature,
     span: Span,
 }
 
-enum SequenceTraversalStage {
+enum ContextTraversalStage {
     Partial(PartialPending),
+    Dense(PartialPending<Rc<Dense>>),
+    Single(SingleTraversal),
     Choices {
         source: SharedValues<V>,
         prefix: SequenceChoices,
@@ -118,9 +125,9 @@ enum SequenceTraversalStage {
     },
 }
 
-pub(super) struct SequenceTraversalPending {
-    callback: SequenceCallback,
-    stage: SequenceTraversalStage,
+pub(super) struct ContextTraversalPending {
+    callback: TraversalCallback,
+    stage: ContextTraversalStage,
 }
 
 // Keep the return envelope's original billing independent of the type
@@ -128,7 +135,17 @@ pub(super) struct SequenceTraversalPending {
 #[allow(dead_code)]
 pub(super) struct OriginalSequenceTraversalLayout {
     callback: OriginalSequenceCallbackLayout,
-    stage: SequenceTraversalStage,
+    stage: OriginalSequenceTraversalStage,
+}
+
+#[allow(dead_code)]
+enum OriginalSequenceTraversalStage {
+    Partial(PartialPending),
+    Choices {
+        source: SharedValues<V>,
+        prefix: SequenceChoices,
+        next: usize,
+    },
 }
 
 #[allow(dead_code)]
@@ -139,14 +156,23 @@ struct OriginalSequenceCallbackLayout {
     span: Span,
 }
 
-impl SequenceTraversalPending {
+impl ContextTraversalPending {
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
         match self.stage {
-            SequenceTraversalStage::Partial(prefix) => {
+            ContextTraversalStage::Partial(prefix) => {
                 let next = prefix.accept(eval, value)?;
-                self.callback.partial(eval, next)
+                self.callback
+                    .partial(eval, next, ContextTraversalStage::Partial)
             }
-            SequenceTraversalStage::Choices {
+            ContextTraversalStage::Dense(prefix) => {
+                let next = prefix.accept(eval, value)?;
+                self.callback
+                    .partial(eval, next, ContextTraversalStage::Dense)
+            }
+            ContextTraversalStage::Single(cursor) => {
+                cursor.accept(value, eval).map(NativeStep::Done)
+            }
+            ContextTraversalStage::Choices {
                 source,
                 mut prefix,
                 next,
@@ -160,27 +186,30 @@ impl SequenceTraversalPending {
     }
 }
 
-impl SequenceCallback {
-    fn request(self, eval: &Eval<'_>, argument: V, stage: SequenceTraversalStage) -> R<NativeStep> {
+impl TraversalCallback {
+    fn request(self, eval: &Eval<'_>, argument: V, stage: ContextTraversalStage) -> R<NativeStep> {
         let request = {
             let signature = self.signature.resolve(eval);
             NativeRequest::checked(&self.value, &signature, argument, self.span, eval.backend)?
         };
         Ok(NativeStep::Call(
             request,
-            NativePending::SequenceTraversal(SequenceTraversalPending {
+            NativePending::ContextTraversal(ContextTraversalPending {
                 callback: self,
                 stage,
             }),
         ))
     }
 
-    fn partial(self, eval: &Eval<'_>, next: PartialStep) -> R<NativeStep> {
+    fn partial<T>(
+        self,
+        eval: &Eval<'_>,
+        next: PartialStep<T>,
+        stage: impl FnOnce(PartialPending<T>) -> ContextTraversalStage,
+    ) -> R<NativeStep> {
         match next {
             PartialStep::Done(value) => Ok(NativeStep::Done(value)),
-            PartialStep::Call(argument, prefix) => {
-                self.request(eval, argument, SequenceTraversalStage::Partial(prefix))
-            }
+            PartialStep::Call(argument, prefix) => self.request(eval, argument, stage(prefix)),
         }
     }
 
@@ -198,7 +227,7 @@ impl SequenceCallback {
         self.request(
             eval,
             value.clone(),
-            SequenceTraversalStage::Choices {
+            ContextTraversalStage::Choices {
                 source,
                 prefix,
                 next: next + 1,
@@ -208,11 +237,11 @@ impl SequenceCallback {
 }
 
 impl Machine<'_> {
-    pub(super) fn sequence_traversal_operation(
+    pub(super) fn context_traversal_operation(
         &mut self,
         eval: &mut Eval<'_>,
         at: Pc,
-        site: crate::hir::executable::SequenceTraversalSite,
+        site: crate::hir::executable::ContextTraversalSite,
         args: CallArgs<V>,
         dest: Reg,
         span: Span,
@@ -224,18 +253,18 @@ impl Machine<'_> {
         let [origin, _] = nodes.as_slice() else {
             return Err(invalid());
         };
-        let CallArgs::Binary([value, V::Sequence(source)]) = args else {
+        let CallArgs::Binary([value, source]) = args else {
             return Err(invalid());
         };
         let destination = self
             .image
             .code
-            .demand_return_site(self.active.function, at, Callee::SequenceTraversal(site))
+            .demand_return_site(self.active.function, at, Callee::ContextTraversal(site))
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(invalid)?;
-        let next = prepare_sequence_traversal(
+        let next = prepare_context_traversal(
             eval,
-            site.operation,
+            (site.operation, site.shape),
             (value, source),
             CallbackSignature::Lexical {
                 origin: *origin,
@@ -247,24 +276,41 @@ impl Machine<'_> {
     }
 }
 
-pub(super) fn prepare_sequence_traversal(
+pub(super) fn prepare_context_traversal(
     eval: &mut Eval<'_>,
-    operation: CoreOp,
-    (value, source): (V, SharedValues<V>),
+    (operation, shape): (CoreOp, TraversalShape),
+    (value, source): (V, V),
     signature: CallbackSignature,
     span: Span,
 ) -> R<NativeStep> {
     eval.tick(span)?;
     eval.record(Event::VmOwnedTraversal);
-    let callback = SequenceCallback {
+    let callback = TraversalCallback {
         value,
         signature,
         span,
     };
-    if operation == CoreOp::SeqTraverse {
-        callback.choices(eval, source, SequenceChoices::new(), 0)
-    } else {
-        let next = PartialSequence::open(operation, source, span)?.step(eval)?;
-        callback.partial(eval, next)
+    match (shape, source) {
+        (TraversalShape::Sequence, V::Sequence(source)) if operation == CoreOp::SeqTraverse => {
+            callback.choices(eval, source, SequenceChoices::new(), 0)
+        }
+        (TraversalShape::Sequence, V::Sequence(source)) => {
+            let next = PartialSequence::open(operation, source, span)?.step(eval)?;
+            callback.partial(eval, next, ContextTraversalStage::Partial)
+        }
+        (TraversalShape::Dense, V::Dense(source)) => {
+            let next = PartialTraversal::open(operation, source, span)?.step(eval)?;
+            callback.partial(eval, next, ContextTraversalStage::Dense)
+        }
+        (TraversalShape::Optional | TraversalShape::Result, source) => {
+            match SingleTraversal::open(operation, shape, &source, span)? {
+                Ok((cursor, item)) => {
+                    eval.tick(span)?;
+                    callback.request(eval, item.clone(), ContextTraversalStage::Single(cursor))
+                }
+                Err(value) => Ok(NativeStep::Done(value)),
+            }
+        }
+        _ => Err(invariant(span, "invalid verified traversal shape")),
     }
 }

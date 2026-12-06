@@ -717,13 +717,12 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Reference(Target::Contextual(_, head))
                 if (self.strict_action_claims || self.image.complete_callables)
-                    && map_site::lexical_method_reference(node, *head).is_some_and(
-                        |required| {
+                    && map_site::lexical_method_reference(self.source, node, *head)
+                        .is_some_and(|required| {
                             self.active_constructors.iter().any(|entry| {
                                 entry.head == *head && entry.capability.entails(required)
                             })
-                        },
-                    ) =>
+                        }) =>
             {
                 self.emit(
                     id,
@@ -1324,7 +1323,7 @@ impl<'a> Lower<'a> {
                     Target::Builtin(
                         CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse,
                     ) if self.strict_action_claims || self.image.complete_callables => {
-                        Callee::SequenceTraversal(SequenceTraversalSite::admit(self.source, id)?)
+                        Callee::ContextTraversal(ContextTraversalSite::admit(self.source, id)?)
                     }
                     Target::Builtin(
                         CoreOp::NumBisect
@@ -2259,7 +2258,7 @@ impl<'a> Lower<'a> {
                 || QuerySite::can_stage(op, self.image.query_window_lane())
                 || TraversalSite::supports(op)
                 || (self.strict_action_claims || self.image.complete_callables)
-                    && (SequenceTraversalSite::admit(self.source, body).is_some()
+                    && (ContextTraversalSite::admit(self.source, body).is_some()
                         || NumericalSite::admit(self.source, body).is_some())
                 || SpectralSite::supports(op)
                 || ready_packed::body(self.source, origin, body)

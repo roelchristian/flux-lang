@@ -148,34 +148,16 @@ impl<'hir> KernelCallDescriptor<'hir> {
         ) {
             return true;
         }
-        if matches!(
-            surface,
-            CoreOp::ContextPure | CoreOp::ContextBind | CoreOp::ContextApply
-        ) {
-            let (first, second) = match (surface, self.operands) {
-                (CoreOp::ContextPure, [first]) => (first, None),
-                (CoreOp::ContextBind | CoreOp::ContextApply, [first, second]) => {
-                    (first, Some(&ir.program().node(*second).ty))
-                }
+        if surface.context_alias() {
+            let (first, second) = match (surface.contextual_unary_alias(), self.operands) {
+                (true, [first]) => (first, None),
+                (false, [first, second]) => (first, Some(&ir.program().node(*second).ty)),
                 _ => return false,
             };
             return surface
                 .context_selector(&ir.program().node(*first).ty, second)
                 .and_then(|argument| surface.context_identity(argument, Some(self.result())))
                 == Some(self.operation);
-        }
-        if surface == CoreOp::ContextTraverse
-            && matches!(
-                self.operation,
-                CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse
-            )
-        {
-            return matches!(
-                (self.operation, self.result()),
-                (CoreOp::OptTraverse, Type::Optional(_))
-                    | (CoreOp::ResTraverse, Type::Result(..))
-                    | (CoreOp::SeqTraverse, Type::Seq(_))
-            );
         }
         let selected = surface
             .collection_operands()
@@ -873,6 +855,18 @@ impl NativeKernelSite {
                 .any(|ty| ty.find_map(Type::variable_id).is_some())
                 && tabular_transport::cross_join_signature(inputs, output);
         }
+        if matches!(
+            operation,
+            CoreOp::OptCollect | CoreOp::ResCollect | CoreOp::SeqCollect
+        ) {
+            return context_value_signature(operation, inputs, output)
+                && std::iter::once(output)
+                    .chain(inputs.iter().copied())
+                    .all(|ty| {
+                        super::executable::value_transport_type(ty)
+                            && (template || ty.find_map(Type::variable_id).is_none())
+                    });
+        }
         if operation.callback_free_household() {
             return household_signature(operation, inputs, output);
         }
@@ -1374,13 +1368,19 @@ fn indexed_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type
 
 fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
     use super::executable::equivalent_type as same;
+    use crate::core::operation::TraversalShape;
     use CoreOp::*;
 
     match (operation, inputs, output) {
         (SequencePure, [item], Type::Seq(out)) => same(item, out),
         (SeqJoin, [Type::Seq(inner)], Type::Seq(_)) => same(inner, output),
-        (SeqCollect, [Type::Seq(inner)], Type::Seq(result)) => {
-            matches!(inner.as_ref(), Type::Seq(_)) && same(inner, result)
+        (OptCollect | ResCollect | SeqCollect, [source], _) => {
+            operation.context_signature().is_some_and(|signature| {
+                signature
+                    .traversal_shape(source)
+                    .is_some_and(|shape| !matches!(shape, TraversalShape::Abstract(_)))
+            }) && super::validate::contextual_signature(operation, inputs, output, Span::default())
+                .is_ok()
         }
         (OptJoin, [Type::Optional(inner)], Type::Optional(_)) => same(inner, output),
         (OptGuard, [Type::Prim(Prim::B)], Type::Optional(out)) => **out == Type::Prim(Prim::Unit),
@@ -1391,16 +1391,8 @@ fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -
         (OptResult, [error, Type::Optional(item)], Type::Result(out, err)) => {
             same(item, out) && same(error, err)
         }
-        (OptCollect, [Type::Seq(items)], Type::Optional(out)) => {
-            matches!((items.as_ref(), out.as_ref()), (Type::Optional(item), Type::Seq(result))
-                if same(item, result))
-        }
         (ResJoin, [Type::Result(inner, outer_error)], Type::Result(_, error)) => {
             same(inner, output) && same(outer_error, error)
-        }
-        (ResCollect, [Type::Seq(items)], Type::Result(out, error)) => {
-            matches!((items.as_ref(), out.as_ref()), (Type::Result(item, err), Type::Seq(result))
-                if same(item, result) && same(err, error))
         }
         (ResPartition, [Type::Seq(items)], Type::Tuple(fields)) => {
             matches!((items.as_ref(), fields.as_slice()),

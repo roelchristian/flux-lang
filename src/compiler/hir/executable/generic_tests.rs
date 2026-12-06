@@ -1983,6 +1983,22 @@ fn sequence_traversal_preserves_choice_order_typed_stops_and_work() {
 }
 
 #[test]
+fn structural_traversal_preserves_shapes_effect_failures_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/native-structural-traversal.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/native-structural-traversal.stdout"),
+    );
+}
+
+#[test]
+fn witnessed_traversal_preserves_inherited_effects_and_repeat_forcing() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/witnessed-traversal.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/witnessed-traversal.stdout"),
+    );
+}
+
+#[test]
 fn scalar_math_and_polynomials_preserve_checked_results_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/scalar-math.flx"),

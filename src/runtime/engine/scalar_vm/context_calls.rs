@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     core::operation::{ContextForm, ContextMethod},
-    hir::executable::{ContextSite, WitnessedContextSite},
+    hir::{
+        executable::{ContextSite, ContextTraversalSite, WitnessedContextSite},
+        NativeKernelSite,
+    },
 };
 
 pub(super) fn construct_witnessed_action(
@@ -49,10 +52,11 @@ impl Machine<'_> {
         let env = self.active.env;
         let selected = match eval.contextual_method(*operation, *head, env) {
             Some(ContextualMethod::Source(method)) => {
+                let role = ContextMethod::from_form(site.form).ok_or_else(invalid)?;
                 return self.authored_context_call(
                     eval,
                     (site.origin, at, dest),
-                    (site.role, method, None),
+                    (role, method, None),
                     args,
                     mark,
                     span,
@@ -62,17 +66,26 @@ impl Machine<'_> {
             _ => return Err(invalid()),
         };
         let signature = selected.context_signature().ok_or_else(invalid)?;
-        if ContextMethod::from_form(signature.form) != Some(site.role) {
+        if signature.form != site.form {
             return Err(invalid());
         }
         self.scopes.last_mut().ok_or_else(invalid)?.builtin = true;
-        if signature.action() || signature.form == ContextForm::Pure {
+        if signature.action() || matches!(signature.form, ContextForm::Pure | ContextForm::Collect)
+        {
             let inputs = CallArgs::from_exact(
                 operands
                     .iter()
                     .map(|id| eval.type_at(&eval.p.node(*id).ty, env)),
             );
             let output = eval.type_for_dispatch(&node.ty, env);
+            if signature.form == ContextForm::Collect && !signature.action() {
+                let [input] = &*inputs else {
+                    return Err(invalid());
+                };
+                if !NativeKernelSite::passive_collection_signature(selected, &[input], &output) {
+                    return Err(invalid());
+                }
+            }
             eval.record(Event::DirectValueBuffer);
             let value = if signature.action() {
                 construct_witnessed_action(
@@ -87,7 +100,7 @@ impl Machine<'_> {
                 let kernel = witnessed_op(selected).ok_or_else(invalid)?;
                 eval.witnessed_core(kernel, args.into_vec(), &inputs, &output, None, span)?
             };
-            if site.role == ContextMethod::Pure {
+            if site.form == ContextForm::Pure {
                 eval.record(Event::VmContextualInjection);
             }
             return self.put(dest, value, span);
@@ -132,6 +145,34 @@ impl Machine<'_> {
                         eval,
                         (callback, source),
                         (signature, None),
+                        span,
+                    )?,
+                )
+            }
+            CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse => {
+                let [callback_origin, source_origin] = operands.as_slice() else {
+                    return Err(invalid());
+                };
+                let CallArgs::Binary([value, source]) = args else {
+                    return Err(invalid());
+                };
+                let callback_type = eval.type_at(&eval.p.node(*callback_origin).ty, env);
+                let source_type = eval.type_at(&eval.p.node(*source_origin).ty, env);
+                let output = eval.type_for_dispatch(&node.ty, env);
+                let shape = ContextTraversalSite::checked_signature(
+                    selected,
+                    &callback_type,
+                    &source_type,
+                    &output,
+                )
+                .ok_or_else(invalid)?;
+                (
+                    NativeFamily::Traversal,
+                    super::traversal_demand::prepare_context_traversal(
+                        eval,
+                        (selected, shape),
+                        (value, source),
+                        callback(0)?,
                         span,
                     )?,
                 )

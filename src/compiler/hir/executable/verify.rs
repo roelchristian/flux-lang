@@ -364,7 +364,7 @@ fn module_with_policy(
                         | Callee::PartialContext(_)
                         | Callee::SequenceApplicative(_)
                         | Callee::DictionaryComprehension(_)
-                        | Callee::SequenceTraversal(_)
+                        | Callee::ContextTraversal(_)
                         | Callee::Numerical(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
@@ -1421,14 +1421,13 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Reference(Target::Contextual(_, head))
                 if (self.strict_action_claims || self.image.complete_callables)
-                    && map_site::lexical_method_reference(node, *head).is_some_and(
-                        |required| {
+                    && map_site::lexical_method_reference(self.source, node, *head)
+                        .is_some_and(|required| {
                             frame
                                 .info
                                 .constructor(*head)
                                 .is_some_and(|entry| entry.capability.entails(required))
-                        },
-                    ) =>
+                        }) =>
             {
                 self.expect(
                     id,
@@ -2291,9 +2290,9 @@ impl<'a> Verify<'a> {
                         Target::Builtin(
                             CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse,
                         ),
-                        Callee::SequenceTraversal(actual),
+                        Callee::ContextTraversal(actual),
                     ) if (self.strict_action_claims || self.image.complete_callables)
-                        && SequenceTraversalSite::admit(self.source, id) == Some(actual) =>
+                        && ContextTraversalSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }

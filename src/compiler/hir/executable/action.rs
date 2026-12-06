@@ -165,7 +165,7 @@ impl ContextSite {
                         && Self::admit_reference(source, self.origin).is_some()
             }
             ExprKind::Reference(Target::Contextual(operation, head)) => {
-                Self::witnessed_reference(node, *operation, *head, self.op)
+                Self::witnessed_reference(source, node, *operation, *head, self.op)
             }
             ExprKind::Call(Target::Contextual(..), _) => {
                 Self::witnessed_call(source, self.origin, self.op)
@@ -253,7 +253,7 @@ impl ContextSite {
         let node = source.arena.get(origin.0)?;
         let source_matches = match node.kind {
             ExprKind::Reference(Target::Contextual(abstract_operation, head)) => {
-                Self::witnessed_reference(node, abstract_operation, head, operation)
+                Self::witnessed_reference(source, node, abstract_operation, head, operation)
             }
             _ => Self::admit_reference(source, origin).is_some_and(|site| site.op == operation),
         };
@@ -269,6 +269,7 @@ impl ContextSite {
     }
 
     fn witnessed_reference(
+        source: &HirProgram,
         node: &crate::hir::ExprNode,
         authored: CoreOp,
         head: u32,
@@ -277,7 +278,7 @@ impl ContextSite {
         resolved.context_signature().is_some_and(|signature| {
             signature.action()
                 && Some(signature.form) == ContextForm::evidence_form(authored)
-                && super::map_site::lexical_method_reference(node, head).is_some()
+                && super::map_site::lexical_method_reference(source, node, head).is_some()
         })
     }
 

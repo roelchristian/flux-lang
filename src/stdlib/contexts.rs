@@ -2,7 +2,8 @@
 //! by the checked CoreOp, never by searching runtime operand tags for a match.
 use crate::core::operation::{ContextForm, ContextKind, TraversalShape};
 use crate::hir_eval::{
-    error, invariant, resources, succeeded, traversal, Control, CoreOp, Eval, Rc, Span, Type, R, V,
+    array::Dense, error, invariant, resources, succeeded, traversal, Control, CoreOp, Eval, Rc,
+    Span, Type, R, V,
 };
 
 #[derive(Clone, Copy)]
@@ -223,56 +224,48 @@ fn sequence_apply(
     Ok(result.finish())
 }
 
-/// Schedule strict, finite traversal in source order. Source adapters fetch
-/// only the current leaf after its tick; output adapters rebuild only after
-/// success. Neither step anticipates a later callback or reserves its space.
-fn traverse_partial(
-    context: Partial,
-    len: usize,
-    mut project: impl FnMut(&mut Eval<'_>, usize) -> R<V>,
-    rebuild: impl FnOnce(resources::SharedValues<V>) -> R<V>,
-    eval: &mut Eval<'_>,
-    span: Span,
-) -> R<V> {
-    let mut result = OutputBuffer::default();
-    for index in 0..len {
-        eval.tick(span)?;
-        let projected = project(eval, index)?;
-        if let Err(stopped) = result.accept_partial(context, projected, span)? {
-            return Ok(stopped);
-        }
+pub(in crate::hir_eval) trait PartialTraversalSource {
+    fn items(&self) -> traversal::Many<'_>;
+}
+
+impl PartialTraversalSource for resources::SharedValues<V> {
+    fn items(&self) -> traversal::Many<'_> {
+        traversal::Many::Sequence(self)
     }
-    Ok(context.close(rebuild(result.finish_cells())?))
+}
+
+impl PartialTraversalSource for Rc<Dense> {
+    fn items(&self) -> traversal::Many<'_> {
+        traversal::Many::Dense(self)
+    }
 }
 
 /// The owning driver receives one leaf only after its original poll and
 /// work charge. Pending is a one-shot token: accept can finish or request the
 /// next leaf, and a typed stop never reads or admits space for the suffix.
-pub(in crate::hir_eval) struct PartialSequence {
+pub(in crate::hir_eval) struct PartialTraversal<T> {
     context: Partial,
-    source: resources::SharedValues<V>,
+    source: T,
     index: usize,
     output: OutputBuffer,
     span: Span,
 }
 
+pub(in crate::hir_eval) type PartialSequence = PartialTraversal<resources::SharedValues<V>>;
+
 #[allow(clippy::large_enum_variant)]
-pub(in crate::hir_eval) enum PartialStep {
+pub(in crate::hir_eval) enum PartialStep<T = resources::SharedValues<V>> {
     Done(V),
-    Call(V, PartialPending),
+    Call(V, PartialPending<T>),
 }
 
-pub(in crate::hir_eval) struct PartialPending(PartialSequence);
+pub(in crate::hir_eval) struct PartialPending<T = resources::SharedValues<V>>(PartialTraversal<T>);
 
-impl PartialSequence {
-    pub(in crate::hir_eval) fn open(
-        op: CoreOp,
-        source: resources::SharedValues<V>,
-        span: Span,
-    ) -> R<Self> {
+impl<T: PartialTraversalSource> PartialTraversal<T> {
+    pub(in crate::hir_eval) fn open(op: CoreOp, source: T, span: Span) -> R<Self> {
         let context = match op {
             CoreOp::OptTraverse | CoreOp::OptCollect => Partial::Option,
-            CoreOp::ResTraverse => Partial::Result,
+            CoreOp::ResTraverse | CoreOp::ResCollect => Partial::Result,
             _ => return Err(invalid(span)),
         };
         Ok(Self {
@@ -284,18 +277,20 @@ impl PartialSequence {
         })
     }
 
-    pub(in crate::hir_eval) fn step(self, eval: &mut Eval<'_>) -> R<PartialStep> {
-        if self.index == self.source.len() {
-            return Ok(PartialStep::Done(self.context.close(self.output.finish())));
+    pub(in crate::hir_eval) fn step(self, eval: &mut Eval<'_>) -> R<PartialStep<T>> {
+        let items = self.source.items();
+        if self.index == items.len() {
+            let value = items.rebuild(self.output.finish_cells(), self.span)?;
+            return Ok(PartialStep::Done(self.context.close(value)));
         }
         eval.tick(self.span)?;
-        let argument = self.source[self.index].clone();
+        let argument = items.get(self.index).ok_or_else(|| invalid(self.span))?;
         Ok(PartialStep::Call(argument, PartialPending(self)))
     }
 }
 
-impl PartialPending {
-    pub(in crate::hir_eval) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<PartialStep> {
+impl<T: PartialTraversalSource> PartialPending<T> {
+    pub(in crate::hir_eval) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<PartialStep<T>> {
         let mut cursor = self.0;
         if let Err(stopped) = cursor
             .output
@@ -310,12 +305,12 @@ impl PartialPending {
 
 fn traverse(
     op: CoreOp,
-    source: resources::SharedValues<V>,
+    source: impl PartialTraversalSource,
     mut project: impl FnMut(&mut Eval<'_>, V) -> R<V>,
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let mut step = PartialSequence::open(op, source, span)?.step(eval)?;
+    let mut step = PartialTraversal::open(op, source, span)?.step(eval)?;
     loop {
         match step {
             PartialStep::Done(result) => return Ok(result),
@@ -498,6 +493,72 @@ pub(super) fn nonsequence_shape(op: CoreOp, types: &[Type]) -> Option<TraversalS
         .filter(|&shape| shape != TraversalShape::Sequence)
 }
 
+/// A zero-or-one traversal keeps the source shape separate from the effect.
+pub(in crate::hir_eval) struct SingleTraversal {
+    kind: ContextKind,
+    shape: TraversalShape,
+    span: Span,
+}
+
+impl SingleTraversal {
+    pub(in crate::hir_eval) fn open(
+        op: CoreOp,
+        shape: TraversalShape,
+        source: &V,
+        span: Span,
+    ) -> R<Result<(Self, &V), V>> {
+        let kind = op.context_signature().ok_or_else(|| invalid(span))?.kind;
+        if let Some(value) = traversal::selected(source, shape, span)? {
+            return Ok(Ok((Self { kind, shape, span }, value)));
+        }
+        // An empty structure is a successful value of the effect.
+        let value = match kind {
+            ContextKind::Optional => Partial::Option.close(source.clone()),
+            ContextKind::Result => succeeded(source.clone()),
+            ContextKind::Sequence => V::Sequence(resources::SharedValues::try_collect(
+                1,
+                span,
+                [Ok(source.clone())],
+            )?),
+            _ => return Err(invalid(span)),
+        };
+        Ok(Err(value))
+    }
+
+    pub(in crate::hir_eval) fn accept(self, projected: V, eval: &mut Eval<'_>) -> R<V> {
+        let Self { kind, shape, span } = self;
+        match kind {
+            ContextKind::Optional | ContextKind::Result => {
+                let context = if kind == ContextKind::Optional {
+                    Partial::Option
+                } else {
+                    Partial::Result
+                };
+                match context.open(&projected, span)? {
+                    Ok(value) => Ok(context.close(traversal::replace(shape, value.clone(), span)?)),
+                    Err(failed) => Ok(failed),
+                }
+            }
+            ContextKind::Sequence => {
+                let xs = seq(&projected, span)?;
+                let mut output = OutputBuffer::default();
+                output.reserve(xs.len(), true, span)?;
+                eval.charge_work(xs.len(), span)?;
+                for (i, item) in xs.iter().enumerate() {
+                    if i % 256 == 0 {
+                        eval.charge_work(0, span)?;
+                    }
+                    output
+                        .items
+                        .push(traversal::replace(shape, item.clone(), span)?);
+                }
+                Ok(output.finish())
+            }
+            _ => Err(invalid(span)),
+        }
+    }
+}
+
 fn traverse_single(
     op: CoreOp,
     shape: TraversalShape,
@@ -506,21 +567,10 @@ fn traverse_single(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let kind = op.context_signature().ok_or_else(|| invalid(span))?.kind;
     let source = values.last().ok_or_else(|| invalid(span))?;
-    let Some(value) = traversal::selected(source, shape, span)? else {
-        // Inject an unchanged empty structure; this is never an empty
-        // applicative sequence or effect failure.
-        return match kind {
-            ContextKind::Optional => Ok(Partial::Option.close(source.clone())),
-            ContextKind::Result => Ok(succeeded(source.clone())),
-            ContextKind::Sequence => Ok(V::Sequence(resources::SharedValues::try_collect(
-                1,
-                span,
-                [Ok(source.clone())],
-            )?)),
-            _ => Err(invalid(span)),
-        };
+    let (pending, value) = match SingleTraversal::open(op, shape, source, span)? {
+        Ok(selected) => selected,
+        Err(empty) => return Ok(empty),
     };
     eval.tick(span)?;
     let projected = match (values, types) {
@@ -528,35 +578,7 @@ fn traverse_single(
         ([f, _], [Type::Fun(input, mapped), _]) => invoke(eval, f, value, input, mapped, span)?,
         _ => return Err(invalid(span)),
     };
-    match kind {
-        ContextKind::Optional | ContextKind::Result => {
-            let context = if kind == ContextKind::Optional {
-                Partial::Option
-            } else {
-                Partial::Result
-            };
-            match context.open(&projected, span)? {
-                Ok(value) => Ok(context.close(traversal::replace(shape, value.clone(), span)?)),
-                Err(failed) => Ok(failed),
-            }
-        }
-        ContextKind::Sequence => {
-            let xs = seq(&projected, span)?;
-            let mut output = OutputBuffer::default();
-            output.reserve(xs.len(), true, span)?;
-            eval.charge_work(xs.len(), span)?;
-            for (i, item) in xs.iter().enumerate() {
-                if i % 256 == 0 {
-                    eval.charge_work(0, span)?;
-                }
-                output
-                    .items
-                    .push(traversal::replace(shape, item.clone(), span)?);
-            }
-            Ok(output.finish())
-        }
-        _ => Err(invalid(span)),
-    }
+    pending.accept(projected, eval)
 }
 
 fn traverse_dense(
@@ -566,30 +588,19 @@ fn traverse_dense(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let context = match op.context_signature().map(|sig| sig.kind) {
-        Some(ContextKind::Optional) => Partial::Option,
-        Some(ContextKind::Result) => Partial::Result,
-        _ => return Err(invalid(span)),
+    let Some(V::Dense(dense)) = values.last() else {
+        return Err(invalid(span));
     };
-    let dense = traversal::Many::admit(
-        values.last().ok_or_else(|| invalid(span))?,
-        TraversalShape::Dense,
-        span,
-    )?;
-    traverse_partial(
-        context,
-        dense.len(),
-        |eval, index| {
-            let element = dense.get(index).ok_or_else(|| invalid(span))?;
-            match (values, types) {
-                ([_], [_]) => Ok(element),
-                ([f, _], [Type::Fun(input, mapped), _]) => {
-                    invoke(eval, f, &element, input, mapped, span)
-                }
-                _ => Err(invalid(span)),
+    traverse(
+        op,
+        Rc::clone(dense),
+        |eval, element| match (values, types) {
+            ([_], [_]) => Ok(element),
+            ([f, _], [Type::Fun(input, mapped), _]) => {
+                invoke(eval, f, &element, input, mapped, span)
             }
+            _ => Err(invalid(span)),
         },
-        |items| dense.rebuild(items, span),
         eval,
         span,
     )

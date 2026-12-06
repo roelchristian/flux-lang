@@ -8,7 +8,7 @@ pub(crate) enum CollectionReference {
     QueryTerminal(CoreOp),
     SeqBind,
     SequenceApplicative,
-    SequenceTraversal(CoreOp),
+    ContextTraversal(CoreOp, crate::core::operation::TraversalShape),
     PartialContext(CoreOp),
     Numerical(CoreOp),
     Spectral,
@@ -128,8 +128,8 @@ impl CollectionReference {
             (
                 CoreOp::OptTraverse | CoreOp::ResTraverse | CoreOp::SeqTraverse,
                 [callback, source],
-            ) => SequenceTraversalSite::checked_signature(operation, callback, source, output)
-                .then_some(Self::SequenceTraversal(operation)),
+            ) => ContextTraversalSite::checked_signature(operation, callback, source, output)
+                .map(|shape| Self::ContextTraversal(operation, shape)),
             (_, operands) if PartialContextSite::supports(operation) => {
                 PartialContextSite::checked_signature(operation, operands, output)
                     .then_some(Self::PartialContext(operation))

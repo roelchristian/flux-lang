@@ -439,16 +439,13 @@ impl Machine<'_> {
                             )?;
                         Ok((NativeFamily::SequenceApplicative, step))
                     }
-                    CollectionReference::SequenceTraversal(operation) => {
-                        let [callback, V::Sequence(source)] =
-                            <[V; 2]>::try_from(values).map_err(|_| invalid())?
-                        else {
-                            return Err(invalid());
-                        };
+                    CollectionReference::ContextTraversal(operation, shape) => {
+                        let [callback, source] =
+                            <[V; 2]>::try_from(values).map_err(|_| invalid())?;
                         let signature = CallbackSignature::retained(types, 0, _memory, span)?;
-                        let step = super::traversal_demand::prepare_sequence_traversal(
+                        let step = super::traversal_demand::prepare_context_traversal(
                             eval,
-                            operation,
+                            (operation, shape),
                             (callback, source),
                             signature,
                             span,
@@ -1162,16 +1159,16 @@ impl Machine<'_> {
                     return Err(invalid());
                 }
                 let form = ContextForm::evidence_form(operation).ok_or_else(invalid)?;
-                let role = ContextMethod::from_form(form).ok_or_else(invalid)?;
                 let signature = eval.type_at(&node.ty, env);
                 let method = eval
                     .contextual_method(operation, head, env)
                     .ok_or_else(invalid)?;
-                if role == ContextMethod::Map {
+                if form == ContextForm::Map {
                     eval.record(Event::VmContextualMapSelection);
                 }
                 match method {
                     ContextualMethod::Source(method) => {
+                        let role = ContextMethod::from_form(form).ok_or_else(invalid)?;
                         let (callable, _) = self
                             .checked_nominal_method(eval, role, method, None, &signature, span)?;
                         let value = Eval::specialize_result(callable, signature);
