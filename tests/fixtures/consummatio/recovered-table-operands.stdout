@@ -1,0 +1,6 @@
+before
+([(tag, s) (value, ?~t16) (mark, ?n)], [?0 ?0 ?1 7], 1)
+([(tag, s) (value, ?~t16) (mark, ?n)], [0 2 1], [?0 ?0 ?1 13], 2)
+#[{tag := recovered; value := ?0; mark := ?1 13} {tag := next; value := ?0; mark := ?0}]
+[(tag, s) (value, ?~t16) (mark, ?n)]
+after

@@ -1,0 +1,17 @@
+<< df
+issue ::
+    | rejected n
+raw(flag:b):[.{tag:s,value:~a}]^issue := ? flag (^1 []) (^0 (rejected 1n))
+choose(flag:b):[.{tag:s,value:~a}] :=
+    ^= (raw flag) =>
+        rejected n : ? =>
+            > (// n 0n) 0n : []
+            _ : []
+make(flag:b):#.{tag:s,value:~a} := #: (choose flag)
+!^ =>
+    ! print "before"
+    ready := make 1b
+    ! print (df.schema ready, # ready)
+    ! print "selected"
+    ! print (df.schema (make 0b))
+    ! print "after"
