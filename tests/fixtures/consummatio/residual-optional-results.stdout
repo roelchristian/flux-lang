@@ -1,0 +1,8 @@
+(ok #[{note := kept; id := 2}], err rejected)
+(#[{note := kept; id := 2}], [(note, s) (id, z)])
+([(note, s) (id, z)], [(active, b) (id, z)])
+(ok #[{note := kept; id := 2}], ?1 #[{note := kept; id := 2}], 1b, 1b)
+(err missing, ?0, 0b, 0b)
+(?1 #[], ?1 #[{value := ?1 5; note := new}])
+{tag := open; id := 3}
+(?1 [#[{note := kept; id := 2}] #[]], ?0, ?1 [])

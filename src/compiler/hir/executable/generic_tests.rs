@@ -4106,6 +4106,31 @@ fn residual_native_prefixes_retain_unspecialized_callables_and_saturate_later() 
 }
 
 #[test]
+fn residual_optional_and_result_values_preserve_layout_and_laziness() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-optional-results.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/residual-optional-results.stdout"),
+    );
+}
+
+#[test]
+fn mixed_table_values_preserve_independent_row_shapes_in_aggregates() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/mixed-table-carriers.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/mixed-table-carriers.stdout"),
+    );
+}
+
+#[test]
+fn residual_optional_unwrap_preserves_authored_absence_effects() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/residual-optional-fault.flx"),
+        b"before\noperand\nunwrap\n",
+        "cannot unwrap ?0",
+    );
+}
+
+#[test]
 fn residual_native_prefixes_cannot_claim_quantified_expansive_values() {
     for source in [
         r#"<< query
@@ -4145,35 +4170,40 @@ fn residual_table_extension_forces_both_operands_before_the_length_fault() {
             b"before\ncolumns\n<function>\nsource\n".as_slice(),
         ),
     ] {
-        let syntax = parser::parse(source).unwrap();
-        let prepared = prepare(&syntax, Mode::Script).unwrap();
-        for optimize in [false, true] {
-            let run = |backend: ExecutionBackend| {
-                let mut output = Vec::new();
-                let error = backend
-                    .during(|| {
-                        prepared.run_with_host_options(
-                            &mut FsInput,
-                            &mut std::io::empty(),
-                            &[],
-                            &mut output,
-                            RuntimeOptions {
-                                optimize,
-                                ..RuntimeOptions::default()
-                            },
-                        )
-                    })
-                    .unwrap_err();
-                (error, output)
-            };
-            let hir = run(ExecutionBackend::Hir);
-            assert_eq!(hir.1, expected);
-            assert!(hir
-                .0
-                .message
-                .contains("extension column length does not match table height"));
-            assert_eq!(run(ExecutionBackend::Vm), hir);
-        }
+        compare_instance_failure(
+            source,
+            expected,
+            "extension column length does not match table height",
+        );
+    }
+}
+
+fn compare_instance_failure(source: &str, expected: &[u8], message: &str) {
+    let syntax = parser::parse(source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let mut output = Vec::new();
+            let error = backend
+                .during(|| {
+                    prepared.run_with_host_options(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                    )
+                })
+                .unwrap_err();
+            (error, output)
+        };
+        let hir = run(ExecutionBackend::Hir);
+        assert_eq!(hir.1, expected);
+        assert!(hir.0.message.contains(message), "{:?}", hir.0);
+        assert_eq!(run(ExecutionBackend::Vm), hir);
     }
 }
 
