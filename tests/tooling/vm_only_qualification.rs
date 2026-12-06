@@ -77,6 +77,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "array [2] [3 3]\narray [2 2] [array [2] [1 2] array [2] [2 3] array [2] [4 5] array [2] [5 6]]\narray [2] [array [3] [1 2 3] array [3] [4 5 6]]\narray [2] [0 0]\narray [2 0] []\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/dense-multi-input.flx"),
+                0,
+                "array [2 2] [23 23 23 23]\narray [2 2] [231 231 231 231]\narray [2 1 2] [134 135 234 235]\narray [0] []\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

@@ -88,14 +88,15 @@ pub(super) fn row_index(shape: &[usize], coords: &[usize]) -> usize {
     })
 }
 
-pub(super) struct Frame<'a> {
-    source: &'a Dense,
+pub(super) struct Frame<S> {
+    source: S,
     split: usize,
 }
 
-impl<'a> Frame<'a> {
-    pub(super) fn split(source: &'a Dense, cell_rank: usize, span: Span) -> R<Self> {
+impl<S: std::borrow::Borrow<Dense>> Frame<S> {
+    pub(super) fn split(source: S, cell_rank: usize, span: Span) -> R<Self> {
         let split = source
+            .borrow()
             .shape
             .len()
             .checked_sub(cell_rank)
@@ -103,16 +104,16 @@ impl<'a> Frame<'a> {
         Ok(Self { source, split })
     }
 
-    pub(super) fn shape(&self) -> &'a [usize] {
-        &self.source.shape[..self.split]
+    pub(super) fn shape(&self) -> &[usize] {
+        &self.source.borrow().shape[..self.split]
     }
 
-    /// Prepare cell metadata once, after admission of a nonempty frame.
-    /// Empty frames never need a product for inaccessible trailing cells.
-    pub(super) fn cells(&self, span: Span) -> R<CellViews<'a>> {
-        let shape = Rc::from(&self.source.shape[self.split..]);
+    /// Prepare cell metadata only for frames with accessible trailing cells.
+    pub(super) fn cells(self, span: Span) -> R<CellViews<S>> {
+        let source = self.source.borrow();
+        let shape = Rc::from(&source.shape[self.split..]);
         let len = volume(&shape, span)?;
-        let strides = Rc::from(&self.source.strides[self.split..]);
+        let strides = Rc::from(&source.strides[self.split..]);
         Ok(CellViews {
             shape,
             strides,
@@ -122,21 +123,22 @@ impl<'a> Frame<'a> {
     }
 }
 
-pub(super) struct CellViews<'a> {
+pub(super) struct CellViews<S> {
     shape: Rc<[usize]>,
     strides: Rc<[usize]>,
     len: usize,
-    source: &'a Dense,
+    source: S,
 }
 
-impl CellViews<'_> {
+impl<S: std::borrow::Borrow<Dense>> CellViews<S> {
     pub(super) fn at(&self, flat: usize, span: Span) -> R<V> {
         let offset = if self.len == 0 {
             0
         } else {
-            self.source.logical_offset(flat * self.len)
+            self.source.borrow().logical_offset(flat * self.len)
         };
         self.source
+            .borrow()
             .view(self.shape.clone(), self.strides.clone(), offset, span)
     }
 }
