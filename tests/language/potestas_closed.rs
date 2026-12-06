@@ -95,27 +95,7 @@ fn interface_does_not_publish_unverified_effects() {
     assert!(err.to_string().contains("not listed"), "{err}");
 }
 
-const COMPOSED: &str = r#"
-<< "act"
->> (stopped, failed, nested)
-next_opt(x:z): !{console_output}<?z> := !< (! =>
-    notice := ! print "optional callback must not run"
-    ?1 x
-)
-next_res(x:z): !{console_output}<z^s> := !< (! =>
-    notice := ! print "result callback must not run"
-    ^1 x
-)
-absent : !{}<?z> := !< (act.pure ?0)
-failure : !{}<z^s> := !< (act.pure (^0 "kept"))
-stopped : !{console_output}<?z> := @>> next_opt absent
-failed : !{console_output}<z^s> := @>> next_res failure
-nested : !{}<(!(()^ioerr))^s> := !< (act.pure (^1 (print "returned suspension must not run")))
-!^ =>
-    ignored := ! nested
-    ! print (! stopped)
-    ! print (! failed)
-"#;
+const COMPOSED: &str = include_str!("../fixtures/consummatio/closed-composed-effect-bounds.flx");
 
 #[test]
 fn composed_bounds_preserve_short_circuit_and_one_force() {

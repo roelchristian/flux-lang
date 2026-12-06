@@ -1,0 +1,19 @@
+<< "act"
+say(text:s): !{console_output} (()^ioerr) := print text
+pass(plan: !{~e} z): !{~e} z := plan
+relay(plan: !{~r} z): !{~r} z := pass plan
+combine(a: !{~a} z, b: !{~b} z): !{~a,~b} z := ! =>
+    left := ! a
+    right := ! b
+    + left right
+silent : !{} z := act.pure 4z
+speaking : !{console_output} z := ! =>
+    logged := ! (say "from the plan")
+    3z
+saved : !{console_output} z := combine (relay speaking) silent
+lifted := @: &say ["left" "right"]
+
+!^ =>
+    ! print (# lifted)
+    ! print (! saved)
+    ! print (! saved)

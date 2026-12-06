@@ -884,10 +884,12 @@ impl<'a> Verify<'a> {
                                 self.strict_action_claims || self.image.complete_callables,
                             )
                             .is_none()
-                        || self
-                            .source
-                            .action_effect_contracts()
-                            .contains_key(&def.symbol)
+                        || !self.strict_action_claims
+                            && !self.image.complete_callables
+                            && self
+                                .source
+                                .action_effect_contracts()
+                                .contains_key(&def.symbol)
                     {
                         return Err(invalid("unsupported island callable contract"));
                     }

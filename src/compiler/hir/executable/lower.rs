@@ -2257,11 +2257,15 @@ impl<'a> Lower<'a> {
             && (def.scheme.row_lacks.is_empty()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && checked_row_contract(self.source, def))
-            && !self
-                .source
-                .action_effect_contracts()
-                .contains_key(&def.symbol)
+            && (self.strict_action_claims
+                || self.image.complete_callables
+                || !self
+                    .source
+                    .action_effect_contracts()
+                    .contains_key(&def.symbol))
         {
+            // HIR admission has proved construction and force requirements.
+            // Strict images still verify each native constructor and force.
             self.add_island(
                 origin,
                 def.body,
