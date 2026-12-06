@@ -157,11 +157,8 @@ impl Eval<'_> {
                 let Type::Seq(item) = output else {
                     return Err(invariant(span, "missing checked paired-map result type"));
                 };
-                let left = as_seq(&left).map_err(|why| invariant(span, why))?;
-                let right = as_seq(&right).map_err(|why| invariant(span, why))?;
-                if left.len() != right.len() {
-                    return Err(error(span, "zip requires equal lengths"));
-                }
+                let inputs = [left, right];
+                let (left, right) = array::aligned::paired_sequences(&inputs, span)?;
                 // Admit the complete mapped buffer before any mapper call.
                 // This operation returns only after every call has completed;
                 // the ordinary numeric or seedless reducer runs separately.
