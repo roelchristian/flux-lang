@@ -570,7 +570,7 @@ impl Machine<'_> {
                 return Err(invariant(span, "native callback has no unary signature"));
             };
             if !self.checked_fold_demand(value, signature, span)? {
-                self.check_native_leaf_callback(value, input, output, span)?;
+                self.check_native_leaf_callback(eval.p, value, input, output, span)?;
             }
             Ok(None)
         }
@@ -645,6 +645,7 @@ impl Machine<'_> {
 
     fn check_native_leaf_callback(
         &self,
+        program: &HirProgram,
         callback: &V,
         input: &Type,
         output: &Type,
@@ -669,7 +670,8 @@ impl Machine<'_> {
         }
         match &fun.code {
             Function::Core(..) => {
-                captura::checked_native_core_callable(callback, &signature, span).map(|_| ())
+                captura::checked_native_core_callable(Some(program), callback, &signature, span)
+                    .map(|_| ())
             }
             Function::Identity
             | Function::Projection(..)

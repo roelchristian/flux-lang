@@ -1142,7 +1142,12 @@ fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool) -> bool {
             Type::Seq(item) | Type::Optional(item) | Type::ApplyCtor(_, item) => {
                 visit(item, actions, open_rows)
             }
-            Type::Table(row) if matches!(row.as_ref(), Type::Tuple(_) | Type::Record(_)) => {
+            // A nominal table can occupy a register. The operation that
+            // constructs or consumes it still proves its own schema.
+            Type::Table(row)
+                if matches!(row.as_ref(), Type::Tuple(_) | Type::Record(_))
+                    || row.nominal_parts().is_some() =>
+            {
                 visit(row, actions, open_rows)
             }
             Type::Result(ok, err) => {

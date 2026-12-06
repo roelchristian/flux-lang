@@ -212,6 +212,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(STRASSE, écho, ?1 child, ?0)\n(a::b, 2)\n([é x], é, é)\n(ffi, ffi)\n(ok ?1 aa, ok ?0, err badpattern [)\n(ok 11016, ok 1969-12-31, err baddate 1900-02-29)\nday 1\n|   1.12|\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/data-codecs.flx"),
+                0,
+                "ok {\"amount\":340282366920938463463374607431768211457,\"price\":12.50,\"tag\":null}\nerr invalidjson EOF while parsing an object at line 1 column 1\nok 1b\nerr rowerr 3\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

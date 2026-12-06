@@ -2,6 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	data-codecs-owned	mixed	Closed CSV and JSON codecs verify standard error identity and decode layouts from checked types while sharing the kernels and resource checkpoints.	src/compiler/hir/kernel_call/codecs.rs	fn codec_signature(
 policy	household-values-owned	mixed	Checked text, lexical paths, Gregorian dates and regex search share bounded pure kernels. Result signatures retain standard error identity and formatting retains its literal options.	src/compiler/hir/kernel_call.rs	fn household_signature(
 policy	numerical-solver-owned	mixed	Checked numerical solvers and bootstrap inference share arithmetic, callback order, and failure rules with the reference evaluator. The VM resumes each sample through its verified return destination.	src/compiler/hir/executable/numerical_site.rs	fn admit(
 policy	regression-owned	mixed	Callback-free regression and inference verify their closed registry signatures, including result records and statistical error identity.	src/compiler/hir/kernel_call.rs	fn leaf_signature_domain(
@@ -174,19 +175,20 @@ operation.CoreOp	dense-pairwise-owned	ArrayZip ArrayOuter
 operation.CoreOp	core-gap	ArrowFold ArrowFoldUntil AsofJoin CheckedDiv
 operation.CoreOp	core-gap	ComposedUnwrap ComposedWrap ComprehensionDictionary
 operation.CoreOp	core-gap	ContextApply ContextBind ContextCollect ContextPure
-operation.CoreOp	core-gap	ContextTraverse CrossJoin CsvDecode CsvEncode
+operation.CoreOp	core-gap	ContextTraverse CrossJoin
 operation.CoreOp	core-gap	Default
 operation.CoreOp	core-gap	Execute
 operation.CoreOp	core-gap	Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce
 operation.CoreOp	inclusive-scan-owned	InclusiveScan
-operation.CoreOp	core-gap	Iterate JsonDecode JsonEncode
+operation.CoreOp	core-gap	Iterate
 operation.CoreOp	spectral-demand	LinEigshApply
 operation.CoreOp	map-owned	Map ArrayMap OptMap ResMap ResMapErr
 operation.CoreOp	core-gap	MaterializeSequence
 operation.CoreOp	core-gap	Max Mean
 operation.CoreOp	core-gap	Median Min
+operation.CoreOp	data-codecs-owned	CsvDecode CsvEncode JsonDecode JsonEncode
 operation.CoreOp	household-values-owned	DtDate DtDays FsBase FsJoin RenderFormat RenderScalar RxFind StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim StrUpper
 operation.CoreOp	numerical-solver-owned	InferBootstrap NumBisect NumDiff NumIntegrate NumInterp NumNewton
 operation.CoreOp	core-gap	Percentile

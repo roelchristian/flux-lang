@@ -231,7 +231,12 @@ impl Machine<'_> {
                     span,
                 );
             }
-            if !super::captura::checked_native_core_callable(&callable, residual, span)? {
+            if !super::captura::checked_native_core_callable(
+                Some(eval.p),
+                &callable,
+                residual,
+                span,
+            )? {
                 return Err(invalid());
             }
             eval.record(Event::VmIndirectCall);

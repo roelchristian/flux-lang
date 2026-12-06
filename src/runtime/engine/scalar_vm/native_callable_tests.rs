@@ -57,6 +57,7 @@ fn native_callable_rejects_forged_retained_prefix_and_residual_instances() {
         }))
     };
     assert!(!checked_native_core_callable(
+        None,
         &callable(vec![z.clone()], 1, residual.clone()),
         &residual,
         Span::default()
@@ -69,9 +70,10 @@ fn native_callable_rejects_forged_retained_prefix_and_residual_instances() {
         callable(vec![z.clone(), z.clone()], 2, residual.clone()),
         callable(vec![z.clone()], 1, arrow(b.clone(), z.clone())),
     ] {
-        assert!(checked_native_core_callable(&value, &residual, Span::default()).is_err());
+        assert!(checked_native_core_callable(None, &value, &residual, Span::default()).is_err());
     }
     assert!(checked_native_core_callable(
+        None,
         &callable(vec![z.clone()], 1, residual),
         &arrow(b, z),
         Span::default()
@@ -88,7 +90,7 @@ fn passive_result_reference_cannot_change_its_checked_error_instance() {
     let declared = Type::Fun(Box::new(input), Box::new(output.clone()));
     let callable =
         crate::hir_eval::function(Function::Core(CoreOp::ResOptional, declared.clone(), None));
-    assert!(checked_native_core_callable(&callable, &declared, Span::default()).is_ok());
+    assert!(checked_native_core_callable(None, &callable, &declared, Span::default()).is_ok());
     let wrong = Type::Fun(
         Box::new(Type::Result(
             Box::new(Type::Prim(Prim::Z)),
@@ -96,7 +98,7 @@ fn passive_result_reference_cannot_change_its_checked_error_instance() {
         )),
         Box::new(output),
     );
-    assert!(checked_native_core_callable(&callable, &wrong, Span::default()).is_err());
+    assert!(checked_native_core_callable(None, &callable, &wrong, Span::default()).is_err());
 }
 
 #[test]
