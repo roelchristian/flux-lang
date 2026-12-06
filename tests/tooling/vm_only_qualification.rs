@@ -80,6 +80,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "([24 44 25 45], [24 26], [2 4], [4 5], [])\n([1 3], [2 -4])\n[cx(1, -2) cx(3, 4)]\n",
             ),
             (
+                include_str!("../fixtures/consummatio/closed-record-calls.flx"),
+                0,
+                "{flag := 1b; id := 8}\n{flag := 0b; id := 9}\n{flag := 1b; id := 11}\n{flag := 0b; id := 12}\n{flag := 1b; id := 13}\n",
+            ),
+            (
+                include_str!("../fixtures/transitus/structural.flx"),
+                0,
+                "(19, 22, 24)\n24/5\n",
+            ),
+            (
                 include_str!("../fixtures/consummatio/action-stream-fold-callback.flx"),
                 0,
                 "source\n6\n",

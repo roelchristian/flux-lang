@@ -2515,6 +2515,10 @@ impl<'a> Verify<'a> {
                         let function = &self.image.functions[actual.0 as usize];
                         let generic =
                             self.image.generic_calls() && function.has_signature_evidence();
+                        let structural = self.strict_action_claims || self.image.complete_callables;
+                        let compatible = |left: &Type, right: &Type| {
+                            left == right || (generic || structural) && equivalent_type(left, right)
+                        };
                         let owner = self.owners[actual.0 as usize].origin;
                         let decl = owner
                             .definition(self.source)
@@ -2565,7 +2569,7 @@ impl<'a> Verify<'a> {
                                 && node
                                     .callee_type
                                     .as_ref()
-                                    .is_some_and(|checked| checked != signature)
+                                    .is_some_and(|checked| !compatible(checked, signature))
                         {
                             return Err(invalid("direct call specialization mismatch"));
                         }
@@ -2575,22 +2579,24 @@ impl<'a> Verify<'a> {
                             };
                             let register_type = scalar(input)
                                 .or_else(|| self.whole_types.get(input.as_ref()).copied());
-                            if self.source.node(*arg).ty != **input
-                                && !(generic && equivalent_type(input, &self.source.node(*arg).ty))
+                            if !compatible(input, &self.source.node(*arg).ty)
                                 || !generic && register_type != Some(*formal)
                             {
                                 return Err(invalid("direct call operand type mismatch"));
                             }
                             signature = next;
                         }
-                        if *signature != node.ty
-                            && !(generic && equivalent_type(signature, &node.ty))
-                        {
+                        if !compatible(signature, &node.ty) {
                             return Err(invalid("direct call result type mismatch"));
                         }
                         self.expect(id, frame, Instruction::Resolve(site))?;
                         let saturated = args.len() == usize::from(function.arity);
-                        if saturated && function.result != ty && !generic {
+                        if saturated
+                            && function.result != ty
+                            && !generic
+                            && !(structural
+                                && self.image.equivalent_register_types(function.result, ty))
+                        {
                             return Err(invalid("direct call return register type mismatch"));
                         }
                         saturated

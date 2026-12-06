@@ -1829,6 +1829,17 @@ impl ExecutableModule {
         })
     }
 
+    fn equivalent_register_types(&self, left: Ty, right: Ty) -> bool {
+        match (left, right) {
+            (Ty::Whole(left), Ty::Whole(right)) if left != right => self
+                .whole_types
+                .get(usize::from(left))
+                .zip(self.whole_types.get(usize::from(right)))
+                .is_some_and(|(left, right)| equivalent_type(left, right)),
+            _ => left == right,
+        }
+    }
+
     pub(crate) fn register_type(&self, function: FunctionId, register: Reg) -> Option<Type> {
         self.checked_type(
             *self
