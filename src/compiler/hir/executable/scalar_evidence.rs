@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     core::operation::Operation,
-    types::{Capabilities, Class},
+    types::{Capabilities, Class, Scheme},
 };
 
 fn constrained_variable(class: Class, ty: &Type) -> Option<u32> {
@@ -15,28 +15,37 @@ fn constrained_variable(class: Class, ty: &Type) -> Option<u32> {
 }
 
 pub(super) fn definition(def: &Definition) -> bool {
-    if def.formals.is_empty()
-        || def.scheme.constraints.is_empty()
-        || !def.scheme.row_lacks.is_empty()
-    {
+    signature(&def.scheme, def.formals.len())
+}
+
+pub(super) fn value_definition(source: &HirProgram, def: &Definition) -> bool {
+    if !def.formals.is_empty() || def.scheme.constraints.is_empty() {
         return false;
     }
-    def.scheme.constraints.iter().all(|constraint| {
+    let node = source.node(def.body);
+    node.ty == def.scheme.ty
+        && matches!(&node.kind, ExprKind::Closure { formals, .. }
+            if signature(&def.scheme, formals.len()))
+}
+
+pub(super) fn signature(scheme: &Scheme, arity: usize) -> bool {
+    if arity == 0 || scheme.constraints.is_empty() || !scheme.row_lacks.is_empty() {
+        return false;
+    }
+    scheme.constraints.iter().all(|constraint| {
         let Some(id) = constrained_variable(constraint.class, &constraint.ty) else {
             return false;
         };
-        if !def.scheme.vars.contains(&id) {
+        if !scheme.vars.contains(&id) {
             return false;
         }
-        let mut signature = &def.scheme.ty;
-        for _ in &def.formals {
+        let mut signature = &scheme.ty;
+        for _ in 0..arity {
             let Type::Fun(input, output) = signature else {
                 return false;
             };
             if **input == Type::Var(id)
-                || matches!(constraint.class, Class::Eq | Class::Hash)
-                    && value_transport_type(input)
-                    && template_variables(input).contains(&id)
+                || value_transport_type(input) && template_variables(input).contains(&id)
             {
                 return true;
             }
@@ -69,8 +78,9 @@ pub(super) fn structural_class(class: Class, ty: &Type, owner: Option<&Definitio
 
 pub(super) fn scalar_call(
     source: &HirProgram,
-    owner: Origin,
+    body: ExprId,
     node: &super::super::ExprNode,
+    scopes: &evidence_scope::EvidenceScopes,
 ) -> bool {
     let ExprKind::Call(Target::Builtin(op), operands) = &node.kind else {
         return false;
@@ -78,17 +88,10 @@ pub(super) fn scalar_call(
     if !matches!(node.lift_mode, None | Some(LiftMode::Scalar)) {
         return false;
     }
-    let Some(def) = owner.definition(source).filter(|def| definition(def)) else {
-        return false;
-    };
     let operation_matches =
         |name: &str| crate::builtins::lookup(name).and_then(|spec| spec.op) == Some(*op);
-    let has_class = |ty: &Type, class| {
-        def.scheme
-            .constraints
-            .iter()
-            .any(|constraint| constraint.ty == *ty && constraint.class.entails(class))
-    };
+    let has_class =
+        |ty: &Type, class| matches!(ty, Type::Var(id) if scopes.scalar_permits(body, *id, class));
     let comparison_class = match op {
         CoreOp::EqualWhole => Some(Class::Eq),
         CoreOp::Lt | CoreOp::Le | CoreOp::Gt | CoreOp::Ge => Some(Class::Ord),

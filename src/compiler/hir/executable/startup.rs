@@ -97,7 +97,8 @@ pub(super) fn value_type(ty: &Type) -> bool {
 /// verification still checks each eager child and each latent callable owner.
 pub(super) fn initializer_template(source: &HirProgram, def: &Definition) -> bool {
     !def.scheme.vars.is_empty()
-        && def.scheme.constraints.is_empty()
+        && (def.scheme.constraints.is_empty()
+            || super::scalar_evidence::value_definition(source, def))
         && def.scheme.row_lacks.is_empty()
         && def.formals.is_empty()
         && def.scheme.ty == source.node(def.body).ty

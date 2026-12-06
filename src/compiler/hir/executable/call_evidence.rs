@@ -51,7 +51,11 @@ impl CallEvidence {
                 // Ordinary value polymorphism is fitted by the common user
                 // application protocol. Only actual constrained constructor
                 // witnesses belong to this separate guarded evidence lane.
-                if def.scheme.constraints.is_empty() || strict && scalar_evidence::definition(def) {
+                if def.scheme.constraints.is_empty()
+                    || strict
+                        && (scalar_evidence::definition(def)
+                            || scalar_evidence::value_definition(source, def))
+                {
                     continue;
                 }
                 let origin = Origin::Named {

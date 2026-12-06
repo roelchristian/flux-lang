@@ -232,6 +232,19 @@ ratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y
 }
 
 #[test]
+fn constrained_closures_use_their_bound_and_inherited_numeric_instances() {
+    compare_instances(
+        r#"
+twice(x:~a):~a | num ~a := @ (\y -> + y y) x
+square := &(* . .)
+!^ =>
+    ! print (@ square 4z, @ square 2.5d, twice 3r)
+"#,
+        b"(16, 6.25, 6)\n",
+    );
+}
+
+#[test]
 fn checked_exact_division_preserves_the_first_fault_and_effect_prefix() {
     let parsed = parser::parse(
         "ratio(x:~a,y:~b):q | exact ~a, exact ~b := / x y\n!^ =>\n    ! print \"before\"\n    ! print (ratio 1.5d 0n)\n    ! print \"after\"\n",
@@ -269,17 +282,16 @@ fn constrained_operators_reject_forged_operand_and_class_evidence() {
     .unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     let source = prepared.hir();
+    let scopes = evidence_scope::EvidenceScopes::derive(source).unwrap();
     for (group, defs) in source.groups.iter().enumerate() {
         for (slot, def) in defs.iter().enumerate() {
             let node = source.node(def.body);
             let ExprKind::Call(Target::Builtin(op), operands) = &node.kind else {
                 continue;
             };
-            let owner = Origin::Named {
-                group: group as u32,
-                slot: slot as u32,
-            };
-            assert!(scalar_evidence::scalar_call(source, owner, node));
+            assert!(scalar_evidence::scalar_call(
+                source, def.body, node, &scopes
+            ));
             let mut forged = source.clone();
             match op {
                 CoreOp::Pow => forged.arena[operands[1].0].ty = Type::Prim(Prim::Z),
@@ -291,8 +303,9 @@ fn constrained_operators_reject_forged_operand_and_class_evidence() {
             }
             assert!(!scalar_evidence::scalar_call(
                 &forged,
-                owner,
-                forged.node(def.body)
+                def.body,
+                forged.node(def.body),
+                &evidence_scope::EvidenceScopes::derive(&forged).unwrap(),
             ));
         }
     }

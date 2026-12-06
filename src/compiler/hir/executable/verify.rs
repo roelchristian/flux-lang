@@ -822,10 +822,9 @@ impl<'a> Verify<'a> {
                     || !seen.insert(body)
                     || function.arity != 0
                     || !function.variables.is_empty()
-                    || !(def.scheme.vars.is_empty()
+                    || !(def.scheme.vars.is_empty() && def.scheme.constraints.is_empty()
                         || self.image.complete_callables
                             && startup::initializer_template(self.source, def))
-                    || !def.scheme.constraints.is_empty()
                     || !def.scheme.row_lacks.is_empty()
                     || def.scheme.ty != self.source.node(body).ty
                     || !startup::initializer_value(
@@ -1446,7 +1445,8 @@ impl<'a> Verify<'a> {
                 )?;
             }
             ExprKind::Reference(Target::Builtin(operation))
-                if self.strict_action_claims
+                if (self.strict_action_claims
+                    || self.image.complete_callables && node.table_schema.is_none())
                     && node.lift_mode.is_none()
                     && node.callee_type.is_none()
                     && (eager_map_reference(*operation, &node.ty)
@@ -1968,11 +1968,14 @@ impl<'a> Verify<'a> {
                                     .all(|arg| scalar(&self.source.node(*arg).ty).is_some())
                                 || (self.strict_action_claims
                                     || self.image.complete_callables)
-                                    && scalar_evidence::scalar_call(
-                                        self.source,
-                                        frame.owner.origin,
-                                        node,
-                                    ))
+                                    && self.evidence_scopes.as_ref().is_some_and(|scopes| {
+                                        scalar_evidence::scalar_call(
+                                            self.source,
+                                            frame.owner.body,
+                                            node,
+                                            scopes,
+                                        )
+                                    }))
                             && crate::builtins::for_operation(*op)
                                 .is_some_and(|b| b.arity == args.len()) =>
                     {

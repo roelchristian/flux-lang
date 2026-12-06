@@ -2,7 +2,8 @@
 //! from the checked source tree. A body's own signature remains separate
 //! from the evidence retained by its actual enclosing callable activations.
 use super::*;
-use std::collections::BTreeSet;
+use crate::types::{Class, Scheme};
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TypeEvidenceCapture {
@@ -13,6 +14,7 @@ pub(crate) struct TypeEvidenceCapture {
 struct Scope {
     owner: ExprId,
     variables: Vec<u32>,
+    scalar_classes: Vec<(u32, Class)>,
     parent: Option<usize>,
 }
 
@@ -27,24 +29,58 @@ impl EvidenceScopes {
     pub(super) fn derive(source: &HirProgram) -> Option<Self> {
         let mut parents = vec![None; source.arena.len()];
         let mut binders = vec![None; source.arena.len()];
-        let mut bind = |body: ExprId, declared: &Type, quantified: Option<&[u32]>| {
+        let mut bind = |body: ExprId, declared: &Type, scheme: Option<&Scheme>, arity| {
             let slot = binders.get_mut(body.0)?;
             if slot.is_some() {
                 return None;
             }
+            let scalar_classes = scheme
+                .filter(|scheme| scalar_evidence::signature(scheme, arity))
+                .map_or_else(Vec::new, |scheme| {
+                    scheme
+                        .constraints
+                        .iter()
+                        .filter_map(|constraint| {
+                            let Type::Var(variable) = constraint.ty else {
+                                return None;
+                            };
+                            Some((variable, constraint.class))
+                        })
+                        .collect()
+                });
             *slot = Some((
                 template_variables(declared),
-                quantified.map(<[u32]>::to_vec),
+                scheme.map(|scheme| scheme.vars.clone()),
+                scalar_classes,
             ));
             Some(())
         };
-        for def in source
-            .groups
-            .iter()
-            .flatten()
-            .filter(|def| !def.formals.is_empty())
-        {
-            bind(def.body, &def.scheme.ty, Some(&def.scheme.vars))?;
+        let mut value_schemes = HashMap::new();
+        let local_definitions = source.arena.iter().flat_map(|node| {
+            let steps = match &node.kind {
+                ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
+                    steps.as_slice()
+                }
+                _ => &[],
+            };
+            steps.iter().filter_map(|step| match step {
+                Step::Define(def) => Some(def),
+                _ => None,
+            })
+        });
+        for def in source.groups.iter().flatten().chain(local_definitions) {
+            if def.formals.is_empty() {
+                if scalar_evidence::value_definition(source, def) {
+                    value_schemes.insert(def.body, &def.scheme);
+                }
+            } else {
+                bind(
+                    def.body,
+                    &def.scheme.ty,
+                    Some(&def.scheme),
+                    def.formals.len(),
+                )?;
+            }
         }
         for (index, node) in source.arena.iter().enumerate() {
             let mut child = |id: ExprId| {
@@ -82,9 +118,14 @@ impl EvidenceScopes {
                     }
                     child(*otherwise)?;
                 }
-                ExprKind::Closure { body, .. } => {
+                ExprKind::Closure { body, formals } => {
                     child(*body)?;
-                    bind(*body, &node.ty, None)?;
+                    bind(
+                        *body,
+                        &node.ty,
+                        value_schemes.get(&ExprId(index)).copied(),
+                        formals.len(),
+                    )?;
                 }
                 ExprKind::Pipeline(stages) => {
                     for stage in stages {
@@ -94,12 +135,7 @@ impl EvidenceScopes {
                 ExprKind::Block { steps, tail, .. } | ExprKind::Fallible { steps, tail, .. } => {
                     for step in steps {
                         match step {
-                            Step::Define(def) => {
-                                child(def.body)?;
-                                if !def.formals.is_empty() {
-                                    bind(def.body, &def.scheme.ty, Some(&def.scheme.vars))?;
-                                }
-                            }
+                            Step::Define(def) => child(def.body)?,
                             Step::Evaluate { body, .. } => {
                                 child(*body)?;
                             }
@@ -146,23 +182,28 @@ impl EvidenceScopes {
                 }
                 false
             };
-            let variables = binders[index].take().map(|(variables, quantified)| {
-                variables
-                    .into_iter()
-                    .filter(|variable| {
-                        !inherited(*variable)
-                            || quantified
-                                .as_ref()
-                                .is_some_and(|own| own.contains(variable))
-                    })
-                    .collect::<Vec<_>>()
-            });
-            active[index] = match variables.filter(|variables| !variables.is_empty()) {
-                Some(variables) => {
+            let binder =
+                binders[index]
+                    .take()
+                    .and_then(|(variables, quantified, scalar_classes)| {
+                        let variables = variables
+                            .into_iter()
+                            .filter(|variable| {
+                                !inherited(*variable)
+                                    || quantified
+                                        .as_ref()
+                                        .is_some_and(|own| own.contains(variable))
+                            })
+                            .collect::<Vec<_>>();
+                        (!variables.is_empty()).then_some((variables, scalar_classes))
+                    });
+            active[index] = match binder {
+                Some((variables, scalar_classes)) => {
                     let id = scopes.len();
                     scopes.push(Scope {
                         owner: ExprId(index),
                         variables,
+                        scalar_classes,
                         parent,
                     });
                     introduced[index] = Some(id);
@@ -177,6 +218,22 @@ impl EvidenceScopes {
             introduced,
             scopes,
         })
+    }
+
+    /// A reused numeric variable ID gets its authority from its nearest binder.
+    pub(super) fn scalar_permits(&self, body: ExprId, variable: u32, required: Class) -> bool {
+        let mut current = self.active.get(body.0).copied().flatten();
+        while let Some(index) = current {
+            let scope = &self.scopes[index];
+            if scope.variables.contains(&variable) {
+                return scope
+                    .scalar_classes
+                    .iter()
+                    .any(|&(id, class)| id == variable && class.entails(required));
+            }
+            current = scope.parent;
+        }
+        false
     }
 
     pub(super) fn inherited(
@@ -218,7 +275,7 @@ mod tests {
     #[test]
     fn inherited_evidence_distinguishes_reused_numeric_ids_in_fresh_lexical_binders() {
         let source = r#"
-factory(x:~a):z -> z := =>
+factory(x:~a):z -> z | num ~a := =>
     local(y:~b):~b := y
     \z -> @ (\unused -> z) (local "inner")
 !^ =>
@@ -228,12 +285,14 @@ factory(x:~a):z -> z := =>
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let mut raw = prepared.hir().clone();
         let outer = raw.groups[0][0].scheme.vars[0];
-        let inner = raw
+        let (inner, inner_body) = raw
             .arena
             .iter()
             .find_map(|node| match &node.kind {
                 ExprKind::Block { steps, .. } => steps.iter().find_map(|step| match step {
-                    Step::Define(def) if !def.formals.is_empty() => Some(def.scheme.vars[0]),
+                    Step::Define(def) if !def.formals.is_empty() => {
+                        Some((def.scheme.vars[0], def.body))
+                    }
                     _ => None,
                 }),
                 _ => None,
@@ -264,6 +323,9 @@ factory(x:~a):z -> z := =>
             }
         }
         ExecutionIr::admit(&raw).expect("ordinary quantified IDs are local to their binder");
+        let scopes = EvidenceScopes::derive(&raw).unwrap();
+        assert!(scopes.scalar_permits(raw.groups[0][0].body, outer, Class::Num));
+        assert!(!scopes.scalar_permits(inner_body, outer, Class::Num));
         for optimize in [false, true] {
             for backend in [crate::ExecutionBackend::Hir, crate::ExecutionBackend::Vm] {
                 let output = backend
