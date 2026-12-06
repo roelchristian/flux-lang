@@ -6,6 +6,9 @@ use crate::types::{Class, Scheme};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+mod read_only_table;
+pub(super) use read_only_table::closed_table_step;
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum TypeEvidenceKind {
     Type,
@@ -53,6 +56,7 @@ pub(super) struct EvidenceScopes {
     empty_table_observers: empty_table_observer::EmptyTableObservers,
     empty_queries: empty_query::EmptyQueries,
     passive_tables: passive_print::PassiveTableUses,
+    read_only_tables: read_only_table::ReadOnlyTables,
 }
 
 impl EvidenceScopes {
@@ -423,6 +427,7 @@ impl EvidenceScopes {
             empty_table_observers: Default::default(),
             empty_queries: Default::default(),
             passive_tables: Default::default(),
+            read_only_tables: Default::default(),
         };
         result.native_prefixes = native_prefix::NativePrefixes::derive(
             source,
@@ -448,6 +453,8 @@ impl EvidenceScopes {
         );
         result.table_operands = table_operands.finish();
         result.table_layouts = table_layouts;
+        result.read_only_tables =
+            read_only_table::ReadOnlyTables::derive(source, &result, &definitions);
         result.record_value_templates(source, bindings, closures, absences, aliases);
         // Query sources may use a projected table from an authored package
         // of independently checked materializers.
@@ -465,6 +472,30 @@ impl EvidenceScopes {
         result.passive_tables =
             passive_print::Packages::derive(source, bindings, &result, &definitions)
                 .authorize(source, bindings, &result);
+        let read_only_arguments = source
+            .arena
+            .iter()
+            .enumerate()
+            .filter_map(|(index, node)| {
+                let ExprKind::Call(Target::Symbol(_), args) = &node.kind else {
+                    return None;
+                };
+                let [argument] = args.as_slice() else {
+                    return None;
+                };
+                (result.verified_table_layout(*argument).is_some()
+                    && result.is_read_only_table_argument(
+                        source,
+                        bindings,
+                        ExprId(index),
+                        *argument,
+                    ))
+                .then_some(*argument)
+            })
+            .collect();
+        result
+            .read_only_tables
+            .record_arguments(read_only_arguments);
         result.empty_table_observers =
             empty_table_observer::EmptyTableObservers::derive(source, bindings, |id| {
                 result.verified_table_layout(id)
@@ -704,6 +735,7 @@ impl EvidenceScopes {
     ) -> Option<super::super::NativeKernelSite> {
         super::super::NativeKernelSite::admit_layout_count(ir, origin, |operand| {
             self.verified_table_layout(operand).is_some()
+                || self.read_only_tables.reads(operand)
                 || self.table_operands.counts_sequence(origin)
         })
     }
@@ -713,8 +745,24 @@ impl EvidenceScopes {
             || self.empty_queries.rejects(origin)
             || self.passive_tables.rejects_read(origin)
             || !self.passive_tables.retains(origin)
+                && !self.read_only_tables.retains_argument(origin)
                 && (self.table_layouts.rejects_passive_use(origin)
                     || self.empty_queries.rejects_passive_use(origin))
+    }
+
+    pub(super) fn is_read_only_table_argument(
+        &self,
+        source: &HirProgram,
+        bindings: &captura::CapturaBindings,
+        call: ExprId,
+        operand: ExprId,
+    ) -> bool {
+        self.read_only_tables
+            .is_direct_argument(source, bindings, call, operand)
+    }
+
+    pub(super) fn closed_table_regions(&self, source: &HirProgram) -> Vec<bool> {
+        self.read_only_tables.closed_regions(source, &self.parents)
     }
 
     pub(super) fn passive_table_leaf(&self, origin: ExprId, ty: &Type) -> bool {

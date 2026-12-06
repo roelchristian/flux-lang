@@ -1,0 +1,23 @@
+<< df
+<< query
+data(unit:()):#.{tag:s,id:z,ghost:?~t} :=
+    #[.{ghost := ?0, id := 3z, tag := "third"} .{tag := "first", id := 1z, ghost := ?0}]
+vacant(unit:()):#.{tag:s,id:z,ghost:?~t} := #[]
+raw_empty(unit:()):#.{tag:s,cell:~t} := #[]
+counts(rows:#.{id:z,ghost:?~t,tag:s}):#.{height:n} := #[.{height := # rows}]
+inspect(rows:#.{cell:~t,tag:s}):([(s,s)],[n],n) :=
+    (df.schema rows, .missing (df.describe rows), # rows)
+observe(rows:#.{tag:s,id:z,ghost:?~t}):#.{tag:s,id:z,ghost:?~t} := =>
+    height := # rows
+    rows
+known:#.{tag:s,id:z,ghost:?n} :=
+    #[.{ghost := ?1 8n, id := 3z, tag := "third"} .{tag := "first", id := 1z, ghost := ?0}]
+!^ =>
+    ! print "before"
+    ! print (counts (data ()), counts (vacant ()), counts known)
+    ! print (inspect (raw_empty ()))
+    plan := query.from (data ())
+    ! print (query.run (query.reshape &counts plan))
+    same := query.run (query.reshape &observe plan)
+    ! print (df.schema same, # same)
+    ! print "after"
