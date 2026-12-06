@@ -1,0 +1,15 @@
+<< arr
+zip_three => *.3
+cartesian_three => *:3
+windows(xs:[~a]):[[~a]] := arr.windows 2n xs
+pick(xs:[~a]):?[~a] := arr.select [2n 1n] xs
+permute(xs:[~a]):[~a] := arr.permute [2n 1n] xs
+
+!^ =>
+    ! print (zip_three [1z] ["t"] [1b])
+    ! print (zip_three ["u"] [2z] [0b])
+    ! print (cartesian_three [1z 2z] ["x" "y"] [1b])
+    ! print (windows [2z 3z 4z])
+    ! print (windows ["hi" "there"])
+    ! print (pick ["a" "b"])
+    ! print (permute [4z 2z])

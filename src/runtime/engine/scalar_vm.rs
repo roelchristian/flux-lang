@@ -2226,6 +2226,25 @@ impl<'a> Machine<'a> {
                                 .ok_or_else(|| {
                                     invariant(span, "invalid verified native call origin")
                                 })?;
+                            if native.family == KernelFamily::SequenceTemplate {
+                                let inputs: Vec<_> = descriptor
+                                    .operands()
+                                    .iter()
+                                    .map(|id| eval.type_at(&eval.p.node(*id).ty, self.active.env))
+                                    .collect();
+                                let inputs: Vec<_> = inputs.iter().collect();
+                                let result = eval.type_at(descriptor.result(), self.active.env);
+                                if !crate::hir::NativeKernelSite::sequence_signature(
+                                    native.operation,
+                                    &inputs,
+                                    &result,
+                                ) {
+                                    return Err(invariant(
+                                        span,
+                                        "invalid instantiated sequence kernel",
+                                    ));
+                                }
+                            }
                             if native.operation == CoreOp::RecMerge
                                 && descriptor.operands().get(1).is_some_and(|right| {
                                     matches!(&eval.p.node(*right).ty, Type::Record(row) if row.tail.is_some())
@@ -2267,7 +2286,9 @@ impl<'a> Machine<'a> {
                                 KernelFamily::Query => Event::NucleusRelationalCall,
                                 KernelFamily::Stream => Event::NucleusStreamCall,
                                 KernelFamily::ClosedOptional => Event::VmClosedOptional,
-                                KernelFamily::Leaf => Event::VmNativeLeafCall,
+                                KernelFamily::Leaf | KernelFamily::SequenceTemplate => {
+                                    Event::VmNativeLeafCall
+                                }
                                 KernelFamily::ValueTransport => Event::VmNativeValueTransport,
                                 KernelFamily::HostConstructor => Event::VmNativeHostConstructorCall,
                                 KernelFamily::DeferredConstructor => {

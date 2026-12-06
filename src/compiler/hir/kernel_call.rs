@@ -115,6 +115,8 @@ pub(crate) enum KernelFamily {
     ClosedOptional,
     /// A source-bound pure operation which cannot invoke authored code.
     Leaf,
+    /// A passive sequence operation with payload types supplied by a callable.
+    SequenceTemplate,
     /// Retrieve an existing value with an exact checked payload relation.
     ValueTransport,
     /// Inert, source-checked construction; grants belong to a later force.
@@ -401,6 +403,39 @@ impl NativeKernelSite {
         origin: ExprId,
         checked_equality: impl FnOnce(&Type) -> bool,
     ) -> Option<Self> {
+        Self::admit_leaf_in_domain(ir, origin, false, checked_equality)
+    }
+
+    pub(super) fn admit_sequence_template(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        variables: &[u32],
+    ) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let operation = call.operation();
+        if variables.is_empty()
+            || !(operation.callback_free_sequence_product()
+                || operation.callback_free_indexed_sequence())
+            || std::iter::once(call.result())
+                .chain(call.operands().iter().map(|id| &ir.program().node(*id).ty))
+                .any(|ty| {
+                    ty.find_map(|part| part.variable_id().filter(|id| !variables.contains(id)))
+                        .is_some()
+                })
+        {
+            return None;
+        }
+        let mut site = Self::admit_leaf_in_domain(ir, origin, true, closed_structural_equality)?;
+        site.family = KernelFamily::SequenceTemplate;
+        Some(site)
+    }
+
+    fn admit_leaf_in_domain(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        template: bool,
+        checked_equality: impl FnOnce(&Type) -> bool,
+    ) -> Option<Self> {
         use crate::{
             builtins::{Availability, Effect},
             core::semantics::CallbackBehavior,
@@ -465,7 +500,7 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        if !Self::leaf_signature_domain(operation, &inputs, call.result(), false) {
+        if !Self::leaf_signature_domain(operation, &inputs, call.result(), template) {
             return None;
         }
         let contract = spec.execution_contract(&inputs, call.result(), call.lift());
@@ -589,13 +624,9 @@ impl NativeKernelSite {
         {
             return false;
         }
-        if operation.callback_free_indexed_sequence()
-            && !indexed_sequence_signature(operation, inputs, output)
-        {
-            return false;
-        }
-        if operation.callback_free_sequence_product()
-            && !super::validate::checked_sequence_product_signature(operation, inputs, output)
+        if (operation.callback_free_indexed_sequence()
+            || operation.callback_free_sequence_product())
+            && !Self::sequence_signature(operation, inputs, output)
         {
             return false;
         }
@@ -603,6 +634,18 @@ impl NativeKernelSite {
             && inputs
                 .iter()
                 .all(|input| Self::leaf_type_domain(input, template))
+    }
+
+    /// Passive sequence kernels only inspect the outer carriers and keep
+    /// their payloads intact, including nominal values supplied by a caller.
+    pub(crate) fn sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+        if operation.callback_free_indexed_sequence() {
+            indexed_sequence_signature(operation, inputs, output)
+        } else if operation.callback_free_sequence_product() {
+            super::validate::checked_sequence_product_signature(operation, inputs, output)
+        } else {
+            false
+        }
     }
 
     /// Shared representation boundary for a synchronous callback-free leaf.

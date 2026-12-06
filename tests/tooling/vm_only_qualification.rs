@@ -127,6 +127,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[(1, a, 0b) (2, b, 1b)]\n[(1, a, 0b) (1, b, 0b) (2, a, 0b) (2, b, 0b)]\n[(1, t, 1b)]\n[(1, t, 1b)]\n[]\n[(x, 1) (y, 2)]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/generic-sequence-kernels.flx"),
+                0,
+                "[(1, t, 1b)]\n[(u, 2, 0b)]\n[(1, x, 1b) (1, y, 1b) (2, x, 1b) (2, y, 1b)]\n[[2 3] [3 4]]\n[[hi there]]\n?1 [b a]\n[2 4]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

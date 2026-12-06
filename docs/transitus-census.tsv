@@ -2,6 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	sequence-template-owned	mixed	Strict and complete callable images verify passive sequence kernel signatures against lexical type variables and recheck each instantiated carrier signature before entry.	src/compiler/hir/kernel_call.rs	fn admit_sequence_template(
 policy	sequence-product-owned	mixed	Source-bound callback-free counted products and entry generation check tuple field types before the shared runtime applies cardinality, allocation, and work limits.	src/compiler/hir/validate/mod.rs	fn checked_sequence_product_signature(
 policy	ref	unsupported	No enrolled VM owner for this operation/representation as a whole. The reference executor or its native implementation remains required. This is not a language rejection.	src/runtime/engine/execution.rs	fn eval_kind(
 policy	core-gap	unsupported	No independently admitted general VM call descriptor for this CoreOp. Existing HIR/native semantics and incidental callback islands do not count.	src/compiler/hir/executable/lower.rs	| Target::Projection(_) => return None,
@@ -361,6 +362,7 @@ kernel.KernelFamily	ordinary-dense-unary	OrdinaryDenseUnary
 kernel.KernelFamily	exact-root-read	ExactRootRead
 kernel.KernelFamily	closed-optional	ClosedOptional
 kernel.KernelFamily	native-leaf	Leaf
+kernel.KernelFamily	sequence-template-owned	SequenceTemplate
 kernel.KernelFamily	native-callable	ValueTransport
 kernel.KernelFamily	native-callable	HostConstructor
 kernel.KernelFamily	deferred-construction	DeferredConstructor

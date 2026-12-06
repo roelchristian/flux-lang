@@ -1825,6 +1825,27 @@ impl ExecutableModule {
                     scalar_evidence::structural_class(crate::types::Class::Eq, item, owner)
                 })
             })
+            .or_else(|| {
+                if !(strict_lenses || self.complete_callables) {
+                    return None;
+                }
+                let closure_variables;
+                let variables = match owner {
+                    Origin::Anonymous(expr) => {
+                        let closure = ir.program().node(expr);
+                        let ExprKind::Closure { formals, .. } = &closure.kind else {
+                            return None;
+                        };
+                        if formals.is_empty() {
+                            return None;
+                        }
+                        closure_variables = signature_variables(&closure.ty);
+                        &closure_variables
+                    }
+                    _ => &owner.definition(ir.program())?.scheme.vars,
+                };
+                super::NativeKernelSite::admit_sequence_template(ir, source, variables)
+            })
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {
                 self.generic_calls()
