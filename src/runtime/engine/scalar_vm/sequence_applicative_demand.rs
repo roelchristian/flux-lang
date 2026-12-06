@@ -2,7 +2,7 @@
 //! left mapping before reserving the product or requesting a right-stage call.
 use super::super::{call_args::CallArgs, evidence::result_type};
 use super::{
-    native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep},
+    native_demand::{CallbackSignature, NativeFamily, NativePending, NativeRequest, NativeStep},
     *,
 };
 use crate::{hir::executable::SequenceApplicativeSite, hir_eval::combinators::OutputBuffer};
@@ -16,8 +16,7 @@ pub(super) struct SequenceApplicativePending {
     operands: CallArgs<V>,
     prefix: Option<OutputBuffer>,
     stage: Stage,
-    source: ExprId,
-    env: usize,
+    signature: CallbackSignature,
     span: Span,
 }
 
@@ -64,14 +63,16 @@ impl SequenceApplicativePending {
             let left = sequence(&self.operands[1], self.span)?;
             if next < left.len() {
                 eval.tick(self.span)?;
-                let signature = eval.type_for_dispatch(&eval.p.node(self.source).ty, self.env);
-                let request = NativeRequest::checked(
-                    &self.operands[0],
-                    &signature,
-                    left[next].clone(),
-                    self.span,
-                    eval.backend,
-                )?;
+                let request = {
+                    let signature = self.signature.resolve(eval);
+                    NativeRequest::checked(
+                        &self.operands[0],
+                        &signature,
+                        left[next].clone(),
+                        self.span,
+                        eval.backend,
+                    )?
+                };
                 self.stage = Stage::Prefix { next: next + 1 };
                 return Ok(NativeStep::Call(
                     request,
@@ -93,25 +94,27 @@ impl SequenceApplicativePending {
             return Ok(NativeStep::Done(result.finish()));
         }
         eval.tick(self.span)?;
-        let signature = eval.type_for_dispatch(&eval.p.node(self.source).ty, self.env);
-        let signature = if self.prefix.is_some() {
-            result_type(&signature, 1)
-        } else {
-            let Type::Seq(item) = signature.as_ref() else {
-                return Err(invariant(
-                    self.span,
-                    "missing sequence applicative callback signature",
-                ));
+        let request = {
+            let signature = self.signature.resolve(eval);
+            let signature = if self.prefix.is_some() {
+                result_type(&signature, 1)
+            } else {
+                let Type::Seq(item) = signature.as_ref() else {
+                    return Err(invariant(
+                        self.span,
+                        "missing sequence applicative callback signature",
+                    ));
+                };
+                item
             };
-            item
+            NativeRequest::checked(
+                &functions[next / width],
+                signature,
+                inputs[next % width].clone(),
+                self.span,
+                eval.backend,
+            )?
         };
-        let request = NativeRequest::checked(
-            &functions[next / width],
-            signature,
-            inputs[next % width].clone(),
-            self.span,
-            eval.backend,
-        )?;
         if let Stage::Product { next, .. } = &mut self.stage {
             *next += 1;
         }
@@ -154,35 +157,15 @@ impl Machine<'_> {
         let ExprKind::Call(_, nodes) = &eval.p.node(site.origin).kind else {
             return Err(invalid());
         };
-        eval.tick(span)?;
-        let (prefix, stage) = match &*operands {
-            [functions, inputs] => (
-                None,
-                Stage::Product {
-                    next: 0,
-                    result: OutputBuffer::application(
-                        sequence(functions, span)?.len(),
-                        sequence(inputs, span)?.len(),
-                        span,
-                    )?,
-                },
-            ),
-            [_, left, _] => {
-                let mut prefix = OutputBuffer::default();
-                prefix.reserve(sequence(left, span)?.len(), true, span)?;
-                (Some(prefix), Stage::Prefix { next: 0 })
-            }
-            _ => return Err(invalid()),
-        };
-        let next = SequenceApplicativePending {
+        let next = prepare_sequence_applicative(
+            eval,
             operands,
-            prefix,
-            stage,
-            source: nodes[0],
-            env: self.active.env,
+            CallbackSignature::Lexical {
+                origin: nodes[0],
+                env: self.active.env,
+            },
             span,
-        }
-        .step(eval)?;
+        )?;
         self.advance_native(
             eval,
             destination,
@@ -192,4 +175,45 @@ impl Machine<'_> {
             span,
         )
     }
+}
+
+pub(super) fn prepare_sequence_applicative(
+    eval: &mut Eval<'_>,
+    operands: CallArgs<V>,
+    signature: CallbackSignature,
+    span: Span,
+) -> R<NativeStep> {
+    eval.tick(span)?;
+    let (prefix, stage) = match &*operands {
+        [functions, inputs] => (
+            None,
+            Stage::Product {
+                next: 0,
+                result: OutputBuffer::application(
+                    sequence(functions, span)?.len(),
+                    sequence(inputs, span)?.len(),
+                    span,
+                )?,
+            },
+        ),
+        [_, left, _] => {
+            let mut prefix = OutputBuffer::default();
+            prefix.reserve(sequence(left, span)?.len(), true, span)?;
+            (Some(prefix), Stage::Prefix { next: 0 })
+        }
+        _ => {
+            return Err(invariant(
+                span,
+                "invalid verified sequence applicative call",
+            ))
+        }
+    };
+    SequenceApplicativePending {
+        operands,
+        prefix,
+        stage,
+        signature,
+        span,
+    }
+    .step(eval)
 }

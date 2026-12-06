@@ -7,10 +7,11 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = r#"<< seq
+const UNOWNED: &str = r#"<< num
+opts := .{tol := 0.1r, max := 5n}
 !^ =>
     ! print "before"
-    ! print (# [(@@ &seq.bind (&.r, [.{r := [1z]}])) (@@ &seq.bind (&.r, [.{r := [-2z]}]))])
+    ! print (# [(@@ &num.bisect (&-:, 0r, 1r, opts)) (@@ &num.bisect (&-:, -1r, 0r, opts))])
 "#;
 
 #[test]
@@ -192,6 +193,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/transport-references.flx"),
                 0,
                 include_str!("../fixtures/consummatio/transport-references.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/context-bind-traverse-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/context-bind-traverse-references.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/context-application-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/context-application-references.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/sequence-products.flx"),

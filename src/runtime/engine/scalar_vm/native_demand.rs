@@ -9,6 +9,48 @@ use super::{
 use crate::hir_eval::{
     relational::query::demand::Pending as PendingQuery, resources, streams::OriginalCollectLayout,
 };
+use std::borrow::Cow;
+
+/// Resolve direct callbacks in their lexical frame. A saturated reference
+/// carries its checked argument type and the original application lease.
+pub(super) enum CallbackSignature {
+    Lexical {
+        origin: ExprId,
+        env: usize,
+    },
+    Retained {
+        types: Vec<Type>,
+        _argument_storage: resources::MemoryReservation,
+    },
+}
+
+impl CallbackSignature {
+    pub(super) fn retained(
+        mut types: Vec<Type>,
+        index: usize,
+        storage: resources::MemoryReservation,
+        span: Span,
+    ) -> R<Self> {
+        if index >= types.len() {
+            return Err(invariant(span, "missing checked callback operand type"));
+        }
+        // Reuse the charged type buffer so this continuation fits the
+        // existing return envelope even for a large checked signature.
+        types.swap(0, index);
+        types.truncate(1);
+        Ok(Self::Retained {
+            types,
+            _argument_storage: storage,
+        })
+    }
+
+    pub(super) fn resolve<'a>(&'a self, eval: &'a Eval<'_>) -> Cow<'a, Type> {
+        match self {
+            Self::Lexical { origin, env } => eval.type_for_dispatch(&eval.p.node(*origin).ty, *env),
+            Self::Retained { types, .. } => Cow::Borrowed(&types[0]),
+        }
+    }
+}
 
 pub(super) fn retain_native_storage(
     bytes: usize,
@@ -491,7 +533,7 @@ enum OriginalNativePending {
     Stream(OriginalCollectLayout),
     Query(crate::hir_eval::relational::query::demand::OriginalPendingQueryLayout),
     Traversal(TraversalPending),
-    SequenceTraversal(super::traversal_demand::SequenceTraversalPending),
+    SequenceTraversal(super::traversal_demand::OriginalSequenceTraversalLayout),
     Spectral(SpectralPending),
 }
 
@@ -824,6 +866,10 @@ impl Machine<'_> {
                             NativeFamily::Map
                                 | NativeFamily::Stream
                                 | NativeFamily::Query
+                                | NativeFamily::SeqBind
+                                | NativeFamily::SequenceApplicative
+                                | NativeFamily::Traversal
+                                | NativeFamily::PartialContext
                                 | NativeFamily::AxisReduction
                                 | NativeFamily::SequenceReduce
                                 | NativeFamily::InclusiveScan

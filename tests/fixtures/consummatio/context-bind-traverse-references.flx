@@ -1,0 +1,22 @@
+<< seq
+<< opt
+<< res
+<< act
+bind := &seq.bind
+expand(x:z):[z] := [x (+ x 1z)]
+duplicate(x:s):[s] := [x x]
+expand_all := @ bind &expand
+positive(x:z):b := > x 0z
+maybe_divide(x:z):?z := opt.filter &positive (?1 (// 10z x))
+maybe(x:z):?z := ?1 (+ x 1z)
+good(x:z):z^s := ^1 (+ x 1z)
+reject(x:z):z^z := ^0 x
+source : ![z] := ! =>
+    [2z 5z]
+!^ =>
+    ! print (@ expand_all [1z 4z], @@ bind (&duplicate, ["a" "b"]))
+    ! print (@: expand_all [[2z] [] [5z]])
+    ! print (@@ &opt.bind (&maybe, ?1 4z), @@ &opt.traverse (&maybe_divide, [-1z 0z]))
+    ! print (@@ &res.bind (&good, ^1 4z), @@ &res.traverse (&reject, [2z 3z]))
+    ! print (@@ &res.traverse (&good, [2z 3z]), @@ &seq.traverse (&expand, [1z 3z]))
+    ! print (!(act.map expand_all source))

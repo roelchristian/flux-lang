@@ -2351,6 +2351,26 @@ fn transport_references_preserve_nominal_values_and_work() {
 }
 
 #[test]
+fn stored_binds_and_traversals_preserve_callbacks_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/context-bind-traverse-references.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/context-bind-traverse-references.stdout"
+        ),
+    );
+}
+
+#[test]
+fn stored_applicatives_preserve_callback_order_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/context-application-references.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/context-application-references.stdout"
+        ),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"
