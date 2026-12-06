@@ -662,6 +662,50 @@ fn vm_only_qualification_owns_imported_aggregation() {
 }
 
 #[test]
+fn vm_only_qualification_owns_nominal_file_actions() {
+    const TEMPLATE: &str = include_str!("../fixtures/consummatio/nominal-file-actions.flx.in");
+    for (format, error, exists, magic) in [
+        ("csv", "csverr", "fileerr", None),
+        ("arrow", "dataerr", "dataio", Some(&b"ARROW1"[..])),
+        ("parquet", "dataerr", "dataio", Some(&b"PAR1"[..])),
+    ] {
+        let name = format!("observations.{format}");
+        let source = TEMPLATE
+            .replace("FILE_FORMAT", format)
+            .replace("FILE_ERROR", error);
+        for generic in [false, true] {
+            let directory = TempDir::with_script("vm-only-nominal-file", "main.flx", &source);
+            let mut command = flux();
+            configure_execution(&mut command, generic, &[]);
+            let output = command
+                .current_dir(directory.path())
+                .args(["--backend", "vm", "main.flx"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{format}: {output:?}"
+            );
+            assert_eq!(
+                output.stdout,
+                format!("constructed\nok ()\nok (1b, 1b)\nerr {exists} exists {name}\n").as_bytes(),
+                "{format}"
+            );
+            let bytes = std::fs::read(directory.path().join(&name)).unwrap();
+            if let Some(magic) = magic {
+                assert!(bytes.starts_with(magic) && bytes.ends_with(magic));
+            } else {
+                assert_eq!(
+                    String::from_utf8(bytes).unwrap().replace("\r\n", "\n"),
+                    "id,site,note\n1,fen,\n2,marsh,9\n"
+                );
+            }
+            assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+        }
+    }
+}
+
+#[test]
 fn vm_only_qualification_missing_owner_fails_before_authored_effects() {
     let directory = TempDir::with_script("vm-only-unowned", "unowned.flx", UNOWNED);
     for backend in [None, Some("vm"), Some("hir")] {

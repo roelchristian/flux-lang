@@ -30,12 +30,20 @@ inbound:!(#reading^dataerr) := wire.read "{filename}"
     ! print again
 "#
         );
-        for (mode, generic) in [(None, false), (Some("run-hir"), true)] {
+        for (mode, backend, generic) in [
+            (None, None, false),
+            (Some("run-hir"), None, true),
+            (None, Some("vm"), false),
+            (None, Some("vm"), true),
+        ] {
             let fixture = Script::new("flux-tabula-exchange", "main.flx", &source);
             fixture.check_hir();
             assert!(!fixture.path().join(filename).exists());
             let mut command = fixture.command(mode);
             crate::support::configure_execution(&mut command, generic, &[]);
+            if let Some(backend) = backend {
+                command.env("FLUX_BACKEND", backend);
+            }
             let run = command.output().unwrap();
             assert!(
                 run.status.success(),

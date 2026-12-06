@@ -55,7 +55,8 @@ impl NativeKernelSite {
                 }
             }
             (Some((row, _)), Some(schema))
-                if tabular_transport::schema_matches_row(schema, row) => {}
+                if tabular_transport::schema_matches_row(schema, row)
+                    || ir.program().nominal_layout(row).as_deref() == Some(schema.as_ref()) => {}
             (Some((_, false)), None) | (None, None) => {}
             _ => return None,
         }
@@ -73,7 +74,16 @@ mod tests {
 
     #[test]
     fn host_constructor_certificate_rechecks_source_schema_owner_and_nullary_arity() {
-        let source = "<< io\n<< csv\nread(u:()):!(?s^ioerr) := io.readln\ndata(path:s):!(#.{id:z}^csverr) := csv.read path\n!^ =>\n    ! print \"unused\"\n";
+        let source = r#"
+<< io
+<< csv
+reading :: { id:z, label:s }
+read(u:()):!(?s^ioerr) := io.readln
+data(path:s):!(#.{id:z}^csverr) := csv.read path
+nominal(path:s):!(#reading^csverr) := csv.read path
+!^ =>
+    ! print "unused"
+"#;
         let syntax = crate::parser::parse(source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
@@ -149,6 +159,50 @@ mod tests {
                 .is_none());
             }
         }
-        assert_eq!(checked, 2);
+        assert_eq!(checked, 3);
+    }
+
+    #[test]
+    fn typed_file_references_require_the_declared_nominal_layout() {
+        use crate::hir::executable::NativeCallableContract;
+
+        let source = r#"
+<< csv
+reading :: { id:z, label:s }
+read/1 : s -> !(#reading^csverr) := &csv.read
+"#;
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let reference = program
+            .arena
+            .iter()
+            .find(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::CsvRead))
+                )
+            })
+            .unwrap();
+        let layout = reference.table_schema.as_deref().unwrap();
+        let TableSchema::Named(fields) = layout else {
+            panic!("expected a named layout");
+        };
+        let reordered = TableSchema::Named(fields.iter().rev().cloned().collect());
+        let admit = |layout| {
+            NativeCallableContract::admit_reference(
+                Some(program),
+                CoreOp::CsvRead,
+                &reference.ty,
+                layout,
+                false,
+            )
+        };
+        assert_eq!(
+            admit(Some(layout)),
+            Some(NativeCallableContract::InertHostAction)
+        );
+        assert!(admit(Some(&reordered)).is_none());
+        assert!(admit(None).is_none());
     }
 }
