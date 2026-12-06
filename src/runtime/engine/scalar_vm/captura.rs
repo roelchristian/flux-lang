@@ -66,6 +66,15 @@ pub(super) fn checked_user_callable(
     Ok((function, u16::try_from(bound).map_err(|_| invalid())?))
 }
 
+fn query_plan_reference(operation: CoreOp, signature: &Type) -> bool {
+    operation.deferred_query()
+        && crate::builtins::for_operation(operation).is_some_and(|spec| {
+            super::super::evidence::result_type(signature, spec.arity)
+                .query_row()
+                .is_some()
+        })
+}
+
 /// A startup template retains the declared type. A verified read supplies a
 /// concrete instance before native application. An intervening alias can
 /// retain a renamed template with its own checked restrictions.
@@ -117,7 +126,7 @@ pub(super) fn instantiate_native_reference(
     if instance.find_map(Type::variable_id).is_some() {
         return Ok(value);
     }
-    let instance_schema = if schema.is_some() {
+    let instance_schema = if schema.is_some() || query_plan_reference(*operation, &instance) {
         Some(program.instance_schema(&instance).ok_or_else(|| {
             invariant(
                 span,
@@ -1460,8 +1469,11 @@ impl Machine<'_> {
                                     | CoreOp::Extend
                                     | CoreOp::TableFrom
                                     | CoreOp::Reverse
-                            ) || node.table_schema.is_some()
-                                && CollectionReference::admit(eval.p, *op, &signature, None, None)
+                            ) || query_plan_reference(*op, &signature)
+                                || node.table_schema.is_some()
+                                    && CollectionReference::admit(
+                                        eval.p, *op, &signature, None, None,
+                                    )
                                     .is_some())
                         {
                             eval.p.instance_schema(&signature)
