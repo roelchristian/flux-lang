@@ -1,0 +1,7 @@
+<< rec
+constant(dummy: ()) := ?= . =>
+    _ : rec.get (rec.then (rec.path &.nested) (rec.path &.a)) .{ nested := .{ a := 2n } }
+
+!^ =>
+    ! print "before"
+    ! print (constant ())

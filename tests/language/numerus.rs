@@ -88,27 +88,8 @@ positive => > . 0z
 #[test]
 fn ungrouped_ordinary_capture_boundaries_do_not_supply_inputs() {
     accepts(
-        r#"conversion => + @= :z @ . 4z _
-through_forward => + @= forward . 4z _
-through_lambda : z -> z => + @= @ (\through_lambda -> through_lambda) 4z _
-capture_lambda => @, @= \capture_lambda -> capture_lambda _
-captured_choice => @, (@, @= ? 1b @ . 2z 3z _) _
-captured_fork => @, (@, @= & @* + . . _) _
-through_match =>
-    +
-        @= ?= 4z =>
-            _ : 2z
-        (+ _ _)
-forward : (z->z) -> z -> z => $2
-
-!^ =>
-    ! print (conversion 3z, through_forward 3z, through_lambda 3z)
-    pair := capture_lambda 3z
-    ! print (@ (.1 pair) 4z, .2 pair, through_match 3z 4z)
-    nested := captured_fork 3z 4z
-    ! print (captured_choice 3z 4z, @ (.1 (.1 nested)) 5z, .2 (.1 nested), .2 nested)
-"#,
-        "(7, 7, 7)\n(4, 3, 9)\n(((2, 3), 4), 10, 3, 4)\n",
+        include_str!("../fixtures/consummatio/tacit-captured-fork.flx"),
+        include_str!("../fixtures/consummatio/tacit-captured-fork.stdout"),
     );
 }
 

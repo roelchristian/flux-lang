@@ -120,6 +120,11 @@ pub(super) fn numeric_reference(
                 matches!(input.as_ref(), Type::Seq(item) if item == output)
                     && matches!(output.as_ref(), Type::Var(id) if numeric(*id))
             }
+            (CoreOp::Add | CoreOp::Sub | CoreOp::Mul, Type::Fun(first, residual)) => {
+                matches!(first.as_ref(), Type::Var(id) if numeric(*id))
+                    && matches!(residual.as_ref(), Type::Fun(second, result)
+                        if first == second && first == result)
+            }
             _ => NativeCallableContract::numeric_math_template(operation, &node.ty, numeric),
         }
 }
@@ -190,6 +195,12 @@ pub(super) fn closure_factory<'a>(
     })
 }
 
+fn argument_witness(input: &Type, id: u32, open_rows: bool) -> bool {
+    *input == Type::Var(id)
+        || (value_transport_type(input) || open_rows && structural_value_type_in(input, true, true))
+            && template_variables(input).contains(&id)
+}
+
 pub(super) fn signature(scheme: &Scheme, arity: usize) -> bool {
     signature_for(&scheme.ty, scheme, arity)
 }
@@ -214,16 +225,21 @@ pub(super) fn signature_for(declared: &Type, scheme: &Scheme, arity: usize) -> b
             let Type::Fun(input, output) = signature else {
                 return false;
             };
-            if **input == Type::Var(id)
-                || (value_transport_type(input)
-                    || open_rows && structural_value_type_in(input, true, true))
-                    && template_variables(input).contains(&id)
-            {
+            if argument_witness(input, id, open_rows) {
                 return true;
             }
             signature = output;
         }
-        false
+        // Application fits the checked result instance as well as the actual
+        // operands. A returned callable can receive its witness in that result.
+        (value_transport_type(signature)
+            || open_rows && structural_value_type_in(signature, true, true))
+            && signature
+                .find_map(|part| {
+                    matches!(part, Type::Fun(input, _) if argument_witness(input, id, open_rows))
+                        .then_some(())
+                })
+                .is_some()
     })
 }
 

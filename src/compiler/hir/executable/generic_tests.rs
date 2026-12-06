@@ -1951,6 +1951,95 @@ fn polymorphic_math_references_preserve_startup_aliases_and_callback_work() {
     );
 }
 
+const RETAINED_ARITHMETIC: &str =
+    include_str!("../../../../tests/fixtures/consummatio/retained-arithmetic.flx");
+const NUMERIC_CALLABLE_RETURNS: &str =
+    include_str!("../../../../tests/fixtures/consummatio/numeric-callable-returns.flx");
+
+#[test]
+fn retained_numeric_callables_keep_checked_domains_and_work() {
+    for (source, expected) in [
+        (
+            RETAINED_ARITHMETIC,
+            include_bytes!("../../../../tests/fixtures/consummatio/retained-arithmetic.stdout")
+                .as_slice(),
+        ),
+        (
+            NUMERIC_CALLABLE_RETURNS,
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/numeric-callable-returns.stdout"
+            ),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/tacit-captured-fork.flx"),
+            include_bytes!("../../../../tests/fixtures/consummatio/tacit-captured-fork.stdout"),
+        ),
+    ] {
+        compare_instances(source, expected);
+    }
+}
+
+#[test]
+fn retained_arithmetic_requires_its_class_and_exact_scalar_signature() {
+    let parsed = parser::parse(RETAINED_ARITHMETIC).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let mut forged = source.clone();
+    let stored = forged
+        .groups
+        .iter_mut()
+        .flatten()
+        .find(|def| {
+            matches!(
+                source.node(def.body).kind,
+                ExprKind::Reference(Target::Builtin(CoreOp::Add))
+            )
+        })
+        .unwrap();
+    let body = stored.body;
+    stored.scheme.constraints[0].class = crate::types::Class::Eq;
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+
+    let mut forged = source.clone();
+    let node = &mut forged.arena[body.0];
+    let Type::Fun(_, residual) = &mut node.ty else {
+        unreachable!()
+    };
+    let Type::Fun(_, output) = residual.as_mut() else {
+        unreachable!()
+    };
+    **output = Type::Prim(Prim::B);
+    assert!(!scalar_evidence::numeric_reference(node, |_| true));
+    assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+}
+
+#[test]
+fn returned_callable_witness_requires_a_callable_argument() {
+    let parsed = parser::parse(NUMERIC_CALLABLE_RETURNS).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let def = prepared
+        .hir()
+        .groups
+        .iter()
+        .flatten()
+        .find(|def| def.formals.len() == 2 && !def.scheme.constraints.is_empty())
+        .unwrap();
+    assert!(scalar_evidence::definition(def));
+    let mut bare = def.scheme.clone();
+    let Type::Fun(_, residual) = &mut bare.ty else {
+        unreachable!()
+    };
+    let Type::Fun(_, result) = residual.as_mut() else {
+        unreachable!()
+    };
+    **result = bare.constraints[0].ty.clone();
+    assert!(!scalar_evidence::signature(&bare, def.formals.len()));
+}
+
 #[test]
 fn polymorphic_math_references_require_the_lexical_witness_and_exact_result() {
     let parsed = parser::parse(MATH_REFERENCES).unwrap();
