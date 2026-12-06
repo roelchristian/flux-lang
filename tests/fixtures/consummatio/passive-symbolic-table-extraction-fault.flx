@@ -1,0 +1,10 @@
+<< df
+make(unit:()):#.{item:?~t,id:z} := #[.{id := 7z, item := ?0}]
+mark(unit:()):!(n^ioerr) := !^ =>
+    ! print "sibling"
+    0n
+!^ =>
+    ! print "before"
+    selected := .1 (make (), // 1n (^? ! (mark ())))
+    ! print (df.schema selected)
+    ! print "after"

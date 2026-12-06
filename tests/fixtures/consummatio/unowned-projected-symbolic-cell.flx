@@ -1,0 +1,9 @@
+<< df
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+!^ =>
+    ! print "before"
+    bundle := ("empty", empty ())
+    payload := .2 bundle
+    ! print (df.schema payload)
+    ! print (?! (.: 1n (.cell payload)))
+    ! print "after"

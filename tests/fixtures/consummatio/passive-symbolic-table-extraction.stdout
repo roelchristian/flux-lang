@@ -1,0 +1,5 @@
+before
+(stored, #[{item := ?0; id := 7}])
+([(item, ?~t0) (id, z)], 1)
+([(item, ?~t0) (id, z)], 1, [7], [(tag, s) (cell, ~t2)], 0)
+after

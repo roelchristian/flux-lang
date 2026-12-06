@@ -52,7 +52,7 @@ pub(super) struct EvidenceScopes {
     table_operands: table_operand::TableOperands,
     empty_table_observers: empty_table_observer::EmptyTableObservers,
     empty_queries: empty_query::EmptyQueries,
-    passive_prints: passive_print::PassivePrints,
+    passive_tables: passive_print::PassiveTableUses,
 }
 
 impl EvidenceScopes {
@@ -422,7 +422,7 @@ impl EvidenceScopes {
             table_operands: Default::default(),
             empty_table_observers: Default::default(),
             empty_queries: Default::default(),
-            passive_prints: Default::default(),
+            passive_tables: Default::default(),
         };
         result.native_prefixes = native_prefix::NativePrefixes::derive(
             source,
@@ -448,18 +448,27 @@ impl EvidenceScopes {
         );
         result.table_operands = table_operands.finish();
         result.table_layouts = table_layouts;
-        result.empty_queries =
+        result.record_value_templates(source, bindings, closures, absences, aliases);
+        // Query sources may use a projected table from an authored package
+        // of independently checked materializers.
+        result.empty_queries = {
+            let packages = passive_print::Packages::derive(source, bindings, &result, &definitions);
             empty_query::EmptyQueries::derive(source, bindings, &result, &definitions, |id| {
-                result.verified_table_layout(id)
-            });
+                result
+                    .verified_table_layout(id)
+                    .or_else(|| packages.table_kind(id))
+            })
+        };
+        // Query terminals also produce verified tables that can be packaged
+        // and projected before their passive consumers.
+        result.record_row_uses(source);
+        result.passive_tables =
+            passive_print::Packages::derive(source, bindings, &result, &definitions)
+                .authorize(source, bindings, &result);
         result.empty_table_observers =
             empty_table_observer::EmptyTableObservers::derive(source, bindings, |id| {
                 result.verified_table_layout(id)
             });
-        result.record_row_uses(source);
-        result.record_value_templates(source, bindings, closures, absences, aliases);
-        result.passive_prints =
-            passive_print::PassivePrints::derive(source, bindings, &result, &definitions);
         Some(result)
     }
 
@@ -611,7 +620,7 @@ impl EvidenceScopes {
             || self.empty_queries.table_kind(origin).is_some()
             || self.empty_queries.retains_profile(origin)
             || self.empty_queries.retains_reference(origin)
-            || self.passive_prints.retains(origin)
+            || self.passive_tables.retains(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
@@ -639,6 +648,7 @@ impl EvidenceScopes {
         self.table_layouts
             .value(origin)
             .or_else(|| self.empty_queries.table_kind(origin))
+            .or_else(|| self.passive_tables.table_kind(origin))
     }
 
     pub(super) fn empty_table_materializer(&self, origin: ExprId) -> Option<ExprId> {
@@ -701,13 +711,13 @@ impl EvidenceScopes {
     pub(super) fn rejects_table_layout_use(&self, origin: ExprId) -> bool {
         self.table_layouts.rejects(origin)
             || self.empty_queries.rejects(origin)
-            || self.passive_prints.rejects_read(origin)
-            || !self.passive_prints.retains(origin)
+            || self.passive_tables.rejects_read(origin)
+            || !self.passive_tables.retains(origin)
                 && (self.table_layouts.rejects_passive_use(origin)
                     || self.empty_queries.rejects_passive_use(origin))
     }
 
-    pub(super) fn passive_print_leaf(&self, origin: ExprId, ty: &Type) -> bool {
+    pub(super) fn passive_table_leaf(&self, origin: ExprId, ty: &Type) -> bool {
         if self.table_layouts.rejects(origin) || self.empty_queries.rejects(origin) {
             return false;
         }
@@ -718,7 +728,7 @@ impl EvidenceScopes {
         }
     }
 
-    pub(super) fn passive_print_sibling(
+    pub(super) fn passive_table_sibling(
         &self,
         origin: ExprId,
         node: &super::super::ExprNode,
@@ -731,6 +741,20 @@ impl EvidenceScopes {
                 self.local_values.get(&origin),
                 Some(LocalValueTemplate::Value)
             )
+    }
+
+    pub(super) fn projected_query_source(
+        &self,
+        source: &HirProgram,
+        parent: ExprId,
+        operand: ExprId,
+    ) -> bool {
+        matches!(&source.node(parent).kind, ExprKind::Call(_, args) if args.last() == Some(&operand))
+            && (self.empty_queries.constructor(parent) == Some(CoreOp::QueryFrom)
+                || matches!(
+                    self.empty_queries.application(parent),
+                    Some(EmptyQueryApplication::Source { .. })
+                ))
     }
 
     pub(super) fn empty_extension_return(&self, origin: ExprId) -> Option<ExprId> {

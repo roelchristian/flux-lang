@@ -1,0 +1,4 @@
+before
+(mixed, #[{item := ?0; id := 7}])
+[(item, ?~t0) (id, z)]
+after
