@@ -8,6 +8,8 @@ use super::table_operand::{checked_arguments, TableOperandProof};
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+mod deferred;
+
 #[derive(Default)]
 pub(super) struct TableLayouts {
     extensions: HashSet<ExprId>,
@@ -19,6 +21,7 @@ pub(super) struct TableLayouts {
     materializer_returns: HashMap<ExprId, ExprId>,
     values: HashMap<ExprId, TableValueKind>,
     rejected: HashSet<ExprId>,
+    deferred: deferred::DeferredExtensions,
 }
 
 impl TableLayouts {
@@ -113,7 +116,20 @@ impl TableLayouts {
                 (!operands.protects_symbolic_uses(operand, kind)).then_some(origin)
             })
             .collect();
-        let mut values = Vec::new();
+        let (deferred, deferred_tables) = deferred::DeferredExtensions::derive(
+            source,
+            bindings,
+            scopes,
+            &producers,
+            &bindings_with_values,
+            aliases,
+            operands,
+        );
+        result.deferred = deferred;
+        let mut values: Vec<_> = deferred_tables
+            .into_iter()
+            .map(|origin| (origin, TableValueKind::Empty))
+            .collect();
         for (origin, _, kind) in inline {
             if concrete_only.contains(&origin) {
                 result.rejected.insert(origin);
@@ -137,9 +153,10 @@ impl TableLayouts {
             let def = proof.definition;
             match &node.kind {
                 ExprKind::Call(_, args) if args.len() == def.formals.len() => {
-                    if proof.contextual {
-                        if !checked_arguments(source, scopes, origin, &def.scheme.ty, args)
-                            || !scopes.witnessed_native_operand(origin, &node.ty)
+                    if !proof.closures.is_empty() {
+                        if result.deferred.site(origin).is_none()
+                            && !(checked_arguments(source, scopes, origin, &def.scheme.ty, args)
+                                && scopes.witnessed_native_operand(origin, &node.ty))
                         {
                             result.rejected.insert(origin);
                         }
@@ -169,7 +186,10 @@ impl TableLayouts {
                         values.push((origin, kind));
                     }
                 }
-                _ if node.ty.find_map(Type::variable_id).is_some() => {
+                _ if node.ty.find_map(Type::variable_id).is_some()
+                    && (proof.closures.is_empty()
+                        || !scopes.witnessed_native_operand(origin, &node.ty)) =>
+                {
                     result.rejected.insert(origin);
                 }
                 _ => {}
@@ -195,7 +215,8 @@ impl TableLayouts {
                 // verified producer and return site.
                 None => {
                     let materialized_here = result.materializers.contains_key(&origin)
-                        || result.materializer_applications.contains_key(&origin);
+                        || result.materializer_applications.contains_key(&origin)
+                        || result.deferred.site(origin).is_some();
                     !(kind == TableValueKind::Empty && materialized_here)
                 }
             };
@@ -283,7 +304,19 @@ impl TableLayouts {
     }
 
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
-        self.rejected.contains(&origin)
+        self.rejected.contains(&origin) || self.deferred.rejects(origin)
+    }
+
+    pub(super) fn deferred_extension(&self, origin: ExprId) -> Option<DeferredExtensionSite> {
+        self.deferred.site(origin)
+    }
+
+    pub(super) fn retains_deferred_extension(&self, origin: ExprId) -> bool {
+        self.deferred.retains(origin)
+    }
+
+    pub(super) fn vacant_capture(&self, body: ExprId, variable: u32) -> bool {
+        self.deferred.vacant_capture(body, variable)
     }
 
     pub(super) fn extension_return(&self, origin: ExprId) -> Option<ExprId> {
@@ -361,7 +394,7 @@ struct TableProducer<'a> {
     definition: &'a Definition,
     origin: ExprId,
     layout: ProducerLayout<'a>,
-    contextual: bool,
+    closures: Vec<ReturnedClosure>,
 }
 
 fn prove_producer<'a>(
@@ -378,14 +411,9 @@ fn prove_producer<'a>(
         return None;
     }
     let source = ir.program();
-    let (body, arity, contextual) = match &source.node(def.body).kind {
-        ExprKind::Closure { body, formals }
-            if checked_returned_row_signature(source, def).is_some() =>
-        {
-            (*body, def.formals.len() + formals.len(), true)
-        }
-        _ => (def.body, def.formals.len(), false),
-    };
+    let closures = checked_returned_closures(source, def).unwrap_or_default();
+    let body = closures.last().map_or(def.body, |closure| closure.body);
+    let arity = def.formals.len() + closures.iter().map(|closure| closure.arity).sum::<usize>();
     let origin = table_origin(source, bindings, body)?;
     // A local alias may return this activation's authored table. A
     // separately published table cannot acquire this activation's layout.
@@ -396,7 +424,7 @@ fn prove_producer<'a>(
     }
     let result = remaining_type(&def.scheme.ty, arity)?;
     if let Some(proof) = TableMaterializer::at(ir, origin) {
-        if contextual || !equivalent_type(result, proof.output) {
+        if !closures.is_empty() || !equivalent_type(result, proof.output) {
             return None;
         }
         let mut unwitnessed = false;
@@ -427,7 +455,7 @@ fn prove_producer<'a>(
             definition: def,
             origin,
             layout: ProducerLayout::Materializer(proof, kind),
-            contextual,
+            closures,
         });
     }
     let proof = EmptyExtension::at(ir, origin)?;
@@ -459,7 +487,7 @@ fn prove_producer<'a>(
         definition: def,
         origin,
         layout: ProducerLayout::Extension(proof),
-        contextual,
+        closures,
     })
 }
 
@@ -517,16 +545,26 @@ fn prove_call(
             return (!symbolic || proof.accepts_layout(source, &node.ty)).then_some(symbolic);
         }
     };
-    let output = structural_table_row(&node.ty)?;
-    (output.tail.is_none_or(|tail| {
+    prove_extension_result(scopes, origin, &node.ty, proof).then(|| !witnessed(&node.ty))
+}
+
+fn prove_extension_result(
+    scopes: &evidence_scope::EvidenceScopes,
+    origin: ExprId,
+    result: &Type,
+    proof: &EmptyExtension<'_>,
+) -> bool {
+    let Some(output) = structural_table_row(result) else {
+        return false;
+    };
+    output.tail.is_none_or(|tail| {
         scopes.row_exclusions(origin, tail).is_some_and(|excluded| {
             output
                 .fields
                 .iter()
                 .all(|(name, _)| excluded.contains(name))
         })
-    }) && proof.covers_result_fields(output, witnessed))
-    .then(|| !witnessed(&node.ty))
+    }) && proof.covers_result_fields(output, |ty| scopes.witnessed_native_operand(origin, ty))
 }
 
 #[cfg(test)]

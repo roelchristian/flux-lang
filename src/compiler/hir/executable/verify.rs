@@ -2072,6 +2072,20 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("predicate factory return source differs"));
                 }
+                let deferred_extension = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.deferred_extension(id))
+                    .flatten();
+                if call.deferred_extension != deferred_extension
+                    || deferred_extension.is_some()
+                        && !matches!(
+                            (target, call.callee),
+                            (Target::Symbol(_), Callee::Direct(_))
+                                | (Target::Builtin(CoreOp::Apply), Callee::Indirect)
+                        )
+                {
+                    return Err(invalid("deferred table extension source differs"));
+                }
                 let empty_table_observer = (self.strict_action_claims
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_table_observer(id))

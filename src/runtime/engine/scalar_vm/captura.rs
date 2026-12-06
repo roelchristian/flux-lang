@@ -28,7 +28,21 @@ pub(super) fn checked_user_callable(
     signature: &Type,
     span: Span,
 ) -> R<(FunctionId, u16)> {
+    checked_user_callable_at(image, program, descriptors, callable, signature, None, span)
+}
+
+fn checked_user_callable_at(
+    image: &Image,
+    program: &HirProgram,
+    descriptors: Option<&crate::hir::CallableDescriptors>,
+    callable: &V,
+    signature: &Type,
+    at: Option<Pc>,
+    span: Span,
+) -> R<(FunctionId, u16)> {
     use super::super::evidence::result_type;
+    use crate::hir::executable::signature_instance_in;
+
     let invalid = || {
         invariant(
             span,
@@ -49,22 +63,28 @@ pub(super) fn checked_user_callable(
     if !Rc::ptr_eq(descriptor, checked)
         || bound >= descriptor.formals.len()
         || if !image.code.functions[function.0 as usize].has_signature_evidence() {
-            !crate::hir::executable::equivalent_type(
-                result_type(&descriptor.declared, bound),
-                signature,
-            )
+            !equivalent_type(result_type(&descriptor.declared, bound), signature)
         } else {
             !image.code.generic_calls()
-                || !crate::hir::executable::signature_instance_in(
+                || !signature_instance_in(
                     Some(program),
                     result_type(&descriptor.declared, bound),
                     signature,
                 )
         }
-        || fun
-            .instance
-            .as_ref()
-            .is_some_and(|actual| !crate::hir::executable::equivalent_type(actual, signature))
+        || fun.instance.as_ref().is_some_and(|actual| {
+            !(equivalent_type(actual, signature)
+                // A factory and its immediate caller can give the same
+                // unfilled column type different names.
+                || at.is_some_and(|at| {
+                    bound == 0
+                        && image.code.deferred_extension_return(at, function).is_some()
+                        && actual.find_map(Type::variable_id).is_some()
+                        && signature.find_map(Type::variable_id).is_some()
+                        && signature_instance_in(Some(program), actual, signature)
+                        && signature_instance_in(Some(program), signature, actual)
+                }))
+        })
     {
         return Err(invalid());
     }
@@ -1332,12 +1352,13 @@ impl Machine<'_> {
         };
         match &fun.code {
             Function::User { .. } => {
-                let (function, bound) = checked_user_callable(
+                let (function, bound) = checked_user_callable_at(
                     self.image,
                     eval.p,
                     eval.callable_descriptors.as_deref(),
                     &callable,
                     &signature,
+                    Some(at),
                     span,
                 )?;
                 self.captured_call(

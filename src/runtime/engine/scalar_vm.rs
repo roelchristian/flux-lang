@@ -16,8 +16,8 @@ use crate::{
         executable::{
             ownership::{self, EntryOwner, Ingress, Region, RegionOwnership, StartupOwner},
             ActionBlock, ActionInstruction, Binding, Callee, Capture, ContextSite,
-            ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg, ReturnSite,
-            TableOperandReturn, TableValueKind, TypeEvidenceKind,
+            DeferredExtensionResult, ExecutableModule, FunctionId, Instruction, Origin, Pc, Reg,
+            ReturnSite, TableOperandReturn, TableValueKind, TypeEvidenceKind,
         },
         CoreOp, Definition, ExecutionIr, ExprId, ExprKind, HirProgram, KernelFamily, Span, Target,
     },
@@ -135,6 +135,7 @@ pub(super) struct Image {
 enum ReturnProducer {
     NativePrefix(ExprId),
     TableOperand(TableOperandReturn),
+    ExtensionClosure(ExprId),
 }
 
 pub(super) struct Images {
@@ -491,10 +492,19 @@ impl Image {
                 let Instruction::Call { site, .. } = located.op else {
                     return None;
                 };
-                let Callee::Direct(target) = code.sites.get(site.0 as usize)?.callee else {
+                let at = Pc(u32::try_from(index).ok()?);
+                let call = code.sites.get(site.0 as usize)?;
+                if let Some(extension) = call.deferred_extension {
+                    let target = owners.body(extension.callee_body)?;
+                    if let Some(DeferredExtensionResult::Closure(body)) =
+                        code.deferred_extension_return(at, target)
+                    {
+                        return Some((target, ReturnProducer::ExtensionClosure(body)));
+                    }
+                }
+                let Callee::Direct(target) = call.callee else {
                     return None;
                 };
-                let at = Pc(u32::try_from(index).ok()?);
                 let producer = code
                     .native_prefix_return(at, target)
                     .map(ReturnProducer::NativePrefix)
@@ -1515,6 +1525,24 @@ impl<'a> Machine<'a> {
                             )
                         })
                     || code
+                        .deferred_extension_return(at, function)
+                        .is_some_and(|proof| match proof {
+                            DeferredExtensionResult::Closure(body) => {
+                                eval.p.callable_descriptor(body).is_some_and(|descriptor| {
+                                    crate::hir::executable::signature_instance_in(
+                                        Some(eval.p),
+                                        &descriptor.declared,
+                                        &returned,
+                                    )
+                                })
+                            }
+                            DeferredExtensionResult::Table(origin) => {
+                                crate::hir::NativeKernelSite::empty_extension_result(
+                                    ir, origin, &returned,
+                                )
+                            }
+                        })
+                    || code
                         .table_materializer_return(at, function)
                         .is_some_and(|origin| {
                             crate::hir::NativeKernelSite::table_materializer_result(
@@ -1586,6 +1614,54 @@ impl<'a> Machine<'a> {
         }
         self.return_instance = Some((self.active.function, at, function, expected));
         Ok(())
+    }
+
+    fn check_extension_closure_return(
+        &self,
+        eval: &Eval<'_>,
+        body: ExprId,
+        value: &V,
+        span: Span,
+    ) -> R<()> {
+        let invalid = || invariant(span, "deferred extension returned a foreign closure");
+        let V::Fun(fun) = value else {
+            return Err(invalid());
+        };
+        let Function::User { env, .. } = &fun.code else {
+            return Err(invalid());
+        };
+        let function = self.image.body(body).ok_or_else(invalid)?;
+        // Finish specialized the result before its lexical frame could be retired.
+        let signature = fun.instance.as_ref().ok_or_else(invalid)?;
+        if captura::checked_user_callable(
+            self.image,
+            eval.p,
+            eval.callable_descriptors.as_deref(),
+            value,
+            signature,
+            span,
+        )? != (function, 0)
+        {
+            return Err(invalid());
+        }
+        self.preflight_inherited_callable(eval, function, value, span)?;
+        // Linked captures must come from this invocation. Root-only and
+        // owned scalar captures have no activation reference to retain.
+        let Some(mut frame) = env.linked_frame().filter(|&frame| frame != 0) else {
+            return Ok(());
+        };
+        for _ in 0..eval.frames.len() {
+            let active = eval.frames.get(frame).ok_or_else(invalid)?;
+            if frame == self.active.env {
+                return Ok(());
+            }
+            frame = active
+                .parent
+                .as_ref()
+                .and_then(LexicalEnv::linked_frame)
+                .ok_or_else(invalid)?;
+        }
+        Err(invalid())
     }
 
     fn check_inherited_evidence(
@@ -3076,6 +3152,10 @@ impl<'a> Machine<'a> {
                                     "table operand producer changed its checked payload",
                                 ));
                             }
+                            value
+                        }
+                        Some(&ReturnProducer::ExtensionClosure(body)) => {
+                            self.check_extension_closure_return(eval, body, &value, span)?;
                             value
                         }
                         None => value,
