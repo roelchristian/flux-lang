@@ -4144,6 +4144,45 @@ fn empty_column_results_preserve_contextual_and_symbolic_schema() {
 }
 
 #[test]
+fn named_empty_column_producers_preserve_contextual_results_and_retained_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/empty-column-producers.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/empty-column-producers.stdout"),
+    );
+}
+
+#[test]
+fn retained_predicate_producers_preserve_bound_values_through_query_demand() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/retained-predicate-producers.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/retained-predicate-producers.stdout"
+        ),
+    );
+}
+
+#[test]
+fn retained_producer_faults_preserve_operand_and_demand_order() {
+    compare_instance_failure(
+        include_str!(
+            "../../../../tests/fixtures/consummatio/empty-column-producer-argument-fault.flx"
+        ),
+        b"before\ntable\napply\n",
+        "division by zero",
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/empty-column-closure-fault.flx"),
+        b"before\ntable\n<function>\napply\n",
+        "extension column length does not match table height",
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/retained-bound-filter-fault.flx"),
+        b"before\nprefix argument\n<function>\n[(note, s) (id, z)]\ndemand\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn retained_query_filters_use_authored_callbacks_at_demand() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/retained-query-filter.flx"),

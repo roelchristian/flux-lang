@@ -4,6 +4,7 @@ mod action;
 mod call_evidence;
 mod constructor_evidence;
 mod empty_extension;
+mod empty_producer;
 mod evidence_scope;
 pub(crate) use constructor_evidence::ConstructorEvidence;
 pub(crate) use evidence_scope::{TypeEvidenceCapture, TypeEvidenceKind};
@@ -748,6 +749,8 @@ pub(crate) struct CallSite {
     pub(crate) evidence: Option<Operation>,
     native_prefix_return: Option<ExprId>,
     empty_extension_return: Option<ExprId>,
+    empty_producer_return: Option<ExprId>,
+    predicate_return: Option<ExprId>,
 }
 
 /// Child destinations are consecutive, even when computing an operand
@@ -1312,17 +1315,20 @@ fn checked_structural_row_signature(
 }
 
 /// A named factory can certify the exclusions on an exactly returned
-/// closure's future table formal. The enclosing activation may witness
-/// only the types in the formals it receives itself.
-fn checked_returned_table_signature<'a>(
+/// callable's future row formal. The enclosing activation may witness only
+/// the types in the formals it receives itself.
+fn checked_returned_row_signature<'a>(
     source: &HirProgram,
     def: &'a Definition,
 ) -> Option<CheckedRowSignature<'a>> {
     let node = source.node(def.body);
-    let ExprKind::Closure { formals, .. } = &node.kind else {
-        return None;
+    let predicate = native_prefix::returned_predicate(source, def.body).is_some();
+    let future_formals = match &node.kind {
+        ExprKind::Closure { formals, .. } => formals.len(),
+        _ if predicate => 1,
+        _ => return None,
     };
-    if def.formals.is_empty() || formals.is_empty() {
+    if def.formals.is_empty() || future_formals == 0 {
         return None;
     }
     let mut remaining = &def.scheme.ty;
@@ -1338,9 +1344,9 @@ fn checked_returned_table_signature<'a>(
     checked_row_scheme(
         &def.scheme.ty,
         Some(&def.scheme),
-        def.formals.len() + formals.len(),
+        def.formals.len() + future_formals,
     )
-    .filter(|checked| !checked.extended_table_tails.is_empty())
+    .filter(|checked| !checked.extended_table_tails.is_empty() || predicate)
 }
 
 fn structural_row_contract(def: &Definition) -> bool {
@@ -1354,7 +1360,7 @@ fn checked_row_contract(
 ) -> bool {
     let ir = ExecutionIr::from_prepared(source);
     structural_row_contract(def)
-        || checked_returned_table_signature(source, def).is_some()
+        || checked_returned_row_signature(source, def).is_some()
         || NativeCallableContract::open_reference(source, def)
         || scopes.is_some_and(|scopes| scopes.checked_native_prefix_return(source, def))
         || super::NativeKernelSite::admit_record_prefix(ir, def).is_some()

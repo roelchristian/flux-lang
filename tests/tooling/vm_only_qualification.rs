@@ -436,6 +436,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/retained-query-filter.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/empty-column-producers.flx"),
+                0,
+                include_str!("../fixtures/consummatio/empty-column-producers.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/retained-predicate-producers.flx"),
+                0,
+                include_str!("../fixtures/consummatio/retained-predicate-producers.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/residual-optional-results.flx"),
                 0,
                 include_str!("../fixtures/consummatio/residual-optional-results.stdout"),
@@ -1102,6 +1112,28 @@ fn vm_only_qualification_retains_empty_column_and_query_fault_order() {
         "vm-only-retained-query-filter",
         include_str!("../fixtures/consummatio/retained-query-filter-fault.flx"),
         b"before\n<function>\n[(note, s) (id, z)]\ndemand\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn vm_only_qualification_retains_producer_operand_and_demand_order() {
+    assert_vm_only_fault(
+        "vm-only-empty-column-producer-argument",
+        include_str!("../fixtures/consummatio/empty-column-producer-argument-fault.flx"),
+        b"before\ntable\napply\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-empty-column-closure",
+        include_str!("../fixtures/consummatio/empty-column-closure-fault.flx"),
+        b"before\ntable\n<function>\napply\n",
+        "extension column length does not match table height",
+    );
+    assert_vm_only_fault(
+        "vm-only-retained-bound-filter",
+        include_str!("../fixtures/consummatio/retained-bound-filter-fault.flx"),
+        b"before\nprefix argument\n<function>\n[(note, s) (id, z)]\ndemand\n",
         "division by zero",
     );
 }

@@ -1,0 +1,18 @@
+<< df
+<< query
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+decide(numerator:z, row:.{id:z, | ~r}):b := = (// numerator (.id row)) 1z
+index(mark:s, value:z):!(z^ioerr) := !^ =>
+    ! print mark
+    value
+broken := #[.{note := "first",id := 1z} .{note := "fault",id := 0z}]
+!^ =>
+    ! print "before"
+    threshold := ^? ! (index "prefix argument" 1z)
+    retained := @ filter (@ &decide threshold)
+    ! print retained
+    typed := @ filter (@ &decide 1z)
+    ! print (df.schema (query.run (@ typed (query.limit 0n (query.from broken)))))
+    ! print "demand"
+    ! print (query.run (query.limit 0n (@ typed (query.from broken))))
+    ! print "after"

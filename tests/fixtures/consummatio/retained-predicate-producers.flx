@@ -1,0 +1,26 @@
+<< df
+<< query
+other:#.{active:b,id:z} := #[]
+live := #[.{note := "first", id := 1z} .{id := 2z, note := "second"}]
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+predicate(threshold:z):.{id:z, | ~r} -> b := \row -> > (.id row) threshold
+choose(threshold:z, row:.{id:z, | ~r}):b := > (.id row) threshold
+from_factory(threshold:z):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ filter (predicate threshold)
+from_partial(threshold:z):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ filter (@ &choose threshold)
+index(mark:s, value:z):!(z^ioerr) := !^ =>
+    ! print mark
+    value
+keep_first(row:.{id:z, | ~r}):b := = (.id row) 1z
+global_predicate(unit:()):.{id:z, | ~r} -> b := &keep_first
+both := (from_factory 1z, from_partial 1z, @ filter (global_predicate ()))
+!^ =>
+    ! print "before"
+    ! print both
+    low := ^? ! (index "factory argument" 0z)
+    high := ^? ! (index "partial argument" 1z)
+    ! print "demand"
+    ! print (query.run (@ (from_factory low) (query.from live)))
+    ! print (query.run (@ (from_partial high) (query.from live)))
+    ! print (df.schema (query.run (@ (from_partial high) (query.from other))))
+    ! print (query.run (@ (@ filter (global_predicate ())) (query.from live)))
+    ! print "after"

@@ -1,0 +1,27 @@
+<< df
+empty:#.{note:s,id:z} := #[]
+other:#.{active:b,id:z} := #[]
+cells(unit:()):[~t] := []
+grow(rows:#.{id:z, | ~r}):#.{id:z,column:~t, | ~r} := df.extend .{column := cells ()} rows
+columns(unit:()):.{first:[~a], second:[~b], third:[~a]} :=
+    .{second := [], third := [], first := []}
+packed(rows:#.{id:z, | ~r}):#.{id:z,first:~a,second:~b,third:~a, | ~r} :=
+    df.extend (columns ()) rows
+defer(rows:#.{id:z, | ~r}):() -> #.{id:z,column:~t, | ~r} :=
+    \unit -> df.extend .{column := []} rows
+saved:#.{note:s,id:z,column:n} := grow empty
+unresolved := grow empty
+aliased := unresolved
+ready:#.{note:s,id:z,first:z,second:?s,third:z} := packed empty
+staged:() -> #.{active:b,id:z,column:?n} := defer other
+!^ =>
+    ! print "before"
+    ! print (df.schema saved)
+    chosen:#.{active:b,id:z,column:?s} := grow other
+    ! print (df.schema chosen)
+    ! print (df.schema aliased, # aliased)
+    ! print (df.schema ready)
+    ! print (df.schema (@ staged ()))
+    last:#.{active:b,id:z,column:z} := @ (defer other) ()
+    ! print (df.schema last)
+    ! print "after"

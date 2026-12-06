@@ -11,7 +11,13 @@ pub(crate) struct NativePrefixSite {
     pub(crate) operation: CoreOp,
     pub(crate) bound: u16,
     pub(crate) width: u16,
-    pub(crate) predicate: Option<ExprId>,
+    pub(crate) predicate: Option<RetainedPredicate>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct RetainedPredicate {
+    pub(crate) body: ExprId,
+    pub(crate) bound: u16,
 }
 
 impl NativePrefixSite {
@@ -52,9 +58,57 @@ pub(super) fn abstract_future_row(ty: &Type) -> bool {
         || matches!(input.query_row(), Some(Type::Var(_)))
 }
 
+pub(super) fn open_predicate(ty: &Type) -> bool {
+    matches!(ty, Type::Fun(input, output)
+        if **output == Type::Prim(Prim::B)
+            && matches!(input.as_ref(), Type::Record(row) if row.tail.is_some()))
+}
+
+pub(super) fn returned_predicate(source: &HirProgram, origin: ExprId) -> Option<ExprId> {
+    let node = source.node(origin);
+    if !open_predicate(&node.ty) {
+        return None;
+    }
+    match &node.kind {
+        ExprKind::Closure { body, formals } if formals.len() == 1 => Some(*body),
+        ExprKind::Reference(Target::Symbol(symbol)) => source
+            .groups
+            .iter()
+            .flatten()
+            .find(|def| {
+                def.symbol == *symbol
+                    && def.formals.len() == 1
+                    && signature_instance_in(Some(source), &def.scheme.ty, &node.ty)
+            })
+            .map(|def| def.body),
+        ExprKind::Block {
+            suspended: false,
+            steps,
+            tail: Some(tail),
+        } if equivalent_type(&node.ty, &source.node(*tail).ty) => {
+            let returned = source.node(*tail);
+            match &returned.kind {
+                ExprKind::Closure { body, formals } if formals.len() == 1 => Some(*body),
+                ExprKind::Reference(Target::Symbol(symbol)) => steps.iter().find_map(|step| {
+                    let Step::Define(def) = step else {
+                        return None;
+                    };
+                    (def.symbol == *symbol
+                        && def.formals.len() == 1
+                        && signature_instance_in(Some(source), &def.scheme.ty, &returned.ty))
+                    .then_some(def.body)
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NativeValue {
     Callable { template: ExprId, bound: u16 },
+    Predicate(RetainedPredicate),
     Aggregate,
 }
 
@@ -63,6 +117,8 @@ pub(super) struct NativePrefixes {
     values: HashMap<ExprId, NativeValue>,
     sites: HashMap<ExprId, NativePrefixSite>,
     predicates: HashSet<ExprId>,
+    predicate_calls: HashMap<ExprId, ExprId>,
+    predicate_values: HashMap<ExprId, ExprId>,
 }
 
 impl NativePrefixes {
@@ -70,46 +126,137 @@ impl NativePrefixes {
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
         scopes: &evidence_scope::EvidenceScopes,
+        definitions: &[&Definition],
         generalized_values: &HashSet<ExprId>,
     ) -> Self {
+        let mut prefixes = Self::default();
+        prefixes.derive_predicate_returns(source, bindings, definitions, generalized_values);
         if !scopes.native_templates().any(|id| {
             matches!(source.node(id).kind, ExprKind::Reference(Target::Builtin(operation))
                 if NativePrefixSite::supports(operation))
         }) {
-            return Self::default();
+            return prefixes;
         }
         let mut planner = Planner {
             source,
             bindings,
             scopes,
             generalized_values,
-            prefixes: Self::default(),
+            prefixes,
             visited: HashSet::new(),
         };
         for id in (0..source.arena.len()).map(ExprId) {
             planner.value(id, 32);
         }
-        planner.prefixes.predicates = planner
-            .prefixes
-            .sites
-            .values()
-            .filter(|site| site.predicate.is_some())
-            .filter_map(|site| match &source.node(site.origin).kind {
-                ExprKind::Call(Target::Builtin(CoreOp::Apply), operands) => {
-                    operands.get(1).copied()
+        let mut predicates = HashSet::new();
+        for site in planner.prefixes.sites.values() {
+            if site.predicate.is_none() {
+                continue;
+            }
+            if let ExprKind::Call(_, operands) = &source.node(site.origin).kind {
+                let [_, operand] = operands.as_slice() else {
+                    continue;
+                };
+                let mut path = Vec::new();
+                if planner.predicate(*operand, 32, &mut path).is_some() {
+                    predicates.extend(path);
                 }
-                _ => None,
-            })
-            .collect();
+            }
+        }
+        planner.prefixes.predicates.extend(predicates);
         planner.prefixes
     }
 
     pub(super) fn retains(&self, origin: ExprId) -> bool {
-        self.values.contains_key(&origin) || self.predicates.contains(&origin)
+        self.values.contains_key(&origin)
+            || self.predicates.contains(&origin)
+            || self.predicate_values.contains_key(&origin)
     }
 
     pub(super) fn site(&self, origin: ExprId) -> Option<NativePrefixSite> {
         self.sites.get(&origin).copied()
+    }
+
+    pub(super) fn predicate_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.predicate_calls.get(&origin).copied()
+    }
+
+    fn derive_predicate_returns(
+        &mut self,
+        source: &HirProgram,
+        bindings: &captura::CapturaBindings,
+        definitions: &[&Definition],
+        generalized_values: &HashSet<ExprId>,
+    ) {
+        let factories: HashMap<_, _> = definitions
+            .iter()
+            .filter_map(|&def| {
+                let body = returned_predicate(source, def.body)?;
+                checked_returned_row_signature(source, def)
+                    .is_some()
+                    .then_some((def.symbol, (def, body)))
+            })
+            .collect();
+        if factories.is_empty() {
+            return;
+        }
+        for (index, node) in source.arena.iter().enumerate() {
+            let ExprKind::Call(Target::Symbol(symbol), args) = &node.kind else {
+                continue;
+            };
+            let origin = ExprId(index);
+            let Some((factory, body)) = factories.get(symbol) else {
+                continue;
+            };
+            if !open_predicate(&node.ty)
+                || generalized_values.contains(&origin)
+                || node.lift_mode.is_some()
+                || node.table_schema.is_some()
+                || args.len() != factory.formals.len()
+            {
+                continue;
+            }
+            let fits = |pattern, instance| signature_instance_in(Some(source), pattern, instance);
+            let signature = node.callee_type.as_ref().unwrap_or(&factory.scheme.ty);
+            if !fits(&factory.scheme.ty, signature) {
+                continue;
+            }
+            let output = args.iter().try_fold(signature, |ty, &argument| {
+                let Type::Fun(input, output) = ty else {
+                    return None;
+                };
+                equivalent_type(input, &source.node(argument).ty).then_some(output.as_ref())
+            });
+            if output.is_some_and(|output| equivalent_type(output, &node.ty)) {
+                self.predicate_calls.insert(origin, *body);
+                self.predicate_values.insert(origin, *body);
+            }
+        }
+        for (index, node) in source.arena.iter().enumerate() {
+            if !open_predicate(&node.ty) {
+                continue;
+            }
+            let origin = ExprId(index);
+            let mut current = origin;
+            for _ in 0..32 {
+                if let Some(&body) = self.predicate_values.get(&current) {
+                    self.predicate_values.insert(origin, body);
+                    break;
+                }
+                let ExprKind::Load(symbol) = source.node(current).kind else {
+                    break;
+                };
+                let Some(value) = bindings.immutable_value(symbol) else {
+                    break;
+                };
+                if generalized_values.contains(&value)
+                    || source.node(current).ty != source.node(value).ty
+                {
+                    break;
+                }
+                current = value;
+            }
+        }
     }
 
     pub(super) fn prefix_template(&self, origin: ExprId) -> Option<ExprId> {
@@ -157,6 +304,90 @@ struct Planner<'a> {
 }
 
 impl Planner<'_> {
+    fn predicate(
+        &self,
+        origin: ExprId,
+        fuel: u8,
+        path: &mut Vec<ExprId>,
+    ) -> Option<RetainedPredicate> {
+        let fuel = fuel.checked_sub(1)?;
+        let source = self.source;
+        let node = source.node(origin);
+        if node.lift_mode.is_some() || node.table_schema.is_some() {
+            return None;
+        }
+        let unbound = |body| RetainedPredicate { body, bound: 0 };
+        let predicate = if let Some(&body) = self.prefixes.predicate_values.get(&origin) {
+            unbound(body)
+        } else {
+            match &node.kind {
+                ExprKind::Reference(Target::Symbol(symbol)) if node.callee_type.is_none() => {
+                    unbound(self.bindings.callable_body(*symbol)?)
+                }
+                ExprKind::Closure { body, .. } => unbound(*body),
+                ExprKind::Load(symbol) => {
+                    let value = self.bindings.immutable_value(*symbol)?;
+                    if self.generalized_values.contains(&value) || source.node(value).ty != node.ty
+                    {
+                        return None;
+                    }
+                    self.predicate(value, fuel, path)?
+                }
+                ExprKind::Call(
+                    Target::Builtin(apply @ (CoreOp::Apply | CoreOp::ApplyTuple)),
+                    args,
+                ) if node.callee_type.is_none() => {
+                    let &[callee, operand] = args.as_slice() else {
+                        return None;
+                    };
+                    let (name, supplied) = match (apply, &source.node(operand).ty) {
+                        (CoreOp::Apply, ty) => ("@", std::slice::from_ref(ty)),
+                        (CoreOp::ApplyTuple, Type::Tuple(types)) if types.len() >= 2 => {
+                            ("@@", types.as_slice())
+                        }
+                        _ => return None,
+                    };
+                    if !matches!(&node.evidence, Some(Operation::Builtin(op)) if op == name) {
+                        return None;
+                    }
+                    let output =
+                        supplied
+                            .iter()
+                            .try_fold(&source.node(callee).ty, |ty, actual| {
+                                let Type::Fun(input, output) = ty else {
+                                    return None;
+                                };
+                                (actual.find_map(Type::variable_id).is_none()
+                                    && equivalent_type(input, actual))
+                                .then_some(output.as_ref())
+                            })?;
+                    if !equivalent_type(output, &node.ty) {
+                        return None;
+                    }
+                    let mut inner = self.predicate(callee, fuel, path)?;
+                    inner.bound = inner
+                        .bound
+                        .checked_add(u16::try_from(supplied.len()).ok()?)?;
+                    inner
+                }
+                _ => return None,
+            }
+        };
+        let descriptor = source.callable_descriptor(predicate.body)?;
+        if descriptor.shape_contract.is_some()
+            || usize::from(predicate.bound) >= descriptor.formals.len()
+            || !signature_instance_in(
+                Some(source),
+                remaining_type(&descriptor.declared, usize::from(predicate.bound))?,
+                &node.ty,
+            )
+        {
+            return None;
+        }
+        path.push(origin);
+        Some(predicate)
+    }
+
     fn value(&mut self, origin: ExprId, remaining: u8) -> Option<NativeValue> {
         let remaining = remaining.checked_sub(1)?;
         if let Some(value) = self.prefixes.values.get(&origin) {
@@ -184,6 +415,13 @@ impl Planner<'_> {
         let source = self.source;
         let node = source.node(origin);
         let fits = |pattern, instance| signature_instance_in(Some(source), pattern, instance);
+        if open_predicate(&node.ty) && !self.generalized_values.contains(&origin) {
+            let mut path = Vec::new();
+            if let Some(predicate) = self.predicate(origin, remaining, &mut path) {
+                self.prefixes.predicates.extend(path);
+                return Some(NativeValue::Predicate(predicate));
+            }
+        }
         match &node.kind {
             ExprKind::Reference(Target::Builtin(operation))
                 if NativePrefixSite::supports(*operation)
@@ -334,21 +572,12 @@ impl Planner<'_> {
                 if !equivalent_type(&checked, actual) {
                     return None;
                 }
-                let body = match source.node(operand).kind {
-                    ExprKind::Reference(Target::Symbol(symbol)) => {
-                        self.bindings.callable_body(symbol)?
-                    }
-                    ExprKind::Closure { body, .. } => body,
-                    _ => return None,
-                };
-                let descriptor = source.callable_descriptor(body)?;
-                if descriptor.formals.len() != 1
-                    || descriptor.shape_contract.is_some()
-                    || !signature_instance_in(Some(source), &descriptor.declared, &checked)
-                {
+                let retained = self.predicate(operand, 32, &mut Vec::new())?;
+                let descriptor = source.callable_descriptor(retained.body)?;
+                if descriptor.formals.len() != usize::from(retained.bound) + 1 {
                     return None;
                 }
-                predicate = Some(body);
+                predicate = Some(retained);
             } else if !self.scopes.witnessed_native_operand(operand, actual) {
                 return None;
             }
@@ -656,9 +885,18 @@ held := make ()
             })
             .unwrap();
         let kept = source.groups.iter().flatten().nth(1).unwrap().body;
-        assert_eq!(site.predicate, Some(kept));
+        assert_eq!(
+            site.predicate,
+            Some(RetainedPredicate {
+                body: kept,
+                bound: 0
+            })
+        );
         image.sites[index].callee = Callee::NativePrefix(NativePrefixSite {
-            predicate: Some(site.template),
+            predicate: Some(RetainedPredicate {
+                body: site.template,
+                bound: 0,
+            }),
             ..site
         });
         assert!(verify::module(ir, &image).is_err());
@@ -669,5 +907,52 @@ held := make ()
         let mut forged = source.clone();
         forged.arena[args[1].0].kind = ExprKind::Reference(Target::Builtin(CoreOp::Not));
         assert!(evidence(&forged).native_prefix_site(site.origin).is_none());
+    }
+
+    #[test]
+    fn query_filter_rechecks_factory_body_and_user_predicate_prefix() {
+        let syntax = crate::parser::parse(
+            r#"<< query
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+keep(cutoff:z, row:.{id:z, | ~r}):b := > (.id row) cutoff
+factory(cutoff:z):.{id:z, | ~r} -> b := \row -> > (.id row) cutoff
+prepare(cutoff:z):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ filter (@ &keep cutoff)
+chosen := factory 2z
+held := prepare 1z
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::complete_startup(ir).expect("verified predicate producers");
+        verify::module(ir, &image).unwrap();
+        let (factory_site, returned) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| Some((index, call.predicate_return?)))
+            .unwrap();
+        let (prefix_site, native, predicate) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match call.callee {
+                Callee::NativePrefix(native) => Some((index, native, native.predicate?)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(predicate.bound, 1);
+        assert_ne!(predicate.body, returned);
+        image.sites[factory_site].predicate_return = Some(predicate.body);
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[factory_site].predicate_return = Some(returned);
+        image.sites[prefix_site].callee = Callee::NativePrefix(NativePrefixSite {
+            predicate: Some(RetainedPredicate {
+                bound: 0,
+                ..predicate
+            }),
+            ..native
+        });
+        assert!(verify::module(ir, &image).is_err());
     }
 }

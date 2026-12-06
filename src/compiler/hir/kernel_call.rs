@@ -199,6 +199,8 @@ pub(crate) enum KernelFamily {
     Leaf,
     /// A passive collection operation with payload types supplied by a callable.
     CollectionTemplate,
+    /// A named table extension whose columns have verified empty producers.
+    EmptyExtension,
     /// Retrieve an existing value with an exact checked payload relation.
     ValueTransport,
     /// Inert, source-checked construction; grants belong to a later force.

@@ -48,6 +48,7 @@ pub(super) struct EvidenceScopes {
     native_templates: HashSet<ExprId>,
     native_prefixes: native_prefix::NativePrefixes,
     empty_extensions: empty_extension::EmptyExtensions,
+    empty_producers: empty_producer::EmptyProducers,
 }
 
 impl EvidenceScopes {
@@ -206,7 +207,7 @@ impl EvidenceScopes {
                     value_schemes.insert(def.body, &def.scheme);
                 }
             } else {
-                let returned = checked_returned_table_signature(source, def);
+                let returned = checked_returned_row_signature(source, def);
                 bind(
                     def.body,
                     &def.scheme.ty,
@@ -407,16 +408,27 @@ impl EvidenceScopes {
             native_templates,
             native_prefixes: Default::default(),
             empty_extensions: Default::default(),
+            empty_producers: Default::default(),
         };
-        result.native_prefixes =
-            native_prefix::NativePrefixes::derive(source, bindings, &result, &generalized_values);
-        result.empty_extensions = empty_extension::EmptyExtensions::derive(
+        result.native_prefixes = native_prefix::NativePrefixes::derive(
+            source,
+            bindings,
+            &result,
+            &definitions,
+            &generalized_values,
+        );
+        let mut empty_producers =
+            empty_producer::EmptyProducerProof::new(source, bindings, &result, &definitions);
+        let empty_extensions = empty_extension::EmptyExtensions::derive(
             source,
             bindings,
             &result,
             &definitions,
             &aliases,
+            &mut empty_producers,
         );
+        result.empty_producers = empty_producers.finish();
+        result.empty_extensions = empty_extensions;
         result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
         Some(result)
@@ -562,6 +574,7 @@ impl EvidenceScopes {
         self.local_values.contains_key(&origin)
             || self.native_prefixes.retains(origin)
             || self.empty_extensions.retains(origin)
+            || self.empty_producers.retains(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
@@ -584,6 +597,10 @@ impl EvidenceScopes {
 
     pub(super) fn empty_extension_return(&self, origin: ExprId) -> Option<ExprId> {
         self.empty_extensions.returned(origin)
+    }
+
+    pub(super) fn empty_producer_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.empty_producers.returned(origin)
     }
 
     pub(super) fn local_native_reference(&self, origin: ExprId) -> bool {
@@ -632,6 +649,10 @@ impl EvidenceScopes {
         def: &Definition,
     ) -> bool {
         self.native_prefixes.checked_return(source, def)
+    }
+
+    pub(super) fn predicate_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.native_prefixes.predicate_return(origin)
     }
 
     /// A reused numeric variable ID gets its authority from its nearest binder.

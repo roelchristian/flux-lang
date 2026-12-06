@@ -13,7 +13,7 @@ use crate::hir::{
     },
     CoreOp, ExprNode,
 };
-use crate::hir_eval::relational::query::retained_filter_predicate;
+use crate::hir_eval::relational::query::{checked_user_predicate, retained_filter_predicate};
 use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin};
 
 /// Resolve the live callable epoch and residual signature, not merely an
@@ -1034,7 +1034,7 @@ impl Machine<'_> {
             }
             _ => return Err(invalid()),
         };
-        if let Some(body) = site.predicate {
+        if let Some(proof) = site.predicate {
             let [V::Fun(predicate)] = &arguments[..] else {
                 return Err(invalid());
             };
@@ -1043,11 +1043,13 @@ impl Machine<'_> {
             };
             let expected = NativePrefixSite::query_filter_predicate(&output).ok_or_else(invalid)?;
             if site.operation != CoreOp::QueryFilter
-                || !eval
-                    .callable_descriptor(body)
-                    .is_some_and(|checked| Rc::ptr_eq(&checked, descriptor))
-                || predicate.bound.is_some()
-                || !signature_instance_in(Some(eval.p), &descriptor.declared, &expected)
+                || descriptor.body != proof.body
+                || predicate
+                    .bound
+                    .as_ref()
+                    .map_or(0, |bound| bound.values.len())
+                    != usize::from(proof.bound)
+                || !checked_user_predicate(eval.p, predicate, &expected)
                 || !matches!(&inputs[..], [actual] if equivalent_type(&expected, actual))
             {
                 return Err(invalid());

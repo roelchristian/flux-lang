@@ -1,7 +1,11 @@
-//! Recheck the physical values of an exact empty-column extension.
-use super::{Type, V};
+//! Recheck empty columns and their table layouts against checked producers.
+use super::{ExprId, HirProgram, Type, V};
 use crate::{
-    hir::{executable::equivalent_type, TableSchema},
+    hir::{
+        executable::{equivalent_type, signature_instance_in},
+        TableSchema,
+    },
+    hir_eval::value::Record,
     types::Row,
 };
 
@@ -27,6 +31,40 @@ fn matches_layout(row: &Row, layout: &TableSchema) -> bool {
         })
 }
 
+fn column_types(row: &Row) -> bool {
+    row.tail.is_none() && row.fields.iter().all(|(_, ty)| matches!(ty, Type::Seq(_)))
+}
+
+fn matches_columns(row: &Row, live_columns: &Record) -> bool {
+    column_types(row)
+        && live_columns.len() == row.fields.len()
+        && row.fields.iter().all(|(label, _)| {
+            matches!(live_columns.field(label), Some(V::Sequence(cells)) if cells.is_empty())
+        })
+}
+
+pub(super) fn matches_producer(ty: &Type, value: &V) -> bool {
+    match (ty, value) {
+        (Type::Seq(_), V::Sequence(cells)) => cells.is_empty(),
+        (Type::Record(row), V::Record(columns)) => matches_columns(row, columns),
+        _ => false,
+    }
+}
+
+pub(super) fn result_instance(program: &HirProgram, origin: ExprId, result: &Type) -> bool {
+    let Some(producer) = program.arena.get(origin.0) else {
+        return false;
+    };
+    let same_carrier = match (&producer.ty, result) {
+        (Type::Seq(_), Type::Seq(_)) => true,
+        (Type::Record(template), Type::Record(actual)) => {
+            column_types(template) && column_types(actual)
+        }
+        _ => false,
+    };
+    same_carrier && signature_instance_in(Some(program), &producer.ty, result)
+}
+
 pub(super) fn matches_operands(inputs: &[&Type], values: &[V]) -> bool {
     let ([Type::Record(columns), source_type], [V::Record(live_columns), V::Table(source)]) =
         (inputs, values)
@@ -34,10 +72,7 @@ pub(super) fn matches_operands(inputs: &[&Type], values: &[V]) -> bool {
         return false;
     };
     // Keep ordinary unequal-height handling in the operation itself.
-    live_columns.len() == columns.fields.len()
-        && columns.fields.iter().all(|(label, _)| {
-            matches!(live_columns.field(label), Some(V::Sequence(cells)) if cells.is_empty())
-        })
+    matches_columns(columns, live_columns)
         && named_table_row(source_type).is_some_and(|row| matches_layout(row, source.schema()))
 }
 
@@ -68,6 +103,23 @@ mod tests {
 
     fn table(entries: &[(&str, Type)], rows: Vec<V>) -> V {
         Table::from_rows(rows.into(), Rc::new(TableSchema::Named(fields(entries))))
+    }
+
+    #[test]
+    fn computed_empty_results_require_their_exact_carrier() {
+        let sequence = Type::Seq(Box::new(Type::Var(1)));
+        let empty = V::Sequence(Vec::new().into());
+        let nonempty = V::Sequence(vec![V::Bool(true)].into());
+        assert!(matches_producer(&sequence, &empty));
+        assert!(!matches_producer(&sequence, &nonempty));
+
+        let packed = record(&[("x", sequence.clone()), ("y", sequence)]);
+        let columns = |other: &str| {
+            V::named_record(vec![(other.into(), empty.clone()), ("x".into(), empty.clone())].into())
+        };
+        assert!(matches_producer(&packed, &columns("y")));
+        assert!(!matches_producer(&packed, &columns("wrong")));
+        assert!(!matches_producer(&packed, &empty));
     }
 
     #[test]
