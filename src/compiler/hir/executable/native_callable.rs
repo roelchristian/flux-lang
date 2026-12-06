@@ -257,10 +257,18 @@ impl NativeCallableContract {
         let Some(spec) = crate::builtins::for_operation(operation) else {
             return false;
         };
+        let residual = has_residual_row(&node.ty);
+        let abstract_prefix = NativePrefixSite::supports(operation)
+            && spec.arity == 2
+            && matches!(&node.ty, Type::Fun(_, rest) if native_prefix::abstract_future_row(rest));
+        let open_signature = if residual {
+            !def.scheme.row_lacks.is_empty()
+        } else {
+            abstract_prefix && def.scheme.row_lacks.is_empty()
+        };
         if (!def.formals.is_empty() && !matches!(operation, CoreOp::TableFrom | CoreOp::Extend))
-            || def.scheme.row_lacks.is_empty()
             || !def.scheme.constraints.is_empty()
-            || !has_residual_row(&node.ty)
+            || !open_signature
             || node.lift_mode.is_some()
             || node.callee_type.is_some()
         {
@@ -285,8 +293,28 @@ impl NativeCallableContract {
         if remaining != &node.ty {
             return false;
         }
+        let arity = def.formals.len() + spec.arity;
+        if !residual {
+            let (formals, _) = formal_type_evidence(&def.scheme.ty, Some(&def.scheme), arity, None);
+            return node
+                .ty
+                .find_map(|part| match part {
+                    Type::Var(id) => (!formals.contains(id)).then_some(()),
+                    _ => part.constructor_variable_id().map(|_| ()),
+                })
+                .is_none()
+                && node.table_schema == source.instance_schema(&node.ty)
+                && Self::admit_reference(
+                    Some(source),
+                    operation,
+                    &node.ty,
+                    node.table_schema.as_deref(),
+                    true,
+                )
+                .is_some_and(Self::admits_template_layout);
+        }
         let rows = ResidualRowEvidence {
-            definition: Some((def, def.formals.len() + spec.arity)),
+            definition: Some((def, arity)),
             lexical: None,
         };
         match Self::reference_contract(
@@ -602,6 +630,25 @@ mod tests {
             assert!(excludes.remove("label"));
             assert!(!NativeCallableContract::open_reference(program, &forged));
         }
+    }
+
+    #[test]
+    fn abstract_native_prefix_requires_a_quantified_incoming_row_type() {
+        let syntax =
+            crate::parser::parse("<< query\nlimit:n -> query[~a] -> query[~a] := &query.limit\n")
+                .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let definition = &program.groups[0][0];
+        assert!(NativeCallableContract::stored_open_reference(
+            program, definition
+        ));
+
+        let mut forged = definition.clone();
+        forged.scheme.vars.clear();
+        assert!(!NativeCallableContract::stored_open_reference(
+            program, &forged
+        ));
     }
 
     #[test]

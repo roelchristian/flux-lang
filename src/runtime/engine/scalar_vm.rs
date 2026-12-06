@@ -127,6 +127,8 @@ pub(super) struct Image {
     ready_entries: ReadyEntries,
     /// Only functions with a callback-free lexical site are stored here.
     contextual_captures: std::collections::HashMap<FunctionId, Box<[u32]>>,
+    /// Verified producers of a pending native value, including tail returns.
+    native_prefix_results: std::collections::HashMap<FunctionId, ExprId>,
 }
 
 pub(super) struct Images {
@@ -272,6 +274,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                 call.callee,
                 Callee::WithEvidence(_)
                     | Callee::Indirect
+                    | Callee::NativePrefix(_)
                     | Callee::Map(_)
                     | Callee::NominalMethod(_)
                     | Callee::NominalStructure(_)
@@ -474,6 +477,22 @@ impl Image {
     fn new(ir: ExecutionIr<'_>, code: ExecutableModule, owners: RegionOwnership) -> Self {
         let mut contextual_captures = std::collections::HashMap::new();
         let mut ready_entries = Vec::new();
+        let native_prefix_results = code
+            .code
+            .iter()
+            .enumerate()
+            .filter_map(|(index, located)| {
+                let Instruction::Call { site, .. } = located.op else {
+                    return None;
+                };
+                let Callee::Direct(target) = code.sites.get(site.0 as usize)?.callee else {
+                    return None;
+                };
+                let at = Pc(u32::try_from(index).ok()?);
+                code.native_prefix_return(at, target)
+                    .map(|template| (target, template))
+            })
+            .collect();
         for index in 0..code.functions.len() {
             let id = FunctionId(index as u32);
             let mut heads = code.capture_heads(id).collect::<Vec<_>>();
@@ -491,6 +510,7 @@ impl Image {
             owners,
             ready_entries: ReadyEntries::from_ordered(ready_entries),
             contextual_captures,
+            native_prefix_results,
         }
     }
 
@@ -1464,10 +1484,24 @@ impl<'a> Machine<'a> {
             }
             let returned = self.image.code.result_type(function).ok_or_else(invalid)?;
             let returned = eval.type_at(&returned, env);
-            if !crate::hir::executable::equivalent_type(&expected, &returned)
-                || expected.find_map(Type::variable_id).is_some()
-                    && !self.image.code.permits_symbolic_return(at, function)
-            {
+            let symbolic = expected.find_map(Type::variable_id).is_some();
+            // An exact pending producer may return an abstract type variable
+            // under another name. Both directions preserve the same known
+            // structure and repeated variables across the return boundary.
+            let same_type = crate::hir::executable::equivalent_type(&expected, &returned)
+                || symbolic
+                    && self.image.code.native_prefix_return(at, function).is_some()
+                    && crate::hir::executable::signature_instance_in(
+                        Some(eval.p),
+                        &expected,
+                        &returned,
+                    )
+                    && crate::hir::executable::signature_instance_in(
+                        Some(eval.p),
+                        &returned,
+                        &expected,
+                    );
+            if !same_type || symbolic && !self.image.code.permits_symbolic_return(at, function) {
                 return Err(invalid());
             }
             Ok(site)
@@ -2667,6 +2701,22 @@ impl<'a> Machine<'a> {
                                 span,
                             )?;
                         }
+                        Callee::NativePrefix(site) => {
+                            scope.builtin = true;
+                            if site.origin != instruction.source {
+                                return Err(invariant(
+                                    span,
+                                    "native prefix lost its checked source",
+                                ));
+                            }
+                            let CallArgs::Binary([callable, argument]) = args else {
+                                return Err(invariant(
+                                    span,
+                                    "invalid verified native prefix operands",
+                                ));
+                            };
+                            self.native_prefix(eval, site, dest, (callable, argument), mark, span)?;
+                        }
                         Callee::Indirect => {
                             scope.builtin = true;
                             let CallArgs::Binary([callable, arg]) = args else {
@@ -2882,6 +2932,26 @@ impl<'a> Machine<'a> {
                         eval.check_shape_return(&mut pending.guard, &value)?;
                         eval.record(Event::VmShapeReturn);
                     }
+                    let value = if let Some(&template) =
+                        self.image.native_prefix_results.get(&self.active.function)
+                    {
+                        let signature = self
+                            .image
+                            .code
+                            .result_type(self.active.function)
+                            .ok_or_else(|| {
+                                invariant(span, "native prefix return lost its checked type")
+                            })?;
+                        captura::checked_native_prefix_result(
+                            eval.p,
+                            value,
+                            template,
+                            eval.type_at(&signature, self.active.env),
+                            span,
+                        )?
+                    } else {
+                        value
+                    };
                     match self.returns.pop() {
                         Return::Ordinary(resume) => {
                             if self.active_is_action() {

@@ -7,8 +7,11 @@ use super::{
 };
 use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
-    executable::{method_signature, AxisReductionSite, CollectionReference, NominalStructureSite},
-    CoreOp,
+    executable::{
+        method_signature, AxisReductionSite, CollectionReference, NativePrefixSite,
+        NominalStructureSite,
+    },
+    CoreOp, ExprNode,
 };
 use crate::hir_eval::value::{function, native_template, CallableOrigin};
 
@@ -75,6 +78,32 @@ fn query_plan_reference(operation: CoreOp, signature: &Type) -> bool {
         })
 }
 
+fn native_template_source(
+    program: &HirProgram,
+    origin: ExprId,
+    operation: CoreOp,
+) -> Option<&ExprNode> {
+    program.arena.get(origin.0).filter(|node| {
+        matches!(node.kind, ExprKind::Reference(Target::Builtin(op)) if op == operation)
+            && node.callee_type.is_none()
+            && node.lift_mode.is_none()
+    })
+}
+
+fn pending_native_template(operation: CoreOp, signature: &Type) -> bool {
+    NativePrefixSite::supports(operation)
+        && crate::builtins::for_operation(operation).is_some_and(|spec| spec.arity == 2)
+        && (!matches!(operation, CoreOp::Take | CoreOp::Drop)
+            || matches!(
+                super::super::evidence::result_type(signature, 2),
+                Type::Table(_)
+            ))
+}
+
+fn signature_with_prefix(prefix: &Type, residual: &Type) -> Type {
+    Type::Fun(Box::new(prefix.clone()), Box::new(residual.clone()))
+}
+
 /// A startup template retains the declared type. A verified read supplies a
 /// concrete instance before native application. An intervening alias can
 /// retain a renamed template with its own checked restrictions.
@@ -84,7 +113,7 @@ pub(super) fn instantiate_native_reference(
     instance: impl FnOnce() -> Option<Type>,
     span: Span,
 ) -> R<V> {
-    use crate::hir::executable::{signature_instance_in, NativeCallableContract};
+    use crate::hir::executable::{equivalent_type, signature_instance_in, NativeCallableContract};
 
     let V::Fun(fun) = &value else {
         return Ok(value);
@@ -93,21 +122,34 @@ pub(super) fn instantiate_native_reference(
         return Ok(value);
     };
     let invalid = || invariant(span, "invalid instance of a native callable template");
-    let residual_template =
-        if let CallableOrigin::NativeTemplate(origin) = fun.origin {
-            if fun.bound.is_some() || !program.arena.get(origin.0).is_some_and(|node| {
-                matches!(node.kind, ExprKind::Reference(Target::Builtin(op)) if op == *operation)
-                    && node.ty == *declared
-                    && node.table_schema == *schema
-                    && node.callee_type.is_none()
-                    && node.lift_mode.is_none()
-            }) {
-                return Err(invalid());
-            }
-            true
-        } else {
-            false
+    let residual_template = if let CallableOrigin::NativeTemplate(origin) = fun.origin {
+        if !native_template_source(program, origin, *operation)
+            .is_some_and(|node| node.ty == *declared && node.table_schema == *schema)
+        {
+            return Err(invalid());
+        }
+        true
+    } else {
+        false
+    };
+    let retained_type = if let Some(bound) = &fun.bound {
+        if !residual_template {
+            return Ok(value);
+        }
+        let [prefix] = bound.types.as_slice() else {
+            return Err(invalid());
         };
+        if !pending_native_template(*operation, declared)
+            || bound.values.len() != 1
+            || prefix.find_map(Type::variable_id).is_some()
+            || fun.instance.is_none()
+        {
+            return Err(invalid());
+        }
+        Some(prefix)
+    } else {
+        None
+    };
     let admissible = |signature: &Type, layout: Option<&crate::hir::TableSchema>, template| {
         let contract = NativeCallableContract::admit_reference(
             Some(program),
@@ -136,8 +178,7 @@ pub(super) fn instantiate_native_reference(
                     ))
             || CollectionReference::admit(program, *operation, signature, layout, None).is_some()
     };
-    if fun.bound.is_some()
-        || declared.find_map(Type::variable_id).is_none()
+    if declared.find_map(Type::variable_id).is_none()
         || !residual_template && !admissible(declared, schema.as_deref(), true)
     {
         return Ok(value);
@@ -155,9 +196,19 @@ pub(super) fn instantiate_native_reference(
     let fits = |pattern: &Type, actual: &Type| {
         signature_instance_in(residual_template.then_some(program), pattern, actual)
     };
+    let whole = retained_type.map(|prefix| signature_with_prefix(prefix, &instance));
+    let checked = whole.as_ref().unwrap_or(&instance);
     let alias_matches = |existing: &Type| {
-        crate::hir::executable::equivalent_type(existing, declared)
-            || crate::hir::executable::equivalent_type(existing, &instance)
+        if let Some(prefix) = retained_type {
+            // The earlier alias must agree with the same retained argument.
+            // Comparing just the remaining arrow can lose a repeated row.
+            return fits(declared, &signature_with_prefix(prefix, existing))
+                && (equivalent_type(existing, &instance)
+                    || existing.find_map(Type::variable_id).is_some()
+                        && fits(existing, &instance));
+        }
+        equivalent_type(existing, declared)
+            || equivalent_type(existing, &instance)
             || existing.find_map(Type::variable_id).is_some()
                 && fits(declared, existing)
                 && fits(existing, &instance)
@@ -166,27 +217,35 @@ pub(super) fn instantiate_native_reference(
         .instance
         .as_ref()
         .is_some_and(|existing| !alias_matches(existing))
-        || !fits(declared, &instance)
+        || !fits(declared, checked)
     {
         return Err(invalid());
     }
     if symbolic {
         return Ok(value);
     }
-    let instance_schema = if schema.is_some() || query_plan_reference(*operation, &instance) {
-        Some(program.instance_schema(&instance).ok_or_else(|| {
+    let instance_schema = if schema.is_some() || query_plan_reference(*operation, checked) {
+        Some(program.instance_schema(checked).ok_or_else(|| {
             invariant(
                 span,
                 "native callable instance lost its verified table schema",
             )
         })?)
     } else if residual_template {
-        program.instance_schema(&instance)
+        program.instance_schema(checked)
     } else {
         None
     };
-    if !admissible(&instance, instance_schema.as_deref(), false) {
+    if !admissible(checked, instance_schema.as_deref(), false) {
         return Err(invalid());
+    }
+    if let Some(signature) = whole {
+        return Ok(V::Fun(Rc::new(crate::hir_eval::value::Fun {
+            code: Function::Core(*operation, signature, instance_schema),
+            bound: fun.bound.clone(),
+            origin: CallableOrigin::None,
+            instance: Some(instance),
+        })));
     }
     Ok(crate::hir_eval::value::function_with_context(
         Function::Core(*operation, instance, instance_schema),
@@ -204,6 +263,48 @@ pub(super) fn checked_native_core_callable(
     span: Span,
 ) -> R<bool> {
     checked_core_callable(program, callable, signature, false, span)
+}
+
+pub(super) fn checked_native_prefix_result(
+    program: &HirProgram,
+    value: V,
+    template: ExprId,
+    signature: Type,
+    span: Span,
+) -> R<V> {
+    let invalid = || invariant(span, "native prefix return lost its verified producer");
+    let V::Fun(fun) = &value else {
+        return Err(invalid());
+    };
+    let Function::Core(operation, declared, _) = &fun.code else {
+        return Err(invalid());
+    };
+    let source = native_template_source(program, template, *operation)
+        .filter(|node| pending_native_template(*operation, &node.ty))
+        .ok_or_else(invalid)?;
+    if !matches!(&signature, Type::Fun(..))
+        || fun
+            .bound
+            .as_ref()
+            .is_none_or(|prefix| prefix.values.len() != 1)
+    {
+        return Err(invalid());
+    }
+    match fun.origin {
+        CallableOrigin::NativeTemplate(origin) if origin == template => {
+            instantiate_native_reference(program, value, || Some(signature), span)
+        }
+        CallableOrigin::None
+            if crate::hir::executable::signature_instance_in(
+                Some(program),
+                &source.ty,
+                declared,
+            ) && !checked_native_core_callable(Some(program), &value, &signature, span)? =>
+        {
+            Ok(value)
+        }
+        _ => Err(invalid()),
+    }
 }
 
 /// Only a complete consumer scheduler can use this proof. Ordinary native
@@ -848,6 +949,81 @@ impl Machine<'_> {
             span,
         )?;
         Ok((NativeFamily::NominalStructure, step))
+    }
+
+    pub(super) fn native_prefix(
+        &mut self,
+        eval: &mut Eval<'_>,
+        site: NativePrefixSite,
+        dest: Reg,
+        (callable, argument): (V, V),
+        mut mark: usize,
+        span: Span,
+    ) -> R<()> {
+        use crate::hir::executable::{equivalent_type, signature_instance_in};
+
+        let invalid = || invariant(span, "invalid verified native callable prefix");
+        let template = native_template_source(eval.p, site.template, site.operation)
+            .filter(|node| pending_native_template(site.operation, &node.ty))
+            .ok_or_else(invalid)?;
+        let source = eval.p.arena.get(site.origin.0).ok_or_else(invalid)?;
+        let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &source.kind else {
+            return Err(invalid());
+        };
+        let [callee, operand] = args.as_slice() else {
+            return Err(invalid());
+        };
+        let env = self.active.env;
+        let signature = eval.type_at(&eval.p.node(*callee).ty, env);
+        let input = eval.type_at(&eval.p.node(*operand).ty, env);
+        let output = eval.type_at(&source.ty, env);
+        let Type::Fun(expected_input, expected_output) = &signature else {
+            return Err(invalid());
+        };
+        let V::Fun(fun) = &callable else {
+            return Err(invalid());
+        };
+        let Function::Core(operation, declared, schema) = &fun.code else {
+            return Err(invalid());
+        };
+        if *operation != site.operation
+            || fun.bound.is_some()
+            || input.find_map(Type::variable_id).is_some()
+            || !equivalent_type(expected_input, &input)
+            || !matches!(&output, Type::Fun(..))
+            || !equivalent_type(expected_output, &output)
+            || !signature_instance_in(Some(eval.p), &template.ty, &signature)
+        {
+            return Err(invalid());
+        }
+        match fun.origin {
+            CallableOrigin::NativeTemplate(origin)
+                if origin == site.template
+                    && *declared == template.ty
+                    && *schema == template.table_schema
+                    && output.find_map(Type::variable_id).is_some()
+                    && fun
+                        .instance
+                        .as_ref()
+                        .is_some_and(|ty| equivalent_type(ty, &signature)) => {}
+            CallableOrigin::None
+                if checked_native_core_callable(Some(eval.p), &callable, &signature, span)? => {}
+            _ => return Err(invalid()),
+        }
+        eval.record(Event::VmIndirectCall);
+        let pending = eval.prepare_apply(
+            callable,
+            CallArgs::unary(argument),
+            Some(CallArgs::unary(input)),
+            Some(output),
+            span,
+            Some(&mut mark),
+        )?;
+        let Evaluation::Value(value @ V::Fun(_)) = pending else {
+            return Err(invalid());
+        };
+        eval.record(Event::VmPartialCall);
+        self.put(dest, value, span)
     }
 
     /// Resolve a live checked callable in a complete action image. The
