@@ -976,7 +976,7 @@ impl<'a> Lower<'a> {
                     return None;
                 };
                 if !(structural_type(&node.ty)
-                    || self.strict_action_claims
+                    || (self.strict_action_claims || self.image.complete_callables)
                         && (constructor_evidence::carrier_template(&node.ty)
                             || structural_value_type_in(&node.ty, true, true)))
                     || items.len() != types.len()

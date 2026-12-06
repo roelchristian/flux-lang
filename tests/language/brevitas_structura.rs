@@ -42,21 +42,9 @@ fn structural_paths_do_not_implicitly_unwrap_or_change_field_types() {
 
 #[test]
 fn bundled_edits_preserve_independent_paths_and_tacit_callback_scopes() {
-    let source = r#"
-original := .{nested := .{a := 1z, b := 2z}, keep := "sibling"}
-replacement := .={nested.a := 3z, nested.b := 4z} original
-edit => .@{nested.a := (+ _ 2z), nested.b := (- 9z _)}
-value_edit := &(.@{nested.a := (+ _ 6z)})
-updated := edit replacement
-!^ =>
-    ! print (.nested.a original, .nested.b original, .keep updated)
-    ! print (.nested.a updated, .nested.b updated)
-    ! print (.nested.a (@ value_edit original))
-"#;
-    assert_eq!(
-        run_source(source).unwrap().stdout,
-        "(1, 2, sibling)\n(5, 5)\n7\n"
-    );
+    let source = include_str!("../fixtures/consummatio/bundled-record-edits.flx");
+    let expected = include_str!("../fixtures/consummatio/bundled-record-edits.stdout");
+    assert_eq!(run_source(source).unwrap().stdout, expected);
 }
 
 #[test]

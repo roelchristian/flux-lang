@@ -1,0 +1,8 @@
+empty : ?z := ?0
+fail(value: z): z := ?! empty
+change => .@{ nested.a := (+ _ 2z), nested.b := fail }
+
+!^ =>
+    ! print "before"
+    ! print (change .{ nested := .{ a := 0z, b := 1z } })
+    ! print "after"

@@ -2947,6 +2947,122 @@ fn row_references_preserve_layout_work_and_nested_updates() {
     );
 }
 
+const NESTED_UPDATES: &str =
+    include_str!("../../../../tests/fixtures/consummatio/nested-open-record-updates.flx");
+
+#[test]
+fn nested_update_callables_preserve_siblings_optional_absence_and_work() {
+    for (source, expected) in [
+        (
+            NESTED_UPDATES,
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/nested-open-record-updates.stdout"
+            )
+            .as_slice(),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/bundled-record-edits.flx"),
+            include_bytes!("../../../../tests/fixtures/consummatio/bundled-record-edits.stdout"),
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/consummatio/nested-optional-record-updates.flx"
+            ),
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/nested-optional-record-updates.stdout"
+            ),
+        ),
+    ] {
+        compare_instances(source, expected);
+    }
+}
+
+#[test]
+fn nested_update_verifier_rechecks_lens_links_and_tuple_bounds() {
+    use super::super::NativeKernelSite;
+
+    let parsed = parser::parse(NESTED_UPDATES).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let mut image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    let lens = image
+        .sites
+        .iter()
+        .find_map(|site| match site.callee {
+            Callee::Native(lens) if lens.operation == CoreOp::RecThen => Some(lens),
+            _ => None,
+        })
+        .unwrap();
+    let ExprKind::Call(_, operands) = &source.node(lens.origin).kind else {
+        unreachable!();
+    };
+    let mut forged = source.clone();
+    let Type::Applied(_, arguments) = &mut forged.arena[operands[1].0].ty else {
+        panic!("composed lens operand");
+    };
+    let Type::Record(root) = &mut arguments[0] else {
+        panic!("open record at the composed lens link");
+    };
+    root.fields[0].0 = "foreign".into();
+    assert!(NativeKernelSite::admit_record_lens(
+        ExecutionIr::from_prepared(&forged),
+        lens.origin,
+        true
+    )
+    .is_none());
+
+    let width = image
+        .code
+        .iter_mut()
+        .find_map(|loc| match &mut loc.op {
+            Instruction::BeginTuple { width }
+                if signature_variables(&source.node(loc.source).ty).len() >= 2 =>
+            {
+                Some(width)
+            }
+            _ => None,
+        })
+        .unwrap();
+    *width -= 1;
+    assert!(verify::module(ir, &image).is_err());
+}
+
+#[test]
+fn failing_nested_update_keeps_the_first_authored_error() {
+    let source =
+        include_str!("../../../../tests/fixtures/consummatio/nested-record-update-failure.flx");
+    let parsed = parser::parse(source).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    for optimize in [false, true] {
+        let run = |backend: ExecutionBackend| {
+            let mut output = Vec::new();
+            let error = backend
+                .during(|| {
+                    prepared.run_with_host_options(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                    )
+                })
+                .unwrap_err();
+            (output, error)
+        };
+        let expected = run(ExecutionBackend::Hir);
+        assert_eq!(expected.0, b"before\n");
+        assert_eq!(expected.1.start, source.find("?! empty").unwrap());
+        assert!(expected.1.message.contains("cannot unwrap ?0"));
+        assert_eq!(run(ExecutionBackend::Vm), expected);
+    }
+}
+
 #[test]
 fn transport_references_preserve_nominal_values_and_work() {
     compare_instances(
