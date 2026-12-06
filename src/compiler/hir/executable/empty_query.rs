@@ -659,9 +659,8 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         .unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();
-        let mut image = ExecutableModule::admit_strict_actions(ir)
-            .unwrap()
-            .expect("verified staged empty Limit");
+        let mut image =
+            lower::actions_with_seeded_choices(ir).expect("verified staged empty Limit");
         let limits: Vec<_> = image
             .sites
             .iter()
@@ -682,12 +681,12 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         assert!(image.sites.iter().any(|call| matches!(call.callee,
             Callee::NativePrefix(site) if site.origin == prefix && site.template == reference
                 && site.operation == CoreOp::QueryLimit && site.bound == 0 && site.width == 1)));
-        verify::module(ir, &image).unwrap();
+        verify::module_with_seeded_choices(ir, &image).unwrap();
         image.sites[call].empty_query_application = Some(EmptyQueryApplication::Limit {
             reference,
             prefix: other_prefix,
         });
-        assert!(verify::module(ir, &image).is_err());
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
     }
 
     #[test]
@@ -702,9 +701,9 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         let syntax = crate::parser::parse(source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();
-        let mut image = ExecutableModule::admit_strict_actions(ir)
-            .unwrap()
-            .expect("verified callback-free empty source");
+        let mut image =
+            lower::actions_with_seeded_choices(ir).expect("verified callback-free empty source");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
         let terminal = image
             .sites
             .iter_mut()
@@ -719,7 +718,7 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
             empty_plan: Some(EmptyQueryPlan { depth: 1, ..plan }),
             ..site
         });
-        assert!(verify::module(ir, &image).is_err());
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
 
         let callback = source.replace(
             "query.run (query.limit 1n (query.from (empty ())))",

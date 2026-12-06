@@ -4218,6 +4218,44 @@ fn selected_table_producers_preserve_extent_and_argument_fault_order() {
 }
 
 #[test]
+fn recovered_table_operands_preserve_result_layout_and_failure_order() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/recovered-table-operands.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/recovered-table-operands.stdout"),
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/recovered-table-handler-fault.flx"),
+        b"before\n([(tag, s) (value, ~t7)], 0)\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn nested_optional_empty_extensions_retain_only_the_witnesses_they_use() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/optional-empty-extension-columns.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/optional-empty-extension-columns.stdout"
+        ),
+    );
+}
+
+#[test]
+fn staged_symbolic_query_limits_preserve_the_prefix_and_count_fault_order() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/staged-symbolic-query-limit.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/staged-symbolic-query-limit.stdout"),
+    );
+    compare_instance_failure(
+        include_str!(
+            "../../../../tests/fixtures/consummatio/staged-symbolic-query-limit-fault.flx"
+        ),
+        b"before\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn symbolic_query_plans_preserve_layouts_through_limits_and_references() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/symbolic-query-plans.flx"),
