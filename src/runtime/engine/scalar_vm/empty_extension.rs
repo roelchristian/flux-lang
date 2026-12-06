@@ -106,6 +106,23 @@ mod tests {
     }
 
     #[test]
+    fn computed_empty_results_require_their_exact_carrier() {
+        let sequence = Type::Seq(Box::new(Type::Var(1)));
+        let empty = V::Sequence(Vec::new().into());
+        let nonempty = V::Sequence(vec![V::Bool(true)].into());
+        assert!(matches_producer(&sequence, &empty));
+        assert!(!matches_producer(&sequence, &nonempty));
+
+        let packed = record(&[("x", sequence.clone()), ("y", sequence)]);
+        let columns = |other: &str| {
+            V::named_record(vec![(other.into(), empty.clone()), ("x".into(), empty.clone())].into())
+        };
+        assert!(matches_producer(&packed, &columns("y")));
+        assert!(!matches_producer(&packed, &columns("wrong")));
+        assert!(!matches_producer(&packed, &empty));
+    }
+
+    #[test]
     fn checks_literal_columns_and_keeps_ordinary_height_diagnostics() {
         let columns = record(&[("x", Type::Seq(Box::new(Type::Var(1))))]);
         let source = Type::Table(Box::new(record(&[

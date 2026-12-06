@@ -908,4 +908,51 @@ held := make ()
         forged.arena[args[1].0].kind = ExprKind::Reference(Target::Builtin(CoreOp::Not));
         assert!(evidence(&forged).native_prefix_site(site.origin).is_none());
     }
+
+    #[test]
+    fn query_filter_rechecks_factory_body_and_user_predicate_prefix() {
+        let syntax = crate::parser::parse(
+            r#"<< query
+filter:(.{id:z, | ~r} -> b) -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.filter
+keep(cutoff:z, row:.{id:z, | ~r}):b := > (.id row) cutoff
+factory(cutoff:z):.{id:z, | ~r} -> b := \row -> > (.id row) cutoff
+prepare(cutoff:z):query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := @ filter (@ &keep cutoff)
+chosen := factory 2z
+held := prepare 1z
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::complete_startup(ir).expect("verified predicate producers");
+        verify::module(ir, &image).unwrap();
+        let (factory_site, returned) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| Some((index, call.predicate_return?)))
+            .unwrap();
+        let (prefix_site, native, predicate) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match call.callee {
+                Callee::NativePrefix(native) => Some((index, native, native.predicate?)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(predicate.bound, 1);
+        assert_ne!(predicate.body, returned);
+        image.sites[factory_site].predicate_return = Some(predicate.body);
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[factory_site].predicate_return = Some(returned);
+        image.sites[prefix_site].callee = Callee::NativePrefix(NativePrefixSite {
+            predicate: Some(RetainedPredicate {
+                bound: 0,
+                ..predicate
+            }),
+            ..native
+        });
+        assert!(verify::module(ir, &image).is_err());
+    }
 }
