@@ -3,7 +3,10 @@
 //! packet on its own return stack instead. Neither path replays a stage.
 pub(in crate::hir_eval) use super::barriers::Demand;
 use super::*;
-use crate::{hir::executable::equivalent_type, types::Prim};
+use crate::{
+    hir::executable::{equivalent_type, EmptyQueryCallbackStage, EmptyQueryPlan},
+    types::Prim,
+};
 use std::num::NonZeroUsize;
 
 use crate::hir::executable::QUERY_DEMAND_PLAN_LIMIT as OWNED_BARRIERS;
@@ -17,11 +20,15 @@ enum Protocol {
     Distinct,
     GenericUnary,
     GenericGraph,
+    EmptyUnary,
 }
 
 impl Protocol {
     fn generic(self) -> bool {
-        matches!(self, Self::GenericUnary | Self::GenericGraph)
+        matches!(
+            self,
+            Self::GenericUnary | Self::GenericGraph | Self::EmptyUnary
+        )
     }
 }
 
@@ -119,20 +126,22 @@ impl Ticket {
         })
     }
 
-    /// A verified empty Source and its Limit stages may retain ordinary
-    /// variables. Recheck the exact callback-free shape before any demand.
+    /// A verified empty Source may retain ordinary variables. Recheck the
+    /// unary plan and its exact zero-row mapper before opening a cursor.
     pub(in crate::hir_eval) fn prepare_empty_plan(
         input: &Rc<Query>,
         row: &Type,
         authored_row: &Type,
         source_span: Span,
-        depth: usize,
+        proof: EmptyQueryPlan,
         program: &crate::hir::HirProgram,
     ) -> Option<Self> {
         use crate::hir::executable::signature_instance_in;
 
+        let depth = proof.depth;
         let extent = NonZeroUsize::new(depth)?;
-        let same_row = |left, right| {
+        let mut callback = proof.callback;
+        let same_row = |left: &Type, right: &Type| {
             signature_instance_in(Some(program), left, right)
                 && signature_instance_in(Some(program), right, left)
         };
@@ -144,13 +153,18 @@ impl Ticket {
         }
         let mut node = input;
         for remaining in (2..=depth).rev() {
-            let Plan::Limit(_, child) = &node.kind else {
-                return None;
+            let child = if callback.is_some_and(|stage| stage.depth == remaining) {
+                checked_empty_mapper(node, callback.take()?, program, same_row)?
+            } else {
+                let Plan::Limit(_, child) = &node.kind else {
+                    return None;
+                };
+                if !same_row(&node.row, &child.row) || !Rc::ptr_eq(node.schema(), child.schema()) {
+                    return None;
+                }
+                child
             };
-            if usize::from(child.depth) != remaining - 1
-                || !same_row(&node.row, &child.row)
-                || !Rc::ptr_eq(node.schema(), child.schema())
-            {
+            if usize::from(child.depth) != remaining - 1 {
                 return None;
             }
             node = child;
@@ -158,7 +172,8 @@ impl Ticket {
         let Plan::Source(table) = &node.kind else {
             return None;
         };
-        (node.span == source_span
+        (callback.is_none()
+            && node.span == source_span
             && Rc::ptr_eq(table.schema(), node.schema())
             && signature_instance_in(Some(program), authored_row, &node.row)
             && table.matches_empty_schema(program, &node.row))
@@ -166,7 +181,7 @@ impl Ticket {
             input: input.clone(),
             owned_extent: Some(extent),
             owned_values: NonZeroUsize::MIN,
-            protocol: Protocol::GenericUnary,
+            protocol: Protocol::EmptyUnary,
         })
     }
 
@@ -212,6 +227,72 @@ impl Ticket {
             _tasks: tasks_memory,
             _values: values_memory,
         })
+    }
+}
+
+fn checked_empty_mapper<'a>(
+    node: &'a Query,
+    stage: EmptyQueryCallbackStage,
+    program: &crate::hir::HirProgram,
+    same_row: impl Fn(&Type, &Type) -> bool,
+) -> Option<&'a Child> {
+    use crate::hir::{
+        executable::{signature_instance_in, EmptyQueryMapper},
+        ExecutionIr, ExprKind, Target,
+    };
+    use crate::hir_eval::value::Function;
+
+    let call = ExecutionIr::from_prepared(program).kernel_call(stage.origin)?;
+    let [callback, _] = call.operands() else {
+        return None;
+    };
+    let (mapper, child) = match (&node.kind, call.operation()) {
+        (Plan::Project(mapper, child), CoreOp::QuerySelect)
+            if schema_matches_row(program, &node.row, node.schema()) =>
+        {
+            (mapper, child)
+        }
+        (Plan::Filter(mapper, child), CoreOp::QueryFilter)
+            if same_row(&node.row, &child.row) && Rc::ptr_eq(node.schema(), child.schema()) =>
+        {
+            (mapper, child)
+        }
+        _ => return None,
+    };
+    let (Type::Fun(input, output), V::Fun(function)) = (&mapper.ty, &mapper.callback) else {
+        return None;
+    };
+    let output_matches = match call.operation() {
+        CoreOp::QuerySelect => same_row(output, &node.row),
+        CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
+        _ => false,
+    };
+    let fits = |declared, actual| signature_instance_in(Some(program), declared, actual);
+    if call.span() != node.span
+        || call.lift().is_some()
+        || !fits(call.result().query_row()?, &node.row)
+        || !fits(&program.node(*callback).ty, &mapper.ty)
+        || !same_row(input, &child.row)
+        || !output_matches
+        || function.bound.is_some()
+    {
+        return None;
+    }
+    match (stage.mapper, &function.code) {
+        (EmptyQueryMapper::User(body), Function::User { descriptor, .. })
+            if descriptor.body == body && checked_user_predicate(program, function, &mapper.ty) =>
+        {
+            Some(child)
+        }
+        (EmptyQueryMapper::Projection(reference), Function::Projection(field, _))
+            if program.arena.get(reference.0).is_some_and(|node| {
+                matches!(&node.kind, ExprKind::Reference(Target::Projection(name)) if name == field)
+                    && fits(&node.ty, &mapper.ty)
+            }) =>
+        {
+            Some(child)
+        }
+        _ => None,
     }
 }
 
@@ -700,7 +781,12 @@ impl Cursor {
                         let V::Table(table) = &left else {
                             return Err(invariant(node.span, "query row stage lost its table"));
                         };
-                        if !schema_matches_row(eval.p, &child.row, table.schema().as_ref()) {
+                        let matching_input = if self.protocol == Protocol::EmptyUnary {
+                            table.matches_empty_schema(eval.p, &child.row)
+                        } else {
+                            schema_matches_row(eval.p, &child.row, table.schema().as_ref())
+                        };
+                        if !matching_input {
                             return Err(invariant(
                                 node.span,
                                 "query row stage received a foreign input schema",
