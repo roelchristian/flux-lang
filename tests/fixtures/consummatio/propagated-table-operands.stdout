@@ -1,0 +1,8 @@
+propagated layouts
+#[{label := ready; value := ?0}]
+#[{label := eager recovery; value := ?0}]
+#[{label := root recovery; value := ?0}]
+([(label, s) (value, ~t23)], 0)
+#[{label := block raised; value := ?0}]
+#[{label := match raised; value := ?0}]
+done

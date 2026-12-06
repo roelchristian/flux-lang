@@ -1352,6 +1352,10 @@ impl<'a> Verify<'a> {
         if ty == Ty::Never
             && !abrupt_aggregate
             && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_))
+            && !((self.strict_action_claims || self.image.complete_callables)
+                && frame.boundaries.last().is_some_and(|&owner| {
+                    table_operand::raises_to_fallible_boundary(self.source, id, owner)
+                }))
         {
             return Err(invalid(
                 "non-returning slot lacks a checked control transfer",

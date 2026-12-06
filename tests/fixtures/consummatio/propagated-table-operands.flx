@@ -1,0 +1,40 @@
+<< df
+issue ::
+    | rejected n
+original(selector:n):[.{label:s,value:?~a}]^issue :=
+    ? (= selector 0n) (^1 [.{label := "ready", value := ?0}]) (^0 (rejected selector))
+relay(selector:n):[.{label:s,value:?~a}]^issue := ^ =>
+    saved := original selector
+    alias := saved
+    rows := ^? alias
+    rows
+make(selector:n):#.{label:s,value:?~a} := #: (^= (relay selector) =>
+    rejected code : ? (= code 2n) [.{value := ?0, label := "eager recovery"}] [.{value := ?0, label := "root recovery"}]
+)
+empty(flag:b):[~a]^issue := ? flag (^1 []) (^0 (rejected 1n))
+columns(flag:b):.{label:[s],value:[~a]}^issue := ^ =>
+    .{value := ^? (empty flag), label := []}
+packed(flag:b):#.{label:s,value:~a} := #: (^= (columns flag) =>
+    rejected _ : .{label := [], value := []}
+)
+terminal(flag:b):[.{label:s,value:?~a}]^issue := ^ =>
+    ? flag (=>
+        code := 1n
+        ^: rejected code
+    ) (?= flag =>
+        1b : ^: rejected 0n
+        _ : ^: rejected 2n
+    )
+raised(flag:b):#.{label:s,value:?~a} := #: (^= (terminal flag) =>
+    rejected code : ? (= code 1n) [.{label := "block raised", value := ?0}] [.{value := ?0, label := "match raised"}]
+)
+eager := make 2n
+!^ =>
+    ! print "propagated layouts"
+    ! print (make 0n)
+    ! print eager
+    ! print (make 7n)
+    ! print (df.schema (packed 1b), # (packed 0b))
+    ! print (raised 1b)
+    ! print (raised 0b)
+    ! print "done"

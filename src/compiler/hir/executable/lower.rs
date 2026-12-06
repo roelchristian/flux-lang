@@ -684,6 +684,10 @@ impl<'a> Lower<'a> {
         if ty == Ty::Never
             && !abrupt_aggregate
             && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_))
+            && !((self.strict_action_claims || self.image.complete_callables)
+                && self.boundaries.last().is_some_and(|&owner| {
+                    table_operand::raises_to_fallible_boundary(self.source, id, owner)
+                }))
         {
             return None;
         }
