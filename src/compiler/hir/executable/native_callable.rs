@@ -91,6 +91,16 @@ impl NativeCallableContract {
             CoreOp::CrossJoin => Some(
                 super::super::kernel_call::tabular_transport::cross_join_signature(&inputs, output),
             ),
+            CoreOp::Concat | CoreOp::Extend | CoreOp::Reverse => Some(
+                super::super::kernel_call::tabular_transport::collection_assembly_signature(
+                    operation, &inputs, output,
+                ),
+            ),
+            CoreOp::TableFrom => Some(
+                super::super::kernel_call::tabular_transport::table_from_signature(
+                    program, &inputs, output,
+                ),
+            ),
             CoreOp::RecThen | CoreOp::RecGet | CoreOp::RecSet | CoreOp::RecPreview => Some(
                 record_transport_signature(program, operation, &inputs, output, template),
             ),
@@ -178,11 +188,21 @@ impl NativeCallableContract {
                 schema.is_some() && layout().as_deref() == schema
             }
             Self::ValueTransport
-                if matches!(operation, CoreOp::TableDescribeInfo | CoreOp::CrossJoin) =>
+                if matches!(
+                    operation,
+                    CoreOp::TableDescribeInfo
+                        | CoreOp::CrossJoin
+                        | CoreOp::Extend
+                        | CoreOp::TableFrom
+                ) =>
             {
                 schema.is_some() && layout().as_deref() == schema
             }
             Self::ValueTransport if operation == CoreOp::TableSchemaInfo => schema.is_none(),
+            Self::ValueTransport if matches!(operation, CoreOp::Concat | CoreOp::Reverse) => {
+                let table = matches!(signature, Type::Fun(input, _) if matches!(input.as_ref(), Type::Table(_)));
+                schema.is_some() == table && layout().as_deref() == schema
+            }
             Self::InertHostAction
                 if matches!(
                     operation,

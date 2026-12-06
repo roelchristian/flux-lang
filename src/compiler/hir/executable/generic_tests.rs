@@ -1253,6 +1253,112 @@ fn first_class_optional_sequences_require_matching_payloads_and_absent_schema() 
 }
 
 #[test]
+fn first_class_collection_assembly_preserves_orders_and_generic_payloads() {
+    compare_instances(
+        r#"
+<< df
+decorate(data:#.{id:~a},labels:[s]):#.{id:~a,label:s} :=
+    @ (@ &df.extend .{label := labels}) data
+reverse_rows:#.{id:z,label:s} -> #.{id:z,label:s} := &rev
+glue:#.{id:z,label:s} -> #.{id:z,label:s} -> #.{id:z,label:s} := &df.concat
+reverse_text:s -> s := &rev
+reverse_seq:[~a] -> [~a] := &rev
+concat_seq := &df.concat
+rows := decorate #[.{id := 1z} .{id := 2z}] ["one" "two"]
+empty:#.{id:s} := #[]
+joined := @@ glue (rows, @ reverse_rows rows)
+!^ =>
+    ! print joined
+    ! print (df.schema (decorate empty []))
+    ! print (@@ concat_seq ([1z], [2z 3z]))
+    ! print (@: reverse_seq [[1z 2z] [3z 4z]])
+    ! print (@ reverse_text "abc")
+"#,
+        b"#[{id := 1; label := one} {id := 2; label := two} {id := 2; label := two} {id := 1; label := one}]\n[(id, s) (label, s)]\n[1 2 3]\n[[2 1] [4 3]]\ncba\n",
+    );
+}
+
+#[test]
+fn first_class_table_constructor_composes_with_extension_concat_and_reverse() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/first-class-table-assembly.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/first-class-table-assembly.stdout"),
+    );
+}
+
+#[test]
+fn first_class_column_constructor_rejects_mismatched_columns_and_layout() {
+    let syntax = parser::parse("make:.{id:[~a]} -> #.{id:~a} := & #:\n").unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let reference = source.node(source.groups[0][0].body);
+    let admit = |signature: &Type, schema: Option<&crate::hir::TableSchema>| {
+        NativeCallableContract::admit_reference(
+            Some(source),
+            CoreOp::TableFrom,
+            signature,
+            schema,
+            true,
+        )
+    };
+    assert_eq!(
+        admit(&reference.ty, reference.table_schema.as_deref()),
+        Some(NativeCallableContract::ValueTransport)
+    );
+    assert!(admit(&reference.ty, None).is_none());
+    let foreign = crate::hir::TableSchema::Positional(vec![Type::Prim(Prim::S)]);
+    assert!(admit(&reference.ty, Some(&foreign)).is_none());
+    let Type::Fun(_, output) = &reference.ty else {
+        panic!("expected column-record callable");
+    };
+    let wrong = Type::Fun(Box::new(Type::Prim(Prim::S)), output.clone());
+    assert!(admit(&wrong, reference.table_schema.as_deref()).is_none());
+}
+
+#[test]
+fn first_class_table_assembly_preserves_length_and_live_layout_faults() {
+    for (expression, expected) in [
+        (
+            "@@ &df.extend (.{label := [\"a\"]}, #[.{id := 1z} .{id := 2z}])",
+            "length",
+        ),
+        (
+            "@@ &df.concat (#[.{a := 1z,b := \"x\"}], #[.{b := \"y\",a := 2z}])",
+            "concatenation requires matching collection kinds and table schemas",
+        ),
+        ("@ & #: .{id := [1z], label := [\"a\" \"b\"]}", "length"),
+    ] {
+        let script = format!("<< df\n!^ =>\n    ! print \"before\"\n    ! print ({expression})\n");
+        let syntax = parser::parse(&script).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let error = backend
+                    .during(|| {
+                        prepared.run_with_host_options(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            RuntimeOptions {
+                                optimize,
+                                ..RuntimeOptions::default()
+                            },
+                        )
+                    })
+                    .unwrap_err();
+                (error, output)
+            };
+            let hir = run(ExecutionBackend::Hir);
+            assert_eq!(hir.1, b"before\n");
+            assert!(hir.0.message.contains(expected), "{}", hir.0);
+            assert_eq!(run(ExecutionBackend::Vm), hir);
+        }
+    }
+}
+
+#[test]
 fn abstract_row_table_sets_preserve_equality_and_live_layout() {
     compare_instances(
         r#"

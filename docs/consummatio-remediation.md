@@ -428,6 +428,14 @@ original operation. Reversal of checked sequences, strings, and tables
 uses the same native kernel in both backends. Table reversal preserves
 the live schema, including for empty tables.
 
+First-class references to the table constructor, `df.extend`,
+concatenation, and reversal use the same type checks as their direct
+calls. Checked callable instances specialize named result layouts before
+startup or runtime application. A shared VM-only fixture composes all
+four operations through a polymorphic column constructor, a retained
+extension prefix, and an empty table. Differential controls preserve
+column-length and live-schema mismatch diagnostics.
+
 ## Constrained scalar arithmetic — D-B02
 
 Strict composed actions own same-type scalar addition, subtraction,
