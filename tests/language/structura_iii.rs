@@ -2,22 +2,13 @@ use super::fixture::{rejects_canonical, Fixture};
 
 #[test]
 fn projection_bundles_evaluate_root_once_and_reuse_checked_paths() {
-    Fixture::canonical(r#"
-project => .[.outer.a .b]
-named := &.[other := .b, item := .outer.a]
-rows := [(.{a := 1z}, 3z) (.{a := 2z}, 4z)]
-values := .[.1.a .2] rows
-mapped := @: .[.1.a .2] rows
-make := ! =>
-    printed := ! print "once"
-    .{outer := .{a := 12z}, b := 14z}
-!^ =>
-    record := ! make
-    ! print (.[.outer.a .b] record, project record)
-    ! print (.[item := .outer.a, other := .b] (! make), @ named record)
-    ! print (values, mapped)
-"#)
-    .accepts("", "once\n((12, 14), (12, 14))\nonce\n({item := 12; other := 14}, {other := 14; item := 12})\n(([1 2], [3 4]), [(1, 3) (2, 4)])\n");
+    Fixture::canonical(include_str!(
+        "../fixtures/consummatio/retained-projection-bundles.flx"
+    ))
+    .accepts(
+        "",
+        include_str!("../fixtures/consummatio/retained-projection-bundles.stdout"),
+    );
 }
 
 #[test]

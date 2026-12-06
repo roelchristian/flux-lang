@@ -2251,10 +2251,7 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
 impl<'a> Lower<'a> {
     fn add_initializer(&mut self, origin: Origin, def: &'a Definition) -> Option<()> {
         if self.decls.len() >= MAX_NODES
-            || !(def.scheme.vars.is_empty() && def.scheme.constraints.is_empty()
-                || self.image.complete_callables && startup::initializer_template(self.source, def))
-            || !def.scheme.row_lacks.is_empty()
-            || def.scheme.ty != self.source.node(def.body).ty
+            || !startup::initializer_signature(self.source, def, self.image.complete_callables)
             || !startup::may_evaluate(
                 ExecutionIr::from_prepared(self.source),
                 origin,

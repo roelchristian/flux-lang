@@ -2790,6 +2790,67 @@ fn keyed_startup_rechecks_lexical_classes_row_exclusions_and_projection_labels()
     assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
 }
 
+const OPEN_KEYED_CALLABLES: &str =
+    include_str!("../../../../tests/fixtures/consummatio/open-keyed-callables.flx");
+
+#[test]
+fn retained_open_record_callables_preserve_layout_effects_and_work() {
+    for (source, expected) in [
+        (
+            OPEN_KEYED_CALLABLES,
+            include_bytes!("../../../../tests/fixtures/consummatio/open-keyed-callables.stdout")
+                .as_slice(),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/open-field-references.flx"),
+            include_bytes!("../../../../tests/fixtures/consummatio/open-field-references.stdout"),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/open-optional-projections.flx"),
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/open-optional-projections.stdout"
+            ),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/retained-projection-bundles.flx"),
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/retained-projection-bundles.stdout"
+            ),
+        ),
+    ] {
+        compare_instances(source, expected);
+    }
+}
+
+#[test]
+fn open_callable_initializer_rejects_unwitnessed_row_exclusions() {
+    let parsed = parser::parse(OPEN_KEYED_CALLABLES).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let image = ExecutableModule::admit_complete_startup(ir)
+        .unwrap()
+        .unwrap();
+    for extra_field in [false, true] {
+        let mut forged = source.clone();
+        let open = forged
+            .groups
+            .iter_mut()
+            .flatten()
+            .find(|def| def.formals.is_empty() && !def.scheme.row_lacks.is_empty())
+            .unwrap();
+        let exclusions = open.scheme.row_lacks.values_mut().next().unwrap();
+        if extra_field {
+            exclusions.insert("missing".into());
+        } else {
+            exclusions.clear();
+        }
+        let changed = open.clone();
+        assert!(!scalar_evidence::open_row_value(&forged, &changed));
+        assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+    }
+}
+
 #[test]
 fn sequence_and_table_window_references_preserve_order_and_work() {
     compare_instances(

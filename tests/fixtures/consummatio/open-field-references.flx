@@ -1,0 +1,5 @@
+get := &.amount
+alias := get
+
+!^ =>
+    ! print (@ alias .{ amount := 4z, note := "left" }, @ get .{ extra := 8z, amount := "right" })

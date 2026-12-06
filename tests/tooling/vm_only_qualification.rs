@@ -7,8 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str =
-    include_str!("../fixtures/consummatio/unowned-optional-path-reference-root.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-tacit-fork-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -149,6 +148,26 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/open-keyed-rows.flx"),
                 0,
                 include_str!("../fixtures/consummatio/open-keyed-rows.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/open-keyed-callables.flx"),
+                0,
+                include_str!("../fixtures/consummatio/open-keyed-callables.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/open-field-references.flx"),
+                0,
+                include_str!("../fixtures/consummatio/open-field-references.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/open-optional-projections.flx"),
+                0,
+                include_str!("../fixtures/consummatio/open-optional-projections.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/retained-projection-bundles.flx"),
+                0,
+                include_str!("../fixtures/consummatio/retained-projection-bundles.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/attached-keyed-pipeline.flx"),

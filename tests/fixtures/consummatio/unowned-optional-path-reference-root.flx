@@ -1,4 +1,0 @@
-!^ =>
-    ! print "before"
-    get := &.customer?.address?.city
-    ! print (# (?! (@ get .{ customer := ?1 .{ address := ?1 .{ city := "ab" } } })))
