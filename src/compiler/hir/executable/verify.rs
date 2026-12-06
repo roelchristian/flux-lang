@@ -877,7 +877,12 @@ impl<'a> Verify<'a> {
                             || (self.strict_action_claims || self.image.complete_callables)
                                 && checked_row_contract(self.source, def))
                         || self.source.shape_contracts(def.symbol).is_some()
-                            && shape_call::shaped_declaration(self.source, origin).is_none()
+                            && shape_call::shaped_declaration(
+                                self.source,
+                                origin,
+                                self.strict_action_claims || self.image.complete_callables,
+                            )
+                            .is_none()
                         || self
                             .source
                             .action_effect_contracts()
@@ -1635,7 +1640,7 @@ impl<'a> Verify<'a> {
                     return Err(invalid("force requires one operand"));
                 };
                 if !matches!(frame.owner.origin, Origin::ActionBody { .. })
-                    || !action_force_type(self.source, id, *operand)
+                    || !action_force_type(self.source, id, *operand, self.strict_action_claims)
                 {
                     return Err(invalid(
                         "force does not own its lexical effect scope or exact payload",
@@ -2497,8 +2502,13 @@ impl<'a> Verify<'a> {
                         match call.callee {
                             Callee::Shaped(site) => {
                                 if !self.image.islands
-                                    || ShapeSite::admit(self.source, id, owner, actual)
-                                        != Some(site)
+                                    || ShapeSite::admit(
+                                        self.source,
+                                        id,
+                                        owner,
+                                        actual,
+                                        self.strict_action_claims || self.image.complete_callables,
+                                    ) != Some(site)
                                 {
                                     return Err(invalid("invalid shaped call descriptor"));
                                 }
@@ -2659,8 +2669,12 @@ impl<'a> Verify<'a> {
                                 || self.image.capture_heads(function).next().is_some()
                                     && lexical_head.is_none()
                                 || descriptor.shape_contract.is_some()
-                                    && shape_call::shaped_declaration(self.source, target.origin)
-                                        .is_none()
+                                    && shape_call::shaped_declaration(
+                                        self.source,
+                                        target.origin,
+                                        self.strict_action_claims || self.image.complete_callables,
+                                    )
+                                    .is_none()
                                 || saturated && target.result != ty
                             {
                                 return Err(invalid("invalid captured body, prefix or result"));

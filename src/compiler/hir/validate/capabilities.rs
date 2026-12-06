@@ -719,7 +719,10 @@ impl<'a> CheckedCapabilities<'a> {
     }
 }
 
-pub(super) fn same_head(a: ConstructorHeadRef<'_>, b: ConstructorHeadRef<'_>) -> bool {
+pub(in crate::compiler::hir) fn same_head(
+    a: ConstructorHeadRef<'_>,
+    b: ConstructorHeadRef<'_>,
+) -> bool {
     use ConstructorHeadRef::*;
     match (a, b) {
         (Result(a), Result(b)) | (ActRes(a), ActRes(b)) => relational_same(a, b),

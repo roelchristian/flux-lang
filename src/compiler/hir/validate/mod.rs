@@ -24,7 +24,7 @@ use crate::{
     Error,
 };
 use crate::{core::operation::Operation, resolve::SymbolId};
-pub(super) use capabilities::{closed_capability, closed_table_equality};
+pub(super) use capabilities::{closed_capability, closed_table_equality, same_head};
 use contextual::uses_contextual_signature;
 pub(super) use contextual::{abstract_contextual_signature, contextual_signature};
 use lexical::validate_lexical_ownership;

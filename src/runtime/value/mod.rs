@@ -58,8 +58,7 @@ pub(in crate::hir_eval) enum V {
     Outcome(Result<Rc<V>, Rc<Failure>>),
     Fun(Rc<Fun>),
     Action(Rc<Action>),
-    /// Same immutable plan storage as an ordinary suspension but cannot be
-    /// forced by `!` until explicitly unwrapped.
+    /// Immutable suspension with its checked Result or Optional carrier.
     ComposedAction(ActionFlavor, Rc<Action>),
 }
 impl V {
