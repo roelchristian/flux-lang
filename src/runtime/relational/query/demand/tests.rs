@@ -481,6 +481,39 @@ fn generic_query_schema_relates_labels_rigidly_without_changing_actual_order() {
 }
 
 #[test]
+fn empty_source_ticket_requires_the_original_empty_callback_free_source() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let row = |id| Type::Tuple(vec![Type::Var(id), Type::Var(id)]);
+    let schema = Rc::new(TableSchema::Positional(vec![Type::Var(1), Type::Var(1)]));
+    let V::Table(table) = Table::from_rows(SharedValues::from([]), schema.clone()) else {
+        unreachable!()
+    };
+    let source = node(&row(2), schema.clone(), Plan::Source(table), 10);
+    let prepare = |plan: &Rc<Query>, span| {
+        Ticket::prepare_empty_source(plan, &row(3), &row(4), span, program)
+    };
+    assert!(prepare(&source, Span::new(10, 11)).is_some());
+    assert!(prepare(&source, Span::new(11, 12)).is_none());
+
+    let filter = node(
+        &row(2),
+        schema.clone(),
+        Plan::Filter(mapper(row(2), Type::Prim(Prim::B)), source),
+        10,
+    );
+    assert!(prepare(&filter, Span::new(10, 11)).is_none());
+
+    let V::Table(nonempty) = Table::from_rows(SharedValues::from([V::Unit]), schema.clone()) else {
+        unreachable!()
+    };
+    let source = node(&row(2), schema, Plan::Source(nonempty), 10);
+    assert!(prepare(&source, Span::new(10, 11)).is_none());
+}
+
+#[test]
 fn shared_join_preflight_visits_each_identity_once_and_reserves_both_stacks() {
     let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
     let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();

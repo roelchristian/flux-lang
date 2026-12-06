@@ -179,3 +179,50 @@ pub(super) fn source_kernel(
         family: super::super::KernelFamily::DeferredConstructor,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_query_run_requires_its_exact_source_and_declines_callback_plans() {
+        let source = r#"<< df
+<< query
+empty(unit:()):#.{id:z,cell:~a} := #[]
+!^ =>
+    ! print "before"
+    ! print (df.schema (query.run (query.from (empty ()))))
+"#;
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir)
+            .unwrap()
+            .expect("verified callback-free empty source");
+        let terminal = image
+            .sites
+            .iter_mut()
+            .find(|call| matches!(call.callee, Callee::Query(site) if site.empty_source.is_some()))
+            .unwrap();
+        let Callee::Query(site) = terminal.callee else {
+            unreachable!("the selected call has a query terminal");
+        };
+        terminal.callee = Callee::Query(QuerySite {
+            empty_source: None,
+            ..site
+        });
+        assert!(verify::module(ir, &image).is_err());
+
+        let callback = source.replace(
+            "query.run (query.from (empty ()))",
+            "query.run (query.select (\\row -> .{key := .id row}) (query.from (empty ())))",
+        );
+        let syntax = crate::parser::parse(&callback).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_strict_actions(prepared.execution_ir())
+                .unwrap()
+                .is_none()
+        );
+    }
+}

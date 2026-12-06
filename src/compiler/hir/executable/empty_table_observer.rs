@@ -136,3 +136,37 @@ pub(super) fn admit_for_operand(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_table_observer_rechecks_its_exact_authored_operation() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+empty(unit:()):#.{id:z,value:~a} := #[]
+!^ =>
+    ! print (@ &df.schema (empty ()))
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = ExecutableModule::admit_strict_actions(ir)
+            .unwrap()
+            .expect("verified first-class empty table observer");
+        let (index, site) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| Some((index, call.empty_table_observer?)))
+            .unwrap();
+        assert_eq!(site.operation, CoreOp::TableSchemaInfo);
+        image.sites[index].empty_table_observer = Some(EmptyTableObserver {
+            operation: CoreOp::Count,
+            ..site
+        });
+        assert!(verify::module(ir, &image).is_err());
+    }
+}
