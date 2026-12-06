@@ -1,0 +1,17 @@
+reordered := .{label := "second", id := 2z}
+
+fail(value:.{label:s,id:z}, divisor:z):.{label:s,id:z} :=
+    =>
+        quotient := :z (/ 1z divisor)
+        value
+choose(flag:b, divisor:z):.{id:z,label:s} :=
+    ?= flag =>
+        1b : fail reordered divisor
+        _ : reordered
+
+!^ =>
+    ! print "before"
+    ! print (choose 0b 0z)
+    ! print "selected"
+    ! print (choose 1b 0z)
+    ! print "after"

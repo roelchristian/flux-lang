@@ -4136,6 +4136,27 @@ fn native_table_saturation_faults_preserve_operand_effects() {
 }
 
 #[test]
+fn control_flow_preserves_record_and_table_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/control-record-layouts.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/control-record-layouts.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/control-table-layouts.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/control-table-layouts.stdout"),
+    );
+}
+
+#[test]
+fn control_flow_preserves_skipped_and_selected_arm_faults() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/control-layout-fault.flx"),
+        b"before\n{label := second; id := 2}\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn empty_table_materializers_preserve_named_and_positional_layouts() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-table-materializers.flx"),

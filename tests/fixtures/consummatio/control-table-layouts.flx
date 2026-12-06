@@ -1,0 +1,49 @@
+<< df
+issue ::
+    | recoverable z
+    | rejected z
+packet ::
+    | packed #.{id:z,label:s}
+canonical := #[.{id := 1z, label := "first"}]
+reordered := #[.{label := "second", id := 2z} .{id := 3z, label := "third"}]
+empty:#.{label:s,id:z} := #[]
+
+load(rows:#.{label:s,id:z}):!(#.{id:z,label:s}^ioerr) := !^ =>
+    ! print "load"
+    rows
+match(flag:b):#.{id:z,label:s} :=
+    ?= flag =>
+        1b : canonical
+        _ : empty
+fail(rows:#.{label:s,id:z}):#.{label:s,id:z} :=
+    =>
+        quotient := :z (/ 1z 0z)
+        rows
+recover(flag:b):(#.{id:z,label:s}, packet) :=
+    attempt:(#.{id:z,label:s}, packet)^issue :=
+        ? flag (^1 (canonical, packed canonical)) (^0 (recoverable 4z))
+    ^= attempt =>
+        recoverable _ : (reordered, packed reordered)
+        rejected _ : (fail empty, packed empty)
+unpack(value:packet):#.{id:z,label:s} :=
+    ?= value =>
+        packed rows : rows
+choose(flag:b, faulty:b):#.{id:z,label:s} :=
+    ? =>
+        faulty : fail reordered
+        flag : canonical
+        _ : reordered
+
+saved := load reordered
+typed_empty := match 0b
+!^ =>
+    ! print "tables"
+    loaded := ^? ! saved
+    ! print (df.schema loaded, .label loaded, .id loaded)
+    ! print (df.schema typed_empty, # typed_empty, df.schema (match 1b))
+    recovered := recover 0b
+    payload := unpack (.2 recovered)
+    ! print (df.schema (.1 recovered), .id (.1 recovered), df.schema (.1 (recover 1b)))
+    ! print (df.schema payload, .label payload)
+    ! print (df.schema (choose 0b 0b), df.schema (choose 1b 0b))
+    ! print "done"

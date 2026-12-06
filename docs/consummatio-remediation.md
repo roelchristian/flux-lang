@@ -553,6 +553,12 @@ aliases. A checked `query.from` over the empty table can be passed to
 `query.run`. The ordinary query cursor still charges for the source
 and the terminal, and returns the same empty table.
 
+Fallible success values, Match and Recover arms, and conditional joins
+can transfer checked records and tables with equivalent named fields
+in different orders. A nominal constructor can carry the same checked
+payload into a typed failure. The VM keeps the selected value's live
+layout across the transfer and evaluates only the authored path.
+
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic
 dense functions use the same signature proof. The verifier checks that

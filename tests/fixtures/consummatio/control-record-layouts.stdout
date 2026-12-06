@@ -1,0 +1,5 @@
+records
+ok {label := second; id := 2}
+({label := second; id := 2}, {id := 1; label := first})
+({label := second; id := 2}, {id := 1; label := first}, second, 2)
+(({label := second; id := 2}, 5), second, 5)
