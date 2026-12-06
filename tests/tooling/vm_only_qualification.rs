@@ -556,6 +556,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-stage-graphs.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/staged-live-symbolic-query.flx"),
+                0,
+                include_str!("../fixtures/consummatio/staged-live-symbolic-query.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-named-flow.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-named-flow.stdout"),
@@ -1379,6 +1384,12 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
     assert_vm_only_fault(
         "vm-only-symbolic-query-graph-select-fault",
         include_str!("../fixtures/consummatio/symbolic-query-graph-select-fault.flx"),
+        b"before\ndemand\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-staged-live-symbolic-query-fault",
+        include_str!("../fixtures/consummatio/staged-live-symbolic-query-fault.flx"),
         b"before\ndemand\n",
         "division by zero",
     );

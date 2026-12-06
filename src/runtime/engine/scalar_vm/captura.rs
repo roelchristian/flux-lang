@@ -367,8 +367,18 @@ fn checked_unbound_native_reference<'a>(
             && schema.is_none()
             && source.table_schema.is_none()
             && source.ty.find_map(Type::variable_id).is_some();
+    let origin_matches = match fun.origin {
+        CallableOrigin::None => true,
+        CallableOrigin::NativeTemplate(origin) => {
+            expected == CoreOp::QueryFilter
+                && origin == reference
+                && source.ty == *declared
+                && source.table_schema == *schema
+        }
+        CallableOrigin::Context(_) => false,
+    };
     (*operation == expected
-        && matches!(fun.origin, CallableOrigin::None)
+        && origin_matches
         && fun.bound.is_none()
         && layout_matches
         && fits(&source.ty, declared)
@@ -498,7 +508,7 @@ fn checked_empty_query_mapper_saturation(
     callable: &V,
     argument: &V,
     signature: &Type,
-) -> Option<()> {
+) -> Option<bool> {
     use crate::hir::executable::signature_instance_in;
 
     let (V::Fun(fun), V::Query(plan), Type::Fun(input, output)) = (callable, argument, signature)
@@ -518,8 +528,18 @@ fn checked_empty_query_mapper_saturation(
     let whole = signature_with_prefix(&bound.types, signature);
     let fits =
         |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    let retained_filter = match fun.origin {
+        CallableOrigin::None => false,
+        CallableOrigin::NativeTemplate(origin)
+            if proof.operation == CoreOp::QueryFilter
+                && origin == proof.reference
+                && retained_filter_predicate(program, fun, signature).is_some() =>
+        {
+            true
+        }
+        _ => return None,
+    };
     (*operation == proof.operation
-        && matches!(fun.origin, CallableOrigin::None)
         && *schema == program.instance_schema(declared)
         && fits(&reference.ty, declared)
         && fits(declared, &whole)
@@ -533,7 +553,7 @@ fn checked_empty_query_mapper_saturation(
         && plan.matches_row(input.query_row()?)
         && proof.admits_signature(mapper_type, input, output)
         && matches_empty_query_mapper(program, proof.mapper, mapper, mapper_type))
-    .then_some(())
+    .then_some(retained_filter)
 }
 
 pub(super) fn checked_native_prefix_result(
@@ -1404,7 +1424,7 @@ impl Machine<'_> {
         eval: &mut Eval<'_>,
         at: Pc,
         dest: Reg,
-        (callable, argument): (V, V),
+        (mut callable, argument): (V, V),
         mut mark: usize,
         span: Span,
     ) -> R<()> {
@@ -1536,12 +1556,20 @@ impl Machine<'_> {
                     }
                 }
                 EmptyQueryApplication::Mapper(proof) => {
-                    checked_empty_query_mapper_saturation(
+                    let retained_filter = checked_empty_query_mapper_saturation(
                         eval.p, proof, &callable, &argument, &signature,
                     )
                     .ok_or_else(|| {
                         invariant(span, "empty query lost its verified mapper prefix")
                     })?;
+                    if retained_filter {
+                        let V::Fun(fun) = &mut callable else {
+                            return Err(invalid());
+                        };
+                        // This checked saturation has its own row witness.
+                        // Other loads of the shared prefix keep their template.
+                        Rc::make_mut(fun).origin = CallableOrigin::None;
+                    }
                 }
                 EmptyQueryApplication::TupleLimit(_) => return Err(invalid()),
             }

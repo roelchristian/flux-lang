@@ -270,8 +270,9 @@ impl EmptyQueries {
                 .or_else(|| {
                     let candidate = staged_mapper::admit(ir, bindings, origin)?;
                     let proof = candidate.application;
-                    if scopes.native_template(proof.reference)
-                        || scopes.native_prefix_site(proof.prefix).is_some()
+                    if scopes.native_prefix_site(proof.prefix).is_some()
+                        || scopes.native_template(proof.reference)
+                            && proof.operation != CoreOp::QueryFilter
                     {
                         return None;
                     }
@@ -383,7 +384,12 @@ impl EmptyQueries {
                             application,
                         } => {
                             let (use_at, callback_source) = if let Some(proof) = application {
-                                result.references.insert(proof.reference, proof.operation);
+                                // A generalized Filter may also supply the
+                                // ordinary retained-prefix path. Keep its
+                                // existing template identity across both uses.
+                                if !scopes.native_template(proof.reference) {
+                                    result.references.insert(proof.reference, proof.operation);
+                                }
                                 result.applications.insert(
                                     proof.prefix,
                                     EmptyQueryApplication::MapperPrefix(proof),
@@ -852,10 +858,7 @@ fn callback_output(
     live_mappers: &mut HashMap<(CoreOp, ExprId), bool>,
 ) -> Option<QueryTableClass> {
     let QueryStageKind::Callback {
-        operation,
-        mapper,
-        application,
-        ..
+        operation, mapper, ..
     } = stage.kind
     else {
         return None;
@@ -872,10 +875,9 @@ fn callback_output(
                 EmptyQueryMapper::User(body) => body,
                 EmptyQueryMapper::Projection(reference) => reference,
             };
-            if application.is_some()
-                || !*live_mappers.entry((operation, owner)).or_insert_with(|| {
-                    absent_filter::checked_live_mapper(source, operation, mapper)
-                })
+            if !*live_mappers
+                .entry((operation, owner))
+                .or_insert_with(|| absent_filter::checked_live_mapper(source, operation, mapper))
             {
                 return None;
             }
