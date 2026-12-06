@@ -408,8 +408,11 @@ combinations of capability constraints still need coverage.
 Strict images also admit whole-value equality under Eq constraints and
 scalar ordering under Ord constraints. Whole equality uses the existing
 metered structural kernel, including for sequences and reordered record
-fields. Ordering requires a checked specialization of the same operand
-type and uses the existing scalar ordering kernel.
+fields. Constrained `=` and `/=` calls retain their original operators and
+dispatch through the shared scalar comparison kernel. Admission requires
+the same checked operand variable and its lexical Eq capability.
+Ordering requires a checked specialization of the same operand type and
+uses the existing scalar ordering kernel.
 
 ## Rigid record-type equivalence — D-B12
 
