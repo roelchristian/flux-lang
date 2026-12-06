@@ -128,6 +128,7 @@ pub(super) fn module_with_literal_rows(
     )
 }
 
+#[cfg(test)]
 pub(super) fn module_with_local_streams(
     ir: ExecutionIr<'_>,
     image: &ExecutableModule,
@@ -2086,13 +2087,16 @@ impl<'a> Verify<'a> {
                     {
                         true
                     }
-                    (Target::Builtin(CoreOp::Fold), Callee::StructuralFold(actual))
-                        if (self.strict_action_claims || self.image.complete_callables)
-                            && StructuralFoldSite::admit(self.source, id, |head| {
-                                frame.info.constructor(head).is_some_and(|entry| {
-                                    entry.entails(crate::types::Class::Foldable)
-                                })
-                            }) == Some(actual) =>
+                    (
+                        Target::Builtin(CoreOp::Fold | CoreOp::Scan),
+                        Callee::StructuralFold(actual),
+                    ) if (self.strict_action_claims || self.image.complete_callables)
+                        && StructuralFoldSite::admit(self.source, id, |head| {
+                            frame
+                                .info
+                                .constructor(head)
+                                .is_some_and(|entry| entry.entails(crate::types::Class::Foldable))
+                        }) == Some(actual) =>
                     {
                         true
                     }
@@ -2199,7 +2203,7 @@ impl<'a> Verify<'a> {
                             | CoreOp::SuffixWindowMap,
                         ),
                         Callee::WindowMap(actual),
-                    ) if self.strict_action_claims
+                    ) if (self.strict_action_claims || self.image.complete_callables)
                         && WindowMapSite::admit(self.source, id) == Some(actual) =>
                     {
                         false

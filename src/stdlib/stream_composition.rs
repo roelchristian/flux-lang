@@ -572,6 +572,7 @@ pub(in crate::hir_eval) enum GraphDemandStep {
 }
 
 pub(in crate::hir_eval) enum FoldSignature {
+    /// A closed source type can be borrowed across the whole demand.
     Source(ExprId),
     Applied {
         ty: Type,

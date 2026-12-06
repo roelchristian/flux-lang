@@ -1,5 +1,5 @@
-//! Resume the two curried callback stages of a checked structural fold.
-use super::super::call_args::CallArgs;
+//! Resume the two curried callback stages of a checked structural reduction.
+use super::super::{call_args::CallArgs, continuatio::SeededPrefix};
 use super::{
     native_demand::{
         retain_native_signature, NativeFamily, NativePending, NativeRequest, NativeStep,
@@ -36,6 +36,7 @@ pub(super) struct FoldPending {
     reducer: V,
     signature: Type,
     source: Source,
+    prefix: Option<SeededPrefix>,
     index: usize,
     stage: Stage,
     span: Span,
@@ -45,7 +46,9 @@ pub(super) struct FoldPending {
 impl FoldPending {
     fn advance(mut self: Box<Self>, eval: &Eval<'_>, accumulator: V) -> R<NativeStep> {
         let Some(item) = self.source.item(self.index) else {
-            return Ok(NativeStep::Done(accumulator));
+            return Ok(NativeStep::Done(
+                self.prefix.map_or(accumulator, SeededPrefix::publish),
+            ));
         };
         let mark = eval.frames.len();
         if matches!(self.source, Source::Single(_)) {
@@ -101,6 +104,9 @@ impl FoldPending {
                     return Err(invariant(self.span, "invalid checked fold element arrow"));
                 };
                 eval.finish_checked_frame_scope(mark, &value, output);
+                if let Some(prefix) = &mut self.prefix {
+                    prefix.append(&value, self.span)?;
+                }
                 self.index += 1;
                 self.advance(eval, value)
             }
@@ -110,36 +116,59 @@ impl FoldPending {
 
 pub(super) fn prepare(
     eval: &mut Eval<'_>,
+    operation: CoreOp,
     (args, types): (CallArgs<V>, CallArgs<Type>),
     output: &Type,
     storage: Option<resources::MemoryReservation>,
     span: Span,
-) -> R<NativeStep> {
-    let invalid = || invariant(span, "invalid verified structural fold");
+) -> R<(NativeFamily, NativeStep)> {
+    let invalid = || invariant(span, "invalid verified structural reduction");
     let [reducer, seed, source]: [V; 3] = args.into_vec().try_into().map_err(|_| invalid())?;
     let [signature, seed_type, source_type]: [Type; 3] =
         types.into_vec().try_into().map_err(|_| invalid())?;
-    let shape = StructuralFoldSite::checked_signature(&signature, &seed_type, &source_type, output)
-        .ok_or_else(invalid)?;
+    let shape = StructuralFoldSite::checked_signature(
+        operation,
+        &signature,
+        &seed_type,
+        &source_type,
+        output,
+    )
+    .ok_or_else(invalid)?;
     eval.tick(span)?;
+    let family = if operation == CoreOp::Scan {
+        NativeFamily::StructuralScan
+    } else {
+        NativeFamily::StructuralFold
+    };
+    let prefix = match (operation, &source) {
+        (CoreOp::Scan, V::Sequence(values)) => {
+            Some(SeededPrefix::admit(values.len(), &seed, span)?)
+        }
+        (CoreOp::Scan, _) => return Err(invalid()),
+        _ => None,
+    };
     let source = match (shape, source) {
         (TraversalShape::Sequence, V::Sequence(values)) if values.is_empty() => {
-            return Ok(NativeStep::Done(seed));
+            return Ok((
+                family,
+                NativeStep::Done(prefix.map_or(seed, SeededPrefix::publish)),
+            ));
         }
         (TraversalShape::Sequence, V::Sequence(values)) => Source::Sequence(values),
         (TraversalShape::Optional | TraversalShape::Result, source) => {
             let Some(item) = traversal::selected(&source, shape, span)? else {
-                return Ok(NativeStep::Done(seed));
+                return Ok((family, NativeStep::Done(seed)));
             };
             Source::Single(item.clone())
         }
         _ => return Err(invalid()),
     };
     let storage = retain_native_signature::<FoldPending>(&signature, storage, span)?;
-    Box::new(FoldPending {
+    let step = Box::new(FoldPending {
         reducer,
         signature,
         source,
+        prefix,
         index: 0,
         stage: Stage::Element {
             mark: eval.frames.len(),
@@ -147,7 +176,8 @@ pub(super) fn prepare(
         span,
         _storage: storage,
     })
-    .advance(eval, seed)
+    .advance(eval, seed)?;
+    Ok((family, step))
 }
 
 impl Machine<'_> {
@@ -160,11 +190,14 @@ impl Machine<'_> {
         mark: usize,
         span: Span,
     ) -> R<()> {
-        let invalid = || invariant(span, "invalid verified structural fold origin");
+        let invalid = || invariant(span, "invalid verified structural reduction origin");
         let node = eval.p.node(site.origin);
-        let ExprKind::Call(Target::Builtin(CoreOp::Fold), operands) = &node.kind else {
+        let ExprKind::Call(Target::Builtin(operation), operands) = &node.kind else {
             return Err(invalid());
         };
+        if *operation != site.operation {
+            return Err(invalid());
+        }
         let inputs = CallArgs::from_exact(
             operands
                 .iter()
@@ -195,14 +228,7 @@ impl Machine<'_> {
             .filter(|owner| owner.resume == self.active.pc && owner.dest == dest)
             .ok_or_else(invalid)?;
         self.scopes.last_mut().ok_or_else(invalid)?.builtin = true;
-        let step = prepare(eval, (args, inputs), &output, None, span)?;
-        self.advance_native(
-            eval,
-            destination,
-            NativeFamily::StructuralFold,
-            step,
-            None,
-            span,
-        )
+        let (family, step) = prepare(eval, *operation, (args, inputs), &output, None, span)?;
+        self.advance_native(eval, destination, family, step, None, span)
     }
 }

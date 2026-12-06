@@ -460,15 +460,15 @@ impl Machine<'_> {
                             Some(_memory),
                             span,
                         ),
-                    CollectionReference::StructuralFold => {
-                        let step = super::structural_fold_demand::prepare(
+                    CollectionReference::StructuralFold(operation) => {
+                        super::structural_fold_demand::prepare(
                             eval,
+                            operation,
                             (CallArgs::Owned(values), CallArgs::Owned(types)),
                             output,
                             Some(_memory),
                             span,
-                        )?;
-                        Ok((NativeFamily::StructuralFold, step))
+                        )
                     }
                     CollectionReference::OrderedTraversal(operation) => {
                         let step = super::ordered_traversal::prepare(

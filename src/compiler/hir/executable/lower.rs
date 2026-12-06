@@ -1262,7 +1262,7 @@ impl<'a> Lower<'a> {
                     {
                         Callee::AxisReduction(AxisReductionSite::admit(self.source, id)?)
                     }
-                    Target::Builtin(op @ (CoreOp::Fold | CoreOp::Scan)) if self.image.islands => {
+                    Target::Builtin(CoreOp::Fold | CoreOp::Scan) if self.image.islands => {
                         let target = |flow: super::captura::CallableFlow| {
                             let function = *self.bodies.get(&flow.body)?;
                             let decl = &self.decls[function.0 as usize];
@@ -1292,9 +1292,7 @@ impl<'a> Lower<'a> {
                         });
                         match seeded {
                             Some(plan) => Callee::Seeded(plan),
-                            None if *op == CoreOp::Fold
-                                && (self.strict_action_claims || self.image.complete_callables) =>
-                            {
+                            None if self.strict_action_claims || self.image.complete_callables => {
                                 Callee::StructuralFold(StructuralFoldSite::admit(
                                     self.source,
                                     id,
@@ -1464,7 +1462,7 @@ impl<'a> Lower<'a> {
                         | CoreOp::SequenceBlockMap
                         | CoreOp::PrefixWindowMap
                         | CoreOp::SuffixWindowMap,
-                    ) if self.strict_action_claims => {
+                    ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::WindowMap(WindowMapSite::admit(self.source, id)?)
                     }
                     Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade)
@@ -2309,7 +2307,8 @@ impl<'a> Lower<'a> {
                     && (PartialContextSite::admit(self.source, body).is_some()
                         || SequenceApplicativeSite::admit(self.source, body).is_some()
                         || DictionarySite::admit(self.source, body).is_some())
-                || self.strict_action_claims && WindowMapSite::admit(self.source, body).is_some()
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && WindowMapSite::admit(self.source, body).is_some()
                 || self.image.generic_calls() && SeqBindSite::admit(self.source, body).is_some()
                 || self.image.generic_calls()
                     && JoinSite::supports(

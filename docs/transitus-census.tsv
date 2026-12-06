@@ -87,6 +87,7 @@ policy	lexical-call-evidence	mixed	For a saturated checked named call with a clo
 policy	polymorphic-instance	mixed	Images with independently verified complete callable coverage admit source-quantified ordinary type variables in nested closed carriers and callables, including tables whose row substitutions are checked structural types. Separately checked inherited entries name exact enclosing source binders; only the actual retained parent chain may supply them, and prepared instances must agree with captured witnesses. Caller/result templates resolve in their own lexical frames and repeated variables retain one substitution. Earlier body islands retain compact primitive evidence; open rows, arbitrary constructor heads, nominal/contextual callback bridges and unsupported operations are not enrolled by this representation.	src/runtime/engine/scalar_vm.rs	fn prepare_return_instance(
 policy	functor-evidence	mixed	Contextual calls and references require the rederived Functor, Applicative, Monad or traversal grant for each lexical constructor binder. Matching preserves the concrete head, fixed error and payload types. Native collections and traversal resume checked callbacks on the VM. Action, ActOpt and ActRes form owned plans and enforce the checked force and authority rules. Authored methods transfer to their verified callable bodies.	src/compiler/hir/executable/constructor_evidence.rs	pub(super) fn definition(
 policy	seeded-edge	vm-owned	A verified seed/scan callback return uses the same order as ordinary and force returns and resumes only its own suspended stage. No reference callback execution is allowed on this edge.	src/runtime/engine/scalar_vm.rs	Return::Seeded(resume)
+policy	structural-reduction	mixed	Complete images verify accumulator-first folds and seeded sequence scans, including stored reducers. Scans reserve backing for the full prefix before calling the reducer. Lexical Foldable evidence directs nominal sources to their authored method.	src/runtime/engine/scalar_vm/structural_fold_demand.rs	fn structural_fold_call(
 policy	actio-context	mixed	Only independently verified lexical producers and closed unary callbacks over contextual pure/map/bind in a complete action image. Guarded read/console leaves support that cohort, not general ordinary images.	src/compiler/hir/executable/action.rs	impl ContextSite {
 policy	actio-context-edge	vm-owned	A parked native cursor owns one callback or block return on Reditus' existing ordered stack; only its exact caller and authored destination may resume it.	src/runtime/engine/scalar_vm/context_action.rs	fn return_context(
 policy	actio-context-leaf	mixed	The admitted whole contextual image owns sequencing; the exact callback-free file-read and console leaves receive current authority, effects and cancellation from the existing native adapter.	src/runtime/engine/execution.rs	fn execute_context_leaf(
@@ -324,7 +325,8 @@ image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
-image.Callee	vm-calls	Direct Indirect NominalMethod NominalStructure StructuralFold
+image.Callee	vm-calls	Direct Indirect NominalMethod NominalStructure
+image.Callee	structural-reduction	StructuralFold
 image.Callee	ordered-carrier	OrderedTraversal
 image.Callee	functor-evidence	WitnessedContext
 image.Callee	captura-flow	CapturedIndirect CapturedChoice
@@ -361,7 +363,7 @@ native_callable.NativeCallableContract	action-applicatives-owned	InertContext
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	deferred-reference	DeferredConstructor
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold DataFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan SequenceReduce Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension NominalStructure StructuralFold OrderedCarrier OrderedTraversal
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold DataFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan SequenceReduce Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension NominalStructure StructuralFold StructuralScan OrderedCarrier OrderedTraversal
 native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream DataFold Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter SequenceReduction Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pivot ContextTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension NominalStructure StructuralFold OrderedCarrier OrderedRecord
 sequence_reduction.ReductionOutput	sequence-reduction-owned	Last Prefix
 dyadic_demand.DyadicStage	native-demand-edge	Prefix Item

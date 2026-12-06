@@ -141,7 +141,7 @@ fn dynamic_seeded_verifier_rejects_missing_reordered_or_crossed_stage_owners() {
 }
 
 #[test]
-fn dynamic_seeded_declines_third_producer_and_ambiguous_residual() {
+fn dynamic_seeded_uses_generic_demand_for_unpaired_reducers() {
     let ambiguous = r#"advance(acc:z):z -> z :=
     ? (= acc 9z) (\item -> + acc item) (\item -> - acc item)
 
@@ -180,6 +180,19 @@ select_path(forward:b):z -> z -> z := ? forward &advance (? forward &retreat &th
                 })
                 .is_none());
         }
-        assert!(lower::actions_with_seeded_choices(ir).is_none());
+        let image = lower::actions_with_seeded_choices(ir).expect("owned generic demand");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        assert_eq!(
+            image
+                .sites
+                .iter()
+                .filter(|call| matches!(call.callee, Callee::StructuralFold(_)))
+                .count(),
+            2
+        );
+        assert!(!image
+            .sites
+            .iter()
+            .any(|call| matches!(call.callee, Callee::Seeded(_))));
     }
 }

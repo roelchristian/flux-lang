@@ -280,6 +280,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/polymorphic-structures.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/structural-scan.flx"),
+                0,
+                "([9 10 12 15], [9 10 12 15])\n([2], [2])\n",
+            ),
+            (
                 include_str!("../fixtures/consummatio/ordered-authored.flx"),
                 0,
                 include_str!("../fixtures/consummatio/ordered-authored.stdout"),
@@ -617,6 +622,41 @@ fn vm_only_qualification_owns_imported_ordered_carriers() {
                 "{output:?}"
             );
             assert_eq!(output.stdout, case.stdout.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn vm_only_qualification_owns_imported_aggregation() {
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let examples: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../examples/manifest.json")).unwrap();
+    for entry in [
+        "examples/modules/abstractiones/aggregation-demo.flx",
+        "examples/modules/abstractiones/grouping-demo.flx",
+        "examples/modules/abstractiones/mergeable-demo.flx",
+        "examples/modules/abstractiones/running-demo.flx",
+        "examples/modules/algebra/monoid-demo.flx",
+        "examples/modules/algebra/ring-demo.flx",
+    ] {
+        let expected = examples
+            .iter()
+            .find(|example| example["entry"] == entry)
+            .and_then(|example| example["stdout"].as_str())
+            .unwrap();
+        for generic in [false, true] {
+            let mut command = flux();
+            configure_execution(&mut command, generic, &[]);
+            let output = command
+                .current_dir(repository)
+                .args(["--backend", "vm", entry])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{entry}: {output:?}"
+            );
+            assert_eq!(output.stdout, expected.as_bytes(), "{entry}");
         }
     }
 }

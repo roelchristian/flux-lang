@@ -1275,9 +1275,13 @@ impl NativeKernelSite {
             })
     }
 
-    /// Table -> Seq of the exact same closed row. This does not extend
-    /// generic native register compatibility to arbitrary sequences of records.
-    pub(crate) fn admit_composed_rows(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+    /// Materialize the checked table into a sequence of its existing row
+    /// type. Complete images can hold the row through lexical type evidence.
+    pub(crate) fn admit_composed_rows(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        complete: bool,
+    ) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
         let [operand] = call.operands() else {
             return None;
@@ -1290,10 +1294,11 @@ impl NativeKernelSite {
         let contract = spec.execution_contract(&[input], call.result(), None);
         (call.operation() == CoreOp::Rows
             && before == after
-            && native_whole_type(input)
+            && (native_whole_type(input) || complete && crate::types::admissible_owned_type(input))
             && call.result() == &call.source.ty
             && call.lift().is_none()
             && call.schema().is_none()
+            && call.source.callee_type.is_none()
             && spec.arity == 1
             && contract.effect == crate::builtins::Effect::Pure
             && contract.callbacks == crate::core::semantics::CallbackBehavior::NoCallbacks
