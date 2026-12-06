@@ -1,0 +1,10 @@
+before
+count
+(Source, 3, 1)
+([(label, s) (id, z) (value, ?~t4)], 0)
+#[{label := third; id := 3; value := ?0} {label := second; id := 2; value := ?0}]
+#[{label := third; id := 3; value := ?0}]
+#[{next := 4; marked := 0b} {next := 3; marked := 0b}]
+(Filter <- Project <- Filter <- Source, 2, 56)
+#[{next := 4; marked := 0b} {next := 3; marked := 0b}]
+after

@@ -1,0 +1,18 @@
+<< df
+<< query
+make(unit:()):#.{id:z,ghost:?~a,label:s} :=
+    #[.{ghost := ?0,id := 1z,label := "one"}
+      .{label := "hazard",id := 0z,ghost := ?0}
+      .{label := "later",id := 2z,ghost := ?0}]
+pick(row:.{ghost:?~a,label:s,id:z}):.{name:s,metric:z} :=
+    .{metric := // 1z (.id row),name := .label row}
+reject(row:.{name:s,metric:z}):b := 0b
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    selected := query.select &pick source
+    suppressed := query.filter &reject selected
+    final := query.limit 0n suppressed
+    ! print "demand"
+    ! print (query.run final)
+    ! print "after"

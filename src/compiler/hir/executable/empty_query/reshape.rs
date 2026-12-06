@@ -61,11 +61,11 @@ pub(super) fn stage(
         || scopes.verified_table_layout(result_expr) == Some(TableValueKind::Empty)
         || literal_empty_table(ir, result_expr)
     {
-        ReshapeOutput::Empty
+        QueryTableClass::Empty
     } else if literal_absent_table(ir, bindings, scopes, result_expr, closed) {
-        ReshapeOutput::AbsentOptionals
+        QueryTableClass::AbsentOptionals
     } else if closed[body.0] && closed_type(result) {
-        ReshapeOutput::Closed
+        QueryTableClass::Closed
     } else {
         return None;
     };
@@ -248,22 +248,20 @@ absent(rows:#.{id:z,cell:~a}):#.{item:?~a,id:z} := #[.{id := 2z, item := ?0}]
             panic!("expected empty, closed, and absent-Optional return links");
         };
         let (empty, live, absent) = (*empty, *live, *absent);
-        assert_eq!(
-            empty.source,
-            EmptyQueryCallbackSource::Reshape(ReshapeOutput::Empty)
-        );
-        assert_eq!(
-            live.source,
-            EmptyQueryCallbackSource::Reshape(ReshapeOutput::Closed)
-        );
-        assert_eq!(
-            absent.source,
-            EmptyQueryCallbackSource::Reshape(ReshapeOutput::AbsentOptionals)
-        );
-        image.empty_query_callbacks[2].source = empty.source;
+        for stage in [empty, live, absent] {
+            assert_eq!(stage.source, EmptyQueryCallbackSource::Reshape);
+            assert_eq!(stage.input_class, QueryTableClass::Empty);
+        }
+        assert_eq!(empty.output_class, QueryTableClass::Empty);
+        assert_eq!(live.output_class, QueryTableClass::Closed);
+        assert_eq!(absent.output_class, QueryTableClass::AbsentOptionals);
+        image.empty_query_callbacks[0].input_class = QueryTableClass::Closed;
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        image.empty_query_callbacks[0] = empty;
+        image.empty_query_callbacks[2].output_class = QueryTableClass::Empty;
         assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         image.empty_query_callbacks[2] = absent;
-        image.empty_query_callbacks[1].source = empty.source;
+        image.empty_query_callbacks[1].output_class = QueryTableClass::Empty;
         assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         image.empty_query_callbacks[1] = live;
         image.empty_query_callbacks[0].mapper = live.mapper;

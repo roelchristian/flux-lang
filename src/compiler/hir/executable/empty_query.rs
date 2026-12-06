@@ -1,8 +1,12 @@
 //! Exact unary source plans over certified symbolic tables.
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    num::NonZeroUsize,
+};
 
 mod absent_filter;
+mod limit_extent;
 mod reshape;
 mod staged_mapper;
 mod tuple_limit;
@@ -15,59 +19,9 @@ pub(crate) struct EmptyQueryPlan {
     pub(crate) source_kind: TableValueKind,
     pub(crate) depth: usize,
     pub(crate) last_callback: Option<ExprId>,
-}
-
-impl EmptyQueryPlan {
-    pub(crate) fn supports_terminal(
-        self,
-        source: &HirProgram,
-        operation: CoreOp,
-        indirect: bool,
-        link: impl Fn(ExprId) -> Option<EmptyQueryCallbackStage>,
-    ) -> bool {
-        if !matches!(operation, CoreOp::QueryMaterialize | CoreOp::QueryProfile) {
-            return false;
-        }
-        let stage = match self.last_callback {
-            Some(origin) => {
-                let Some(stage) = link(origin).filter(|stage| stage.origin == origin) else {
-                    return false;
-                };
-                Some(stage)
-            }
-            None => None,
-        };
-        let direct_run = !indirect && operation == CoreOp::QueryMaterialize;
-        match self.source_kind {
-            TableValueKind::Empty => match stage.map(|stage| stage.source) {
-                None
-                | Some(
-                    EmptyQueryCallbackSource::Direct
-                    | EmptyQueryCallbackSource::Staged { .. }
-                    | EmptyQueryCallbackSource::Reshape(ReshapeOutput::Empty | ReshapeOutput::Closed),
-                ) => true,
-                Some(EmptyQueryCallbackSource::Reshape(ReshapeOutput::AbsentOptionals)) => {
-                    direct_run
-                }
-            },
-            TableValueKind::AbsentOptionals => {
-                let Some(stage) = stage.filter(|stage| {
-                    stage.source == EmptyQueryCallbackSource::Direct
-                        && stage.previous.is_none()
-                        && stage.depth == 2
-                        && self.depth == 2
-                }) else {
-                    return false;
-                };
-                let ir = ExecutionIr::from_prepared(source);
-                ir.kernel_call(stage.origin).is_some_and(|call| {
-                    call.source_operation_matches(ir)
-                        && (call.operation() == CoreOp::QueryFilter
-                            || direct_run && call.operation() == CoreOp::QuerySelect)
-                })
-            }
-        }
-    }
+    pub(crate) output_class: QueryTableClass,
+    /// The first class-changing zero Limit after the last callback.
+    pub(crate) zero_limit_depth: Option<NonZeroUsize>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,20 +31,63 @@ pub(crate) struct EmptyQueryCallbackStage {
     pub(crate) mapper: EmptyQueryMapper,
     pub(crate) source: EmptyQueryCallbackSource,
     pub(crate) previous: Option<ExprId>,
+    pub(crate) input_class: QueryTableClass,
+    pub(crate) output_class: QueryTableClass,
+    pub(crate) zero_limit_depth: Option<NonZeroUsize>,
+}
+
+impl EmptyQueryCallbackStage {
+    fn new(
+        origin: ExprId,
+        mapper: EmptyQueryMapper,
+        source: EmptyQueryCallbackSource,
+        input: EmptyQueryPlan,
+        output: EmptyQueryPlan,
+    ) -> Self {
+        Self {
+            origin,
+            depth: output.depth,
+            mapper,
+            source,
+            previous: input.last_callback,
+            input_class: input.output_class,
+            output_class: output.output_class,
+            zero_limit_depth: input.zero_limit_depth,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EmptyQueryCallbackSource {
     Direct,
     Staged { prefix: ExprId, reference: ExprId },
-    Reshape(ReshapeOutput),
+    Reshape,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ReshapeOutput {
+pub(crate) enum QueryTableClass {
     Empty,
     AbsentOptionals,
     Closed,
+}
+
+impl From<TableValueKind> for QueryTableClass {
+    fn from(kind: TableValueKind) -> Self {
+        match kind {
+            TableValueKind::Empty => Self::Empty,
+            TableValueKind::AbsentOptionals => Self::AbsentOptionals,
+        }
+    }
+}
+
+impl QueryTableClass {
+    pub(crate) fn table_kind(self) -> Option<TableValueKind> {
+        match self {
+            Self::Empty => Some(TableValueKind::Empty),
+            Self::AbsentOptionals => Some(TableValueKind::AbsentOptionals),
+            Self::Closed => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,7 +98,10 @@ pub(crate) enum EmptyQueryMapper {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EmptyQueryApplication {
-    Source(ExprId),
+    Source {
+        reference: ExprId,
+        table_kind: TableValueKind,
+    },
     Terminal {
         reference: ExprId,
         operation: CoreOp,
@@ -119,7 +119,7 @@ pub(crate) enum EmptyQueryApplication {
 impl EmptyQueryApplication {
     pub(crate) fn reference(self) -> (ExprId, CoreOp) {
         match self {
-            Self::Source(reference) => (reference, CoreOp::QueryFrom),
+            Self::Source { reference, .. } => (reference, CoreOp::QueryFrom),
             Self::Terminal {
                 reference,
                 operation,
@@ -151,7 +151,7 @@ enum QueryStageKind {
     Reshape {
         body: ExprId,
         reference: ExprId,
-        output: ReshapeOutput,
+        output: QueryTableClass,
     },
 }
 
@@ -203,18 +203,22 @@ impl EmptyQueries {
                     let Some(checked) = source_reference(source, bindings, origin) else {
                         continue;
                     };
-                    if verified_table(checked.operand) != Some(TableValueKind::Empty) {
+                    let Some(kind) = verified_table(checked.operand) else {
                         continue;
-                    }
-                    (Some(checked.reference), TableValueKind::Empty)
+                    };
+                    (Some(checked.reference), kind)
                 }
                 _ => continue,
             };
             if let Some(reference) = reference {
                 result.references.insert(reference, CoreOp::QueryFrom);
-                result
-                    .applications
-                    .insert(origin, EmptyQueryApplication::Source(reference));
+                result.applications.insert(
+                    origin,
+                    EmptyQueryApplication::Source {
+                        reference,
+                        table_kind: source_kind,
+                    },
+                );
             }
             result.values.insert(
                 origin,
@@ -223,6 +227,8 @@ impl EmptyQueries {
                     source_kind,
                     depth: 1,
                     last_callback: None,
+                    output_class: source_kind.into(),
+                    zero_limit_depth: None,
                 },
             );
         }
@@ -314,20 +320,18 @@ impl EmptyQueries {
                                 .insert(origin, EmptyQueryApplication::TupleLimit(proof));
                         }
                         QueryStageKind::Reshape {
-                            body,
-                            reference,
-                            output,
+                            body, reference, ..
                         } => {
                             result.constructors.insert(origin, CoreOp::QueryReshape);
                             result.callback_references.insert(reference);
                             result.callback_uses.insert(origin, reference);
-                            result.callback_links.push(EmptyQueryCallbackStage {
+                            result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
-                                depth: plan.depth,
-                                mapper: EmptyQueryMapper::User(body),
-                                source: EmptyQueryCallbackSource::Reshape(output),
-                                previous: None,
-                            });
+                                EmptyQueryMapper::User(body),
+                                EmptyQueryCallbackSource::Reshape,
+                                result.values[&stage.input],
+                                plan,
+                            ));
                         }
                         QueryStageKind::Callback {
                             operation,
@@ -357,13 +361,13 @@ impl EmptyQueries {
                             };
                             result.callback_references.insert(reference);
                             result.callback_uses.insert(use_at, reference);
-                            result.callback_links.push(EmptyQueryCallbackStage {
+                            result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
-                                depth: plan.depth,
                                 mapper,
-                                source: callback_source,
-                                previous: result.values[&stage.input].last_callback,
-                            });
+                                callback_source,
+                                result.values[&stage.input],
+                                plan,
+                            ));
                         }
                     }
                 }
@@ -387,8 +391,6 @@ impl EmptyQueries {
                         .kernel_call(origin)
                         .is_some_and(|call| call.source_operation_matches(ir))
                     || node.table_schema != source.instance_schema(&node.ty)
-                    || !query
-                        .supports_terminal(source, *operation, false, |id| result.callback_link(id))
                 {
                     continue;
                 }
@@ -401,11 +403,6 @@ impl EmptyQueries {
                 let Some(query) = result.values.get(&checked.operand).copied() else {
                     continue;
                 };
-                if !query.supports_terminal(source, checked.operation, true, |id| {
-                    result.callback_link(id)
-                }) {
-                    continue;
-                }
                 result
                     .references
                     .insert(checked.reference, checked.operation);
@@ -420,7 +417,7 @@ impl EmptyQueries {
                 (checked.operation, query)
             };
             if node.ty.find_map(Type::variable_id).is_some() {
-                if let Some(kind) = result.terminal_table_kind(query) {
+                if let Some(kind) = query.output_class.table_kind() {
                     if operation == CoreOp::QueryProfile {
                         result.profiles.insert(origin, kind);
                     } else {
@@ -511,31 +508,6 @@ impl EmptyQueries {
         }
         result.check_reference_uses(source, bindings, scopes, definitions, &stored);
         result
-    }
-
-    fn callback_link(&self, origin: ExprId) -> Option<EmptyQueryCallbackStage> {
-        let index = self
-            .callback_links
-            .binary_search_by_key(&origin.0, |stage| stage.origin.0)
-            .ok()?;
-        Some(self.callback_links[index])
-    }
-
-    fn reshape_output(&self, plan: EmptyQueryPlan) -> Option<ReshapeOutput> {
-        // Only Limit can follow a Reshape, so its callback link remains last.
-        match self.callback_link(plan.last_callback?)?.source {
-            EmptyQueryCallbackSource::Reshape(output) => Some(output),
-            _ => None,
-        }
-    }
-
-    fn terminal_table_kind(&self, plan: EmptyQueryPlan) -> Option<TableValueKind> {
-        match self.reshape_output(plan) {
-            Some(ReshapeOutput::Empty) => Some(TableValueKind::Empty),
-            Some(ReshapeOutput::AbsentOptionals) => Some(TableValueKind::AbsentOptionals),
-            Some(ReshapeOutput::Closed) => None,
-            None => Some(plan.source_kind),
-        }
     }
 
     fn check_reference_uses(
@@ -638,7 +610,8 @@ impl EmptyQueries {
                         || unary_reference.is_some_and(|operation| {
                             matches!(
                                 operation,
-                                CoreOp::QueryMaterialize
+                                CoreOp::QueryFrom
+                                    | CoreOp::QueryMaterialize
                                     | CoreOp::QueryProfile
                                     | CoreOp::QuerySelect
                                     | CoreOp::QueryFilter
@@ -765,52 +738,88 @@ fn trace(
     // Each immutable alias shares the same proof. Only a stage extends it.
     for origin in path.into_iter().rev() {
         if let Some(stage) = stages.get(&origin) {
-            if plan.source_kind == TableValueKind::AbsentOptionals {
-                let QueryStageKind::Callback {
-                    operation: operation @ (CoreOp::QueryFilter | CoreOp::QuerySelect),
-                    mapper,
-                    application: None,
-                    ..
-                } = stage.kind
-                else {
-                    return;
-                };
-                let owner = match mapper {
-                    EmptyQueryMapper::User(body) => body,
-                    EmptyQueryMapper::Projection(reference) => reference,
-                };
-                if plan.depth != 1
-                    || operation == CoreOp::QuerySelect
-                        && source.node(origin).ty.find_map(Type::variable_id).is_some()
-                    || !*live_mappers.entry((operation, owner)).or_insert_with(|| {
-                        absent_filter::checked_live_mapper(source, operation, mapper)
-                    })
-                {
-                    return;
-                }
-            }
             let Some(depth) = plan.depth.checked_add(1) else {
                 return;
             };
             plan.depth = depth;
             match stage.kind {
-                QueryStageKind::Reshape { .. } if plan.last_callback.is_some() => return,
-                QueryStageKind::Callback { .. }
-                    if plan.last_callback.is_some_and(|previous| {
-                        stages.get(&previous).is_some_and(|stage| {
-                            matches!(stage.kind, QueryStageKind::Reshape { .. })
-                        })
-                    }) =>
-                {
-                    return;
-                }
-                QueryStageKind::Callback { .. } | QueryStageKind::Reshape { .. } => {
+                QueryStageKind::Callback { .. } => {
+                    let Some(output) =
+                        callback_output(source, origin, stage, plan.output_class, live_mappers)
+                    else {
+                        return;
+                    };
+                    plan.output_class = output;
                     plan.last_callback = Some(origin);
+                    plan.zero_limit_depth = None;
                 }
-                _ => {}
+                QueryStageKind::Reshape { output, .. } => {
+                    if plan.output_class != QueryTableClass::Empty {
+                        return;
+                    }
+                    plan.output_class = output;
+                    plan.last_callback = Some(origin);
+                    plan.zero_limit_depth = None;
+                }
+                QueryStageKind::Limit
+                | QueryStageKind::StagedLimit(_)
+                | QueryStageKind::TupleLimit(_) => {
+                    if plan.output_class != QueryTableClass::Empty
+                        && limit_extent::is_authored_zero(source, origin, stage.kind)
+                    {
+                        plan.output_class = QueryTableClass::Empty;
+                        plan.zero_limit_depth = NonZeroUsize::new(depth);
+                    }
+                }
             }
         }
         proved.insert(origin, plan);
+    }
+}
+
+fn callback_output(
+    source: &HirProgram,
+    origin: ExprId,
+    stage: &QueryStage,
+    input: QueryTableClass,
+    live_mappers: &mut HashMap<(CoreOp, ExprId), bool>,
+) -> Option<QueryTableClass> {
+    let QueryStageKind::Callback {
+        operation,
+        mapper,
+        application,
+        ..
+    } = stage.kind
+    else {
+        return None;
+    };
+    let closed = |id| {
+        let ty = &source.node(id).ty;
+        ty.find_map(Type::variable_id).is_none()
+            && ty.find_map(Type::constructor_variable_id).is_none()
+    };
+    match input {
+        QueryTableClass::Empty => return Some(QueryTableClass::Empty),
+        QueryTableClass::AbsentOptionals => {
+            let owner = match mapper {
+                EmptyQueryMapper::User(body) => body,
+                EmptyQueryMapper::Projection(reference) => reference,
+            };
+            if application.is_some()
+                || !*live_mappers.entry((operation, owner)).or_insert_with(|| {
+                    absent_filter::checked_live_mapper(source, operation, mapper)
+                })
+            {
+                return None;
+            }
+        }
+        QueryTableClass::Closed if !closed(stage.input) || !closed(origin) => return None,
+        QueryTableClass::Closed => {}
+    }
+    match operation {
+        CoreOp::QueryFilter => Some(input),
+        CoreOp::QuerySelect if closed(origin) => Some(QueryTableClass::Closed),
+        _ => None,
     }
 }
 
@@ -867,12 +876,10 @@ pub(super) fn admits_source_operand(
     bindings: &captura::CapturaBindings,
     origin: ExprId,
     table: ExprId,
-    kind: TableValueKind,
 ) -> bool {
     admits_source(ir, origin, table)
-        || kind == TableValueKind::Empty
-            && source_reference(ir.program(), bindings, origin)
-                .is_some_and(|checked| checked.operand == table)
+        || source_reference(ir.program(), bindings, origin)
+            .is_some_and(|checked| checked.operand == table)
 }
 
 fn source_reference<'a>(
@@ -1291,6 +1298,110 @@ same(rows:#.{tag:s,value:~t}):#.{tag:s,value:~t} := rows
 
         let projected = source.replace("df.schema (.table summary)", ".value (.table summary)");
         let syntax = crate::parser::parse(&projected).unwrap();
+        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        assert!(
+            ExecutableModule::admit_strict_actions(checked.execution_ir())
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn stage_graph_checks_the_exact_source_classes_and_zero_limit_link() {
+        let source = r#"<< df
+<< query
+make(unit:()):#.{id:z,value:?~t} := #[.{id := 1z,value := ?0} .{id := 3z,value := ?0}]
+keep(row:.{id:z,value:?~t}):b := > (.id row) 1z
+pick(row:.{id:z,value:?~t}):.{id:z} := .{id := .id row}
+same(rows:#.{id:z}):#.{id:z} := rows
+!^ =>
+    from := &query.from
+    initial := @ from (make ())
+    active := query.filter &keep initial
+    projected := query.select &pick active
+    zeroed := query.limit 0n projected
+    barrier := query.reshape &same zeroed
+    info := @ &query.profile barrier
+    ! print (.work info, .rows info, .id (.table info))
+"#;
+        let syntax = crate::parser::parse(source).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified query stage graph");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+
+        let (source_slot, reference) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.empty_query_application {
+                Some(EmptyQueryApplication::Source {
+                    reference,
+                    table_kind: TableValueKind::AbsentOptionals,
+                }) => Some((index, reference)),
+                _ => None,
+            })
+            .expect("verified first-class absent source");
+        let plan = image
+            .sites
+            .iter()
+            .find_map(|site| match site.empty_query_application {
+                Some(EmptyQueryApplication::Terminal { plan, .. }) => Some(plan),
+                _ => None,
+            })
+            .expect("verified Profile terminal");
+        let reshape = image
+            .empty_query_callback(plan.last_callback.unwrap())
+            .unwrap();
+        let select = image
+            .empty_query_callback(reshape.previous.unwrap())
+            .unwrap();
+        let filter = image
+            .empty_query_callback(select.previous.unwrap())
+            .unwrap();
+        assert_eq!(plan.output_class, QueryTableClass::Empty);
+        assert_eq!(plan.zero_limit_depth, None);
+        assert_eq!(filter.input_class, QueryTableClass::AbsentOptionals);
+        assert_eq!(filter.output_class, QueryTableClass::AbsentOptionals);
+        assert_eq!(select.input_class, QueryTableClass::AbsentOptionals);
+        assert_eq!(select.output_class, QueryTableClass::Closed);
+        assert_eq!(reshape.input_class, QueryTableClass::Empty);
+        assert_eq!(reshape.output_class, QueryTableClass::Empty);
+        assert_eq!(reshape.zero_limit_depth, NonZeroUsize::new(4));
+
+        let source_site = &mut image.sites[source_slot].empty_query_application;
+        let original = *source_site;
+        *source_site = Some(EmptyQueryApplication::Source {
+            reference,
+            table_kind: TableValueKind::Empty,
+        });
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        image.sites[source_slot].empty_query_application = original;
+        let index = image
+            .empty_query_callbacks
+            .iter()
+            .position(|stage| stage.origin == reshape.origin)
+            .unwrap();
+        for forged in [
+            EmptyQueryCallbackStage {
+                input_class: QueryTableClass::Closed,
+                ..reshape
+            },
+            EmptyQueryCallbackStage {
+                output_class: QueryTableClass::Closed,
+                ..reshape
+            },
+            EmptyQueryCallbackStage {
+                zero_limit_depth: NonZeroUsize::new(3),
+                ..reshape
+            },
+        ] {
+            image.empty_query_callbacks[index] = forged;
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
+
+        let computed = source.replace("query.limit 0n", "query.limit (// 0n 1n)");
+        let syntax = crate::parser::parse(&computed).unwrap();
         let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         assert!(
             ExecutableModule::admit_strict_actions(checked.execution_ir())

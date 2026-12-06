@@ -1,0 +1,18 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,cell:~t} := #[]
+grow(rows:#.{tag:s,cell:~t}):#.{id:z} := #[.{id := 0z}]
+prior(row:.{id:z}):b := = (?! (? (> (.id row) 0z) (?1 1z) ?0)) 1z
+later(rows:#.{id:z}):#.{id:z} :=
+    =>
+        fail := // 9z 0z
+        rows
+!^ =>
+    ! print "before"
+    source := query.from (empty ())
+    ! print (df.schema (query.run source))
+    ! print "selected"
+    grown := query.reshape &grow source
+    cleared := query.limit 0n (query.filter &prior grown)
+    ! print (query.run (query.reshape &later cleared))
+    ! print "after"

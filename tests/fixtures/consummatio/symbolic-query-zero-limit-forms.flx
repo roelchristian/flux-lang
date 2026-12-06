@@ -1,0 +1,18 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+fill(rows:#.{tag:s,cell:~a}):#.{id:z} := #[.{id := 8z} .{id := 3z}]
+refill(rows:#.{id:z}):#.{id:z,height:n} :=
+    #[.{id := 1z, height := # rows}]
+!^ =>
+    ! print "before"
+    grown := query.reshape &fill (query.from (empty ()))
+    clip := &query.limit
+    prefix := @ clip 0n
+    direct := query.limit 0n grown
+    staged := @ prefix grown
+    bundled := @@ clip (0n, grown)
+    ! print (query.run (query.reshape &refill direct))
+    ! print (query.run (query.reshape &refill staged))
+    ! print (query.run (query.reshape &refill bundled))
+    ! print "after"

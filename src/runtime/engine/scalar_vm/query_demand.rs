@@ -10,13 +10,13 @@ use super::*;
 use crate::hir_eval::{relational::query::demand::RowResume, resources, value::collection};
 use crate::{
     hir::{
-        executable::{query_window_signature, EmptyQueryPlan, QuerySite, TableValueKind},
+        executable::{query_window_signature, EmptyQueryPlan, QuerySite},
         CoreOp,
     },
     hir_eval::{
         joins::{JoinCursor, JoinStep},
         relational::query::{
-            demand::{GraphAdmission, RowOperation, Step, Ticket},
+            demand::{Cursor, GraphAdmission, RowOperation, Step, Ticket},
             Query,
         },
     },
@@ -195,17 +195,14 @@ impl Machine<'_> {
             }
             .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
             let step = if let Some(proof) = site.empty_plan {
-                let invalid = || invariant(span, "verified empty query lost its source plan");
+                let invalid = || invariant(span, "verified symbolic query lost its source plan");
                 if site.callback.is_some()
                     || site.distinct_terminal
                     || !self.image.code.generic_calls()
-                    || !proof.supports_terminal(eval.p, site.operation, false, |id| {
-                        self.image.code.empty_query_callback(id)
-                    })
                 {
                     return Err(invalid());
                 }
-                prepare_empty_query(
+                prepare_symbolic_query(
                     eval,
                     &self.image.code,
                     site.operation,
@@ -286,7 +283,7 @@ impl Machine<'_> {
     }
 }
 
-pub(super) fn prepare_empty_query(
+pub(super) fn prepare_symbolic_query(
     eval: &mut Eval<'_>,
     image: &ExecutableModule,
     operation: CoreOp,
@@ -295,19 +292,26 @@ pub(super) fn prepare_empty_query(
     proof: EmptyQueryPlan,
     span: Span,
 ) -> R<NativeStep> {
-    use crate::hir::{executable::equivalent_type, ExprKind, Target};
+    use crate::{
+        core::operation::Operation,
+        hir::{executable::equivalent_type, ExprKind, Target},
+    };
 
     let invalid = || invariant(span, "verified symbolic query lost its source plan");
     let source = eval.p.arena.get(proof.source.0).ok_or_else(invalid)?;
     let authored_row = source.ty.query_row().ok_or_else(invalid)?;
     let valid_source = match &source.kind {
-        ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), _) => ExecutionIr::from_prepared(eval.p)
-            .kernel_call(proof.source)
-            .is_some_and(|call| {
-                call.operation() == CoreOp::QueryFrom && call.operands().len() == 1
-            }),
+        ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), args) => {
+            let ir = ExecutionIr::from_prepared(eval.p);
+            matches!(args.as_slice(), [table] if matches!(&eval.p.node(*table).ty,
+                Type::Table(row) if equivalent_type(row, authored_row)))
+                && matches!(&source.evidence, Some(Operation::Builtin(name)) if name == "query.from")
+                && ir.kernel_call(proof.source).is_some_and(|call| {
+                    call.operation() == CoreOp::QueryFrom && call.lift().is_none()
+                })
+        }
         ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
-            proof.source_kind == TableValueKind::Empty
+            matches!(&source.evidence, Some(Operation::Builtin(name)) if name == "@")
                 && matches!(args.as_slice(), [_, table] if matches!(&eval.p.node(*table).ty,
                     Type::Table(row) if equivalent_type(row, authored_row)))
         }
@@ -317,22 +321,16 @@ pub(super) fn prepare_empty_query(
         return Err(invalid());
     }
     let link = |id| image.empty_query_callback(id);
-    let ticket = match proof.source_kind {
-        TableValueKind::Empty => {
-            Ticket::prepare_empty_plan(&plan, row, authored_row, source.span, proof, eval.p, link)
+    let ticket =
+        Ticket::prepare_symbolic_plan(&plan, row, authored_row, source.span, proof, eval.p, link)
+            .ok_or_else(invalid)?;
+    run_query_terminal(eval, operation, plan, span, |compact| {
+        if compact {
+            ticket.open_compact_owned(span)
+        } else {
+            ticket.open(span)
         }
-        TableValueKind::AbsentOptionals => Ticket::prepare_absent_row_plan(
-            &plan,
-            row,
-            authored_row,
-            source.span,
-            proof,
-            eval.p,
-            link,
-        ),
-    }
-    .ok_or_else(invalid)?;
-    open_query_terminal(eval, operation, plan, ticket, span)
+    })
 }
 
 fn open_query_terminal(
@@ -342,16 +340,28 @@ fn open_query_terminal(
     ticket: Ticket,
     span: Span,
 ) -> R<NativeStep> {
+    run_query_terminal(eval, operation, plan, span, |compact| {
+        if compact {
+            ticket.open_compact_owned(span)
+        } else {
+            ticket.open(span)
+        }
+    })
+}
+
+fn run_query_terminal(
+    eval: &mut Eval<'_>,
+    operation: CoreOp,
+    plan: Rc<Query>,
+    span: Span,
+    open: impl FnOnce(bool) -> R<Cursor>,
+) -> R<NativeStep> {
     // Same terminal admission before stack reservation and first source.
     eval.tick(span)?;
     eval.record(Event::VmOwnedQueryMaterialize);
     let profile = (operation == CoreOp::QueryProfile)
         .then(|| Profile::new(plan, eval.fuel.remaining(), span));
-    let cursor = if eval.backend == ExecutionBackend::Vm {
-        ticket.open_compact_owned(span)?
-    } else {
-        ticket.open(span)?
-    };
+    let cursor = open(eval.backend == ExecutionBackend::Vm)?;
     let step = query_step(cursor.step(eval)?, eval)?;
     match profile {
         Some(profile) => profile.start(step, eval),

@@ -1,0 +1,7 @@
+before
+([(cell, ~t0) (tag, s)], 0)
+([(tag, s) (score, z) (item, ?~t3)], 1)
+#[{tag := keep; score := 1; item := ?0}]
+#[{id := 8} {id := 3}]
+#[{height := 0; id := 1}]
+after

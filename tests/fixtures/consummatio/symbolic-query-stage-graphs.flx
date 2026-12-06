@@ -1,0 +1,34 @@
+<< df
+<< query
+make(unit:()):#.{label:s,id:z,value:?~t} :=
+    #[.{value := ?0, id := 3z, label := "third"}
+      .{label := "second", value := ?0, id := 2z}
+      .{id := 1z, label := "first", value := ?0}]
+empty(unit:()):#.{label:s,id:z,value:?~t} := #[]
+keep(row:.{id:z,value:?~t,label:s}):b := > (.id row) 1z
+pick(row:.{label:s,id:z,value:?~t}):.{next:z,marked:b} :=
+    .{marked := ?+ (.value row), next := + (.id row) 1z}
+keep_next(row:.{next:z,marked:b}):b := > (.next row) 2z
+from := &query.from
+run := &query.run
+measure := &query.profile
+!^ =>
+    ! print "before"
+    ! print "count"
+    count := 2n
+    source := @ from (make ())
+    nil := @ from (empty ())
+    source_report := @ measure source
+    ! print (.plan source_report, .rows source_report, .work source_report)
+    ! print (df.schema (@ run nil), # (@ run nil))
+    early := query.filter &keep (query.limit count source)
+    late := query.limit 1n (query.filter &keep source)
+    ! print (@ run early)
+    ! print (@ run late)
+    filtered := query.filter &keep source
+    projected := query.select &pick filtered
+    ! print (@ run projected)
+    report := @ measure (query.filter &keep_next projected)
+    ! print (.plan report, .rows report, .work report)
+    ! print (.table report)
+    ! print "after"

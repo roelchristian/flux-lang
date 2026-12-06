@@ -1448,12 +1448,26 @@ impl Machine<'_> {
                 .ok_or_else(|| invariant(span, "empty query lost its verified reference"))
             };
             match application {
-                EmptyQueryApplication::Source(_) => {
+                EmptyQueryApplication::Source { table_kind, .. } => {
                     check_reference()?;
                     let (Type::Table(row), V::Table(table)) = (input.as_ref(), &argument) else {
                         return Err(invalid());
                     };
-                    if !table.matches_empty_schema(eval.p, row) {
+                    let Type::Table(authored_row) = &eval.p.node(*operand).ty else {
+                        return Err(invalid());
+                    };
+                    let verified = match table_kind {
+                        TableValueKind::Empty => table.matches_empty_schema(eval.p, row),
+                        TableValueKind::AbsentOptionals => {
+                            table.matches_schema_instance(eval.p, row)
+                                && table.matches_absent_optionals(authored_row)
+                        }
+                    };
+                    if !verified
+                        || !output
+                            .query_row()
+                            .is_some_and(|output| equivalent_type(row, output))
+                    {
                         return Err(invalid());
                     }
                 }
@@ -1466,11 +1480,7 @@ impl Machine<'_> {
                     let V::Query(plan) = argument else {
                         return Err(invalid());
                     };
-                    if !QuerySite::terminal_signature(operation, input, output)
-                        || !proof.supports_terminal(eval.p, operation, true, |id| {
-                            self.image.code.empty_query_callback(id)
-                        })
-                    {
+                    if !QuerySite::terminal_signature(operation, input, output) {
                         return Err(invalid());
                     }
                     let row = match (operation, output.as_ref()) {
@@ -1488,7 +1498,7 @@ impl Machine<'_> {
                         .ok_or_else(invalid)?;
                     eval.record(Event::VmIndirectCall);
                     eval.begin_native_application(function, true, span)?;
-                    let step = super::query_demand::prepare_empty_query(
+                    let step = super::query_demand::prepare_symbolic_query(
                         eval,
                         &self.image.code,
                         operation,

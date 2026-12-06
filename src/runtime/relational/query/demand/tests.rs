@@ -394,7 +394,7 @@ fn generic_query_ordering_return_rejects_foreign_owner_schema_and_stack() {
             .ok()
             .unwrap();
         cursor.tasks.clear();
-        cursor.tasks.push(Visit::Execute(parent.clone()));
+        cursor.tasks.push(Visit::Execute(parent.clone(), None));
         RowResume {
             owner: owner.clone(),
             parked_values: 0,
@@ -498,8 +498,10 @@ fn empty_plan_ticket_requires_the_original_empty_callback_free_source() {
             source_kind: TableValueKind::Empty,
             depth,
             last_callback: None,
+            output_class: QueryTableClass::Empty,
+            zero_limit_depth: None,
         };
-        Ticket::prepare_empty_plan(plan, &row(3), &row(4), span, proof, program, |_| None)
+        Ticket::prepare_symbolic_plan(plan, &row(3), &row(4), span, proof, program, |_| None)
     };
     assert!(prepare(&source, Span::new(10, 11), 1).is_some());
     assert!(prepare(&source, Span::new(11, 12), 1).is_none());
@@ -527,6 +529,53 @@ fn empty_plan_ticket_requires_the_original_empty_callback_free_source() {
     };
     let source = node(&row(2), schema, Plan::Source(nonempty), 10);
     assert!(prepare(&source, Span::new(10, 11), 1).is_none());
+}
+
+#[test]
+fn symbolic_ticket_requires_the_checked_zero_limit_at_its_exact_depth() {
+    let _scope = resources::enter(RuntimeOptions::default()).ok().unwrap();
+    let syntax = crate::parser::parse("! =>\n    0n\n").unwrap();
+    let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let program = ready.execution_ir().program();
+    let field = Type::Optional(Box::new(Type::Var(1)));
+    let row = Type::Tuple(vec![field.clone()]);
+    let layout = Rc::new(TableSchema::Positional(vec![field]));
+    let values = SharedValues::from([V::Tuple(SharedValues::from([V::Optional(None)]))]);
+    let V::Table(table) = Table::from_rows(values, layout.clone()) else {
+        unreachable!()
+    };
+    let source = node(&row, layout.clone(), Plan::Source(table), 10);
+    let limit = |count| {
+        node(
+            &row,
+            layout.clone(),
+            Plan::Limit(exact_i128(count, Domain::Natural), source.clone()),
+            20,
+        )
+    };
+    let proof = EmptyQueryPlan {
+        source: crate::hir::ExprId(0),
+        source_kind: TableValueKind::AbsentOptionals,
+        depth: 2,
+        last_callback: None,
+        output_class: QueryTableClass::Empty,
+        zero_limit_depth: NonZeroUsize::new(2),
+    };
+    let prepare = |plan: &Rc<Query>, proof| {
+        Ticket::prepare_symbolic_plan(plan, &row, &row, source.span, proof, program, |_| None)
+    };
+    assert!(prepare(&limit(0), proof).is_some());
+    assert!(prepare(&limit(1), proof).is_none());
+    for zero_limit_depth in [None, NonZeroUsize::new(1), NonZeroUsize::new(3)] {
+        assert!(prepare(
+            &limit(0),
+            EmptyQueryPlan {
+                zero_limit_depth,
+                ..proof
+            },
+        )
+        .is_none());
+    }
 }
 
 #[test]
