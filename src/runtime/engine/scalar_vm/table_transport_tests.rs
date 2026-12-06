@@ -69,7 +69,31 @@ fn structured_tables_transport_nominals_and_suspensions_with_exact_work() {
 
 #[test]
 fn structured_table_transport_preserves_every_controlled_cancellation_poll() {
-    let syntax = parser::parse(SOURCE).unwrap();
+    compare_cancellation(SOURCE, OUTPUT);
+}
+
+#[test]
+fn residual_table_round_trip_preserves_every_controlled_cancellation_poll() {
+    let source = r#"<< df
+source(rows:#.{x:z, | ~r}):#.{x:z, | ~r} := df.take 1n rows
+copy(first:#.{x:z, | ~r}, live:#.{x:z, | ~r}):#.{x:z, | ~r} :=
+    #: (:# (source live))
+first := #[.{x := 1z, tag := "first"}]
+live := #[.{tag := "second", x := 2z}]
+saved := copy first live
+!^ =>
+    ! print "before"
+    ! print (df.schema saved)
+    ! print (copy first live)
+"#;
+    compare_cancellation(
+        source,
+        b"before\n[(tag, s) (x, z)]\n#[{tag := second; x := 2}]\n",
+    );
+}
+
+fn compare_cancellation(source: &str, output: &[u8]) {
+    let syntax = parser::parse(source).unwrap();
     let prepared = prepare(&syntax, Mode::Script).unwrap();
     for optimize in [false, true] {
         let run = |backend: ExecutionBackend, cutoff| {
@@ -99,7 +123,7 @@ fn structured_table_transport_preserves_every_controlled_cancellation_poll() {
             (result, output)
         };
         let expected = run(ExecutionBackend::Hir, None);
-        assert_eq!(expected, (Ok(0), OUTPUT.to_vec()));
+        assert_eq!(expected, (Ok(0), output.to_vec()));
         assert_eq!(run(ExecutionBackend::Vm, None), expected);
         let mut reached = false;
         for cutoff in 0..2048 {

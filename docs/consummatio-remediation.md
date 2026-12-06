@@ -475,6 +475,14 @@ four operations through a polymorphic column constructor, a retained
 extension prefix, and an empty table. Differential controls preserve
 column-length and live-schema mismatch diagnostics.
 
+A direct table-to-rows-to-table round trip with no attached result layout
+evaluates the original table once and passes through the live table.
+The VM verifier rederives that exact source expression and evaluation
+order. A normal direct or first-class constructor over a witnessed
+residual row sequence uses its checked result layout. Qualification
+covers typed empty sequences, positional rows, differing live orders,
+and an effectful source that runs once.
+
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic
 dense functions use the same signature proof. The verifier checks that

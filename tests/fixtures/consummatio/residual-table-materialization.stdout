@@ -1,0 +1,13 @@
+2
+([(note, s) (id, z) (flag, b)], [(flag, b) (id, z) (note, s)])
+([(flag, b) (id, z) (note, s)], [(note, s) (id, z) (flag, b)])
+(#[], [(note, s) (id, z) (flag, b)])
+([(note, s) (id, z) (flag, b)], [(flag, b) (id, z) (note, s)])
+[(note, s) (id, z) (flag, b)]
+#[{flag := 1b; id := 3; note := c}]
+#[{note := b; id := 2; flag := 0b}]
+#[{note := b; id := 2; flag := 0b}]
+before
+source
+[(note, s) (id, z) (flag, b)]
+#[{note := a; id := 1; flag := 1b} {note := b; id := 2; flag := 0b}]
