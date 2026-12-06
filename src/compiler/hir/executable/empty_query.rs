@@ -456,11 +456,11 @@ plan0 := query.from (empty ())
             )
             .unwrap();
         }
-        source.push_str("!^ =>\n    ! print (# (query.run plan32))\n");
+        source.push_str("resolved := query.run plan32\n!^ =>\n    ! print (# resolved)\n");
         let syntax = crate::parser::parse(&source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();
-        let image = ExecutableModule::admit_strict_actions(ir)
+        let image = ExecutableModule::admit_complete_startup(ir)
             .unwrap()
             .expect("verified finite query source and limit chain");
         assert!(image.sites.iter().any(|call| matches!(
@@ -481,15 +481,16 @@ plan0 := query.from (empty ())
 empty(unit:()):#.{id:z,cell:~a} := #[]
 from := &query.from
 run := &query.run
+plan := @ from (empty ())
+resolved := @ run (query.limit 2n plan)
 !^ =>
-    plan := @ from (empty ())
-    ! print (df.schema (@ run (query.limit 2n plan)))
+    ! print (df.schema resolved)
 "#,
         )
         .unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = prepared.execution_ir();
-        let mut image = ExecutableModule::admit_strict_actions(ir)
+        let mut image = ExecutableModule::admit_complete_startup(ir)
             .unwrap()
             .expect("verified first-class query applications");
         let (call, reference, proof) = image
