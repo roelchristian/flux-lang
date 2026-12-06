@@ -579,6 +579,7 @@ impl NativeKernelSite {
             operation,
             CoreOp::ArrayShape | CoreOp::ArrayRavel | CoreOp::Flatten
         );
+        let dense_view = matches!(operation, CoreOp::Transpose | CoreOp::ArraySection);
         let dense_lookup = operation == CoreOp::Lookup
             && call.lift().is_none()
             && call.schema().is_none()
@@ -588,6 +589,7 @@ impl NativeKernelSite {
             ));
         if variables.is_empty()
             || !(dense_read
+                || dense_view
                 || dense_lookup
                 || operation == CoreOp::Count
                 || matches!(
@@ -608,6 +610,18 @@ impl NativeKernelSite {
         }
         let mut site = if dense_read {
             Self::dense_read(ir, origin, true, true)
+        } else if dense_view {
+            let spec = crate::builtins::for_operation(operation)?;
+            (call.lift().is_none()
+                && call.source.callee_type.is_none()
+                && call.schema().is_none()
+                && call.result() == &call.source.ty
+                && dense_view_signature(ir, &call, spec, true))
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::Dense,
+            })
         } else if operation == CoreOp::ArrayForm {
             Self::dense_form(ir, origin, true, true)
         } else {
@@ -758,6 +772,13 @@ impl NativeKernelSite {
             return Self::admit_dense_access(ir, origin, call, template);
         }
         let spec = crate::builtins::for_operation(operation)?;
+        // Dense reads and section retain their own admission and schedule.
+        if matches!(
+            operation,
+            CoreOp::ArrayShape | CoreOp::ArrayRavel | CoreOp::ArraySection
+        ) {
+            return None;
+        }
         // These constructors need their own source/schema certificates.
         // Callback freedom alone does not establish that boundary.
         if matches!(
@@ -1190,6 +1211,9 @@ impl NativeKernelSite {
                 element.find_map(Type::variable_id).is_none()
                     && dense_read_signature(operation, element, output)
             }))
+        } else if matches!(operation, CoreOp::Transpose | CoreOp::ArraySection) {
+            matches!(output.array_element(), Some(Type::Prim(_)))
+                && geometry_signature(operation, inputs, output)
         } else if operation == CoreOp::ArrayForm {
             matches!(inputs, [dims, items] if form_signature(dims, items, output, true, false))
         } else if matches!(
@@ -1583,7 +1607,7 @@ impl NativeKernelSite {
             return None;
         }
         if matches!(operation, CoreOp::Transpose | CoreOp::ArraySection)
-            && !closed_dense_view(ir, &call, spec)
+            && !dense_view_signature(ir, &call, spec, false)
         {
             return None;
         }
@@ -1814,10 +1838,11 @@ fn closed_dense_spectrum(
 /// open/nominal payloads nor a fabricated numeric witness select this lane.
 /// The shared kernel still checks concrete rank, extents and offsets after
 /// all authored operands have been evaluated, in source order.
-fn closed_dense_view(
+fn dense_view_signature(
     ir: ExecutionIr<'_>,
     call: &KernelCallDescriptor<'_>,
     spec: &crate::builtins::Builtin,
+    template: bool,
 ) -> bool {
     use crate::builtins::{Availability, Effect};
     let source = call.source;
@@ -1830,20 +1855,50 @@ fn closed_dense_view(
         return false;
     }
     let ty = |id| &ir.program().node(id).ty;
-    let dimensions = |id| matches!(ty(id), Type::Seq(n) if **n == Type::Prim(Prim::N));
-    let input = match (call.operation(), call.operands()) {
-        (CoreOp::Transpose, [input]) => *input,
-        (CoreOp::ArraySection, [starts, counts, input])
-            if dimensions(*starts) && dimensions(*counts) =>
-        {
-            *input
-        }
-        _ => return false,
+    let Some(element) = source.ty.array_element() else {
+        return false;
     };
-    ty(input)
-        .array_element()
-        .zip(source.ty.array_element())
-        .is_some_and(|(before, after)| matches!(before, Type::Prim(_)) && before == after)
+    if !(matches!(element, Type::Prim(_)) || template && matches!(element, Type::Var(_))) {
+        return false;
+    }
+    match (call.operation(), call.operands()) {
+        (CoreOp::Transpose, [input]) => {
+            geometry_signature(call.operation(), &[ty(*input)], &source.ty)
+        }
+        (CoreOp::ArraySection, [starts, counts, input]) => geometry_signature(
+            call.operation(),
+            &[ty(*starts), ty(*counts), ty(*input)],
+            &source.ty,
+        ),
+        _ => false,
+    }
+}
+
+pub(super) fn geometry_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    let same_dense = |input: &Type| {
+        input
+            .array_element()
+            .zip(output.array_element())
+            .is_some_and(|(before, after)| {
+                matches!(before, Type::Var(_) | Type::Prim(_)) && before == after
+            })
+    };
+    let dimensions = |ty: &Type| matches!(ty, Type::Seq(n) if **n == Type::Prim(Prim::N));
+    match (operation, inputs) {
+        (CoreOp::Transpose, [input]) => {
+            tabular_transport::sequence_transpose_signature(input, output) || same_dense(input)
+        }
+        (CoreOp::ArraySection, [starts, counts, input]) => {
+            dimensions(starts) && dimensions(counts) && same_dense(input)
+        }
+        (CoreOp::ArrayShape | CoreOp::ArrayRavel, [input]) => {
+            input.array_element().is_some_and(|item| {
+                matches!(item, Type::Var(_) | Type::Prim(_))
+                    && dense_read_signature(operation, item, output)
+            })
+        }
+        _ => false,
+    }
 }
 
 /// Register compatibility is not enough: prove the exact carrier and

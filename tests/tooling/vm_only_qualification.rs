@@ -7,7 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-transpose-entry.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-extrema-entry.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -590,6 +590,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../../benchmarks/qualification/transitus/closures.flx"),
                 0,
                 "[8 11 16]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/first-class-geometry.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-geometry.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/first-class-table-assembly.flx"),

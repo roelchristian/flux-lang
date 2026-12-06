@@ -101,6 +101,11 @@ impl NativeCallableContract {
                     program, &inputs, output,
                 ),
             ),
+            CoreOp::Transpose | CoreOp::ArraySection | CoreOp::ArrayShape | CoreOp::ArrayRavel => {
+                Some(super::super::kernel_call::geometry_signature(
+                    operation, &inputs, output,
+                ))
+            }
             CoreOp::RecThen | CoreOp::RecGet | CoreOp::RecSet | CoreOp::RecPreview => Some(
                 record_transport_signature(program, operation, &inputs, output, template),
             ),

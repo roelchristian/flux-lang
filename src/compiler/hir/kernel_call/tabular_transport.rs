@@ -75,6 +75,11 @@ pub(in crate::compiler::hir) fn flatten_signature(input: &Type, output: &Type) -
     matches!(output, Type::Seq(output) if item.is_some_and(|item| equivalent_type(item, output)))
 }
 
+pub(super) fn sequence_transpose_signature(input: &Type, output: &Type) -> bool {
+    matches!(input, Type::Seq(rows) if matches!(rows.as_ref(), Type::Seq(_)))
+        && equivalent_type(input, output)
+}
+
 pub(in crate::compiler::hir) fn collection_assembly_signature(
     operation: CoreOp,
     inputs: &[&Type],
@@ -267,11 +272,7 @@ impl NativeKernelSite {
             (CoreOp::Flatten, [input], Type::Seq(_)) => {
                 matches!(ty(*input), Type::Seq(_)) && flatten_signature(ty(*input), result)
             }
-            (CoreOp::Transpose, [input], Type::Seq(rows))
-                if matches!(rows.as_ref(), Type::Seq(_)) =>
-            {
-                equivalent_type(ty(*input), result)
-            }
+            (CoreOp::Transpose, [input], _) => sequence_transpose_signature(ty(*input), result),
             (CoreOp::Concat | CoreOp::Extend, [left, right], _) => {
                 collection_assembly_signature(operation, &[ty(*left), ty(*right)], result)
             }

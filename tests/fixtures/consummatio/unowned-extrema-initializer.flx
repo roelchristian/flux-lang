@@ -1,0 +1,2 @@
+step(xs:[~a]):n | num ~a, ord ~a := ? (?+ (@ &>/ xs)) 2n 0n
+collection := step [1z 2z]
