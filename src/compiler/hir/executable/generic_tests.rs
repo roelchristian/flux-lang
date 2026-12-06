@@ -4072,6 +4072,14 @@ fn residual_table_materialization_preserves_source_schedule_and_layout() {
 }
 
 #[test]
+fn residual_callable_templates_specialize_fresh_and_retained_rows() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/residual-callable-templates.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/residual-callable-templates.stdout"),
+    );
+}
+
+#[test]
 fn generic_stream_construction_preserves_deferred_order_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),

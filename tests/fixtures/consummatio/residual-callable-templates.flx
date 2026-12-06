@@ -1,0 +1,49 @@
+<< df
+<< query
+materialize:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:
+again:[.{id:z, | ~s}] -> #.{id:z, | ~s} := materialize
+from_note:[.{id:z,note:s, | ~s}] -> #.{id:z,note:s, | ~s} := again
+source:#.{id:z, | ~r} -> query[.{id:z, | ~r}] := &query.from
+inspect:#.{id:z, | ~r} -> [(s,s)] := &df.schema
+clamp:n -> query[.{id:z, | ~r}] -> query[.{id:z, | ~r}] := &query.limit
+describe:#.{id:z, | ~r} -> #.{column:s,type:s,rows:n,missing:n,mean:?s} := &df.describe
+size:#.{id:z, | ~r} -> n := & #
+list_rows:#.{id:z, | ~r} -> [.{id:z, | ~r}] := & :#
+reverse:#.{id:z, | ~r} -> #.{id:z, | ~r} := &rev
+cross:#.{id:z, | ~a} -> #.{tag:~value, | ~b} -> #(.{id:z, | ~a}, .{tag:~value, | ~b}) := &df.cross
+limit_incoming:n -> #.{tag:~value, | ~b} -> #.{tag:~value, | ~b} := &df.take
+relay(first:#.{id:z, | ~r}, second:#.{id:z, | ~r}):#.{id:z, | ~r} :=
+    =>
+        reconstruct:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:
+        @ reconstruct (@ list_rows second)
+build(left:#.{id:z, | ~a}):#.{tag:~value, | ~b} -> n -> #(.{id:z, | ~a}, .{tag:~value, | ~b}) :=
+    \incoming -> \cap -> @ (@ cross left) (@ (@ limit_incoming cap) incoming)
+convert:[.{value:~a, | ~r}] -> #.{value:~a, | ~r} :=
+    \rows -> @ & #: rows
+later(witness:#.{id:z, | ~r}):[.{tag:s, | ~s}] -> #.{tag:s, | ~s} := & #:
+left := #[.{note := "a", id := 1z} .{id := 2z, note := "b"}]
+right := #[.{id := 3z, note := "same residual"}]
+tagged := #[.{enabled := 1b, tag := "one"} .{tag := "two", enabled := 0b}]
+empty_right:#.{enabled:b,tag:s} := #[]
+empty_rows:[.{note:s,id:z}] := []
+moved := relay left right
+blank := @ from_note empty_rows
+plan := @@ clamp (1n, @ source (@ reverse left))
+kept := @ (build left) tagged
+separate := @ (build #[.{id := 8z, flag := 1b}]) #[.{tag := 7n, count := 5n}]
+future := later left
+!^ =>
+    ! print (df.schema right, df.schema moved)
+    ! print (@ describe blank)
+    ! print (@ size moved, @ size blank)
+    ! print (@ inspect (@ materialize [.{id := 4z, extra := ?1 "x"}]))
+    ! print (query.run plan)
+    ! print (df.schema (query.run (@ (@ clamp 0n) (@ source #[.{id := 4z, extra := ?1 "x"}]))))
+    ! print (@ kept 1n)
+    ! print (@ separate 1n)
+    ! print (# (@ kept 2n))
+    ! print (df.schema (@ (@ (build left) empty_right) 1n))
+    ! print (df.schema (@@ cross (left, empty_right)))
+    ! print (@ convert [.{note := "one", value := 9z}])
+    ! print (@ convert [.{value := "text", enabled := 1b}])
+    ! print (@ future [.{id := 2z, tag := "fresh"}])
