@@ -10,6 +10,7 @@ pub(crate) struct ClosedQuerySuffixSite {
     pub(crate) operation: CoreOp,
     pub(crate) input: ExprId,
     pub(crate) callback: Option<ExprId>,
+    pub(crate) summary: Option<ExprId>,
 }
 
 pub(crate) fn checked_closed_query_suffix(
@@ -18,11 +19,14 @@ pub(crate) fn checked_closed_query_suffix(
 ) -> Option<ClosedQuerySuffixSite> {
     let call = ir.kernel_call(origin)?;
     let operation = call.operation();
-    let (input, callback) = match (operation, call.operands()) {
-        (CoreOp::QueryDistinct, [input]) => (*input, None),
+    let (input, callback, summary) = match (operation, call.operands()) {
+        (CoreOp::QueryDistinct, [input]) => (*input, None, None),
+        (CoreOp::QueryAggregate, [callback, summary, input]) => {
+            (*input, Some(*callback), Some(*summary))
+        }
         (CoreOp::QuerySort, [callback, _, input])
         | (CoreOp::QuerySortAsc | CoreOp::QuerySortDesc | CoreOp::QueryWindow, [callback, input]) => {
-            (*input, Some(*callback))
+            (*input, Some(*callback), None)
         }
         _ => return None,
     };
@@ -47,11 +51,19 @@ pub(crate) fn checked_closed_query_suffix(
         CoreOp::QueryDistinct if !validate::closed_capability(source, Class::Eq, input_row) => {
             return None;
         }
-        CoreOp::QuerySort | CoreOp::QuerySortAsc | CoreOp::QuerySortDesc => {
+        CoreOp::QuerySort
+        | CoreOp::QuerySortAsc
+        | CoreOp::QuerySortDesc
+        | CoreOp::QueryAggregate => {
             let Type::Fun(_, key) = &source.node(callback?).ty else {
                 return None;
             };
-            if !validate::closed_capability(source, Class::Ord, key) {
+            let class = if operation == CoreOp::QueryAggregate {
+                Class::Eq
+            } else {
+                Class::Ord
+            };
+            if !validate::closed_capability(source, class, key) {
                 return None;
             }
         }
@@ -61,6 +73,7 @@ pub(crate) fn checked_closed_query_suffix(
         operation,
         input,
         callback,
+        summary,
     })
 }
 
@@ -74,11 +87,23 @@ pub(super) fn stage(
         Some(callback) => Some(checked_mapper(ir.program(), bindings, callback)?.1),
         None => None,
     };
+    let summary = match site.summary {
+        Some(origin) => {
+            let (_, mapper @ EmptyQueryMapper::User(_)) =
+                checked_mapper_arity(ir.program(), bindings, origin, 2)?
+            else {
+                return None;
+            };
+            Some(mapper)
+        }
+        None => None,
+    };
     Some(QueryStage {
         input: site.input,
         kind: QueryStageKind::ClosedUnary {
             operation: site.operation,
             mapper,
+            summary,
         },
     })
 }
@@ -103,7 +128,12 @@ mod tests {
                 .iter()
                 .copied()
                 .enumerate()
-                .find(|(_, stage)| stage.source == EmptyQueryCallbackSource::ClosedUnary(operation))
+                .find(|(_, stage)| {
+                    matches!(stage.source, EmptyQueryCallbackSource::ClosedUnary {
+                        operation: actual,
+                        summary: None,
+                    } if actual == operation)
+                })
                 .unwrap()
         };
         let (_, sort) = stage(CoreOp::QuerySort);
@@ -119,7 +149,10 @@ mod tests {
 
         for forged in [
             EmptyQueryCallbackStage {
-                source: EmptyQueryCallbackSource::ClosedUnary(CoreOp::QuerySort),
+                source: EmptyQueryCallbackSource::ClosedUnary {
+                    operation: CoreOp::QuerySort,
+                    summary: None,
+                },
                 ..window
             },
             EmptyQueryCallbackStage {
@@ -151,5 +184,40 @@ mod tests {
         assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         image.empty_query_callbacks[distinct_slot] = distinct;
         verify::module_with_seeded_choices(ir, &image).unwrap();
+    }
+
+    #[test]
+    fn aggregate_rechecks_the_key_and_summary_as_distinct_callbacks() {
+        let syntax = crate::parser::parse(include_str!(
+            "../../../../../tests/fixtures/consummatio/symbolic-query-aggregate.flx"
+        ))
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified aggregate stage");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let (slot, stage) = image
+            .empty_query_callbacks
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, stage)| {
+                matches!(
+                    stage.source,
+                    EmptyQueryCallbackSource::ClosedUnary {
+                        operation: CoreOp::QueryAggregate,
+                        summary: Some(_),
+                    }
+                )
+            })
+            .unwrap();
+        assert!(stage.mapper.is_some());
+        for summary in [None, stage.mapper] {
+            image.empty_query_callbacks[slot].source = EmptyQueryCallbackSource::ClosedUnary {
+                operation: CoreOp::QueryAggregate,
+                summary,
+            };
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
     }
 }

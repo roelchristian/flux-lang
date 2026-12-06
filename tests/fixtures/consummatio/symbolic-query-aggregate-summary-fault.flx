@@ -1,0 +1,13 @@
+<< df
+<< query
+vacant(unit:()):#.{id:z,hole:?~a} := #[.{hole := ?0, id := 3z} .{id := 1z, hole := ?0}]
+pick(row:.{id:z,hole:?~a}):.{key:z} := .{key := .id row}
+key(row:.{key:z}):z := .key row
+bad_summary(number:z, group:#.{key:z}):.{key:z,members:z} :=
+    .{key := number, members := // 1z (- number 1z)}
+!^ =>
+    ! print "before"
+    source := query.select &pick (query.from (vacant ()))
+    plan := query.aggregate &key &bad_summary source
+    ! print (query.run (query.limit 0n plan))
+    ! print "after"

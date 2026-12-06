@@ -1,0 +1,27 @@
+<< df
+<< query
+vacant(unit:()):#.{id:z,hole:?~a,label:s} :=
+    #[.{label := "first-three", id := 3z, hole := ?0}
+      .{hole := ?0, id := 1z, label := "one"}
+      .{id := 3z, label := "second-three", hole := ?0}
+      .{hole := ?0, label := "two", id := 2z}]
+row(row:.{id:z,hole:?~a,label:s}):.{key:z,label:s} :=
+    .{label := .label row, key := .id row}
+key(row:.{key:z,label:s}):z := .key row
+curried(number:z):(#.{key:z,label:s} -> .{key:z,members:n}) :=
+    \ group -> .{members := # group, key := number}
+two_formals(number:z, group:#.{label:s,key:z}):.{key:z,members:n} :=
+    .{key := number, members := # group}
+fault(number:z, group:#.{key:z,label:s}):.{key:z,members:z} :=
+    .{key := number, members := // 1z 0z}
+held := query.aggregate &key &curried (query.select &row (query.from (vacant ())))
+!^ =>
+    ! print "before"
+    report := @ &query.profile held
+    ! print (.plan report, .rows report, .work report)
+    ! print (.table report)
+    source := query.select &row (query.from (vacant ()))
+    ! print (query.run (query.aggregate &key &two_formals source))
+    nobody := query.run (query.aggregate &key &fault (query.limit 0n source))
+    ! print (df.schema nobody, # nobody)
+    ! print "after"

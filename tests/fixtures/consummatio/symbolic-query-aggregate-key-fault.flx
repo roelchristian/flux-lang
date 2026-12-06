@@ -1,0 +1,13 @@
+<< df
+<< query
+vacant(unit:()):#.{id:z,hole:?~a} :=
+    #[.{hole := ?0, id := 3z} .{id := 1z, hole := ?0} .{hole := ?0, id := 2z}]
+pick(row:.{id:z,hole:?~a}):.{key:z} := .{key := .id row}
+bad_key(row:.{key:z}):z := // 1z (- (.key row) 2z)
+bad_summary(key:z, group:#.{key:z}):.{members:z} := .{members := // 1z 0z}
+!^ =>
+    ! print "before"
+    source := query.select &pick (query.from (vacant ()))
+    report := @ &query.profile (query.aggregate &bad_key &bad_summary source)
+    ! print (.table report)
+    ! print "after"

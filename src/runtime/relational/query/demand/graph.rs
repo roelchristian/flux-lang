@@ -69,7 +69,7 @@ fn checked_join(node: &Query) -> bool {
     }
 }
 
-fn checked_aggregate(node: &Query) -> bool {
+pub(super) fn checked_aggregate(node: &Query) -> bool {
     let Plan::Aggregate(key, summarize, child) = &node.kind else {
         return false;
     };

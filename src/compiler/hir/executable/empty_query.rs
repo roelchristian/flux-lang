@@ -69,9 +69,17 @@ impl EmptyQueryCallbackStage {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EmptyQueryCallbackSource {
     Direct,
-    Staged { prefix: ExprId, reference: ExprId },
-    Reshape { preserves_input: bool },
-    ClosedUnary(CoreOp),
+    Staged {
+        prefix: ExprId,
+        reference: ExprId,
+    },
+    Reshape {
+        preserves_input: bool,
+    },
+    ClosedUnary {
+        operation: CoreOp,
+        summary: Option<EmptyQueryMapper>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -161,6 +169,7 @@ enum QueryStageKind {
     ClosedUnary {
         operation: CoreOp,
         mapper: Option<EmptyQueryMapper>,
+        summary: Option<EmptyQueryMapper>,
     },
     Reshape {
         body: ExprId,
@@ -433,12 +442,16 @@ impl EmptyQueries {
                                 plan,
                             ));
                         }
-                        QueryStageKind::ClosedUnary { operation, mapper } => {
+                        QueryStageKind::ClosedUnary {
+                            operation,
+                            mapper,
+                            summary,
+                        } => {
                             result.constructors.insert(origin, operation);
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
                                 mapper,
-                                EmptyQueryCallbackSource::ClosedUnary(operation),
+                                EmptyQueryCallbackSource::ClosedUnary { operation, summary },
                                 result.values[&stage.input],
                                 plan,
                             ));
@@ -1166,7 +1179,16 @@ fn callback_stage(
 fn checked_mapper(
     source: &HirProgram,
     bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<(ExprId, EmptyQueryMapper)> {
+    checked_mapper_arity(source, bindings, origin, 1)
+}
+
+fn checked_mapper_arity(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
     mut origin: ExprId,
+    maximum_arity: u16,
 ) -> Option<(ExprId, EmptyQueryMapper)> {
     let actual = &source.node(origin).ty;
     for _ in 0..32 {
@@ -1190,7 +1212,8 @@ fn checked_mapper(
             ExprKind::Closure { .. } | ExprKind::Reference(Target::Symbol(_)) => {
                 let flow = bindings.flow(source, origin)?;
                 let descriptor = source.callable_descriptor(flow.body)?;
-                return (flow.arity == 1
+                return (flow.arity > 0
+                    && flow.arity <= maximum_arity
                     && flow.bound == 0
                     && descriptor.shape_contract.is_none()
                     && signature_instance_in(Some(source), &descriptor.declared, &node.ty)
@@ -1225,6 +1248,7 @@ pub(super) fn constructor_kernel(
         | CoreOp::QuerySort
         | CoreOp::QuerySortAsc
         | CoreOp::QuerySortDesc
+        | CoreOp::QueryAggregate
         | CoreOp::QueryWindow => {
             checked_closed_query_suffix(ir, origin).is_some_and(|site| site.operation == operation)
         }

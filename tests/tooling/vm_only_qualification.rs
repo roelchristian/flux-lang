@@ -601,6 +601,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-closed-suffix.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-aggregate.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-aggregate.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.stdout"),
@@ -1474,6 +1479,18 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
     assert_vm_only_fault(
         "vm-only-symbolic-query-closed-window-empty",
         include_str!("../fixtures/consummatio/symbolic-query-closed-window-empty-fault.flx"),
+        b"before\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-aggregate-key-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-aggregate-key-fault.flx"),
+        b"before\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-aggregate-summary-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-aggregate-summary-fault.flx"),
         b"before\n",
         "division by zero",
     );

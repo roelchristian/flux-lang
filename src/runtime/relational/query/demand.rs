@@ -232,8 +232,8 @@ impl Ticket {
                             preserves_input,
                         },
                     ),
-                    EmptyQueryCallbackSource::ClosedUnary(operation) => (
-                        closed_suffix::check(node, stage, operation, program)?,
+                    EmptyQueryCallbackSource::ClosedUnary { operation, summary } => (
+                        closed_suffix::check(node, stage, operation, summary, program)?,
                         SymbolicStage::ClosedUnary(stage.input_class),
                     ),
                     _ => (
@@ -490,7 +490,7 @@ fn checked_symbolic_mapper<'a>(
             };
             (operation, *callback)
         }
-        EmptyQueryCallbackSource::Reshape { .. } | EmptyQueryCallbackSource::ClosedUnary(_) => {
+        EmptyQueryCallbackSource::Reshape { .. } | EmptyQueryCallbackSource::ClosedUnary { .. } => {
             return None;
         }
     };
