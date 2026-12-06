@@ -73,7 +73,7 @@ impl EmptyQueries {
                 result.tables.insert(ExprId(index));
             }
         }
-        let stored = empty_tables::monomorphic_bindings(source, definitions);
+        let stored = table_layouts::monomorphic_bindings(source, definitions);
         for &origin in &result.values {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
                 result.runs.contains_key(&ExprId(parent))
@@ -87,7 +87,13 @@ impl EmptyQueries {
         for &origin in &result.tables {
             if !stored.contains(&origin)
                 && scopes.parents[origin.0].is_some_and(|parent| {
-                    !empty_tables::passive_observation(source, bindings, ExprId(parent), origin)
+                    !table_layouts::passive_observation(
+                        source,
+                        bindings,
+                        ExprId(parent),
+                        origin,
+                        TableValueKind::Empty,
+                    )
                 })
             {
                 result.rejected.insert(origin);

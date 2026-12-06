@@ -1309,9 +1309,9 @@ impl<'a> Verify<'a> {
             && self
                 .evidence_scopes
                 .as_ref()
-                .is_some_and(|scopes| scopes.rejects_empty_table_use(id))
+                .is_some_and(|scopes| scopes.rejects_table_layout_use(id))
         {
-            return Err(invalid("unverified use of an unresolved empty table"));
+            return Err(invalid("unverified use of a table with unresolved columns"));
         }
         let initializer = matches!(frame.owner.origin, Origin::Initializer { .. });
         let local_template = (self.strict_action_claims || self.image.complete_callables)
@@ -2044,23 +2044,24 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("empty table extension return source differs"));
                 }
-                let empty_table_return = (self.strict_action_claims
+                let table_materializer_return = (self.strict_action_claims
                     || self.image.complete_callables)
-                    .then(|| self.evidence_scopes.as_ref()?.empty_table_return(id))
+                    .then(|| self.evidence_scopes.as_ref()?.table_materializer_return(id))
                     .flatten();
-                if call.empty_table_return != empty_table_return
-                    || empty_table_return.is_some() && !matches!(call.callee, Callee::Direct(_))
+                if call.table_materializer_return != table_materializer_return
+                    || table_materializer_return.is_some()
+                        && !matches!(call.callee, Callee::Direct(_))
                 {
-                    return Err(invalid("empty table materializer return source differs"));
+                    return Err(invalid("table materializer return source differs"));
                 }
-                let empty_producer_return = (self.strict_action_claims
+                let table_operand_return = (self.strict_action_claims
                     || self.image.complete_callables)
-                    .then(|| self.evidence_scopes.as_ref()?.empty_producer_return(id))
+                    .then(|| self.evidence_scopes.as_ref()?.table_operand_return(id))
                     .flatten();
-                if call.empty_producer_return != empty_producer_return
-                    || empty_producer_return.is_some() && !matches!(call.callee, Callee::Direct(_))
+                if call.table_operand_return != table_operand_return
+                    || table_operand_return.is_some() && !matches!(call.callee, Callee::Direct(_))
                 {
-                    return Err(invalid("empty column factory return source differs"));
+                    return Err(invalid("table operand factory return source differs"));
                 }
                 let predicate_return = (self.strict_action_claims || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.predicate_return(id))
@@ -2624,26 +2625,41 @@ impl<'a> Verify<'a> {
                             ) || self.query_site(id).is_none())
                             && (if initializer {
                                 let ir = ExecutionIr::from_prepared(self.source);
-                                startup::initializer_kernel(
-                                    ir,
-                                    frame.owner.origin,
-                                    id,
-                                    &self.image.startup_claim,
-                                    self.image.complete_callables,
-                                )
-                                .or_else(|| {
-                                    self.image
-                                        .record_lens_site(ir, id, self.strict_action_claims)
-                                })
-                                .or_else(|| {
-                                    if !self.image.complete_callables {
-                                        return None;
-                                    }
-                                    let scopes = self.evidence_scopes.as_ref()?;
-                                    scopes
-                                        .empty_table_count(ir, id)
-                                        .or_else(|| scopes.empty_query_source_kernel(ir, id))
-                                })
+                                let materializer = self
+                                    .image
+                                    .complete_callables
+                                    .then(|| {
+                                        self.evidence_scopes
+                                            .as_ref()?
+                                            .table_materializer_kernel(ir, id)
+                                    })
+                                    .flatten();
+                                materializer
+                                    .or_else(|| {
+                                        startup::initializer_kernel(
+                                            ir,
+                                            frame.owner.origin,
+                                            id,
+                                            &self.image.startup_claim,
+                                            self.image.complete_callables,
+                                        )
+                                    })
+                                    .or_else(|| {
+                                        self.image.record_lens_site(
+                                            ir,
+                                            id,
+                                            self.strict_action_claims,
+                                        )
+                                    })
+                                    .or_else(|| {
+                                        if !self.image.complete_callables {
+                                            return None;
+                                        }
+                                        let scopes = self.evidence_scopes.as_ref()?;
+                                        scopes
+                                            .table_layout_count(ir, id)
+                                            .or_else(|| scopes.empty_query_source_kernel(ir, id))
+                                    })
                             } else {
                                 self.image
                                     .post_operand_site(

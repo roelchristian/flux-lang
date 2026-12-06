@@ -280,8 +280,8 @@ impl ExecutableModule {
         };
         self.native_prefix_return(at, callee).is_some()
             || self.empty_extension_return(at, callee).is_some()
-            || self.empty_table_return(at, callee).is_some()
-            || self.empty_producer_return(at, callee).is_some()
+            || self.table_materializer_return(at, callee).is_some()
+            || self.table_operand_return(at, callee).is_some()
             || self.predicate_return(at, callee).is_some()
             || matches!(
                 self.sites.get(site.0 as usize).map(|site| site.callee),
@@ -298,12 +298,17 @@ impl ExecutableModule {
         self.direct_return_call(at, callee)?.empty_extension_return
     }
 
-    pub(crate) fn empty_table_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
-        self.direct_return_call(at, callee)?.empty_table_return
+    pub(crate) fn table_materializer_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
+        self.direct_return_call(at, callee)?
+            .table_materializer_return
     }
 
-    pub(crate) fn empty_producer_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
-        self.direct_return_call(at, callee)?.empty_producer_return
+    pub(crate) fn table_operand_return(
+        &self,
+        at: Pc,
+        callee: FunctionId,
+    ) -> Option<TableOperandReturn> {
+        self.direct_return_call(at, callee)?.table_operand_return
     }
 
     pub(crate) fn predicate_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
