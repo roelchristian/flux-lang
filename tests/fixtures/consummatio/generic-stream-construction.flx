@@ -1,0 +1,26 @@
+<< stream
+from_values := &stream.from
+zip_values := &stream.zip
+concat_values := &stream.concat
+interleave_values := &stream.interleave
+source(xs:[~a]):stream[~a] := stream.from xs
+zipped(left:[~a], right:[~b]):stream[(~a,~b)] :=
+    @@ zip_values (source left, @ from_values right)
+merged(left:stream[~a],right:stream[~a]):stream[~a] :=
+    stream.concat left right
+woven(left:[~a],right:[~a]):stream[~a] :=
+    @ (@ interleave_values (source left)) (source right)
+view(plan:stream[~a]):stream[~a] :=
+    stream.take 3n (stream.drop 1n plan)
+project(f:~a -> ~b, plan:stream[~a]):stream[~b] :=
+    stream.map f plan
+bump(x:z):z := + x 1z
+divide(x:z):z := // 10z x
+eager := view (zipped [1z 2z 3z 4z] ["a" "b" "c"])
+!^ =>
+    ! print (stream.collect eager)
+    ! print (stream.collect (woven [1z 3z 5z] [2z 4z]))
+    ! print (stream.collect (merged (source ["a"]) (source ["b" "c"])))
+    ! print (stream.collect (@@ concat_values (source [1n], source [2n 3n])))
+    ! print (stream.collect (view (project &bump (source [1z 2z 3z 4z 5z]))))
+    ! print (stream.collect (stream.take 0n (project &divide (source [0z]))))

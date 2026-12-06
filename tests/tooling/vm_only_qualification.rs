@@ -365,6 +365,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/terminal-references.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/generic-stream-construction.flx"),
+                0,
+                include_str!("../fixtures/consummatio/generic-stream-construction.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/deferred-plan-references.flx"),
                 0,
                 include_str!("../fixtures/consummatio/deferred-plan-references.stdout"),

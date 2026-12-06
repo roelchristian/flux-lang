@@ -165,6 +165,13 @@ prepare or invoke its callback; a failing callback factory still fails
 before the consumer is entered. Immediate native results and partial
 applications use the same scheduler handoff.
 
+Strict VM can construct streams over abstract element types in ordinary
+generic functions. The same checked stream signatures apply to direct
+calls and first-class references. The constructor retains plans and
+callbacks for later demand. A shared fixture composes generic sources,
+zip across different element types, concat, interleave, mapping, and
+slicing at startup and at entry. A zero-length take consumes no callback.
+
 Generic stream collection supports Sequence, Range, Repeat, Iterate,
 Unfold, Zip, Concat, Interleave, and dependent FlatMap sources with
 Map, Filter, TakeWhile, Take, Drop, Batch, Window, and Scan stages.
