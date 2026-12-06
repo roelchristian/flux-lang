@@ -1052,11 +1052,10 @@ impl NativeKernelSite {
             })
     }
 
-    /// One ordinary ArrayForm inside a verified action owner. The caller
-    /// independently verifies that both operands finish in authored order
-    /// before invoking the same checked kernel as HIR. This site is not an
-    /// eager initializer and cannot select the HIR form-range shortcut.
-    pub(crate) fn admit_action_form(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+    /// Ordinary ArrayForm after both checked operands finish. The executable
+    /// verifier proves the owner and operand order. Form-range has its own
+    /// pre-operand schedule.
+    pub(crate) fn admit_dense_form(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         use crate::builtins::{Availability, Effect};
         use crate::core::semantics::CallbackBehavior;
 
@@ -1205,6 +1204,55 @@ impl NativeKernelSite {
                 origin,
                 operation: CoreOp::Negate,
                 family: KernelFamily::OrdinaryDenseUnary,
+            })
+    }
+
+    /// Ordinary real arithmetic on checked dense operands, including scalar
+    /// broadcasts. The shared kernel owns layout checks and numeric work.
+    pub(crate) fn admit_dense_binary(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        use crate::builtins::{Availability, Effect};
+        use crate::core::semantics::CallbackBehavior;
+
+        let call = ir.kernel_call(origin)?;
+        let &[left, right] = call.operands() else {
+            return None;
+        };
+        let operation = call.operation();
+        let spec = crate::builtins::for_operation(operation)?;
+        let real = Type::Prim(Prim::R);
+        let inputs = [left, right].map(|id| &ir.program().node(id).ty);
+        let lift = call.lift();
+        let contract = spec.execution_contract(&inputs, call.result(), lift);
+        (matches!(
+            operation,
+            CoreOp::Add | CoreOp::Sub | CoreOp::Mul | CoreOp::Div
+        ) && spec.arity == inputs.len()
+            && spec.availability == Availability::Runtime
+            && matches!(
+                lift,
+                Some(LiftMode::LeftArray | LiftMode::RightArray | LiftMode::ArrayPair)
+            )
+            && super::lift_for_call(
+                operation,
+                call.operands(),
+                &ir.program().arena,
+                call.result(),
+            ) == Ok(lift)
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && call.result().array_element() == Some(&real)
+            && inputs
+                .into_iter()
+                .all(|ty| ty.array_element().unwrap_or(ty) == &real)
+            && matches!(&call.source.evidence, Some(Operation::Numeric { operator, result })
+                if result == call.result() && crate::builtins::lookup(operator)
+                    .and_then(|entry| entry.op) == Some(operation))
+            && contract.effect == Effect::Pure
+            && contract.callbacks == CallbackBehavior::NoCallbacks)
+            .then_some(Self {
+                origin,
+                operation,
+                family: KernelFamily::Dense,
             })
     }
 

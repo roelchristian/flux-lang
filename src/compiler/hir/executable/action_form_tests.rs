@@ -101,7 +101,7 @@ fn action_form_does_not_claim_the_reference_range_schedule() {
             .then_some(ExprId(id))
         })
         .unwrap();
-    assert!(NativeKernelSite::admit_action_form(ir, origin).is_none());
+    assert!(NativeKernelSite::admit_dense_form(ir, origin).is_none());
     assert!(NativeKernelSite::admit_initializer(ir, origin).is_none());
     assert!(ExecutableModule::admit_actions(ir).unwrap().is_none());
 }

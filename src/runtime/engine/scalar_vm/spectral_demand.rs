@@ -163,6 +163,52 @@ solve(n:n):.{ values:array[r], vectors:array[r], residuals:array[r], iterations:
     }
 
     #[test]
+    fn matrix_free_hamiltonian_owns_dense_startup_and_callback_bodies() {
+        let source =
+            include_str!("../../../../tests/fixtures/numerical/coupled-hamiltonian-operator.flx");
+        let syntax = parser::parse(source).unwrap();
+        let checked = semantic::prepare(&syntax, semantic::Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let mut options = RuntimeOptions {
+                    optimize,
+                    ..RuntimeOptions::default()
+                };
+                options.resources.max_work = 2_000_000;
+                let (exit, stats, charges) = backend
+                    .during(|| {
+                        checked.run_with_host_execution_metrics(
+                            &mut FsInput,
+                            &mut std::io::empty(),
+                            &[],
+                            &mut output,
+                            options,
+                            true,
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(exit.status, 0);
+                assert!(output.starts_with(b"[6]\n"));
+                if backend == ExecutionBackend::Vm {
+                    assert_eq!(stats.hir_dispatches, 0);
+                    assert_eq!(stats.hir_fallback_dispatches, 0);
+                    assert_eq!(stats.hir_root_action_entries, 0);
+                    assert_eq!(stats.vm_owned_spectral_calls, 1);
+                    assert_eq!(stats.vm_spectral_publications, 1);
+                    assert!(stats.vm_spectral_callback_entries > 6);
+                    assert_eq!(
+                        stats.vm_spectral_callback_entries,
+                        stats.vm_spectral_callback_returns
+                    );
+                }
+                (output, charges.unwrap().work_units)
+            };
+            assert_eq!(run(ExecutionBackend::Vm), run(ExecutionBackend::Hir));
+        }
+    }
+
+    #[test]
     fn opaque_callback_function_parameter_does_not_enroll_terminal() {
         let source = SOURCE
             .replace("solve(n:n)", "solve(n:n,f:array[r]->array[r])")

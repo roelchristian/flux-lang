@@ -1888,19 +1888,23 @@ impl ExecutableModule {
         ir: ExecutionIr<'_>,
         owner: Origin,
         source: ExprId,
-        strict_lenses: bool,
+        strict: bool,
     ) -> Option<super::NativeKernelSite> {
         super::NativeKernelSite::admit(ir, source)
+            .or_else(|| {
+                (strict
+                    || self.complete_callables
+                    || self.general_actions() && matches!(owner, Origin::ActionBody { .. }))
+                .then(|| super::NativeKernelSite::admit_dense_form(ir, source))
+                .flatten()
+            })
             .or_else(|| {
                 if !self.general_actions() {
                     return None;
                 }
                 match owner {
                     Origin::ActionBody { .. } => {
-                        super::NativeKernelSite::admit_action_form(ir, source)
-                            .or_else(|| {
-                                super::NativeKernelSite::admit_action_dense_read(ir, source)
-                            })
+                        super::NativeKernelSite::admit_action_dense_read(ir, source)
                             .or_else(|| super::NativeKernelSite::admit_exact_root_read(ir, source))
                     }
                     Origin::Named { .. } => named_formal_shape(ir, owner, source),
@@ -1915,29 +1919,27 @@ impl ExecutableModule {
                 }
             })
             .or_else(|| {
-                strict_lenses
+                strict
                     .then(|| super::NativeKernelSite::admit_record_merge(ir, source, true))
                     .flatten()
             })
             .or_else(|| {
                 let def = owner.definition(ir.program())?;
-                if strict_lenses && def.body == source {
+                if strict && def.body == source {
                     super::NativeKernelSite::admit_record_prefix(ir, def)
                 } else {
                     None
                 }
             })
-            .or_else(|| self.record_lens_site(ir, source, strict_lenses))
+            .or_else(|| self.record_lens_site(ir, source, strict))
             .or_else(|| {
                 super::NativeKernelSite::admit_leaf_with_equality(ir, source, |item| {
-                    let owner = strict_lenses
-                        .then(|| owner.definition(ir.program()))
-                        .flatten();
+                    let owner = strict.then(|| owner.definition(ir.program())).flatten();
                     scalar_evidence::structural_class(crate::types::Class::Eq, item, owner)
                 })
             })
             .or_else(|| {
-                if !(strict_lenses || self.complete_callables) {
+                if !(strict || self.complete_callables) {
                     return None;
                 }
                 let closure_variables;
@@ -1966,7 +1968,7 @@ impl ExecutableModule {
             })
             .or_else(|| {
                 super::NativeKernelSite::admit_host_constructor(ir, source).filter(|site| {
-                    strict_lenses
+                    strict
                         || self.complete_callables
                         || !matches!(site.operation, CoreOp::ArrowFold | CoreOp::ArrowFoldUntil)
                 })
@@ -1981,19 +1983,25 @@ impl ExecutableModule {
         owner: Origin,
         body: ExprId,
         source: ExprId,
+        complete: bool,
     ) -> Option<super::NativeKernelSite> {
         // Preserve pre-existing named packed forks and their ordinary
         // suffix. The new pure leaf is not evidence of a ready candidate,
         // and the legacy island compiler does not enroll it.
         ready_packed::replay_site(ir.program(), owner, body, source)
             .or_else(|| {
-                if self.general_actions() {
+                if self.general_actions() || complete {
                     super::NativeKernelSite::admit_dense_negate(ir, source)
                 } else {
                     None
                 }
             })
             .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
+            .or_else(|| {
+                complete
+                    .then(|| super::NativeKernelSite::admit_dense_binary(ir, source))
+                    .flatten()
+            })
     }
 
     pub(crate) fn admit_composed_actions(

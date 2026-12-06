@@ -1098,7 +1098,13 @@ impl<'a> Lower<'a> {
                         )?)
                     } else {
                         let (owner, root, _) = self.active_owner.as_ref()?;
-                        Some(self.image.lifted_native_site(ir, *owner, *root, id)?)
+                        Some(self.image.lifted_native_site(
+                            ir,
+                            *owner,
+                            *root,
+                            id,
+                            self.strict_action_claims || self.image.complete_callables,
+                        )?)
                     }
                 } else {
                     None

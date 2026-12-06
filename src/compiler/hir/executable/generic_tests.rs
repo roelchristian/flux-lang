@@ -2145,6 +2145,14 @@ fn numerical_references_preserve_samples_failures_and_work() {
 }
 
 #[test]
+fn authored_dense_forms_and_arithmetic_preserve_broadcast_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/authored-dense.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/authored-dense.stdout"),
+    );
+}
+
+#[test]
 fn spectral_references_preserve_callback_results_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/spectral-references.flx"),

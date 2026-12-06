@@ -305,6 +305,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/numerical-references.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/authored-dense.flx"),
+                0,
+                include_str!("../fixtures/consummatio/authored-dense.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/spectral-references.flx"),
                 0,
                 include_str!("../fixtures/consummatio/spectral-references.stdout"),
