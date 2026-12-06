@@ -451,6 +451,13 @@ impl NativeKernelSite {
         {
             return None;
         }
+        if operation.callback_free_tensor()
+            && (call.lift().is_some()
+                || call.schema().is_some()
+                || !call.source_operation_matches(ir))
+        {
+            return None;
+        }
         let inputs: Vec<_> = call
             .operands()
             .iter()
@@ -574,6 +581,11 @@ impl NativeKernelSite {
         if operation == CoreOp::QueryExplain {
             return matches!(inputs, [input] if input.query_row().is_some())
                 && *output == Type::Prim(Prim::S);
+        }
+        if operation.callback_free_tensor()
+            && !super::validate::checked_tensor_signature(operation, inputs, output)
+        {
+            return false;
         }
         Self::leaf_type_domain(output, template)
             && inputs

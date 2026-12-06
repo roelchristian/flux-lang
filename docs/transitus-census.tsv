@@ -133,11 +133,11 @@ operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResul
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate ArrayAt
 operation.CoreOp	staged-tuple	ApplyTuple
-operation.CoreOp	core-gap	ArrayBindVector ArrayContract ArrayConvolve ArrayDerivedContract ArrayDiag
-operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGather ArrayGet ArrayGrade ArrayInclusiveScanAxis
+operation.CoreOp	core-gap	ArrayBindVector ArrayDerivedContract ArrayDiag
+operation.CoreOp	core-gap	ArrayFold ArrayFoldAxes ArrayGet ArrayGrade ArrayInclusiveScanAxis
 operation.CoreOp	core-gap	ArrayPermute ArrayReduce
-operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArrayScatter ArraySelect
-operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindow ArrayWindows
+operation.CoreOp	core-gap	ArrayReduceAxes ArrayReshape ArrayScan ArrayScanAxis ArraySelect
+operation.CoreOp	core-gap	ArrayStack ArraySumAxes ArraySumAxis ArrayWindows
 operation.CoreOp	dense-cell-map-owned	ArrayRankMap ArrayWindowMap
 operation.CoreOp	aligned-multi-input-owned	AlignedMap SequencePairMap
 operation.CoreOp	dense-multi-input-owned	ArrayRankPair ArrayRankMany ArrayCartesianMany
@@ -199,6 +199,7 @@ operation.CoreOp	core-gap	WindowRank WindowRollMean WindowRownum
 operation.CoreOp	guarded-host-leaf	ClockNow SysArgs SysPid
 operation.CoreOp	seeded	Fold Scan
 operation.CoreOp	startup-numeric-data	Range
+operation.CoreOp	native-leaf	ArrayContract ArrayConvolve ArrayGather ArrayScatter ArrayWindow
 operation.CoreOp	native-leaf	QueryExplain
 operation.CoreOp	query-owned	QueryProfile
 operation.CoreOp	stream-owned	StreamFold StreamFoldWith

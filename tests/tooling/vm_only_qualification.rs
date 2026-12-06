@@ -87,6 +87,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "[135 246]\narray [2 2] [135 145 235 245]\n37\n[]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/dense-native-kernels.flx"),
+                0,
+                "array [2 2] [1 2 2 3]\n?1 array [2] [2 1]\n?0\n?1 array [3] [2 1 3]\narray [] [14]\narray [2] [4 7]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
