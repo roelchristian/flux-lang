@@ -1,0 +1,45 @@
+<< query
+<< df
+build(rows:#.{id:z, | ~r}):n -> #.{id:z, | ~r} :=
+    \cap -> query.run (query.limit cap (query.from rows))
+poly(rows:#.{id:~a, | ~r}):n -> #.{id:~a, | ~r} :=
+    \cap -> @ &query.run (@ (@ &query.limit cap) (@ &query.from rows))
+stashed(rows:#.{id:z, | ~r}):n -> #.{id:z, | ~r} :=
+    =>
+        plan := @ &query.from rows
+        \cap -> @ &query.run (@ (@ &query.limit cap) plan)
+nested(rows:#.{id:z, | ~r}):n -> n -> #.{id:z, | ~r} :=
+    \skip -> \cap -> @ &query.run (@ (@ &query.limit cap) (@ &query.from (@ (@ &df.drop skip) rows)))
+immediate(rows:#.{id:z, | ~r}, cap:n):#.{id:z, | ~r} :=
+    @ (\limit -> query.run (query.limit limit (query.from rows))) cap
+inspect(rows:#.{id:z, | ~r}):() -> [(s,s)] :=
+    \unit -> @ &df.schema rows
+size(rows:#.{id:z, | ~r}):n -> n :=
+    \cap -> @ & # (query.run (query.limit cap (query.from rows)))
+paired(left:#.{id:z, | ~l}, right:#.{id:z, | ~r}):n -> #(.{id:z, | ~l}, .{id:z, | ~r}) :=
+    \cap -> @@ &df.cross (@@ &df.take (cap,left), right)
+inspect_twice(rows:#.{id:z, | ~r}):[[(s,s)]] :=
+    @: (\unit -> @ &df.schema rows) [() ()]
+left := #[.{note := "a", id := 1z} .{id := 3z, note := "b"} .{note := "c", id := 2z}]
+other := #[.{id := 8z, flag := 1b} .{flag := 0b, id := 6z}]
+empty:#.{spare:?s,id:z} := #[]
+ready := build left
+different := build other
+saved_plan := stashed left
+part := @ (nested left) 1n
+empty_schema := inspect empty
+empty_pair := paired empty other
+saved_text := poly #[.{note := "text", id := "one"}]
+!^ =>
+    ! print (@ ready 1n)
+    ! print (@ different 2n)
+    ! print (@ ready 2n)
+    ! print (@ saved_text 1n)
+    ! print (@ (poly other) 1n)
+    ! print (@ saved_plan 2n)
+    ! print (@ part 2n)
+    ! print (immediate other 1n)
+    ! print (@ empty_schema ())
+    ! print (@ (size other) 1n)
+    ! print (df.schema (@ empty_pair 2n))
+    ! print (inspect_twice other)

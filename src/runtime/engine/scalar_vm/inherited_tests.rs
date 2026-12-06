@@ -348,3 +348,139 @@ fn inherited_evidence_rejects_forged_instance_and_missing_or_malformed_parent_be
     }
     assert!(output.is_empty());
 }
+
+#[test]
+fn inherited_rows_require_concrete_evidence_from_the_retained_owner() {
+    use super::super::{
+        evidence::{fit_instance, FrameEvidence},
+        frames::FrameArena,
+    };
+    use crate::{hir_eval::resources, types::Row};
+
+    let source = r#"<< query
+build(rows:#.{x:z, | ~r}):z -> #.{x:z, | ~r} :=
+    \unused -> query.run (query.from rows)
+!^ =>
+    ! print (@ (build #[.{x := 1z, extra := "a"}]) 0z)
+"#;
+    let syntax = parser::parse(source).unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let program = prepared.hir();
+    let factory = &program.groups[0][0];
+    let ExprKind::Closure { body, .. } = program.node(factory.body).kind else {
+        panic!("expected the retained callable");
+    };
+    let images = admit(program, ExecutionBackend::Vm)
+        .map_err(Control::into_error)
+        .unwrap()
+        .unwrap();
+    let image = images
+        .scalar
+        .iter()
+        .flatten()
+        .find(|image| image.code.general_actions() && image.body(body).is_some())
+        .unwrap();
+    let target = image.body(body).unwrap();
+    let [capture] = image.code.functions[target.0 as usize].inherited.as_ref() else {
+        panic!("expected the surrounding row witness");
+    };
+    assert_eq!(capture.kind, TypeEvidenceKind::Row);
+    assert_eq!(capture.owner, factory.body);
+
+    let options = RuntimeOptions::default();
+    let scope = resources::enter(options).unwrap();
+    let native_stack_anchor = 0u8;
+    let mut input = FsInput;
+    let mut stdin = std::io::empty();
+    let mut output = Vec::new();
+    let mut eval = Eval {
+        native_stack_anchor: &native_stack_anchor,
+        p: program,
+        frames: FrameArena::new(),
+        lexical_slots: program.lexical_slots().unwrap(),
+        callable_descriptors: program.callable_descriptors(),
+        input: &mut input,
+        capabilities: crate::HostCapabilities::ALL,
+        stdin: &mut stdin,
+        args: &[],
+        output: &mut output,
+        fuel: scope.work(),
+        depth: 0,
+        max_depth: options.resources.max_depth,
+        effects: 0,
+        suppress_dag: false,
+        execution_metrics: None,
+        #[cfg(feature = "backend-audit")]
+        reference_audit: None,
+        executable: Some(&images),
+        backend: ExecutionBackend::Vm,
+        vm_startup_active: false,
+        controlled: false,
+        numerical_metrics: None,
+        resource_watermarks: None,
+    };
+    let Type::Fun(pattern, _) = &factory.scheme.ty else {
+        panic!("expected a table formal");
+    };
+    let witness = |extra, tail, reverse| {
+        let mut fields = vec![
+            ("x".into(), Type::Prim(Prim::Z)),
+            ("extra".into(), extra),
+            ("other".into(), Type::Prim(Prim::B)),
+        ];
+        if reverse {
+            fields.reverse();
+        }
+        let actual = Type::Table(Box::new(Type::Record(Row { fields, tail })));
+        let mut instances = None;
+        fit_instance(pattern, &actual, &mut instances, &|_| None).unwrap();
+        FrameEvidence::Structural(instances.unwrap().into_frame().unwrap())
+    };
+    let owner_layout = eval.lexical_slots.entry(factory.body).unwrap();
+    let closure_layout = eval.lexical_slots.entry(body).unwrap();
+    let mut frame = |parent, layout| {
+        eval.frame(parent, layout, factory.span)
+            .map_err(Control::into_error)
+            .unwrap()
+    };
+    let owner = frame(0, owner_layout);
+    let child = frame(owner, closure_layout);
+    let foreign = frame(0, closure_layout);
+    let machine = Machine {
+        image,
+        regs: Scratch::Tracked(TrackedVec::new()),
+        scopes: Scratch::Tracked(TrackedVec::new()),
+        returns: ReturnStack::new(None),
+        tuples: TrackedVec::new(),
+        construction: None,
+        shapes: TrackedVec::new(),
+        active: image.start(target, child, 0, 0),
+        entering_mark: None,
+        return_instance: None,
+    };
+
+    let string = || Type::Prim(Prim::S);
+    eval.frames[owner].evidence = witness(string(), None, false);
+    eval.frames[child].evidence = witness(string(), None, true);
+    eval.frames[foreign].evidence = witness(string(), None, false);
+    let before = (eval.fuel.remaining(), eval.frames.len());
+    assert!(machine
+        .check_inherited_evidence(&eval, target, child, factory.span)
+        .is_ok());
+    assert!(machine
+        .check_inherited_evidence(&eval, target, foreign, factory.span)
+        .is_err());
+    eval.frames[child].evidence = witness(Type::Prim(Prim::B), None, true);
+    assert!(machine
+        .check_inherited_evidence(&eval, target, child, factory.span)
+        .is_err());
+    eval.frames[owner].evidence = witness(string(), Some(u32::MAX), false);
+    assert!(machine
+        .check_inherited_evidence(&eval, target, owner, factory.span)
+        .is_err());
+    eval.frames[owner].evidence = FrameEvidence::None;
+    assert!(machine
+        .check_inherited_evidence(&eval, target, child, factory.span)
+        .is_err());
+    assert_eq!((eval.fuel.remaining(), eval.frames.len()), before);
+}

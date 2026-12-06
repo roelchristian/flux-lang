@@ -4054,6 +4054,14 @@ fn residual_table_operations_preserve_live_layouts_and_checked_work() {
 }
 
 #[test]
+fn inherited_row_closures_preserve_query_results_and_checked_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/inherited-row-closures.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/inherited-row-closures.stdout"),
+    );
+}
+
+#[test]
 fn generic_stream_construction_preserves_deferred_order_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/generic-stream-construction.flx"),
