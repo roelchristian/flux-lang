@@ -1,0 +1,19 @@
+<< str
+<< fs
+<< rx
+<< dt
+
+clean := str.trim "  Straße  "
+base := fs.base (fs.join "parent" "child")
+day := dt.days "2000-02-29"
+lower := &str.lower
+
+!^ =>
+    ! print (str.upper clean, @ lower "ÉCHO", base, fs.base "")
+    ! print (str.join ":" (str.split "," "a,,b"), str.grapheme_count "e\u{0301}x")
+    ! print (str.graphemes "e\u{0301}x", str.nfc "e\u{0301}", str.nfd "é")
+    ! print (str.nfkc "ﬃ", str.nfkd "ﬃ")
+    ! print (rx.find "a+" "baac", rx.find "z" "abc", rx.find "[" "abc")
+    ! print (day, dt.date -1z, dt.days "1900-02-29")
+    ! print $"day {1z}"
+    ! print @ &"|{:r:>7.2}|" 1.125r

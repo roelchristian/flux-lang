@@ -1947,3 +1947,39 @@ fn adaptive_sampling_preserves_work_and_rng_replay() {
         b"(ok -0.2, err budget)\nok ((3.5, 6.5), 1b, 1b)\nok err badparams\n",
     );
 }
+
+#[test]
+fn household_values_preserve_unicode_work_and_typed_failures() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/household-values.flx"),
+        "(STRASSE, écho, ?1 child, ?0)\n(a::b, 2)\n([é x], é, é)\n(ffi, ffi)\n(ok ?1 aa, ok ?0, err badpattern [)\n(ok 11016, ok 1969-12-31, err baddate 1900-02-29)\nday 1\n|   1.12|\n".as_bytes(),
+    );
+}
+
+#[test]
+fn household_values_verify_standard_error_identity() {
+    let text = Type::Prim(Prim::S);
+    let days = Type::Prim(Prim::Z);
+    let id = crate::standard_errors::owner_id("dterr").unwrap();
+    let signature = |id| {
+        Type::Result(
+            Box::new(days.clone()),
+            Box::new(Type::Nominal(crate::types::NominalId {
+                id,
+                name: "dterr".to_owned(),
+            })),
+        )
+    };
+    assert!(crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::DtDays,
+        &[&text],
+        &signature(id),
+        false,
+    ));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::DtDays,
+        &[&text],
+        &signature(0),
+        false,
+    ));
+}

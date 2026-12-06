@@ -168,6 +168,31 @@ impl CoreOp {
         )
     }
 
+    /// These text, lexical path and calendar kernels consume only values.
+    pub(crate) fn callback_free_household(self) -> bool {
+        matches!(
+            self,
+            Self::StrUpper
+                | Self::StrLower
+                | Self::StrTrim
+                | Self::StrSplit
+                | Self::StrJoin
+                | Self::StrGraphemes
+                | Self::StrGraphemeCount
+                | Self::StrNfc
+                | Self::StrNfd
+                | Self::StrNfkc
+                | Self::StrNfkd
+                | Self::FsBase
+                | Self::FsJoin
+                | Self::RxFind
+                | Self::DtDays
+                | Self::DtDate
+                | Self::RenderScalar
+                | Self::RenderFormat
+        )
+    }
+
     /// These tensor kernels validate their layouts and consume values directly.
     /// None can invoke an authored callable.
     pub(crate) fn callback_free_tensor(self) -> bool {
@@ -195,6 +220,7 @@ fn callback_free(op: CoreOp) -> bool {
         || op.callback_free_indexed_sequence()
         || op.callback_free_sequence_product()
         || op.callback_free_context_value()
+        || op.callback_free_household()
         || matches!(
             op,
             Add | Sub

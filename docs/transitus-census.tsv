@@ -2,6 +2,7 @@
 # policy<TAB>key<TAB>owner<TAB>domain<TAB>source<TAB>anchor
 # family<TAB>policy<TAB>explicit space-delimited members. No wildcards.
 
+policy	household-values-owned	mixed	Checked text, lexical paths, Gregorian dates and regex search share bounded pure kernels. Result signatures retain standard error identity and formatting retains its literal options.	src/compiler/hir/kernel_call.rs	fn household_signature(
 policy	numerical-solver-owned	mixed	Checked numerical solvers and bootstrap inference share arithmetic, callback order, and failure rules with the reference evaluator. The VM resumes each sample through its verified return destination.	src/compiler/hir/executable/numerical_site.rs	fn admit(
 policy	regression-owned	mixed	Callback-free regression and inference verify their closed registry signatures, including result records and statistical error identity.	src/compiler/hir/kernel_call.rs	fn leaf_signature_domain(
 policy	probability-owned	mixed	Closed probability and seeded random operations verify the registry identities of distributions, RNG states, and outcomes. Shared kernels retain ordered grid failures, shape and resource checks, and immutable state transitions.	src/compiler/hir/kernel_call.rs	fn leaf_signature_domain(
@@ -175,8 +176,8 @@ operation.CoreOp	core-gap	ComposedUnwrap ComposedWrap ComprehensionDictionary
 operation.CoreOp	core-gap	ContextApply ContextBind ContextCollect ContextPure
 operation.CoreOp	core-gap	ContextTraverse CrossJoin CsvDecode CsvEncode
 operation.CoreOp	core-gap	Default
-operation.CoreOp	core-gap	DtDate DtDays Execute
-operation.CoreOp	core-gap	FsBase FsJoin Group GroupAll GroupAny GroupCor
+operation.CoreOp	core-gap	Execute
+operation.CoreOp	core-gap	Group GroupAll GroupAny GroupCor
 operation.CoreOp	core-gap	GroupCount GroupCov GroupDistinctCount GroupFirst GroupLast GroupMax GroupMean GroupMedian GroupMin
 operation.CoreOp	core-gap	GroupProduct GroupQuantile GroupSd GroupSum GroupVariance GroupedReduce
 operation.CoreOp	inclusive-scan-owned	InclusiveScan
@@ -186,6 +187,7 @@ operation.CoreOp	map-owned	Map ArrayMap OptMap ResMap ResMapErr
 operation.CoreOp	core-gap	MaterializeSequence
 operation.CoreOp	core-gap	Max Mean
 operation.CoreOp	core-gap	Median Min
+operation.CoreOp	household-values-owned	DtDate DtDays FsBase FsJoin RenderFormat RenderScalar RxFind StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim StrUpper
 operation.CoreOp	numerical-solver-owned	InferBootstrap NumBisect NumDiff NumIntegrate NumInterp NumNewton
 operation.CoreOp	core-gap	Percentile
 operation.CoreOp	core-gap	Quantize QueryAggregate QueryAnti
@@ -193,12 +195,9 @@ operation.CoreOp	core-gap	QueryJoin QueryLeft QuerySemi
 operation.CoreOp	core-gap	Reduce
 operation.CoreOp	record-replacement	RecDrop RecGet RecMerge RecPath RecPreview RecSet RecThen
 operation.CoreOp	record-update-owned	RecOver RecOverSome
-operation.CoreOp	core-gap	RenderFormat RenderScalar
 operation.CoreOp	core-gap	ResultFailure
-operation.CoreOp	core-gap	RxFind
 operation.CoreOp	core-gap	StdDev
-operation.CoreOp	core-gap	StrGraphemeCount StrGraphemes StrJoin StrLower StrNfc StrNfd StrNfkc StrNfkd StrSplit StrTrim
-operation.CoreOp	core-gap	StrUpper StreamConcat StreamInterleave
+operation.CoreOp	core-gap	StreamConcat StreamInterleave
 operation.CoreOp	core-gap	StreamZip StructuralRows
 operation.CoreOp	table-reshape-owned	TableExplode TablePivot TableUnpivot
 operation.CoreOp	optional-sequence-owned	Fill PresentOnly

@@ -7,6 +7,39 @@ use crate::{
 };
 use std::rc::Rc;
 
+fn household_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    use CoreOp::*;
+    let s = Type::Prim(Prim::S);
+    let seq = Type::Seq(Box::new(s.clone()));
+    let optional = Type::Optional(Box::new(s.clone()));
+    let checked = |value: &Type, owner: &str| {
+        matches!(output, Type::Result(out, err)
+            if out.as_ref() == value
+                && matches!(err.as_ref(), Type::Nominal(id)
+                    if id.name == owner && crate::standard_errors::owner_id(owner) == Some(id.id)))
+    };
+    match (operation, inputs) {
+        (StrUpper | StrLower | StrTrim | StrNfc | StrNfd | StrNfkc | StrNfkd, [value]) => {
+            **value == s && *output == s
+        }
+        (StrSplit | FsJoin, [left, right]) if **left == s && **right == s => {
+            *output == if operation == StrSplit { seq } else { s }
+        }
+        (StrJoin, [separator, items]) => **separator == s && **items == seq && *output == s,
+        (StrGraphemes, [value]) => **value == s && *output == seq,
+        (StrGraphemeCount, [value]) => **value == s && *output == Type::Prim(Prim::N),
+        (FsBase, [value]) => **value == s && *output == optional,
+        (RxFind, [pattern, value]) => **pattern == s && **value == s && checked(&optional, "rxerr"),
+        (DtDays, [value]) => **value == s && checked(&Type::Prim(Prim::Z), "dterr"),
+        (DtDate, [value]) => **value == Type::Prim(Prim::Z) && checked(&s, "dterr"),
+        (RenderScalar, [value]) => crate::core::textus::scalar(value) && *output == s,
+        (RenderFormat, [value, settings]) => {
+            crate::core::textus::scalar(value) && **settings == s && *output == s
+        }
+        _ => false,
+    }
+}
+
 mod host_constructor;
 mod seeded;
 mod tabular_transport;
@@ -578,6 +611,29 @@ impl NativeKernelSite {
         {
             return None;
         }
+        if operation.callback_free_household()
+            && (call.lift().is_some()
+                || call.schema().is_some()
+                || !call.source_operation_matches(ir))
+        {
+            return None;
+        }
+        if operation == CoreOp::RenderFormat {
+            let &[value, settings] = call.operands() else {
+                return None;
+            };
+            let ExprKind::Literal(super::Literal::String(options)) =
+                &ir.program().node(settings).kind
+            else {
+                return None;
+            };
+            let options = crate::core::textus::parse_options(options).ok()?;
+            if options.precision.is_some()
+                && !crate::core::textus::supports_precision(&ir.program().node(value).ty)
+            {
+                return None;
+            }
+        }
         let inputs: Vec<_> = call
             .operands()
             .iter()
@@ -696,6 +752,9 @@ impl NativeKernelSite {
         output: &Type,
         template: bool,
     ) -> bool {
+        if operation.callback_free_household() {
+            return household_signature(operation, inputs, output);
+        }
         if let Some(spec) =
             crate::builtins::for_operation(operation).filter(|spec| spec.callback_free_math())
         {

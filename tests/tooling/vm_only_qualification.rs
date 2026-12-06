@@ -207,6 +207,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(ok -0.2, err budget)\nok ((3.5, 6.5), 1b, 1b)\nok err badparams\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/household-values.flx"),
+                0,
+                "(STRASSE, écho, ?1 child, ?0)\n(a::b, 2)\n([é x], é, é)\n(ffi, ffi)\n(ok ?1 aa, ok ?0, err badpattern [)\n(ok 11016, ok 1969-12-31, err baddate 1900-02-29)\nday 1\n|   1.12|\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (
