@@ -1,0 +1,14 @@
+xs := [1z 2z 3z 4z 5z]
+total := &+/
+prefix := &(@[ +/)
+suffix := &(@] +/)
+block := &(@][ 3n +/)
+prefix_layout := & =>
+    @[
+        total
+width := 3n
+block_captured := &(@][ (@= width) (@= total))
+
+!^ =>
+    ! print (@ prefix xs, @ suffix xs, @ block xs)
+    ! print (@ prefix_layout xs, @ block_captured xs)

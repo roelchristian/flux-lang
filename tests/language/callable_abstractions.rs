@@ -46,26 +46,12 @@ compat := @ (@@ &@>[] (3n, &+/)) [1z 2z 3z 4z]
 
 #[test]
 fn neighbourhoods_share_anonymous_contextual_construction() {
-    let fixture = Fixture::new(
-        r#"xs := [1z 2z 3z 4z 5z]
-total := &+/
-prefix := &(@[ +/)
-suffix := &(@] +/)
-block := &(@][ 3n +/)
-prefix_layout := & =>
-    @[
-        total
-width := 3n
-block_captured := &(@][ (@= width) (@= total))
-
-!^ =>
-    ! print (@ prefix xs, @ suffix xs, @ block xs)
-    ! print (@ prefix_layout xs, @ block_captured xs)
-"#,
-    );
+    let fixture = Fixture::new(include_str!(
+        "../fixtures/consummatio/captured-window-reducers.flx"
+    ));
     accepts(
         &fixture,
-        b"([1 3 6 10 15], [15 14 12 9 5], [6 9])\n([1 3 6 10 15], [6 9])\n",
+        include_bytes!("../fixtures/consummatio/captured-window-reducers.stdout"),
     );
 }
 

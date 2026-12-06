@@ -2798,6 +2798,70 @@ fn sequence_and_table_window_references_preserve_order_and_work() {
     );
 }
 
+const SCOPED_CALLABLES: &str =
+    include_str!("../../../../tests/fixtures/consummatio/scoped-callable-aliases.flx");
+
+#[test]
+fn scoped_callable_values_keep_their_capture_order_and_work() {
+    for (source, expected) in [
+        (
+            SCOPED_CALLABLES,
+            include_bytes!("../../../../tests/fixtures/consummatio/scoped-callable-aliases.stdout")
+                .as_slice(),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/captured-window-reducers.flx"),
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/captured-window-reducers.stdout"
+            ),
+        ),
+        (
+            include_str!("../../../../tests/fixtures/consummatio/eager-captured-callables.flx"),
+            include_bytes!(
+                "../../../../tests/fixtures/consummatio/eager-captured-callables.stdout"
+            ),
+        ),
+    ] {
+        compare_instances(source, expected);
+    }
+}
+
+#[test]
+fn verifier_requires_the_local_scheme_before_generalizing_a_capture() {
+    let parsed = parser::parse(SCOPED_CALLABLES).unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let image = lower::actions_with_seeded_choices(ir).expect("owned scoped callables");
+    verify::module_with_seeded_choices(ir, &image).unwrap();
+
+    let source = ir.program();
+    let mut forged = source.clone();
+    let local = forged
+        .arena
+        .iter_mut()
+        .filter_map(|node| match &mut node.kind {
+            ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => Some(steps),
+            _ => None,
+        })
+        .flatten()
+        .find_map(|step| match step {
+            Step::Define(def)
+                if matches!(
+                    source.node(def.body).kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::Sum))
+                ) =>
+            {
+                Some(def)
+            }
+            _ => None,
+        })
+        .unwrap();
+    local.scheme.vars.clear();
+    assert!(
+        verify::module_with_seeded_choices(ExecutionIr::from_prepared(&forged), &image).is_err()
+    );
+}
+
 #[test]
 fn terminal_references_preserve_nested_demand_and_work() {
     compare_instances(

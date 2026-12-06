@@ -1,0 +1,7 @@
+total := &+/
+missing : ?n := ?0
+values := &(@][ (@= (?! missing)) (@= total))
+
+!^ =>
+    ! print "entry"
+    ! print (@ values [1z 2z 3z])

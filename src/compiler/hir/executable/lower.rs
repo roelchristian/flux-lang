@@ -356,7 +356,7 @@ impl<'a> Lower<'a> {
             inherited_constructors: inherited_constructors.into_boxed_slice(),
         })
     }
-    fn ty(&mut self, ty: &'a Type) -> Option<Ty> {
+    fn ty(&mut self, ty: &'a Type, local_template: bool) -> Option<Ty> {
         if self.image.generic_calls()
             && constructor_evidence::heads(ty).iter().any(|head| {
                 !self
@@ -388,6 +388,7 @@ impl<'a> Lower<'a> {
                 && signature_variables(ty)
                     .iter()
                     .any(|id| !variables.contains(id))
+                && !local_template
                 && !startup::initializer_template_register(self.source, *owner, ty)
             {
                 return None;
@@ -471,7 +472,7 @@ impl<'a> Lower<'a> {
                     self.symbols.insert(def.symbol, id);
                 }
                 let result = if formals.is_empty() {
-                    self.ty(result)?
+                    self.ty(result, false)?
                 } else {
                     scalar(result)?
                 };
@@ -629,17 +630,24 @@ impl<'a> Lower<'a> {
         let initializer = self.active_owner.as_ref().and_then(|(owner, _, _)| {
             matches!(owner, Origin::Initializer { .. }).then_some(*owner)
         });
-        if initializer.is_some_and(|owner| {
-            !startup::may_evaluate(
-                ExecutionIr::from_prepared(self.source),
-                owner,
-                id,
-                &self.image.startup_claim,
-            )
-        }) {
+        let local_template = (self.strict_action_claims || self.image.complete_callables)
+            && self
+                .evidence_scopes
+                .as_ref()
+                .is_some_and(|scopes| scopes.local_value(id));
+        if !local_template
+            && initializer.is_some_and(|owner| {
+                !startup::may_evaluate(
+                    ExecutionIr::from_prepared(self.source),
+                    owner,
+                    id,
+                    &self.image.startup_claim,
+                )
+            })
+        {
             return None;
         }
-        let ty = self.ty(&node.ty)?;
+        let ty = self.ty(&node.ty, local_template)?;
         let abrupt_aggregate = ty == Ty::Never
             && (self.strict_action_claims || self.image.complete_callables)
             && matches!(
@@ -1854,7 +1862,7 @@ impl<'a> Lower<'a> {
                 };
                 let operands = OperandWindow::new(registers.len(), args.len())?;
                 for arg in args {
-                    registers.push(self.ty(&self.source.node(*arg).ty)?);
+                    registers.push(self.ty(&self.source.node(*arg).ty, false)?);
                 }
                 let site = CallId(self.image.sites.len() as u32);
                 self.image.sites.push(CallSite {

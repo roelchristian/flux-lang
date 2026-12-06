@@ -7,7 +7,8 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-polymorphic-capture-root.flx");
+const UNOWNED: &str =
+    include_str!("../fixtures/consummatio/unowned-optional-path-reference-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -128,6 +129,21 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/math-reference-instances.flx"),
                 0,
                 include_str!("../fixtures/consummatio/math-reference-instances.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/scoped-callable-aliases.flx"),
+                0,
+                include_str!("../fixtures/consummatio/scoped-callable-aliases.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/captured-window-reducers.flx"),
+                0,
+                include_str!("../fixtures/consummatio/captured-window-reducers.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/eager-captured-callables.flx"),
+                0,
+                include_str!("../fixtures/consummatio/eager-captured-callables.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/open-keyed-rows.flx"),

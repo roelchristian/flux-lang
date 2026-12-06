@@ -1,0 +1,11 @@
+<< math
+
+!^ =>
+    reducer := &+/
+    measure := reducer
+    root := &math.sqrt
+    root_alias := root
+    captured := &(@][ (@= 2n) (@= reducer))
+    ! print (@ measure [1z 2z 3z], @ measure [1.20d 2.30d])
+    ! print (@ root_alias 9z, @ root_alias 16q)
+    ! print (@ captured [2z 4z 8z], @ captured [1.0d 2.0d 3.0d])

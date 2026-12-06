@@ -1,5 +1,0 @@
-!^ =>
-    ! print "before"
-    total := &+/
-    captured := &(@][ (@= 2n) (@= total))
-    ! print (# (@ captured [1z 2z 3z 4z]))
