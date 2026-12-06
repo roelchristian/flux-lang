@@ -435,15 +435,11 @@ impl NativeKernelSite {
         Self::deferred_constructor(ir, origin, false)
     }
 
-    pub(super) fn admit_structural_unfold(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+    pub(super) fn admit_typed_deferred(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         Self::deferred_constructor(ir, origin, true)
     }
 
-    fn deferred_constructor(
-        ir: ExecutionIr<'_>,
-        origin: ExprId,
-        structural_unfold: bool,
-    ) -> Option<Self> {
+    fn deferred_constructor(ir: ExecutionIr<'_>, origin: ExprId, structural: bool) -> Option<Self> {
         use crate::{
             builtins::{Availability, Effect},
             core::semantics::CallbackBehavior,
@@ -469,11 +465,16 @@ impl NativeKernelSite {
             .iter()
             .map(|id| &ir.program().node(*id).ty)
             .collect();
-        let representation = if structural_unfold {
-            call.operation() == CoreOp::StreamUnfold
+        let query = call.operation().deferred_query();
+        let representation = if structural {
+            (call.operation() == CoreOp::StreamUnfold || query)
                 && std::iter::once(call.result())
                     .chain(inputs.iter().copied())
                     .all(super::executable::value_transport_type)
+                && (!query
+                    || call.schema().is_some_and(|layout| {
+                        ir.program().instance_schema(call.result()).as_ref() == Some(layout)
+                    }))
                 && super::validate::deferred_signature(
                     Some(ir.program()),
                     call.operation(),
@@ -848,6 +849,15 @@ impl NativeKernelSite {
         })
     }
 
+    pub(super) fn admit_nominal_set(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        Self::admit_set_leaf(ir, origin, call, |item| {
+            item.find_map(|part| part.nominal_parts().map(|_| ()))
+                .is_some()
+                && super::validate::closed_capability(ir.program(), crate::types::Class::Eq, item)
+        })
+    }
+
     fn admit_set_leaf(
         ir: ExecutionIr<'_>,
         origin: ExprId,
@@ -926,7 +936,11 @@ impl NativeKernelSite {
         }
         if matches!(
             operation,
-            CoreOp::OptCollect | CoreOp::ResCollect | CoreOp::SeqCollect
+            CoreOp::OptCollect
+                | CoreOp::ResCollect
+                | CoreOp::SeqCollect
+                | CoreOp::ResPartition
+                | CoreOp::ResJoin
         ) {
             return context_value_signature(operation, inputs, output)
                 && std::iter::once(output)
@@ -1909,6 +1923,64 @@ again := .stream stored
             forged.arena[source.0].ty = Type::Seq(Box::new(Type::Prim(Prim::N)));
             rejects(&forged);
         });
+    }
+
+    #[test]
+    fn nominal_deferred_queries_require_the_exact_attached_layout() {
+        with_program(
+            include_str!("../../../examples/tables/deferred-observations.flx"),
+            |ir| {
+                for operation in [CoreOp::QueryFrom, CoreOp::QueryFilter] {
+                    let origin = (0..ir.program().arena.len())
+                        .map(ExprId)
+                        .find(|id| {
+                            ir.kernel_call(*id)
+                                .is_some_and(|call| call.operation() == operation)
+                        })
+                        .unwrap();
+                    assert!(NativeKernelSite::admit_deferred_constructor(ir, origin).is_none());
+                    assert!(NativeKernelSite::admit_typed_deferred(ir, origin).is_some());
+                    for layout in [None, Some(Rc::new(TableSchema::Named(vec![])))] {
+                        let mut forged = ir.program().clone();
+                        forged.arena[origin.0].table_schema = layout;
+                        assert!(NativeKernelSite::admit_typed_deferred(
+                            ExecutionIr::from_prepared(&forged),
+                            origin
+                        )
+                        .is_none());
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn nominal_table_set_operations_require_the_exact_attached_layout() {
+        with_program(
+            include_str!("../../../examples/tables/duplicates.flx"),
+            |ir| {
+                for operation in [CoreOp::TableDistinct, CoreOp::TableUnion] {
+                    let origin = (0..ir.program().arena.len())
+                        .map(ExprId)
+                        .find(|id| {
+                            ir.kernel_call(*id)
+                                .is_some_and(|call| call.operation() == operation)
+                        })
+                        .unwrap();
+                    assert!(NativeKernelSite::admit_leaf(ir, origin).is_none());
+                    assert!(NativeKernelSite::admit_nominal_set(ir, origin).is_some());
+                    for layout in [None, Some(Rc::new(TableSchema::Named(vec![])))] {
+                        let mut forged = ir.program().clone();
+                        forged.arena[origin.0].table_schema = layout;
+                        assert!(NativeKernelSite::admit_nominal_set(
+                            ExecutionIr::from_prepared(&forged),
+                            origin
+                        )
+                        .is_none());
+                    }
+                }
+            },
+        );
     }
 
     #[cfg(not(feature = "vm-only-qualification"))]

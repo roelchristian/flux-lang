@@ -983,7 +983,7 @@ impl<'a> Lower<'a> {
                     &self.source.node(child).ty,
                     field,
                     &node.ty,
-                    self.strict_action_claims,
+                    self.strict_action_claims || self.image.complete_callables,
                 )?;
                 let operand = self.expr(child, locals, registers, depth + 1, None)?;
                 self.emit(
@@ -2224,7 +2224,8 @@ impl<'a> Lower<'a> {
             || (self.strict_action_claims || self.image.complete_callables)
                 && scalar_evidence::definition(def))
             && (def.scheme.row_lacks.is_empty()
-                || self.strict_action_claims && checked_row_contract(self.source, def))
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && checked_row_contract(self.source, def))
             && !self
                 .source
                 .action_effect_contracts()

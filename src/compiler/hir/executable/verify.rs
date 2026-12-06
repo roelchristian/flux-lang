@@ -874,7 +874,8 @@ impl<'a> Verify<'a> {
                         && !((self.strict_action_claims || self.image.complete_callables)
                             && scalar_evidence::definition(def))
                         || !(def.scheme.row_lacks.is_empty()
-                            || self.strict_action_claims && checked_row_contract(self.source, def))
+                            || (self.strict_action_claims || self.image.complete_callables)
+                                && checked_row_contract(self.source, def))
                         || self.source.shape_contracts(def.symbol).is_some()
                             && shape_call::shaped_declaration(self.source, origin).is_none()
                         || self
@@ -1754,7 +1755,7 @@ impl<'a> Verify<'a> {
                     &self.source.node(child).ty,
                     field,
                     &node.ty,
-                    self.strict_action_claims,
+                    self.strict_action_claims || self.image.complete_callables,
                 )
                 .ok_or_else(|| invalid("invalid structural projection field or result"))?;
                 let operand = self.expression(child, frame, depth + 1, None)?;

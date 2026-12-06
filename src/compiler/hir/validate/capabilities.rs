@@ -26,10 +26,16 @@ pub(in crate::compiler::hir) fn closed_table_equality(
     if *output != Type::Prim(Prim::B) || !relational_same(left, right) {
         return false;
     }
+    closed_capability(program, Class::Eq, left)
+}
+
+pub(in crate::compiler::hir) fn closed_capability(
+    program: &HirProgram,
+    class: Class,
+    ty: &Type,
+) -> bool {
     let capabilities = CheckedCapabilities::new(program);
-    capabilities
-        .require(Class::Eq, left, Span::default())
-        .is_ok()
+    capabilities.require(class, ty, Span::default()).is_ok()
         && capabilities.pending.into_inner().is_empty()
 }
 

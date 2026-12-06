@@ -707,10 +707,7 @@ fn vm_only_qualification_owns_nominal_file_actions() {
 
 #[test]
 fn vm_only_qualification_owns_dense_math_and_composition() {
-    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let examples: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("../../examples/manifest.json")).unwrap();
-    for entry in [
+    assert_owned_examples(&[
         "examples/basics/collections.flx",
         "examples/mathematics/array-calculus.flx",
         "examples/mathematics/axis-reduction.flx",
@@ -725,42 +722,39 @@ fn vm_only_qualification_owns_dense_math_and_composition() {
         "examples/mathematics/tensor.flx",
         "examples/tacit/modifiers.flx",
         "examples/tacit/windows.flx",
-    ] {
-        let expected = examples
-            .iter()
-            .find(|example| example["entry"] == entry)
-            .and_then(|example| example["stdout"].as_str())
-            .unwrap();
-        for generic in [false, true] {
-            let mut command = flux();
-            configure_execution(&mut command, generic, &[]);
-            let output = command
-                .current_dir(repository)
-                .args(["--backend", "vm", entry])
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{entry}: {output:?}"
-            );
-            assert_eq!(output.stdout, expected.as_bytes(), "{entry}");
-        }
-    }
+    ]);
 }
 
 #[test]
 fn vm_only_qualification_owns_constrained_callable_values() {
-    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let examples: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("../../examples/manifest.json")).unwrap();
-    for entry in [
+    assert_owned_examples(&[
         "examples/mathematics/array-tacit-script.flx",
         "examples/modules/transformations/demo.flx",
         "examples/tacit/arithmetic.flx",
         "examples/tacit/callable.flx",
         "examples/tacit/forks.flx",
         "examples/tacit/universalia.flx",
-    ] {
+    ]);
+}
+
+#[test]
+fn vm_only_qualification_owns_nominal_data_transport() {
+    assert_owned_examples(&[
+        "examples/applications/astronomy/main.flx",
+        "examples/library/results.flx",
+        "examples/modules/effects/acquisition-demo.flx",
+        "examples/statistics/probability-grids.flx",
+        "examples/tables/deferred-observations.flx",
+        "examples/tables/duplicates.flx",
+        "examples/tables/open-rows.flx",
+    ]);
+}
+
+fn assert_owned_examples(entries: &[&str]) {
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let examples: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../examples/manifest.json")).unwrap();
+    for &entry in entries {
         let expected = examples
             .iter()
             .find(|example| example["entry"] == entry)
