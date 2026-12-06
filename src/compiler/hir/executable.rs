@@ -423,6 +423,11 @@ pub(crate) enum Part {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Construct {
     OpenBlock(LayoutId),
+    OpenPipelineStage {
+        stage: u16,
+        layout: LayoutId,
+        operand: Reg,
+    },
     InstallCallable {
         step: u16,
         slot: u16,
@@ -458,6 +463,22 @@ pub(crate) enum Construct {
     Text(Reg),
     /// Capture an action as data; no executable force target is implied.
     SuspendInert(Reg),
+}
+
+fn pipeline_prefix<'a>(
+    source: &HirProgram,
+    node: &'a super::ExprNode,
+) -> Option<(&'a [super::PipelineStage], bool)> {
+    let ExprKind::Pipeline(stages) = &node.kind else {
+        return None;
+    };
+    let reached = stages
+        .iter()
+        .position(|stage| source.node(stage.expr).ty == Type::Never)
+        .map_or(stages.len(), |index| index + 1);
+    let prefix = &stages[..reached];
+    let last = source.node(prefix.last()?.expr);
+    equivalent_type(&last.ty, &node.ty).then_some((prefix, reached == stages.len()))
 }
 
 /// An authored closure creation or named reification, with no HIR execution.

@@ -1298,9 +1298,9 @@ impl<'a> Verify<'a> {
         let Some(ty) = self.frame_type(&node.ty, frame) else {
             return Err(invalid("unsupported value type"));
         };
-        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. }) {
+        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_)) {
             return Err(invalid(
-                "only an independently checked raise can use a non-returning slot",
+                "non-returning slot lacks a checked control transfer",
             ));
         }
         let dest = if let Some(reg) = assigned {
@@ -1803,6 +1803,10 @@ impl<'a> Verify<'a> {
             }
             ExprKind::Match { .. } | ExprKind::Recover { .. } if self.image.islands => {
                 self.verify_arms(id, dest, frame, depth)?;
+                return Ok(dest);
+            }
+            ExprKind::Pipeline(_) if self.image.islands => {
+                self.verify_pipeline(id, dest, frame, depth)?;
                 return Ok(dest);
             }
             ExprKind::Fallible { .. } if self.image.islands => {

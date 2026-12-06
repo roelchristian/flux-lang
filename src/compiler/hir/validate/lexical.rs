@@ -4,7 +4,13 @@ use super::{
     Step, SymbolId, Target,
 };
 
-use crate::hir::lexical_slots::{LexicalSlots, SlotPlan};
+use crate::{
+    hir::{
+        executable::equivalent_type,
+        lexical_slots::{LexicalSlots, SlotPlan},
+    },
+    types::Type,
+};
 use std::rc::Rc;
 
 pub(super) fn validate_lexical_ownership(
@@ -21,6 +27,7 @@ pub(super) fn validate_lexical_ownership(
     // suspended block that is the very root of its interval, yet was bound
     // by its surrounding match, pipeline, or call, not by the block.
     let mut local = HashMap::<SymbolId, (usize, usize, usize)>::new();
+    let mut pipeline_inputs = HashMap::new();
     let mut uses = Vec::new();
     let mut has_capture = false;
     for (i, node) in p.arena.iter().enumerate() {
@@ -90,12 +97,18 @@ pub(super) fn validate_lexical_ownership(
                 }
             }
             ExprKind::Pipeline(stages) => {
+                let mut previous = None;
                 for stage in stages {
                     child(stage.expr)?;
                     if let Some(symbol) = stage.input {
+                        let source = previous.ok_or_else(|| {
+                            invalid(node.span, "pipeline input has no previous stage")
+                        })?;
+                        pipeline_inputs.insert(symbol, &p.node(source).ty);
                         slot_plan.entry(stage.expr, [symbol]);
                         scope(symbol, stage.expr);
                     }
+                    previous = Some(stage.expr);
                 }
             }
             ExprKind::Block { steps, tail, .. } | ExprKind::Fallible { steps, tail, .. } => {
@@ -219,6 +232,22 @@ pub(super) fn validate_lexical_ownership(
     // local introducer. This root-only test does not need free-variable sets.
     let mut last_introducer = has_capture.then(|| vec![0; p.arena.len()]);
     for &(symbol, i) in &uses {
+        if let Some(expected) = pipeline_inputs.get(&symbol) {
+            let node = &p.arena[i];
+            let actual = if matches!(node.kind, ExprKind::Call(..)) {
+                node.callee_type.as_ref()
+            } else {
+                Some(&node.ty)
+            };
+            if **expected != Type::Never
+                && !actual.is_some_and(|actual| equivalent_type(expected, actual))
+            {
+                return Err(invalid(
+                    node.span,
+                    "pipeline input type differs from its previous stage",
+                ));
+            }
+        }
         if let Some(&(first, last, introducer)) = local.get(&symbol) {
             if !(first..=last).contains(&i) {
                 return Err(invalid(

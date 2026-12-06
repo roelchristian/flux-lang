@@ -133,6 +133,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/eager-control.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/explicit-pipelines.flx"),
+                0,
+                include_str!("../fixtures/consummatio/explicit-pipelines.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/dense-geometry.flx"),
                 0,
                 "array [2] [1 5]\n?1 2\n?0\n?0\n6\narray [3 2] [1 4 2 5 3 6]\narray [0 2] []\n",

@@ -1428,6 +1428,14 @@ fn asof_checks_controls_and_right_key_order_before_requesting_any_left_key() {
 }
 
 #[test]
+fn explicit_pipelines_preserve_stage_scope_typed_exits_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/explicit-pipelines.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/explicit-pipelines.stdout"),
+    );
+}
+
+#[test]
 fn eager_control_reports_the_first_authored_fault() {
     for source in [
         r#"

@@ -49,6 +49,7 @@ policy	dense-cell-map-owned	mixed	Strict action and complete startup images veri
 policy	dense-pairwise-owned	mixed	Strict action and complete startup images verify dense argument and result cells for zip and outer application. The VM schedules curried applications in row-major order and shares shape checks and output packing with the HIR kernel.	src/runtime/engine/scalar_vm/pairwise_demand.rs	fn pairwise_operation(
 policy	map-owned	mixed	In an independently verified complete callable image, eager Seq/Table/Dict Map owns canonical reservation and ordered publication. Strict images also own typed dense Map and ArrayMap callbacks in logical cell order, retaining the source extents. Optional/Result Map uses the shared zero-or-one payload context protocol, preserving empty/error identity without callback preparation or output slots. Result error mapping invokes only on failure and preserves its provenance while replacing the payload. Exact Map, OptMap, ResMap and ResMapErr source identities and live user epoch/signature/body or a distinct native contract are checked. Contextual selection requires source-scoped Functor authority and a live lexical witness. An admitted Action witness builds an inert map plan; force checks the action and callback separately. Nominal maps have a separate method proof.	src/runtime/engine/scalar_vm/map_demand.rs	fn map_operation(
 policy	nominal-map	mixed	Strict complete action images can call an authored Functor Map method selected by a concrete type or a lexical constructor witness. Fixed arguments retain their checked identities. Nominal references selected by a concrete type or a lexical witness use the same carrier and payload checks. Other contextual roles retain separate obligations.	src/runtime/engine/scalar_vm/map_demand.rs	fn authored_map(
+policy	pipeline-owned	vm-owned	Admitted explicit pipelines evaluate reached stages in written order. Each later stage binds the previous value in its checked lexical frame. The VM transfers the final expression scope and unwinds typed exits through the ordinary control stack.	src/runtime/engine/scalar_vm/constructio.rs	Construct::OpenPipelineStage
 policy	sort-owned	mixed	In complete callable images, direct and staged stable Seq/Table Sort evaluate selectors and keys in authored order, retain the canonical row/key reservation, and publish through the shared VM callback scheduler and stable permutation. Staged references recheck the stored argument prefix and the selector signature at saturation. Sequence grade references use the same cursor under the grade policy.	src/runtime/engine/scalar_vm/sort_demand.rs	fn sort_operation(
 policy	sequence-bind-owned	mixed	Complete callable images schedule each strict sequence Bind callback through the shared VM return stack, then append its returned sequence using the same canonical output buffer, per-input tick and append work/limits as HIR. Callback guards, source operation/window/result and live epoch remain independently checked. This grants no deferred or arbitrary constructor-method ownership.	src/runtime/engine/scalar_vm/seq_bind_demand.rs	fn seq_bind_operation(
 policy	filter-owned	mixed	Complete callable images consume strict Seq/Table Filter predicates through checked VM callbacks, then admit selected rows in canonical order. Exact boolean masks retain their callback-free gather path. Staged Filter and df.dropna references recheck their stored argument prefix, checked selector or mask, result carrier and table layout before entering the same VM demand.	src/runtime/engine/scalar_vm/filter_demand.rs	fn filter_operation(
@@ -126,7 +127,7 @@ policy	scratch-storage	native-owned	Inline or tracked slot storage used by eligi
 policy	shared-evidence	mixed	Source-bound evidence used by both evaluators within admitted operand/type restrictions; a descriptor alone cannot execute an operation.	src/compiler/hir/kernel_call.rs	struct KernelCallDescriptor
 
 hir.ExprKind	leaf	Cases Literal Load Reference
-hir.ExprKind	ref	Pipeline
+hir.ExprKind	pipeline-owned	Pipeline
 hir.ExprKind	constructio	Dictionary Record Sequence
 hir.ExprKind	closed-structure	Tuple
 hir.ExprKind	constructio	Block
@@ -473,6 +474,7 @@ vm.ReturnEntry	native-demand-edge	Demand
 
 image.Origin	startup-data	Initializer
 image.Construct	startup-data	SuspendInert
+image.Construct	pipeline-owned	OpenPipelineStage
 kernel.KernelFamily	startup-data	StartupData
 kernel.KernelFamily	startup-numeric-data	StartupNumericData
 operation.CoreOp	native-leaf	All
