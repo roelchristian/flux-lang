@@ -1,0 +1,6 @@
+before
+([(tag, s) (value, ~t0)], [(1, .{mark:~t1;}) (2, (s,?~t2))])
+([~t3 s], 0)
+[(tag, s) (value, ~t12)]
+([(tag, s) (value, ?n)], [(1, .{mark:n;}) (2, (s,?s))])
+after

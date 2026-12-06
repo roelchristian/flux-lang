@@ -81,6 +81,26 @@ pub(super) fn matches_result(result: &Type, value: &V) -> bool {
         && named_table_row(result).is_some_and(|row| matches_layout(row, table.schema())))
 }
 
+pub(super) fn matches_materialized(result: &Type, value: &V) -> bool {
+    let (Type::Table(row), V::Table(table)) = (result, value) else {
+        return false;
+    };
+    // A materializer has no live input table that can reorder its layout.
+    table.len() == 0
+        && match (row.as_ref(), table.schema().as_ref()) {
+            (Type::Record(row), TableSchema::Named(fields)) => {
+                row.tail.is_none() && &row.fields == fields
+            }
+            (Type::Tuple(items), TableSchema::Positional(fields)) => items == fields,
+            _ => false,
+        }
+}
+
+pub(super) fn matches_observed(program: &HirProgram, input: &Type, value: &V) -> bool {
+    matches!((input, value), (Type::Table(row), V::Table(table))
+        if table.matches_empty_schema(program, row))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +192,63 @@ mod tests {
         ));
         let forged = V::named_record(vec![("x".into(), V::Bool(true))].into());
         assert!(!matches_result(&result, &table(&fields, vec![forged])));
+    }
+
+    #[test]
+    fn empty_materializers_preserve_ordered_named_and_positional_metadata() {
+        let named = [("key", Type::Prim(Prim::Z)), ("vacant", Type::Var(1))];
+        let result = Type::Table(Box::new(record(&named)));
+        assert!(matches_materialized(&result, &table(&named, vec![])));
+        assert!(!matches_materialized(
+            &result,
+            &table(&[named[1].clone(), named[0].clone()], vec![])
+        ));
+
+        let types = vec![Type::Prim(Prim::Z), Type::Var(1), Type::Var(1)];
+        let result = Type::Table(Box::new(Type::Tuple(types.clone())));
+        let positional = |fields, rows: Vec<V>| {
+            Table::from_rows(rows.into(), Rc::new(TableSchema::Positional(fields)))
+        };
+        assert!(matches_materialized(
+            &result,
+            &positional(types.clone(), vec![])
+        ));
+        assert!(!matches_materialized(
+            &result,
+            &positional(
+                vec![Type::Prim(Prim::Z), Type::Var(1), Type::Var(2)],
+                vec![]
+            )
+        ));
+        assert!(!matches_materialized(
+            &result,
+            &positional(types, vec![V::Unit])
+        ));
+    }
+
+    #[test]
+    fn observer_layouts_require_the_same_repeated_types() {
+        let syntax = crate::parser::parse("value := 0n").unwrap();
+        let program = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let checked = Type::Table(Box::new(record(&[
+            ("x", Type::Var(1)),
+            ("y", Type::Var(1)),
+        ])));
+        let renamed = [("y", Type::Var(2)), ("x", Type::Var(2))];
+        assert!(matches_observed(
+            program.hir(),
+            &checked,
+            &table(&renamed, vec![])
+        ));
+        assert!(!matches_observed(
+            program.hir(),
+            &checked,
+            &table(&[("x", Type::Var(2)), ("y", Type::Var(3))], vec![])
+        ));
+        assert!(!matches_observed(
+            program.hir(),
+            &checked,
+            &table(&renamed, vec![V::Unit])
+        ));
     }
 }

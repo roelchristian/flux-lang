@@ -1,0 +1,13 @@
+<< df
+step(unit:()):!(n^ioerr) := !^ =>
+    ! print "seed"
+    7n
+cells(ignore:n):[.{tag:s,value:~t}] := []
+make(marker:n):#.{tag:s, value:~t} := #: (cells (// marker 0n))
+
+!^ =>
+    ! print "before"
+    seed := ^? ! (step ())
+    ! print "apply"
+    ! print (df.schema (make seed))
+    ! print "after"

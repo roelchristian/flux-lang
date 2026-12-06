@@ -1,20 +1,24 @@
-//! An empty extension may retain an ordinary type variable as table
-//! metadata. Its source still needs an independently witnessed layout.
-use super::super::kernel_call::tabular_transport::{structural_table_row, EmptyExtension};
+//! Empty table producers may retain ordinary variables in their checked
+//! layout. Recover their authored operands and restrict symbolic value uses.
+use super::super::kernel_call::tabular_transport::{
+    structural_table_row, EmptyExtension, EmptyTableMaterializer,
+};
 use super::empty_producer::{checked_arguments, EmptyProducerProof};
 use super::native_prefix::remaining_type;
 use super::*;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
-pub(super) struct EmptyExtensions {
-    producers: HashSet<ExprId>,
-    calls: HashMap<ExprId, ExprId>,
+pub(super) struct EmptyTables {
+    extensions: HashSet<ExprId>,
+    materializers: HashSet<ExprId>,
+    extension_returns: HashMap<ExprId, ExprId>,
+    materializer_returns: HashMap<ExprId, ExprId>,
     values: HashSet<ExprId>,
     rejected: HashSet<ExprId>,
 }
 
-impl EmptyExtensions {
+impl EmptyTables {
     pub(super) fn derive(
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
@@ -33,21 +37,14 @@ impl EmptyExtensions {
         if producers.is_empty() {
             return Self::default();
         }
-        let mut result = Self {
-            producers: producers.values().map(|proof| proof.origin).collect(),
-            ..Self::default()
-        };
-        let bindings_with_values: HashSet<_> = definitions
-            .iter()
-            .filter_map(|def| {
-                (def.formals.is_empty()
-                    && def.scheme.vars.is_empty()
-                    && def.scheme.row_lacks.is_empty()
-                    && def.scheme.constraints.is_empty()
-                    && def.scheme.ty == source.node(def.body).ty)
-                    .then_some(def.body)
-            })
-            .collect();
+        let mut result = Self::default();
+        for proof in producers.values() {
+            match proof.layout {
+                ProducerLayout::Extension(_) => result.extensions.insert(proof.origin),
+                ProducerLayout::Materializer(_) => result.materializers.insert(proof.origin),
+            };
+        }
+        let bindings_with_values = monomorphic_bindings(source, definitions);
         let mut values = Vec::new();
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
@@ -74,12 +71,19 @@ impl EmptyExtensions {
                         continue;
                     }
                     let Some(symbolic) =
-                        prove_call(source, scopes, origin, def, &proof.extension, args)
+                        prove_call(source, scopes, origin, def, &proof.layout, args)
                     else {
                         result.rejected.insert(origin);
                         continue;
                     };
-                    result.calls.insert(origin, proof.origin);
+                    match proof.layout {
+                        ProducerLayout::Extension(_) => {
+                            result.extension_returns.insert(origin, proof.origin);
+                        }
+                        ProducerLayout::Materializer(_) => {
+                            result.materializer_returns.insert(origin, proof.origin);
+                        }
+                    }
                     if symbolic {
                         values.push(origin);
                     }
@@ -99,9 +103,8 @@ impl EmptyExtensions {
             }
             if !bindings_with_values.contains(&origin)
                 && scopes.parents[origin.0].is_some_and(|parent| {
-                    !matches!(&source.arena[parent].kind,
-                        ExprKind::Call(Target::Builtin(CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::Count), args)
-                            if args.as_slice() == [origin])
+                    !passive_observation(source, bindings, ExprId(parent), origin)
+                        && !empty_query::admits_source(ir, ExprId(parent), origin)
                 })
             {
                 result.rejected.insert(origin);
@@ -110,8 +113,12 @@ impl EmptyExtensions {
         result
     }
 
-    pub(super) fn owns(&self, origin: ExprId) -> bool {
-        self.producers.contains(&origin)
+    pub(super) fn extension(&self, origin: ExprId) -> bool {
+        self.extensions.contains(&origin)
+    }
+
+    pub(super) fn materializer(&self, origin: ExprId) -> bool {
+        self.materializers.contains(&origin)
     }
 
     pub(super) fn retains(&self, origin: ExprId) -> bool {
@@ -122,15 +129,53 @@ impl EmptyExtensions {
         self.rejected.contains(&origin)
     }
 
-    pub(super) fn returned(&self, origin: ExprId) -> Option<ExprId> {
-        self.calls.get(&origin).copied()
+    pub(super) fn extension_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.extension_returns.get(&origin).copied()
+    }
+
+    pub(super) fn materializer_return(&self, origin: ExprId) -> Option<ExprId> {
+        self.materializer_returns.get(&origin).copied()
     }
 }
 
-struct ExtensionProducer<'a> {
+pub(super) fn monomorphic_bindings(
+    source: &HirProgram,
+    definitions: &[&Definition],
+) -> HashSet<ExprId> {
+    definitions
+        .iter()
+        .filter_map(|def| {
+            (def.formals.is_empty()
+                && def.scheme.vars.is_empty()
+                && def.scheme.row_lacks.is_empty()
+                && def.scheme.constraints.is_empty()
+                && def.scheme.ty == source.node(def.body).ty)
+                .then_some(def.body)
+        })
+        .collect()
+}
+
+pub(super) fn passive_observation(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    parent: ExprId,
+    operand: ExprId,
+) -> bool {
+    matches!(&source.node(parent).kind,
+        ExprKind::Call(Target::Builtin(CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::Count), args)
+            if args.as_slice() == [operand])
+        || empty_table_observer::admit_for_operand(source, bindings, parent, operand).is_some()
+}
+
+enum ProducerLayout<'a> {
+    Extension(EmptyExtension<'a>),
+    Materializer(EmptyTableMaterializer<'a>),
+}
+
+struct TableProducer<'a> {
     definition: &'a Definition,
     origin: ExprId,
-    extension: EmptyExtension<'a>,
+    layout: ProducerLayout<'a>,
     contextual: bool,
 }
 
@@ -140,7 +185,7 @@ fn prove_producer<'a>(
     scopes: &evidence_scope::EvidenceScopes,
     empty: &mut EmptyProducerProof<'_>,
     def: &'a Definition,
-) -> Option<ExtensionProducer<'a>> {
+) -> Option<TableProducer<'a>> {
     if def.formals.is_empty()
         || !def.scheme.constraints.is_empty()
         || ir.program().shape_contracts(def.symbol).is_some()
@@ -156,13 +201,40 @@ fn prove_producer<'a>(
         }
         _ => (def.body, def.formals.len(), false),
     };
-    let origin = extension_origin(source, bindings, body)?;
-    // A local alias may return this activation's authored extension. A
+    let origin = table_origin(source, bindings, body)?;
+    // A local alias may return this activation's authored table. A
     // separately published table cannot acquire this activation's layout.
     if !std::iter::successors(Some(origin), |id| scopes.parents[id.0].map(ExprId))
         .any(|ancestor| ancestor == body)
     {
         return None;
+    }
+    let result = remaining_type(&def.scheme.ty, arity)?;
+    if let Some(proof) = EmptyTableMaterializer::at(ir, origin) {
+        if contextual || !equivalent_type(result, proof.output) {
+            return None;
+        }
+        let mut unwitnessed = false;
+        let invalid = proof.output.find_map(|ty| {
+            let Type::Var(id) = ty else {
+                return None;
+            };
+            if scopes.formal_type(origin, *id) {
+                return None;
+            }
+            unwitnessed = true;
+            (!def.scheme.vars.contains(id)).then_some(())
+        });
+        if !unwitnessed || invalid.is_some() || !empty.prove_empty(proof.operand) {
+            return None;
+        }
+        empty.admit(proof.operand);
+        return Some(TableProducer {
+            definition: def,
+            origin,
+            layout: ProducerLayout::Materializer(proof),
+            contextual,
+        });
     }
     let proof = EmptyExtension::at(ir, origin)?;
     let row = structural_table_row(proof.output)?;
@@ -177,27 +249,27 @@ fn prove_producer<'a>(
         definition: None,
         lexical: Some((scopes, origin)),
     };
-    if !equivalent_type(remaining_type(&def.scheme.ty, arity)?, proof.output)
+    if !equivalent_type(result, proof.output)
         || !row.fields.iter().any(|(name, _)| {
             proof
                 .vacant_variable(name)
                 .is_some_and(|id| !scopes.formal_type(origin, id) && vacancy(id))
         })
         || !evidence.proves_types(&[proof.columns_type, proof.input], proof.output, vacancy)
-        || !empty.prove_columns(proof.columns)
+        || !empty.prove_empty(proof.columns)
     {
         return None;
     }
-    empty.admit_columns(proof.columns);
-    Some(ExtensionProducer {
+    empty.admit(proof.columns);
+    Some(TableProducer {
         definition: def,
         origin,
-        extension: proof,
+        layout: ProducerLayout::Extension(proof),
         contextual,
     })
 }
 
-fn extension_origin(
+fn table_origin(
     source: &HirProgram,
     bindings: &captura::CapturaBindings,
     mut origin: ExprId,
@@ -205,7 +277,10 @@ fn extension_origin(
     for _ in 0..32 {
         let node = source.node(origin);
         let next = match &node.kind {
-            ExprKind::Call(Target::Builtin(CoreOp::Extend), _) => return Some(origin),
+            ExprKind::Call(
+                Target::Builtin(CoreOp::Extend | CoreOp::TableRows | CoreOp::TableFrom),
+                _,
+            ) => return Some(origin),
             ExprKind::Block {
                 suspended: false,
                 tail: Some(next),
@@ -228,7 +303,7 @@ fn prove_call(
     scopes: &evidence_scope::EvidenceScopes,
     origin: ExprId,
     def: &Definition,
-    proof: &EmptyExtension<'_>,
+    proof: &ProducerLayout<'_>,
     args: &[ExprId],
 ) -> Option<bool> {
     let node = source.node(origin);
@@ -238,6 +313,16 @@ fn prove_call(
         return None;
     }
     let witnessed = |ty: &Type| scopes.witnessed_native_operand(origin, ty);
+    let proof = match proof {
+        ProducerLayout::Extension(proof) => proof,
+        ProducerLayout::Materializer(proof) => {
+            // A witnessed cell type can itself contain a row that is
+            // resolved before dispatch. The symbolic exception still
+            // requires a layout with no unresolved row variables.
+            let symbolic = !witnessed(&node.ty);
+            return (!symbolic || proof.accepts_layout(source, &node.ty)).then_some(symbolic);
+        }
+    };
     let output = structural_table_row(&node.ty)?;
     (output.tail.is_none_or(|tail| {
         scopes.row_exclusions(origin, tail).is_some_and(|excluded| {
@@ -264,6 +349,19 @@ alias := kept
 total := # alias
 "#;
 
+    const MATERIALIZERS: &str = r#"<< df
+nil(unit:()):[(n,?~a,~a)] := []
+columns(unit:()):.{id:[z],cell:[~a]} := .{cell := [], id := []}
+literal(unit:()):#(n,?~a,~a) := #[]
+rows(unit:()):#(n,?~a,~a) := #: (nil unit)
+packed(unit:()):#.{cell:~a,id:z} := #: (columns unit)
+held_literal := literal ()
+alias := held_literal
+held_rows := rows ()
+held_packed := packed ()
+total := # alias
+"#;
+
     fn scopes(source: &HirProgram) -> evidence_scope::EvidenceScopes {
         evidence_scope::EvidenceScopes::derive(source, &captura::CapturaBindings::new(source, true))
             .unwrap()
@@ -284,8 +382,8 @@ total := # alias
         let proof = scopes(source);
         assert!(proof.empty_extension_origin(grow));
         assert_eq!(proof.empty_extension_return(retained), Some(grow));
-        assert!(proof.local_value(alias) && !proof.rejects_empty_extension_use(alias));
-        assert!(proof.empty_extension_count(ir, total).is_some());
+        assert!(proof.local_value(alias) && !proof.rejects_empty_table_use(alias));
+        assert!(proof.empty_table_count(ir, total).is_some());
         let mut image =
             lower::complete_startup(ir).expect("checked named producer and eager alias");
         verify::module(ir, &image).unwrap();
@@ -305,7 +403,7 @@ total := # alias
         };
         args[0] = definitions[2].body;
         assert!(proof
-            .empty_extension_count(ExecutionIr::from_prepared(&forged), total)
+            .empty_table_count(ExecutionIr::from_prepared(&forged), total)
             .is_none());
     }
 
@@ -377,7 +475,95 @@ total := # alias
             .position(|node| matches!(node.kind, ExprKind::Reference(Target::Symbol(_))))
             .map(ExprId)
             .unwrap();
-        assert!(scopes(source).rejects_empty_extension_use(reference));
+        assert!(scopes(source).rejects_empty_table_use(reference));
         assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+    }
+
+    #[test]
+    fn materializers_require_exact_producers_and_keep_the_checked_layout_guard() {
+        let syntax = crate::parser::parse(MATERIALIZERS).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let definitions: Vec<_> = source.groups.iter().flatten().collect();
+        let literal = definitions[2].body;
+        let rows = definitions[3].body;
+        let packed = definitions[4].body;
+        let alias = definitions[6].body;
+        let total = definitions[9].body;
+        let proof = scopes(source);
+        assert!(proof.verified_empty_table(alias));
+        assert!(proof.empty_table_count(ir, total).is_some());
+
+        let lower = || lower::complete_startup(ir).expect("verified empty table producers");
+        let mut image = lower();
+        verify::module(ir, &image).unwrap();
+        for producer in [literal, rows, packed] {
+            assert!(proof.empty_table_origin(producer));
+            assert!(image.sites.iter().any(|site| {
+                matches!(site.callee, Callee::Native(kernel)
+                    if kernel.origin == producer && kernel.family == KernelFamily::EmptyTable)
+            }));
+        }
+        let call = image
+            .sites
+            .iter_mut()
+            .find(|site| site.empty_table_return == Some(literal))
+            .unwrap();
+        call.empty_table_return = Some(rows);
+        assert!(verify::module(ir, &image).is_err());
+
+        let mut image = lower();
+        let (call, mut kernel) = image
+            .sites
+            .iter_mut()
+            .find_map(|site| match site.callee {
+                Callee::Native(kernel) if kernel.origin == packed => Some((site, kernel)),
+                _ => None,
+            })
+            .unwrap();
+        kernel.family = KernelFamily::Leaf;
+        call.callee = Callee::Native(kernel);
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
+    fn materializers_need_an_authored_layout_and_empty_operands() {
+        let syntax = crate::parser::parse(MATERIALIZERS).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let definitions: Vec<_> = source.groups.iter().flatten().collect();
+        let literal = definitions[2].body;
+        let mut forged = source.clone();
+        forged.arena[literal.0].table_schema = None;
+        assert!(!scopes(&forged).empty_table_origin(literal));
+
+        let computed = MATERIALIZERS.replace(
+            "nil(unit:()):[(n,?~a,~a)] := []",
+            "nil(unit:()):[(n,?~a,~a)] := df.take 0n []",
+        );
+        let syntax = crate::parser::parse(&computed).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let rows = source.groups.iter().flatten().nth(3).unwrap().body;
+        assert!(!scopes(source).empty_table_origin(rows));
+        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+    }
+
+    #[test]
+    fn materializer_preserves_a_cell_layout_witnessed_by_the_caller() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+empty(unit:()):#.{cell:~a} := #[]
+build(witness:.{id:z, | ~r}):#.{cell:.{id:z, | ~r}} := empty ()
+witness := .{id := 1z, tag := "has a witness"}
+retained := build witness
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("existing nested row witness");
+        verify::module(ir, &image).unwrap();
     }
 }

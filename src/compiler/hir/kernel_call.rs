@@ -201,6 +201,8 @@ pub(crate) enum KernelFamily {
     CollectionTemplate,
     /// A named table extension whose columns have verified empty producers.
     EmptyExtension,
+    /// Materialize a checked layout from a verified empty row or column value.
+    EmptyTable,
     /// Retrieve an existing value with an exact checked payload relation.
     ValueTransport,
     /// Inert, source-checked construction; grants belong to a later force.

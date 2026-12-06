@@ -654,7 +654,7 @@ impl<'a> Lower<'a> {
             && self
                 .evidence_scopes
                 .as_ref()
-                .is_some_and(|scopes| scopes.rejects_empty_extension_use(id))
+                .is_some_and(|scopes| scopes.rejects_empty_table_use(id))
         {
             return None;
         }
@@ -772,6 +772,15 @@ impl<'a> Lower<'a> {
                 }) =>
             {
                 self.emit(id, Instruction::Capture(Capture::JoinKey { dest }))?;
+            }
+            ExprKind::Reference(Target::Builtin(_))
+                if (self.strict_action_claims || self.image.complete_callables)
+                    && self
+                        .evidence_scopes
+                        .as_ref()
+                        .is_some_and(|scopes| scopes.empty_table_observer_reference(id)) =>
+            {
+                self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
             ExprKind::Reference(Target::Builtin(_))
                 if (self.strict_action_claims || self.image.complete_callables)
@@ -1752,14 +1761,25 @@ impl<'a> Lower<'a> {
                             (decl.formals.len() == 1 && decl.variables.is_empty())
                                 .then_some(function)
                         };
-                        let site = QuerySite::admit(
-                            self.source,
-                            id,
-                            &self.captura,
-                            self.image.query_window_lane(),
-                            owner,
-                        )
-                        .or_else(|| QuerySite::admit_generic(self.source, id))?;
+                        let site = lexical
+                            .filter(|_| self.strict_action_claims || self.image.complete_callables)
+                            .and_then(|(scopes, _)| {
+                                QuerySite::admit_empty_source(
+                                    self.source,
+                                    id,
+                                    scopes.empty_query_terminal(id)?,
+                                )
+                            })
+                            .or_else(|| {
+                                QuerySite::admit(
+                                    self.source,
+                                    id,
+                                    &self.captura,
+                                    self.image.query_window_lane(),
+                                    owner,
+                                )
+                            })
+                            .or_else(|| QuerySite::admit_generic(self.source, id))?;
                         Callee::Query(site)
                     }
                     Target::Builtin(_) if initializer.is_some() => {
@@ -1780,7 +1800,10 @@ impl<'a> Lower<'a> {
                                 if !self.image.complete_callables {
                                     return None;
                                 }
-                                self.evidence_scopes.as_ref()?.empty_extension_count(ir, id)
+                                let scopes = self.evidence_scopes.as_ref()?;
+                                scopes
+                                    .empty_table_count(ir, id)
+                                    .or_else(|| scopes.empty_query_source_kernel(ir, id))
                             })?,
                         )
                     }
@@ -1952,11 +1975,17 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_extension_return(id))
                     .flatten();
+                let empty_table_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_table_return(id))
+                    .flatten();
                 let empty_producer_return = (self.strict_action_claims
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_producer_return(id))
                     .flatten();
-                if (empty_extension_return.is_some() || empty_producer_return.is_some())
+                if (empty_extension_return.is_some()
+                    || empty_table_return.is_some()
+                    || empty_producer_return.is_some())
                     && !matches!(callee, Callee::Direct(_))
                 {
                     return None;
@@ -1967,13 +1996,22 @@ impl<'a> Lower<'a> {
                 if predicate_return.is_some() && !matches!(callee, Callee::Direct(_)) {
                     return None;
                 }
+                let empty_table_observer = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_table_observer(id))
+                    .flatten();
+                if empty_table_observer.is_some() && !matches!(callee, Callee::Indirect) {
+                    return None;
+                }
                 self.image.sites.push(CallSite {
                     callee,
                     operands,
                     lift: node.lift_mode,
                     evidence: node.evidence.clone(),
+                    empty_table_observer,
                     native_prefix_return,
                     empty_extension_return,
+                    empty_table_return,
                     empty_producer_return,
                     predicate_return,
                 });

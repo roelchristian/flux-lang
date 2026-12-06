@@ -314,6 +314,32 @@ impl Table {
         self.rows.len
     }
 
+    pub(super) fn matches_empty_schema(
+        &self,
+        program: &crate::hir::HirProgram,
+        row: &Type,
+    ) -> bool {
+        use crate::{hir::executable::signature_instance_in, types::Row};
+
+        if self.len() != 0 {
+            return false;
+        }
+        let actual = match (row, self.schema.as_ref()) {
+            (Type::Record(row), TableSchema::Named(fields)) if row.tail.is_none() => {
+                Type::Record(Row {
+                    fields: fields.clone(),
+                    tail: None,
+                })
+            }
+            (Type::Tuple(_), TableSchema::Positional(fields)) => Type::Tuple(fields.clone()),
+            _ => return false,
+        };
+        // A checked use can rename an ordinary variable. The producer's
+        // name remains observable in the existing table schema.
+        signature_instance_in(Some(program), row, &actual)
+            && signature_instance_in(Some(program), &actual, row)
+    }
+
     pub(super) fn columnar(&self) -> bool {
         matches!(self.storage, Storage::Columns(_))
     }

@@ -3,8 +3,11 @@
 mod action;
 mod call_evidence;
 mod constructor_evidence;
-mod empty_extension;
 mod empty_producer;
+mod empty_query;
+mod empty_table_observer;
+pub(crate) use empty_table_observer::EmptyTableObserver;
+mod empty_tables;
 mod evidence_scope;
 pub(crate) use constructor_evidence::ConstructorEvidence;
 pub(crate) use evidence_scope::{TypeEvidenceCapture, TypeEvidenceKind};
@@ -747,8 +750,10 @@ pub(crate) struct CallSite {
     pub(crate) operands: OperandWindow,
     pub(crate) lift: Option<LiftMode>,
     pub(crate) evidence: Option<Operation>,
+    pub(crate) empty_table_observer: Option<EmptyTableObserver>,
     native_prefix_return: Option<ExprId>,
     empty_extension_return: Option<ExprId>,
+    empty_table_return: Option<ExprId>,
     empty_producer_return: Option<ExprId>,
     predicate_return: Option<ExprId>,
 }
@@ -2240,17 +2245,20 @@ impl ExecutableModule {
         let complete_scopes = lexical
             .filter(|_| strict || self.complete_callables)
             .map(|(scopes, _)| scopes);
-        // An exact empty extension needs the live layout check even when its
-        // input row was already closed in the authored signature.
-        let empty_extension = complete_scopes.and_then(|scopes| {
-            if !scopes.empty_extension_origin(source) {
-                return None;
+        // Both empty producer families check their output before publishing
+        // the live table, including instances whose source layout is closed.
+        let empty_table = complete_scopes.and_then(|scopes| {
+            if scopes.empty_extension_origin(source) {
+                super::NativeKernelSite::admit_empty_extension(ir, source)
+            } else if scopes.empty_table_origin(source) {
+                super::NativeKernelSite::admit_empty_table(ir, source)
+            } else {
+                None
             }
-            super::NativeKernelSite::admit_empty_extension(ir, source)
         });
-        empty_extension
+        empty_table
             .or_else(|| super::NativeKernelSite::admit(ir, source))
-            .or_else(|| complete_scopes?.empty_extension_count(ir, source))
+            .or_else(|| complete_scopes?.empty_table_count(ir, source))
             .or_else(|| {
                 (strict
                     || self.complete_callables
@@ -2387,6 +2395,7 @@ impl ExecutableModule {
                     })
                     .flatten()
             })
+            .or_else(|| complete_scopes?.empty_query_source_kernel(ir, source))
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
             .or_else(|| {
                 (strict || self.complete_callables)

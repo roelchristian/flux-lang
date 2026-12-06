@@ -1,0 +1,19 @@
+<< df
+<< query
+make(unit:()):#.{tag:s, value:~t} := #[]
+cells(unit:()):[(s, ~t)] := []
+position(unit:()):#(s, ~t) := #: (cells ())
+retained := make ()
+plan := query.from retained
+alias := plan
+tuple_plan := query.from (position ())
+tuple_run := query.run tuple_plan
+tuple_alias := tuple_run
+!^ =>
+    ! print "before"
+    ! print (df.schema (query.run alias))
+    ! print (@ &df.schema tuple_alias)
+    ! print (# (query.run alias), @ & # tuple_alias)
+    concrete:#.{tag:s,value:?n} := query.run (query.from (make ()))
+    ! print (df.schema concrete)
+    ! print "after"

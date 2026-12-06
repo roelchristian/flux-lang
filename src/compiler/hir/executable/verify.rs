@@ -1243,6 +1243,14 @@ impl<'a> Verify<'a> {
     }
 
     fn query_site(&self, source: ExprId) -> Option<QuerySite> {
+        if let Some(producer) = self
+            .evidence_scopes
+            .as_ref()
+            .filter(|_| self.strict_action_claims || self.image.complete_callables)
+            .and_then(|scopes| scopes.empty_query_terminal(source))
+        {
+            return QuerySite::admit_empty_source(self.source, source, producer);
+        }
         QuerySite::admit(
             self.source,
             source,
@@ -1301,11 +1309,9 @@ impl<'a> Verify<'a> {
             && self
                 .evidence_scopes
                 .as_ref()
-                .is_some_and(|scopes| scopes.rejects_empty_extension_use(id))
+                .is_some_and(|scopes| scopes.rejects_empty_table_use(id))
         {
-            return Err(invalid(
-                "unverified use of an unresolved empty table extension",
-            ));
+            return Err(invalid("unverified use of an unresolved empty table"));
         }
         let initializer = matches!(frame.owner.origin, Origin::Initializer { .. });
         let local_template = (self.strict_action_claims || self.image.complete_callables)
@@ -1478,6 +1484,15 @@ impl<'a> Verify<'a> {
                         .join_key_reference(frame.owner.origin, id) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::JoinKey { dest }))?;
+            }
+            ExprKind::Reference(Target::Builtin(_))
+                if (self.strict_action_claims || self.image.complete_callables)
+                    && self
+                        .evidence_scopes
+                        .as_ref()
+                        .is_some_and(|scopes| scopes.empty_table_observer_reference(id)) =>
+            {
+                self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
             ExprKind::Reference(Target::Builtin(_))
                 if (self.strict_action_claims || self.image.complete_callables)
@@ -2029,6 +2044,15 @@ impl<'a> Verify<'a> {
                 {
                     return Err(invalid("empty table extension return source differs"));
                 }
+                let empty_table_return = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_table_return(id))
+                    .flatten();
+                if call.empty_table_return != empty_table_return
+                    || empty_table_return.is_some() && !matches!(call.callee, Callee::Direct(_))
+                {
+                    return Err(invalid("empty table materializer return source differs"));
+                }
                 let empty_producer_return = (self.strict_action_claims
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_producer_return(id))
@@ -2045,6 +2069,15 @@ impl<'a> Verify<'a> {
                     || predicate_return.is_some() && !matches!(call.callee, Callee::Direct(_))
                 {
                     return Err(invalid("predicate factory return source differs"));
+                }
+                let empty_table_observer = (self.strict_action_claims
+                    || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.empty_table_observer(id))
+                    .flatten();
+                if call.empty_table_observer != empty_table_observer
+                    || empty_table_observer.is_some() && !matches!(call.callee, Callee::Indirect)
+                {
+                    return Err(invalid("empty table observer source differs"));
                 }
                 let native_lift = (self.image.islands
                     && node.lift_mode.is_some_and(|mode| mode != LiftMode::Scalar))
@@ -2606,7 +2639,10 @@ impl<'a> Verify<'a> {
                                     if !self.image.complete_callables {
                                         return None;
                                     }
-                                    self.evidence_scopes.as_ref()?.empty_extension_count(ir, id)
+                                    let scopes = self.evidence_scopes.as_ref()?;
+                                    scopes
+                                        .empty_table_count(ir, id)
+                                        .or_else(|| scopes.empty_query_source_kernel(ir, id))
                                 })
                             } else {
                                 self.image

@@ -277,6 +277,77 @@ impl<'a> EmptyExtension<'a> {
     }
 }
 
+/// Exact authored materializer types. The executable verifier separately
+/// follows the operand to its empty producer before admitting this kernel.
+pub(in crate::compiler::hir) struct EmptyTableMaterializer<'a> {
+    pub(in crate::compiler::hir) operand: ExprId,
+    pub(in crate::compiler::hir) output: &'a Type,
+    operation: CoreOp,
+}
+
+impl<'a> EmptyTableMaterializer<'a> {
+    pub(in crate::compiler::hir) fn at(ir: ExecutionIr<'a>, origin: ExprId) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [operand] = call.operands() else {
+            return None;
+        };
+        let program = ir.program();
+        let output = call.result();
+        (call.lift().is_none()
+            && call.source.callee_type.is_none()
+            && call.source_operation_matches(ir)
+            && output == &call.source.ty
+            && call.schema().is_some()
+            && call.schema() == program.instance_schema(output).as_ref()
+            && empty_table_signature(call.operation(), &program.node(*operand).ty, output))
+        .then_some(Self {
+            operand: *operand,
+            output,
+            operation: call.operation(),
+        })
+    }
+
+    pub(in crate::compiler::hir) fn accepts_layout(
+        &self,
+        program: &HirProgram,
+        result: &Type,
+    ) -> bool {
+        empty_table_row(result).is_some()
+            && super::super::executable::signature_instance_in(Some(program), self.output, result)
+    }
+}
+
+fn empty_table_row(output: &Type) -> Option<&Type> {
+    let Type::Table(row) = output else {
+        return None;
+    };
+    let named_or_positional = match row.as_ref() {
+        Type::Record(row) => row.tail.is_none() && unique_field_labels(row),
+        Type::Tuple(_) => true,
+        _ => false,
+    };
+    (named_or_positional
+        && !super::super::executable::has_residual_row(row)
+        && row.find_map(Type::constructor_variable_id).is_none()
+        && table_row_type(row))
+    .then_some(row.as_ref())
+}
+
+fn empty_table_signature(operation: CoreOp, input: &Type, output: &Type) -> bool {
+    let Some(row) = empty_table_row(output) else {
+        return false;
+    };
+    match (operation, input, row) {
+        (CoreOp::TableRows | CoreOp::TableFrom, Type::Seq(item), _) => equivalent_type(item, row),
+        (CoreOp::TableFrom, Type::Record(columns), Type::Record(row)) => {
+            columns.fields.len() == row.fields.len()
+                && unique_field_labels(columns)
+                && columns_match(columns, row)
+        }
+        _ => false,
+    }
+}
+
 pub(in crate::compiler::hir) fn table_from_signature(
     program: Option<&HirProgram>,
     inputs: &[&Type],
@@ -310,6 +381,35 @@ pub(in crate::compiler::hir) fn residual_table_from_signature(
 }
 
 impl NativeKernelSite {
+    pub(in crate::compiler::hir) fn admit_empty_table(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<Self> {
+        let proof = EmptyTableMaterializer::at(ir, origin)?;
+        Some(Self {
+            origin,
+            operation: proof.operation,
+            family: KernelFamily::EmptyTable,
+        })
+    }
+
+    pub(crate) fn passive_empty_table(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        input: &Type,
+        result: &Type,
+    ) -> bool {
+        EmptyTableMaterializer::at(ir, origin).is_some_and(|proof| {
+            empty_table_signature(proof.operation, input, result)
+                && proof.accepts_layout(ir.program(), result)
+        })
+    }
+
+    pub(crate) fn empty_table_result(ir: ExecutionIr<'_>, origin: ExprId, result: &Type) -> bool {
+        EmptyTableMaterializer::at(ir, origin)
+            .is_some_and(|proof| proof.accepts_layout(ir.program(), result))
+    }
+
     pub(in crate::compiler::hir) fn admit_empty_extension(
         ir: ExecutionIr<'_>,
         origin: ExprId,
@@ -322,7 +422,7 @@ impl NativeKernelSite {
         })
     }
 
-    pub(in crate::compiler::hir) fn admit_empty_extension_count(
+    pub(in crate::compiler::hir) fn admit_empty_table_count(
         ir: ExecutionIr<'_>,
         origin: ExprId,
         certified: impl FnOnce(ExprId) -> bool,
@@ -338,7 +438,8 @@ impl NativeKernelSite {
             && call.result() == &Type::Prim(Prim::N)
             && call.result() == &call.source.ty
             && call.source_operation_matches(ir)
-            && structural_table_row(&ir.program().node(*operand).ty).is_some()
+            && matches!(&ir.program().node(*operand).ty, Type::Table(row)
+                if matches!(row.as_ref(), Type::Record(_) | Type::Tuple(_)))
             && certified(*operand))
         .then_some(Self {
             origin,

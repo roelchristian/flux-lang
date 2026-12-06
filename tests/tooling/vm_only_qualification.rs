@@ -431,6 +431,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/empty-column-result-types.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/empty-table-materializers.flx"),
+                0,
+                include_str!("../fixtures/consummatio/empty-table-materializers.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/empty-query-materialization.flx"),
+                0,
+                include_str!("../fixtures/consummatio/empty-query-materialization.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/retained-query-filter.flx"),
                 0,
                 include_str!("../fixtures/consummatio/retained-query-filter.stdout"),
@@ -1112,6 +1122,16 @@ fn vm_only_qualification_retains_empty_column_and_query_fault_order() {
         "vm-only-retained-query-filter",
         include_str!("../fixtures/consummatio/retained-query-filter-fault.flx"),
         b"before\n<function>\n[(note, s) (id, z)]\ndemand\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn vm_only_qualification_preserves_empty_table_producer_argument_faults() {
+    assert_vm_only_fault(
+        "vm-only-empty-table-producer",
+        include_str!("../fixtures/consummatio/empty-table-producer-fault.flx"),
+        b"before\nseed\napply\n",
         "division by zero",
     );
 }

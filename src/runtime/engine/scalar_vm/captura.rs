@@ -8,8 +8,8 @@ use super::{
 use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
-        method_signature, AxisReductionSite, CollectionReference, NativeCallableContract,
-        NativePrefixSite, NominalStructureSite,
+        method_signature, AxisReductionSite, CollectionReference, EmptyTableObserver,
+        NativeCallableContract, NativePrefixSite, NominalStructureSite,
     },
     CoreOp, ExprNode,
 };
@@ -280,6 +280,47 @@ pub(super) fn checked_native_core_callable(
     span: Span,
 ) -> R<bool> {
     checked_core_callable(program, callable, signature, false, span)
+}
+
+fn check_empty_table_observer(
+    program: &HirProgram,
+    observer: EmptyTableObserver,
+    (callable, argument): (&V, &V),
+    signature: &Type,
+    actual_input: &Type,
+    span: Span,
+) -> R<()> {
+    use crate::hir::executable::{equivalent_type, signature_instance_in};
+
+    let invalid = || invariant(span, "empty-table observer lost its verified call");
+    let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
+        return Err(invalid());
+    };
+    let Function::Core(operation, declared, schema) = &fun.code else {
+        return Err(invalid());
+    };
+    let source = native_template_source(program, observer.reference, observer.operation)
+        .ok_or_else(invalid)?;
+    let fits =
+        |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    if *operation != observer.operation
+        || !matches!(fun.origin, CallableOrigin::None)
+        || fun.bound.is_some()
+        || !observer.admits_signature(input, output)
+        || source.table_schema != program.instance_schema(&source.ty)
+        || *schema != program.instance_schema(signature)
+        || !fits(&source.ty, declared)
+        || !fits(declared, signature)
+        || fun
+            .instance
+            .as_ref()
+            .is_some_and(|earlier| !fits(earlier, signature))
+        || !equivalent_type(input, actual_input)
+        || !empty_extension::matches_observed(program, actual_input, argument)
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 pub(super) fn checked_native_prefix_result(
@@ -1155,18 +1196,36 @@ impl Machine<'_> {
         span: Span,
     ) -> R<()> {
         let invalid = || invariant(span, "dynamic VM callable has no verified body or leaf");
-        let source = self.image.code.code[at.0 as usize].source;
+        let located = &self.image.code.code[at.0 as usize];
+        let Instruction::Call { site, .. } = located.op else {
+            return Err(invalid());
+        };
+        let source = located.source;
         let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &eval.p.node(source).kind else {
             return Err(invalid());
         };
-        let [callee, _] = args.as_slice() else {
+        let [callee, operand] = args.as_slice() else {
             return Err(invalid());
         };
         let signature = eval.type_at(&eval.p.node(*callee).ty, self.active.env);
         let Type::Fun(input, output) = &signature else {
             return Err(invalid());
         };
-        if let Some(demand) = self.checked_core_demand(eval.p, &callable, &signature, span)? {
+        let observer = self.image.code.sites[site.0 as usize].empty_table_observer;
+        let demand = if let Some(observer) = observer {
+            check_empty_table_observer(
+                eval.p,
+                observer,
+                (&callable, &argument),
+                &signature,
+                &eval.type_at(&eval.p.node(*operand).ty, self.active.env),
+                span,
+            )?;
+            None
+        } else {
+            self.checked_core_demand(eval.p, &callable, &signature, span)?
+        };
+        if let Some(demand) = demand {
             let owner = self
                 .image
                 .code
@@ -1226,7 +1285,9 @@ impl Machine<'_> {
             | Function::Projection(..)
             | Function::Constructor(..)
             | Function::LinearSolver(_) => {
-                let partial = if matches!(fun.code, Function::Core(..)) {
+                let partial = if observer.is_some() {
+                    false
+                } else if matches!(fun.code, Function::Core(..)) {
                     checked_native_core_callable(Some(eval.p), &callable, &signature, span)?
                 } else {
                     matches!(&fun.code, Function::Constructor(_, arity)

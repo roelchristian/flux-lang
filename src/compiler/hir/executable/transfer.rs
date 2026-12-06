@@ -280,6 +280,7 @@ impl ExecutableModule {
         };
         self.native_prefix_return(at, callee).is_some()
             || self.empty_extension_return(at, callee).is_some()
+            || self.empty_table_return(at, callee).is_some()
             || self.empty_producer_return(at, callee).is_some()
             || self.predicate_return(at, callee).is_some()
             || matches!(
@@ -295,6 +296,10 @@ impl ExecutableModule {
 
     pub(crate) fn empty_extension_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
         self.direct_return_call(at, callee)?.empty_extension_return
+    }
+
+    pub(crate) fn empty_table_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
+        self.direct_return_call(at, callee)?.empty_table_return
     }
 
     pub(crate) fn empty_producer_return(&self, at: Pc, callee: FunctionId) -> Option<ExprId> {
