@@ -60,10 +60,8 @@ pub(super) fn checked_user_callable(
 /// A startup template retains the declared type. A verified read supplies a
 /// concrete instance before the value can enter a native application.
 pub(super) fn instantiate_native_reference(
-    eval: &Eval<'_>,
-    source: ExprId,
-    env: usize,
     value: V,
+    instance: impl FnOnce() -> Option<Type>,
     span: Span,
 ) -> R<V> {
     use crate::hir::executable::{signature_instance_in, NativeCallableContract};
@@ -80,7 +78,12 @@ pub(super) fn instantiate_native_reference(
     {
         return Ok(value);
     }
-    let instance = eval.type_at(&eval.p.node(source).ty, env);
+    let Some(instance) = instance() else {
+        return Err(invariant(
+            span,
+            "native callable template lost its verified type",
+        ));
+    };
     if instance.find_map(Type::variable_id).is_some() {
         return Ok(value);
     }
@@ -621,13 +624,7 @@ impl Machine<'_> {
             ),
             Capture::Reify { dest, symbol } => (
                 dest,
-                eval.snapshot_named_reference(instantiate_native_reference(
-                    eval,
-                    source,
-                    env,
-                    eval.load_at(env, source, symbol, span)?,
-                    span,
-                )?),
+                eval.snapshot_named_reference(eval.load_at(env, source, symbol, span)?),
                 Event::VmNamedReification,
             ),
             Capture::NominalMap {
