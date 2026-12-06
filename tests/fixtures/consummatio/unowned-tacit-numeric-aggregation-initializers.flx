@@ -1,3 +1,0 @@
-square/1 => * . .
-sumsq/1 => +/ (@: square)
-collection := # [(sumsq [3z 4z]) (sumsq [5z 6z])]

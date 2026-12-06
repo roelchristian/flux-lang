@@ -26,7 +26,29 @@ pub(super) fn value_definition(source: &HirProgram, def: &Definition) -> bool {
     node.ty == def.scheme.ty
         && (matches!(&node.kind, ExprKind::Closure { formals, .. }
             if signature(&def.scheme, formals.len()))
+            || numeric_reduction_reference(node, &def.scheme)
             || closure_factory(source, def).is_some())
+}
+
+fn numeric_reduction_reference(node: &super::super::ExprNode, scheme: &Scheme) -> bool {
+    if !matches!(
+        node.kind,
+        ExprKind::Reference(Target::Builtin(CoreOp::Sum | CoreOp::Product))
+    ) {
+        return false;
+    }
+    let Type::Fun(input, output) = &node.ty else {
+        return false;
+    };
+    node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && node.table_schema.is_none()
+        && matches!(input.as_ref(), Type::Seq(item) if item == output)
+        && matches!(output.as_ref(), Type::Var(_))
+        && signature(scheme, 1)
+        && scheme.constraints.iter().any(|constraint| {
+            &constraint.ty == output.as_ref() && constraint.class.entails(Class::Num)
+        })
 }
 
 pub(super) struct ClosureFactory<'a> {
