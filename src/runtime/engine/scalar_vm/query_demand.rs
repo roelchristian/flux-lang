@@ -180,7 +180,7 @@ impl Machine<'_> {
         let CallArgs::Unary([V::Query(plan)]) = args else {
             return Err(invariant(span, "verified query terminal lost its plan"));
         };
-        if site.generic || site.empty_source.is_some() {
+        if site.generic || site.empty_plan.is_some() {
             let row = if site.operation == CoreOp::QueryProfile {
                 let [input] = call.operands() else {
                     return Err(invariant(span, "generic query profile lost its operand"));
@@ -194,7 +194,7 @@ impl Machine<'_> {
                 None
             }
             .ok_or_else(|| invariant(span, "generic query terminal lost its row witness"))?;
-            let step = if let Some(origin) = site.empty_source {
+            let step = if let Some(proof) = site.empty_plan {
                 let invalid = || invariant(span, "verified empty query lost its source plan");
                 if site.operation != CoreOp::QueryMaterialize
                     || site.callback.is_some()
@@ -204,13 +204,19 @@ impl Machine<'_> {
                     return Err(invalid());
                 }
                 let source = ExecutionIr::from_prepared(eval.p)
-                    .kernel_call(origin)
+                    .kernel_call(proof.source)
                     .filter(|source| source.operation() == CoreOp::QueryFrom)
                     .ok_or_else(invalid)?;
                 let authored_row = source.result().query_row().ok_or_else(invalid)?;
-                let ticket =
-                    Ticket::prepare_empty_source(&plan, &row, authored_row, source.span(), eval.p)
-                        .ok_or_else(invalid)?;
+                let ticket = Ticket::prepare_empty_plan(
+                    &plan,
+                    &row,
+                    authored_row,
+                    source.span(),
+                    proof.depth,
+                    eval.p,
+                )
+                .ok_or_else(invalid)?;
                 open_query_terminal(eval, site.operation, plan, ticket, span)?
             } else {
                 self.prepare_generic_query(eval, site.operation, plan, &row, span)?

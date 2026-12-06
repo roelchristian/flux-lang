@@ -2416,7 +2416,7 @@ impl ExecutableModule {
                     })
                     .flatten()
             })
-            .or_else(|| complete_scopes?.empty_query_source_kernel(ir, source))
+            .or_else(|| complete_scopes?.empty_query_constructor(ir, source))
             .or_else(|| super::NativeKernelSite::admit_deferred_constructor(ir, source))
             .or_else(|| {
                 (strict || self.complete_callables)

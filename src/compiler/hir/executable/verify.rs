@@ -1243,13 +1243,13 @@ impl<'a> Verify<'a> {
     }
 
     fn query_site(&self, source: ExprId) -> Option<QuerySite> {
-        if let Some(producer) = self
+        if let Some(plan) = self
             .evidence_scopes
             .as_ref()
             .filter(|_| self.strict_action_claims || self.image.complete_callables)
             .and_then(|scopes| scopes.empty_query_terminal(source))
         {
-            return QuerySite::admit_empty_source(self.source, source, producer);
+            return QuerySite::admit_empty_plan(self.source, source, plan);
         }
         QuerySite::admit(
             self.source,
@@ -2658,7 +2658,7 @@ impl<'a> Verify<'a> {
                                         let scopes = self.evidence_scopes.as_ref()?;
                                         scopes
                                             .table_layout_count(ir, id)
-                                            .or_else(|| scopes.empty_query_source_kernel(ir, id))
+                                            .or_else(|| scopes.empty_query_constructor(ir, id))
                                     })
                             } else {
                                 self.image

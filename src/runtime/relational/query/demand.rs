@@ -119,31 +119,53 @@ impl Ticket {
         })
     }
 
-    /// A verified empty QueryFrom may retain ordinary variables in its
-    /// schema. Recheck its single Source without opening a callback path.
-    pub(in crate::hir_eval) fn prepare_empty_source(
+    /// A verified empty Source and its Limit stages may retain ordinary
+    /// variables. Recheck the exact callback-free shape before any demand.
+    pub(in crate::hir_eval) fn prepare_empty_plan(
         input: &Rc<Query>,
         row: &Type,
         authored_row: &Type,
         source_span: Span,
+        depth: usize,
         program: &crate::hir::HirProgram,
     ) -> Option<Self> {
         use crate::hir::executable::signature_instance_in;
 
-        let Plan::Source(table) = &input.kind else {
+        let extent = NonZeroUsize::new(depth)?;
+        let same_row = |left, right| {
+            signature_instance_in(Some(program), left, right)
+                && signature_instance_in(Some(program), right, left)
+        };
+        if depth > OWNED_BARRIERS
+            || usize::from(input.depth) != depth
+            || input.depth > resources::limits().max_depth
+            || !same_row(row, &input.row)
+        {
+            return None;
+        }
+        let mut node = input;
+        for remaining in (2..=depth).rev() {
+            let Plan::Limit(_, child) = &node.kind else {
+                return None;
+            };
+            if usize::from(child.depth) != remaining - 1
+                || !same_row(&node.row, &child.row)
+                || !Rc::ptr_eq(node.schema(), child.schema())
+            {
+                return None;
+            }
+            node = child;
+        }
+        let Plan::Source(table) = &node.kind else {
             return None;
         };
-        (input.depth == 1
-            && input.depth <= resources::limits().max_depth
-            && input.span == source_span
-            && Rc::ptr_eq(table.schema(), input.schema())
-            && signature_instance_in(Some(program), authored_row, &input.row)
-            && signature_instance_in(Some(program), row, &input.row)
-            && signature_instance_in(Some(program), &input.row, row)
-            && table.matches_empty_schema(program, &input.row))
+        (node.span == source_span
+            && Rc::ptr_eq(table.schema(), node.schema())
+            && signature_instance_in(Some(program), authored_row, &node.row)
+            && table.matches_empty_schema(program, &node.row))
         .then(|| Self {
             input: input.clone(),
-            owned_extent: Some(NonZeroUsize::MIN),
+            owned_extent: Some(extent),
             owned_values: NonZeroUsize::MIN,
             protocol: Protocol::GenericUnary,
         })

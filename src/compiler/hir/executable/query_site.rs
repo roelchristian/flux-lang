@@ -5,6 +5,7 @@
 use super::super::kernel_call::{
     native_closed_record_row, native_whole_type, KernelCallDescriptor,
 };
+use super::empty_query::EmptyQueryPlan;
 use super::*;
 use crate::hir::{DirectSlot, EvidencePlan, TableSchema};
 
@@ -103,7 +104,7 @@ pub(crate) struct QuerySite {
     /// Complete authored-callable coverage is separate from the live native
     /// plan proof required before opening a generic materialization cursor.
     pub(crate) generic: bool,
-    pub(crate) empty_source: Option<ExprId>,
+    pub(crate) empty_plan: Option<EmptyQueryPlan>,
 }
 
 impl QuerySite {
@@ -121,20 +122,20 @@ impl QuerySite {
             callback: None,
             distinct_terminal: false,
             generic: true,
-            empty_source: None,
+            empty_plan: None,
         })
     }
 
-    pub(super) fn admit_empty_source(
+    pub(super) fn admit_empty_plan(
         source: &HirProgram,
         origin: ExprId,
-        producer: ExprId,
+        plan: EmptyQueryPlan,
     ) -> Option<Self> {
         let mut site = Self::admit_generic(source, origin)?;
         if site.operation != CoreOp::QueryMaterialize {
             return None;
         }
-        site.empty_source = Some(producer);
+        site.empty_plan = Some(plan);
         Some(site)
     }
 
@@ -515,7 +516,7 @@ impl QuerySite {
             callback,
             distinct_terminal,
             generic: false,
-            empty_source: None,
+            empty_plan: None,
         })
     }
 }

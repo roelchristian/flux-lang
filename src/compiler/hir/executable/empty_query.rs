@@ -2,11 +2,17 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EmptyQueryPlan {
+    pub(crate) source: ExprId,
+    pub(crate) depth: usize,
+}
+
 #[derive(Default)]
 pub(super) struct EmptyQueries {
-    sources: HashSet<ExprId>,
-    runs: HashMap<ExprId, ExprId>,
-    values: HashSet<ExprId>,
+    constructors: HashMap<ExprId, CoreOp>,
+    runs: HashMap<ExprId, EmptyQueryPlan>,
+    values: HashMap<ExprId, EmptyQueryPlan>,
     tables: HashSet<ExprId>,
     rejected: HashSet<ExprId>,
 }
@@ -30,19 +36,39 @@ impl EmptyQueries {
             };
             let origin = ExprId(index);
             if verified_empty(*table) && admits_source(ir, origin, *table) {
-                result.sources.insert(origin);
+                result.constructors.insert(origin, CoreOp::QueryFrom);
+                result.values.insert(
+                    origin,
+                    EmptyQueryPlan {
+                        source: origin,
+                        depth: 1,
+                    },
+                );
             }
         }
-        if result.sources.is_empty() {
+        if result.constructors.is_empty() {
             return result;
         }
+        let mut stages = HashMap::new();
         for (index, node) in source.arena.iter().enumerate() {
-            if node.ty.query_row().is_none() {
+            if !symbolic_query(&node.ty) {
                 continue;
             }
             let origin = ExprId(index);
-            if reaches(source, bindings, origin, &result.sources).is_some() {
-                result.values.insert(origin);
+            if let Some(child) = limit_input(ir, origin) {
+                stages.insert(origin, child);
+            }
+        }
+        for (index, node) in source.arena.iter().enumerate() {
+            if !symbolic_query(&node.ty) {
+                continue;
+            }
+            let origin = ExprId(index);
+            if let Some(plan) = trace(source, bindings, origin, &result.values, &stages) {
+                result.values.insert(origin, plan);
+                if stages.contains_key(&origin) {
+                    result.constructors.insert(origin, CoreOp::QueryLimit);
+                }
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
@@ -53,7 +79,7 @@ impl EmptyQueries {
                 continue;
             };
             let origin = ExprId(index);
-            let Some(query) = reaches(source, bindings, *operand, &result.sources) else {
+            let Some(query) = result.values.get(operand).copied() else {
                 continue;
             };
             if QuerySite::admit_generic(source, origin).is_some()
@@ -74,13 +100,18 @@ impl EmptyQueries {
             }
         }
         let stored = table_layouts::monomorphic_bindings(source, definitions);
-        for &origin in &result.values {
+        for &origin in result.values.keys() {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
                 result.runs.contains_key(&ExprId(parent))
                     && matches!(&source.arena[parent].kind, ExprKind::Call(_, args)
                         if args.as_slice() == [origin])
             });
-            if !stored.contains(&origin) && !exact_terminal {
+            let exact_stage = scopes.parents[origin.0].is_some_and(|parent| {
+                let parent = ExprId(parent);
+                result.constructors.get(&parent) == Some(&CoreOp::QueryLimit)
+                    && stages.get(&parent) == Some(&origin)
+            });
+            if !stored.contains(&origin) && !exact_terminal && !exact_stage {
                 result.rejected.insert(origin);
             }
         }
@@ -102,16 +133,16 @@ impl EmptyQueries {
         result
     }
 
-    pub(super) fn source(&self, origin: ExprId) -> bool {
-        self.sources.contains(&origin)
+    pub(super) fn constructor(&self, origin: ExprId) -> Option<CoreOp> {
+        self.constructors.get(&origin).copied()
     }
 
-    pub(super) fn run(&self, origin: ExprId) -> Option<ExprId> {
+    pub(super) fn run(&self, origin: ExprId) -> Option<EmptyQueryPlan> {
         self.runs.get(&origin).copied()
     }
 
     pub(super) fn retains_query(&self, origin: ExprId) -> bool {
-        self.values.contains(&origin)
+        self.values.contains_key(&origin)
     }
 
     pub(super) fn retains_table(&self, origin: ExprId) -> bool {
@@ -121,6 +152,53 @@ impl EmptyQueries {
     pub(super) fn rejects(&self, origin: ExprId) -> bool {
         self.rejected.contains(&origin)
     }
+}
+
+fn symbolic_query(ty: &Type) -> bool {
+    ty.query_row().is_some() && ty.find_map(Type::variable_id).is_some() && !has_residual_row(ty)
+}
+
+fn trace(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    mut origin: ExprId,
+    proved: &HashMap<ExprId, EmptyQueryPlan>,
+    stages: &HashMap<ExprId, ExprId>,
+) -> Option<EmptyQueryPlan> {
+    let mut aliases = 32usize;
+    let mut limits = 0;
+    loop {
+        if let Some(plan) = proved.get(&origin) {
+            let depth = plan.depth + limits;
+            return (depth <= QUERY_DEMAND_PLAN_LIMIT).then_some(EmptyQueryPlan {
+                source: plan.source,
+                depth,
+            });
+        }
+        if let Some(input) = stages.get(&origin) {
+            limits += 1;
+            if limits >= QUERY_DEMAND_PLAN_LIMIT {
+                return None;
+            }
+            origin = *input;
+            continue;
+        }
+        aliases = aliases.checked_sub(1)?;
+        origin = alias_input(source, bindings, origin)?;
+    }
+}
+
+fn alias_input(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<ExprId> {
+    let node = source.node(origin);
+    let ExprKind::Load(symbol) = node.kind else {
+        return None;
+    };
+    let next = bindings.immutable_value(symbol)?;
+    equivalent_type(&node.ty, &source.node(next).ty).then_some(next)
 }
 
 fn reaches(
@@ -133,15 +211,7 @@ fn reaches(
         if proved.contains(&origin) {
             return Some(origin);
         }
-        let node = source.node(origin);
-        let ExprKind::Load(symbol) = node.kind else {
-            return None;
-        };
-        let next = bindings.immutable_value(symbol)?;
-        if !equivalent_type(&node.ty, &source.node(next).ty) {
-            return None;
-        }
-        origin = next;
+        origin = alias_input(source, bindings, origin)?;
     }
     None
 }
@@ -159,8 +229,7 @@ pub(super) fn admits_source(ir: ExecutionIr<'_>, origin: ExprId, table: ExprId) 
         && call.lift().is_none()
         && node.callee_type.is_none()
         && call.source_operation_matches(ir)
-        && node.ty.find_map(Type::variable_id).is_some()
-        && !has_residual_row(&node.ty)
+        && symbolic_query(&node.ty)
         && node
             .ty
             .query_row()
@@ -171,17 +240,43 @@ pub(super) fn admits_source(ir: ExecutionIr<'_>, origin: ExprId, table: ExprId) 
             .is_none_or(|layout| ir.program().instance_schema(&node.ty).as_ref() == Some(layout))
 }
 
-pub(super) fn source_kernel(
-    ir: ExecutionIr<'_>,
-    origin: ExprId,
-) -> Option<super::super::NativeKernelSite> {
+fn limit_input(ir: ExecutionIr<'_>, origin: ExprId) -> Option<ExprId> {
     let call = ir.kernel_call(origin)?;
-    let [table] = call.operands() else {
+    let [count, child] = call.operands() else {
         return None;
     };
-    admits_source(ir, origin, *table).then_some(super::super::NativeKernelSite {
+    let source = ir.program();
+    let node = source.node(origin);
+    (call.operation() == CoreOp::QueryLimit
+        && call.lift().is_none()
+        && node.callee_type.is_none()
+        && call.source_operation_matches(ir)
+        && symbolic_query(&node.ty)
+        && source.node(*count).ty == Type::Prim(Prim::N)
+        && equivalent_type(&source.node(*child).ty, call.result())
+        && node.table_schema == source.instance_schema(&node.ty))
+    .then_some(*child)
+}
+
+pub(super) fn constructor_kernel(
+    ir: ExecutionIr<'_>,
+    origin: ExprId,
+    operation: CoreOp,
+) -> Option<super::super::NativeKernelSite> {
+    let valid = match operation {
+        CoreOp::QueryFrom => {
+            let call = ir.kernel_call(origin)?;
+            let [table] = call.operands() else {
+                return None;
+            };
+            admits_source(ir, origin, *table)
+        }
+        CoreOp::QueryLimit => limit_input(ir, origin).is_some(),
+        _ => false,
+    };
+    valid.then_some(super::super::NativeKernelSite {
         origin,
-        operation: CoreOp::QueryFrom,
+        operation,
         family: super::super::KernelFamily::DeferredConstructor,
     })
 }
@@ -197,7 +292,7 @@ mod tests {
 empty(unit:()):#.{id:z,cell:~a} := #[]
 !^ =>
     ! print "before"
-    ! print (df.schema (query.run (query.from (empty ()))))
+    ! print (df.schema (query.run (query.limit 1n (query.from (empty ())))))
 "#;
         let syntax = crate::parser::parse(source).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
@@ -208,20 +303,22 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         let terminal = image
             .sites
             .iter_mut()
-            .find(|call| matches!(call.callee, Callee::Query(site) if site.empty_source.is_some()))
+            .find(|call| matches!(call.callee, Callee::Query(site) if site.empty_plan.is_some()))
             .unwrap();
         let Callee::Query(site) = terminal.callee else {
             unreachable!("the selected call has a query terminal");
         };
+        let plan = site.empty_plan.unwrap();
+        assert_eq!(plan.depth, 2);
         terminal.callee = Callee::Query(QuerySite {
-            empty_source: None,
+            empty_plan: Some(EmptyQueryPlan { depth: 1, ..plan }),
             ..site
         });
         assert!(verify::module(ir, &image).is_err());
 
         let callback = source.replace(
-            "query.run (query.from (empty ()))",
-            "query.run (query.select (\\row -> .{key := .id row}) (query.from (empty ())))",
+            "query.run (query.limit 1n (query.from (empty ())))",
+            "query.run (query.select (\\row -> .{key := .id row}) (query.limit 1n (query.from (empty ()))))",
         );
         let syntax = crate::parser::parse(&callback).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();

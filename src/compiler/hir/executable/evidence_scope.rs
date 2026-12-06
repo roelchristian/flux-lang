@@ -625,18 +625,18 @@ impl EvidenceScopes {
         self.verified_table_layout(origin) == Some(TableValueKind::Empty)
     }
 
-    pub(super) fn empty_query_source_kernel(
+    pub(super) fn empty_query_constructor(
         &self,
         ir: ExecutionIr<'_>,
         origin: ExprId,
     ) -> Option<super::super::NativeKernelSite> {
-        self.empty_queries
-            .source(origin)
-            .then(|| empty_query::source_kernel(ir, origin))
-            .flatten()
+        empty_query::constructor_kernel(ir, origin, self.empty_queries.constructor(origin)?)
     }
 
-    pub(super) fn empty_query_terminal(&self, origin: ExprId) -> Option<ExprId> {
+    pub(super) fn empty_query_terminal(
+        &self,
+        origin: ExprId,
+    ) -> Option<empty_query::EmptyQueryPlan> {
         self.empty_queries.run(origin)
     }
 

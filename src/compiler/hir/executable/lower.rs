@@ -1764,7 +1764,7 @@ impl<'a> Lower<'a> {
                         let site = lexical
                             .filter(|_| self.strict_action_claims || self.image.complete_callables)
                             .and_then(|(scopes, _)| {
-                                QuerySite::admit_empty_source(
+                                QuerySite::admit_empty_plan(
                                     self.source,
                                     id,
                                     scopes.empty_query_terminal(id)?,
@@ -1815,7 +1815,7 @@ impl<'a> Lower<'a> {
                                     let scopes = self.evidence_scopes.as_ref()?;
                                     scopes
                                         .table_layout_count(ir, id)
-                                        .or_else(|| scopes.empty_query_source_kernel(ir, id))
+                                        .or_else(|| scopes.empty_query_constructor(ir, id))
                                 })?,
                         )
                     }
