@@ -1,2 +1,0 @@
-step(rows:#.{x:z, | ~r}):n := # (#: (:# rows))
-collection := step #[.{note := "a", x := 1z} .{note := "b", x := 2z}]

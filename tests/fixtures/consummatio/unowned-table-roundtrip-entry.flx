@@ -1,4 +1,0 @@
-step(rows:#.{x:z, | ~r}):n := # (#: (:# rows))
-!^ =>
-    ! print "before"
-    ! print (step #[.{note := "a", x := 1z} .{note := "b", x := 2z}])
