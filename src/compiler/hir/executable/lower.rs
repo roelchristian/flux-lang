@@ -1153,6 +1153,14 @@ impl<'a> Lower<'a> {
                     })
                     .flatten();
                 let callee = match target {
+                    _ if node.evidence == Some(Operation::ScalarLift)
+                        && (self.strict_action_claims || self.image.complete_callables) =>
+                    {
+                        Callee::ScalarLift(ScalarLiftSite::admit(self.source, id, |symbol| {
+                            let function = *self.symbols.get(&symbol)?;
+                            Some((self.decls.get(function.0 as usize)?.origin, function))
+                        })?)
+                    }
                     _ if structure.is_some() => Callee::NominalStructure(structure?),
                     Target::OrderedContext(..)
                         if self.strict_action_claims || self.image.complete_callables =>
@@ -2384,6 +2392,8 @@ impl<'a> Lower<'a> {
                         || AxisReductionSite::admit(self.source, body).is_some()
                         || DerivedContractionSite::admit(self.source, body).is_some())
                 || scalar_kernel(op)
+                || (self.strict_action_claims || self.image.complete_callables)
+                    && ScalarLiftSite::admit(self.source, body, |_| None).is_some()
                 || StreamSite::can_stage(op)
                 || QuerySite::can_stage(op, self.image.query_window_lane())
                 || TraversalSite::supports(op)

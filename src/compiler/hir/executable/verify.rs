@@ -389,6 +389,7 @@ fn module_with_policy(
                         | Callee::AxisReduction(_)
                         | Callee::DerivedContraction(_)
                         | Callee::MultiInput(_)
+                        | Callee::ScalarLift(_)
                         | Callee::RecordUpdate(_)
                         | Callee::Spectral(_)
                         | Callee::CapturedIndirect { .. }
@@ -1965,6 +1966,22 @@ impl<'a> Verify<'a> {
                 self.site += 1;
                 let callee = call.callee;
                 let returns_to_frame = match (target, callee) {
+                    (_, Callee::ScalarLift(actual))
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        let expected = ScalarLiftSite::admit(self.source, id, |symbol| {
+                            let function = *self.callables.get(&symbol)?;
+                            let decl = self.image.functions.get(function.0 as usize)?;
+                            Some((decl.origin, function))
+                        });
+                        if expected != Some(actual) {
+                            return Err(invalid("invalid scalar lift declaration or signature"));
+                        }
+                        if actual.target.is_some() {
+                            self.expect(id, frame, Instruction::Resolve(site))?;
+                        }
+                        false
+                    }
                     (Target::Builtin(op), Callee::Scalar(actual))
                         if *op == actual
                             && scalar_kernel(*op)

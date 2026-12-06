@@ -1,0 +1,16 @@
+<< cx
+
+mix(a:z, b:z, c:z):z := + a (+ (* 2z b) c)
+add(a:z, b:z):z := + a b
+lift(x:~a):~a | num ~a := + x x
+
+points := form [2n 1n] [cx.make 1r 2r cx.make 3r -4r]
+grid := mix (form [2n 1n] [1z 2z]) (form [1n 2n] [10z 20z]) 3z
+series := mix [1z 2z] 10z [3z 4z]
+paired := lift [1z 2z]
+empty:[z] := []
+
+!^ =>
+    ! print (,. grid, series, paired, add [1z 2z] 3z, lift empty)
+    ! print (,. (cx.re points), ,. (cx.im points))
+    ! print (cx.conj [cx.make 1r 2r cx.make 3r -4r])

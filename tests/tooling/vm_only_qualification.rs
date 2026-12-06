@@ -7,7 +7,7 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-complex-projection-root.flx");
+const UNOWNED: &str = include_str!("../fixtures/consummatio/unowned-effect-bound-root.flx");
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -73,6 +73,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/dense-map.flx"),
                 0,
                 "array [0] []\narray [2] [2 10]\narray [3 2] [2 5 3 6 4 7]\narray [2] [12 24]\narray [2] [14 18]\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/scalar-lifts.flx"),
+                0,
+                "([24 44 25 45], [24 26], [2 4], [4 5], [])\n([1 3], [2 -4])\n[cx(1, -2) cx(3, 4)]\n",
             ),
             (
                 include_str!("../fixtures/consummatio/action-stream-fold-callback.flx"),

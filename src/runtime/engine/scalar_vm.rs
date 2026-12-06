@@ -79,6 +79,7 @@ mod ordered_traversal;
 mod pairwise_demand;
 mod partial_context_demand;
 mod record_update_demand;
+mod scalar_lift_demand;
 mod seeded;
 mod seq_bind_demand;
 mod sequence_applicative_demand;
@@ -2173,6 +2174,17 @@ impl<'a> Machine<'a> {
                             let value =
                                 eval.core_inline_scalar(op, args, result, call.lift, span)?;
                             self.put(dest, value, span)?;
+                        }
+                        Callee::ScalarLift(site) => {
+                            scope.builtin = true;
+                            let callable = scope.resolved.take();
+                            self.scalar_lift_operation(
+                                eval,
+                                (at, dest),
+                                site,
+                                (callable, args),
+                                span,
+                            )?;
                         }
                         Callee::Seeded(plan) => {
                             scope.builtin = true;
