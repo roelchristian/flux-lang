@@ -1241,7 +1241,12 @@ impl<'a> Lower<'a> {
                         Callee::SequenceTraversal(SequenceTraversalSite::admit(self.source, id)?)
                     }
                     Target::Builtin(
-                        CoreOp::NumBisect | CoreOp::NumNewton | CoreOp::NumDiff | CoreOp::NumInterp,
+                        CoreOp::NumBisect
+                        | CoreOp::NumNewton
+                        | CoreOp::NumDiff
+                        | CoreOp::NumInterp
+                        | CoreOp::NumIntegrate
+                        | CoreOp::InferBootstrap,
                     ) if self.strict_action_claims || self.image.complete_callables => {
                         Callee::Numerical(NumericalSite::admit(self.source, id)?)
                     }

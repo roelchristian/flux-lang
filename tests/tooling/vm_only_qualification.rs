@@ -202,6 +202,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(ok 1, ok 1)\n(ok 1, ok 1)\n(err badbracket, err singular)\n(err badparams, err badparams)\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/adaptive-sampling.flx"),
+                0,
+                "(ok -0.2, err budget)\nok ((3.5, 6.5), 1b, 1b)\nok err badparams\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

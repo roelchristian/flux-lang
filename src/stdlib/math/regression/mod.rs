@@ -4,7 +4,7 @@ use crate::hir_eval::{
     error, invariant, resources, Control, CoreOp, Eval, Span, R, V,
 };
 
-mod bootstrap;
+pub(in crate::hir_eval) mod bootstrap;
 mod fit;
 mod inference;
 
@@ -150,6 +150,10 @@ pub(in crate::hir_eval) fn apply(op: CoreOp, args: &[V], eval: &mut Eval<'_>, sp
         (InferBootstrap, _) => bootstrap::interval(args, eval, span),
         _ => Err(invariant(span, "invalid checked regression/inference operands").into()),
     };
+    finish(outcome, eval, span)
+}
+
+fn finish(outcome: Result<V>, eval: &mut Eval<'_>, span: Span) -> R<V> {
     match outcome {
         Ok(value) => Ok(statistica::success(value)),
         Err(Failure::Host(control)) => Err(control),

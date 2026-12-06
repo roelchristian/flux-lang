@@ -1939,3 +1939,11 @@ fn numerical_solvers_preserve_callback_order_and_work() {
         b"(ok 1, ok 1)\n(ok 1, ok 1)\n(err badbracket, err singular)\n(err badparams, err badparams)\n",
     );
 }
+
+#[test]
+fn adaptive_sampling_preserves_work_and_rng_replay() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/adaptive-sampling.flx"),
+        b"(ok -0.2, err budget)\nok ((3.5, 6.5), 1b, 1b)\nok err badparams\n",
+    );
+}

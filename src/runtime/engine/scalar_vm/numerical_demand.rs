@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     hir::executable::NumericalSite,
-    hir_eval::math::numerical::{RootProbe, SolverStep},
+    hir_eval::math::{
+        numerical::{SolverProbe, SolverStep},
+        regression::bootstrap::{Bootstrap, BootstrapStep},
+    },
 };
 
 struct SolverCallbacks {
@@ -17,7 +20,7 @@ struct SolverCallbacks {
 
 pub(super) struct SolverPending {
     callbacks: SolverCallbacks,
-    probe: RootProbe,
+    probe: SolverProbe,
 }
 
 impl SolverPending {
@@ -68,6 +71,39 @@ fn solver_step(
     }
 }
 
+pub(super) struct BootstrapPending {
+    callback: V,
+    state: Bootstrap,
+    span: Span,
+}
+
+impl BootstrapPending {
+    pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        let next = BootstrapStep::resume(self.state, value, eval, self.span)?;
+        bootstrap_step(next, self.callback, self.span, eval)
+    }
+}
+
+fn bootstrap_step(next: BootstrapStep, callback: V, span: Span, eval: &Eval<'_>) -> R<NativeStep> {
+    match next {
+        BootstrapStep::Done(value) => Ok(NativeStep::Done(value)),
+        BootstrapStep::Call(sample, state) => {
+            let real = Type::Prim(Prim::R);
+            let signature = Type::Fun(Box::new(Type::Seq(Box::new(real.clone()))), Box::new(real));
+            let request =
+                NativeRequest::checked(&callback, &signature, sample, span, eval.backend)?;
+            Ok(NativeStep::Call(
+                request,
+                NativePending::Bootstrap(BootstrapPending {
+                    callback,
+                    state,
+                    span,
+                }),
+            ))
+        }
+    }
+}
+
 impl Machine<'_> {
     pub(super) fn numerical_operation(
         &mut self,
@@ -85,6 +121,21 @@ impl Machine<'_> {
             .filter(|site| site.resume == self.active.pc && site.dest == dest)
             .ok_or_else(|| invariant(span, "missing verified numerical return owner"))?;
         eval.tick(span)?;
+        if site.operation == CoreOp::InferBootstrap {
+            let [_, _, _, callback, _] = args.as_ref() else {
+                return Err(invariant(span, "missing verified bootstrap operands"));
+            };
+            let next = BootstrapStep::open(&args, eval, span)?;
+            let step = bootstrap_step(next, callback.clone(), span, eval)?;
+            return self.advance_native(
+                eval,
+                destination,
+                NativeFamily::Numerical,
+                step,
+                None,
+                span,
+            );
+        }
         let next = SolverStep::open(site.operation, &args, eval, span)?;
         let callbacks = match (site.operation, args.as_ref()) {
             (CoreOp::NumInterp, _) => None,

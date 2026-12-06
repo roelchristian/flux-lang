@@ -10,7 +10,8 @@ pub(crate) struct NumericalSite {
 impl NumericalSite {
     pub(crate) fn arity(self) -> usize {
         match self.operation {
-            CoreOp::NumBisect | CoreOp::NumNewton => 4,
+            CoreOp::NumBisect | CoreOp::NumNewton | CoreOp::NumIntegrate => 4,
+            CoreOp::InferBootstrap => 5,
             _ => 3,
         }
     }
@@ -22,7 +23,12 @@ impl NumericalSite {
         let site = Self { origin, operation };
         if !matches!(
             operation,
-            CoreOp::NumBisect | CoreOp::NumNewton | CoreOp::NumDiff | CoreOp::NumInterp
+            CoreOp::NumBisect
+                | CoreOp::NumNewton
+                | CoreOp::NumDiff
+                | CoreOp::NumInterp
+                | CoreOp::NumIntegrate
+                | CoreOp::InferBootstrap
         ) || call.operands().len() != site.arity()
             || call.lift().is_some()
             || call.schema().is_some()

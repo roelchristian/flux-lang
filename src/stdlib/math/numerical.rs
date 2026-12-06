@@ -93,9 +93,10 @@ impl Sampler<'_, '_> {
     }
 }
 
-// A probe owns all solver state needed after its callback returns. Both
+// A probe owns the solver state needed after its callback returns. Both
 // evaluators use these transitions so limits and failures occur in the same order.
-pub(in crate::hir_eval) enum RootProbe {
+pub(in crate::hir_eval) enum SolverProbe {
+    Integration(IntegrationProbe),
     DifferenceLeft {
         lo: f64,
         hi: f64,
@@ -137,17 +138,17 @@ pub(in crate::hir_eval) enum RootProbe {
     },
 }
 
-enum RootStep {
+enum SolverTransition {
     Done(f64),
     Probe {
         derivative: bool,
         x: f64,
-        next: RootProbe,
+        next: SolverProbe,
     },
 }
 
-impl RootStep {
-    fn value(x: f64, next: RootProbe) -> Solve<Self> {
+impl SolverTransition {
+    fn value(x: f64, next: SolverProbe) -> Solve<Self> {
         Ok(Self::Probe {
             derivative: false,
             x,
@@ -159,7 +160,7 @@ impl RootStep {
         if lo > hi {
             return Err(failure("badbracket", "bisection bounds are reversed"));
         }
-        Self::value(lo, RootProbe::BisectLow { lo, hi, opts })
+        Self::value(lo, SolverProbe::BisectLow { lo, hi, opts })
     }
 
     fn bisect_mid(
@@ -183,7 +184,7 @@ impl RootStep {
         resources::check_iterations(step + 1).map_err(|e| error(span, e))?;
         Self::value(
             mid,
-            RootProbe::BisectMid {
+            SolverProbe::BisectMid {
                 lo,
                 hi,
                 low,
@@ -194,7 +195,7 @@ impl RootStep {
         )
     }
 
-    fn run(mut self, samples: &mut Sampler<'_, '_>, f: &V, df: &V) -> Solve<f64> {
+    fn run(mut self, samples: &mut Sampler<'_, '_>, args: &[V]) -> Solve<f64> {
         loop {
             match self {
                 Self::Done(value) => return Ok(value),
@@ -203,20 +204,19 @@ impl RootStep {
                     x,
                     next,
                 } => {
-                    self = next.accept(
-                        samples.at(if derivative { df } else { f }, x)?,
-                        samples.span,
-                    )?;
+                    self =
+                        next.accept(samples.at(&args[usize::from(derivative)], x)?, samples.span)?;
                 }
             }
         }
     }
 }
 
-impl RootProbe {
-    fn accept(self, sample: f64, span: Span) -> Solve<RootStep> {
+impl SolverProbe {
+    fn accept(self, sample: f64, span: Span) -> Solve<SolverTransition> {
         match self {
-            Self::DifferenceLeft { lo, hi } => RootStep::value(
+            Self::Integration(probe) => probe.accept(sample, span),
+            Self::DifferenceLeft { lo, hi } => SolverTransition::value(
                 hi,
                 Self::DifferenceRight {
                     lo,
@@ -225,16 +225,16 @@ impl RootProbe {
                 },
             ),
             Self::DifferenceRight { lo, hi, left } => {
-                difference_result(lo, hi, left, sample).map(RootStep::Done)
+                difference_result(lo, hi, left, sample).map(SolverTransition::Done)
             }
             Self::BisectLow { lo, hi, opts } => {
                 if sample == 0.0 {
-                    return Ok(RootStep::Done(lo));
+                    return Ok(SolverTransition::Done(lo));
                 }
                 if lo == hi {
                     return Err(failure("badbracket", "singleton bracket is not a root"));
                 }
-                RootStep::value(
+                SolverTransition::value(
                     hi,
                     Self::BisectHigh {
                         lo,
@@ -246,12 +246,12 @@ impl RootProbe {
             }
             Self::BisectHigh { lo, hi, low, opts } => {
                 if sample == 0.0 {
-                    return Ok(RootStep::Done(hi));
+                    return Ok(SolverTransition::Done(hi));
                 }
                 if low.is_sign_negative() == sample.is_sign_negative() {
                     return Err(failure("badbracket", "bisection requires a sign change"));
                 }
-                RootStep::bisect_mid(lo, hi, low, 0, opts, span)
+                SolverTransition::bisect_mid(lo, hi, low, 0, opts, span)
             }
             Self::BisectMid {
                 lo,
@@ -262,23 +262,23 @@ impl RootProbe {
                 opts,
             } => {
                 if sample == 0.0 {
-                    return Ok(RootStep::Done(mid));
+                    return Ok(SolverTransition::Done(mid));
                 }
                 if sample.is_sign_negative() == low.is_sign_negative() {
-                    RootStep::bisect_mid(mid, hi, sample, step + 1, opts, span)
+                    SolverTransition::bisect_mid(mid, hi, sample, step + 1, opts, span)
                 } else {
-                    RootStep::bisect_mid(lo, mid, low, step + 1, opts, span)
+                    SolverTransition::bisect_mid(lo, mid, low, step + 1, opts, span)
                 }
             }
             Self::NewtonValue { x, step, opts } => {
                 if sample.abs() <= opts.tol {
-                    return Ok(RootStep::Done(x));
+                    return Ok(SolverTransition::Done(x));
                 }
                 if step == opts.max {
                     return Err(failure("noconverge", "Newton exhausted its iterations"));
                 }
                 resources::check_iterations(step + 1).map_err(|e| error(span, e))?;
-                Ok(RootStep::Probe {
+                Ok(SolverTransition::Probe {
                     derivative: true,
                     x,
                     next: Self::NewtonSlope {
@@ -302,7 +302,7 @@ impl RootProbe {
                 if next == x {
                     return Err(failure("noconverge", "Newton iterate stopped changing"));
                 }
-                RootStep::value(
+                SolverTransition::value(
                     next,
                     Self::NewtonValue {
                         x: next,
@@ -385,46 +385,86 @@ impl Panel {
     }
 }
 
-fn budget(remaining: &mut usize, maximum: usize, want: usize, span: Span) -> Solve<()> {
-    *remaining = remaining
-        .checked_sub(want)
-        .ok_or_else(|| failure("budget", "adaptive integration exhausted its evaluations"))?;
-    resources::check_iterations(maximum - *remaining).map_err(|e| error(span, e))?;
-    Ok(())
+struct Integration {
+    pending: Vec<Panel>,
+    total: f64,
+    orientation: f64,
+    opts: Options,
+    remaining: usize,
 }
 
-fn integrate(samples: &mut Sampler<'_, '_>, f: &V, lo: f64, hi: f64, opts: Options) -> Solve<f64> {
-    if lo == hi {
-        return Ok(0.0);
+enum IntegrationStage {
+    Initial { points: [Sample; 3], index: usize },
+    Left { panel: Panel, right_x: f64 },
+    Right { panel: Panel, left: Sample },
+}
+
+pub(in crate::hir_eval) struct IntegrationProbe {
+    integration: Integration,
+    stage: IntegrationStage,
+    x: f64,
+}
+
+impl Integration {
+    fn open(lo: f64, hi: f64, opts: Options, span: Span) -> Solve<SolverTransition> {
+        if lo == hi {
+            return Ok(SolverTransition::Done(0.0));
+        }
+        let (lo, hi, orientation) = if lo < hi {
+            (lo, hi, 1.0)
+        } else {
+            (hi, lo, -1.0)
+        };
+        let mut integration = Self {
+            pending: Vec::new(),
+            total: 0.0,
+            orientation,
+            remaining: opts.max,
+            opts,
+        };
+        integration.budget(3, span)?;
+        let mid = mid_inside(lo, hi)?;
+        let points = [lo, mid, hi].map(|x| Sample { x, y: 0.0 });
+        integration.probe(lo, IntegrationStage::Initial { points, index: 0 })
     }
-    let (lo, hi, orientation) = if lo < hi {
-        (lo, hi, 1.0)
-    } else {
-        (hi, lo, -1.0)
-    };
-    let mut remaining = opts.max;
-    let span = samples.span;
-    budget(&mut remaining, opts.max, 3, span)?;
-    let mid = mid_inside(lo, hi)?;
-    let mut probe = |x| -> Solve<Sample> {
-        Ok(Sample {
+
+    fn budget(&mut self, count: usize, span: Span) -> Solve<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(count)
+            .ok_or_else(|| failure("budget", "adaptive integration exhausted its evaluations"))?;
+        resources::check_iterations(self.opts.max - self.remaining).map_err(|e| error(span, e))?;
+        Ok(())
+    }
+
+    fn probe(self, x: f64, stage: IntegrationStage) -> Solve<SolverTransition> {
+        SolverTransition::value(
             x,
-            y: samples.at(f, x)?,
-        })
-    };
-    let mut pending = vec![Panel::new([probe(lo)?, probe(mid)?, probe(hi)?], opts.tol)?];
-    let mut total = 0.0;
-    while let Some(Panel {
-        points: [a, m, b],
-        estimate,
-        tol,
-    }) = pending.pop()
-    {
-        budget(&mut remaining, opts.max, 2, span)?;
+            SolverProbe::Integration(IntegrationProbe {
+                integration: self,
+                stage,
+                x,
+            }),
+        )
+    }
+
+    fn next(mut self, span: Span) -> Solve<SolverTransition> {
+        let Some(panel) = self.pending.pop() else {
+            return Ok(SolverTransition::Done(self.orientation * self.total));
+        };
+        self.budget(2, span)?;
+        let [a, m, b] = panel.points;
         let x = mid_inside(a.x, m.x)?;
-        let y = mid_inside(m.x, b.x)?;
-        let l = probe(x)?;
-        let r = probe(y)?;
+        let right_x = mid_inside(m.x, b.x)?;
+        self.probe(x, IntegrationStage::Left { panel, right_x })
+    }
+
+    fn refine(&mut self, panel: Panel, l: Sample, r: Sample) -> Solve<()> {
+        let Panel {
+            points: [a, m, b],
+            estimate,
+            tol,
+        } = panel;
         let left = Panel::new([a, l, m], tol * 0.5)?;
         let right = Panel::new([m, r, b], tol * 0.5)?;
         let sum = bounded(
@@ -439,15 +479,50 @@ fn integrate(samples: &mut Sampler<'_, '_>, f: &V, lo: f64, hi: f64, opts: Optio
         };
         if correction.abs() <= tol {
             let refined = bounded(sum + correction, "refined integral is nonfinite")?;
-            total = bounded(total + refined, "accumulated integral is nonfinite")?;
+            self.total = bounded(self.total + refined, "accumulated integral is nonfinite")?;
         } else {
-            // LIFO worklist: left before right, reusing the 3 samples
-            // already known for each half.
-            pending.push(right);
-            pending.push(left);
+            // LIFO worklist: left before right, reusing the known samples.
+            self.pending.push(right);
+            self.pending.push(left);
+        }
+        Ok(())
+    }
+}
+
+impl IntegrationProbe {
+    fn accept(self, value: f64, span: Span) -> Solve<SolverTransition> {
+        let Self {
+            mut integration,
+            stage,
+            x,
+        } = self;
+        let sample = Sample { x, y: value };
+        match stage {
+            IntegrationStage::Initial { mut points, index } => {
+                points[index] = sample;
+                let index = index + 1;
+                if let Some(point) = points.get(index) {
+                    integration.probe(point.x, IntegrationStage::Initial { points, index })
+                } else {
+                    integration
+                        .pending
+                        .push(Panel::new(points, integration.opts.tol)?);
+                    integration.next(span)
+                }
+            }
+            IntegrationStage::Left { panel, right_x } => integration.probe(
+                right_x,
+                IntegrationStage::Right {
+                    panel,
+                    left: sample,
+                },
+            ),
+            IntegrationStage::Right { panel, left } => {
+                integration.refine(panel, left, sample)?;
+                integration.next(span)
+            }
         }
     }
-    Ok(orientation * total)
 }
 
 fn fraction(lo: f64, x: f64, hi: f64) -> f64 {
@@ -504,7 +579,7 @@ fn interpolate(xs: &[V], ys: &[V], x: f64, span: Span) -> Solve<f64> {
     bounded(interpolated, "interpolation result is nonfinite")
 }
 
-fn difference(x: f64, step: f64, span: Span) -> Solve<RootStep> {
+fn difference(x: f64, step: f64, span: Span) -> Solve<SolverTransition> {
     if step <= 0.0 {
         return Err(badparams("finite-difference step must be positive"));
     }
@@ -516,7 +591,7 @@ fn difference(x: f64, step: f64, span: Span) -> Solve<RootStep> {
         ));
     }
     resources::check_iterations(2).map_err(|e| error(span, e))?;
-    RootStep::value(lo, RootProbe::DifferenceLeft { lo, hi })
+    SolverTransition::value(lo, SolverProbe::DifferenceLeft { lo, hi })
 }
 
 fn difference_result(lo: f64, hi: f64, left: f64, right: f64) -> Solve<f64> {
@@ -530,19 +605,25 @@ fn difference_result(lo: f64, hi: f64, left: f64, right: f64) -> Solve<f64> {
     bounded(estimate, "finite-difference result is nonfinite")
 }
 
-fn open(op: CoreOp, args: &[V], span: Span) -> Solve<RootStep> {
+fn open(op: CoreOp, args: &[V], span: Span) -> Solve<SolverTransition> {
     match (op, args) {
         (CoreOp::NumBisect, [_, lo, hi, opts]) => {
-            RootStep::bisect(real(lo, span)?, real(hi, span)?, Options::read(opts, span)?)
+            SolverTransition::bisect(real(lo, span)?, real(hi, span)?, Options::read(opts, span)?)
         }
+        (CoreOp::NumIntegrate, [_, lo, hi, opts]) => Integration::open(
+            real(lo, span)?,
+            real(hi, span)?,
+            Options::read(opts, span)?,
+            span,
+        ),
         (CoreOp::NumNewton, [_, _, x, opts]) => {
             let x = real(x, span)?;
             let opts = Options::read(opts, span)?;
-            RootStep::value(x, RootProbe::NewtonValue { x, step: 0, opts })
+            SolverTransition::value(x, SolverProbe::NewtonValue { x, step: 0, opts })
         }
         (CoreOp::NumInterp, [xs, ys, x]) => {
             let seq = |v| as_seq(v).map_err(|detail| invariant(span, detail));
-            interpolate(seq(xs)?, seq(ys)?, real(x, span)?, span).map(RootStep::Done)
+            interpolate(seq(xs)?, seq(ys)?, real(x, span)?, span).map(SolverTransition::Done)
         }
         (CoreOp::NumDiff, [_, x, step]) => difference(real(x, span)?, real(step, span)?, span),
         _ => Err(invariant(span, "invalid checked numerical method operands").into()),
@@ -565,14 +646,14 @@ pub(in crate::hir_eval) enum SolverStep {
     Probe {
         derivative: bool,
         x: f64,
-        next: RootProbe,
+        next: SolverProbe,
     },
 }
 
 impl SolverStep {
-    fn checked(result: Solve<RootStep>, eval: &Eval<'_>, span: Span) -> R<Self> {
+    fn checked(result: Solve<SolverTransition>, eval: &Eval<'_>, span: Span) -> R<Self> {
         match result {
-            Ok(RootStep::Probe {
+            Ok(SolverTransition::Probe {
                 derivative,
                 x,
                 next,
@@ -581,7 +662,7 @@ impl SolverStep {
                 x,
                 next,
             }),
-            Ok(RootStep::Done(value)) => finish(Ok(value), eval, span).map(Self::Done),
+            Ok(SolverTransition::Done(value)) => finish(Ok(value), eval, span).map(Self::Done),
             Err(error) => finish(Err(error), eval, span).map(Self::Done),
         }
     }
@@ -596,7 +677,7 @@ impl SolverStep {
     }
 
     pub(in crate::hir_eval) fn resume(
-        next: RootProbe,
+        next: SolverProbe,
         value: V,
         eval: &Eval<'_>,
         span: Span,
@@ -610,22 +691,10 @@ impl SolverStep {
 }
 
 pub(super) fn apply(op: CoreOp, args: &[V], eval: &mut Eval<'_>, span: Span) -> R<V> {
-    let result = (|| {
-        let mut samples = Sampler { eval, span };
-        match (op, args) {
-            (CoreOp::NumIntegrate, [f, lo, hi, opts]) => integrate(
-                &mut samples,
-                f,
-                real(lo, span)?,
-                real(hi, span)?,
-                Options::read(opts, span)?,
-            ),
-            _ => match open(op, args, span)? {
-                RootStep::Done(value) => Ok(value),
-                step => step.run(&mut samples, &args[0], &args[1]),
-            },
-        }
-    })();
+    let result = open(op, args, span).and_then(|step| match step {
+        SolverTransition::Done(value) => Ok(value),
+        step => step.run(&mut Sampler { eval, span }, args),
+    });
     finish(result, eval, span)
 }
 
