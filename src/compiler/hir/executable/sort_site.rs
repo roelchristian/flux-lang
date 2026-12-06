@@ -10,7 +10,11 @@ pub(crate) struct SortSite {
 }
 
 impl SortSite {
-    pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
+    pub(super) fn admit(
+        source: &HirProgram,
+        origin: ExprId,
+        lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
+    ) -> Option<Self> {
         let ir = ExecutionIr::from_prepared(source);
         let call = ir.kernel_call(origin)?;
         let [selector, collection] = call.operands() else {
@@ -18,14 +22,21 @@ impl SortSite {
         };
         let operation = call.operation();
         if call.lift().is_some()
-            || operation == CoreOp::ArrayGrade
-                && (source.node(origin).callee_type.is_some() || !call.source_operation_matches(ir))
+            || source.node(origin).callee_type.is_some()
+            || !call.source_operation_matches(ir)
         {
+            return None;
+        }
+        let selector = &source.node(*selector).ty;
+        let Type::Fun(_, key) = selector else {
+            return None;
+        };
+        if !scalar_evidence::structural_class_in(crate::types::Class::Ord, key, None, lexical) {
             return None;
         }
         Self::checked_signature(
             operation,
-            &source.node(*selector).ty,
+            selector,
             &source.node(*collection).ty,
             call.result(),
         )
@@ -71,21 +82,21 @@ mod tests {
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.execution_ir().program();
         let sites: Vec<_> = (0..source.arena.len())
-            .filter_map(|id| SortSite::admit(source, ExprId(id)))
+            .filter_map(|id| SortSite::admit(source, ExprId(id), None))
             .collect();
         assert_eq!(sites.len(), 2);
         assert_ne!(sites[0].operation, sites[1].operation);
         for site in sites {
             let mut forged = source.clone();
             forged.arena[site.origin.0].ty = Type::Prim(Prim::Z);
-            assert!(SortSite::admit(&forged, site.origin).is_none());
+            assert!(SortSite::admit(&forged, site.origin, None).is_none());
             let mut forged = source.clone();
             let ExprKind::Call(target, operands) = &mut forged.arena[site.origin.0].kind else {
                 panic!("sort call");
             };
             *target = Target::Builtin(CoreOp::Map);
             operands.swap(0, 1);
-            assert!(SortSite::admit(&forged, site.origin).is_none());
+            assert!(SortSite::admit(&forged, site.origin, None).is_none());
         }
     }
 

@@ -1,2 +1,0 @@
-sorted => >:[.id, .slot]
-collection := # (sorted [.{ id := 2z, slot := 3z } .{ id := 1z, slot := 4z }])

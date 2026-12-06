@@ -12,6 +12,7 @@ impl DistinctBySite {
         source: &HirProgram,
         origin: ExprId,
         owner: Option<Origin>,
+        lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
     ) -> Option<Self> {
         let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
         let [key, rows] = call.operands() else {
@@ -32,10 +33,11 @@ impl DistinctBySite {
                 Some(crate::core::operation::Operation::Builtin(name)) if name == "df.distinctby")
             && equivalent_type(input, item)
             && equivalent_type(rows, call.result())
-            && scalar_evidence::structural_class(
+            && scalar_evidence::structural_class_in(
                 Class::Hash,
                 key,
                 owner.and_then(|owner| owner.definition(source)),
+                lexical,
             ))
         .then_some(Self { origin })
     }
@@ -52,7 +54,7 @@ mod tests {
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
         let site = (0..source.arena.len())
-            .find_map(|id| DistinctBySite::admit(source, ExprId(id), None))
+            .find_map(|id| DistinctBySite::admit(source, ExprId(id), None, None))
             .unwrap();
         let ExprKind::Call(_, operands) = &source.node(site.origin).kind else {
             unreachable!()
@@ -62,10 +64,10 @@ mod tests {
             unreachable!()
         };
         **key = Type::Action(Box::new(Type::Prim(Prim::Unit)));
-        assert!(DistinctBySite::admit(&forged, site.origin, None).is_none());
+        assert!(DistinctBySite::admit(&forged, site.origin, None, None).is_none());
 
         let mut forged = source.clone();
         forged.arena[site.origin.0].ty = Type::Seq(Box::new(Type::Prim(Prim::S)));
-        assert!(DistinctBySite::admit(&forged, site.origin, None).is_none());
+        assert!(DistinctBySite::admit(&forged, site.origin, None, None).is_none());
     }
 }

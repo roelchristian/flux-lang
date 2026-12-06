@@ -1,0 +1,15 @@
+rows := [
+    .{ id := 2z, slot := 4z }
+    .{ id := 1z, slot := 3z }
+    .{ id := 2z, slot := 1z }
+    .{ id := 1z, slot := 3z }
+]
+sorted => >:[.id, .slot]
+unique => =.[.id]
+groups := =:[.id] rows
+old := =.[1z 2z 1z]
+table := #: rows
+!^ =>
+    ! print (@: .slot (sorted rows), @: .slot (unique rows))
+    ! print (@: .slot (?! .: 2z groups), @: .slot (=.[.id .slot] rows), old)
+    ! print .slot (=.[.id] table)

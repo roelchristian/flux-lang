@@ -1,0 +1,6 @@
+singleton : .{ id: z } -> [z] => =. [.id]
+qualified : [.{ id: z }] -> [.{ id: z }] => =.[.id] .
+with_hole => =.[.id] _
+rows := [.{ id := 2z } .{ id := 2z } .{ id := 1z }]
+!^ =>
+    ! print (singleton .{ id := 42z }, @: .id (qualified rows), @: .id (with_hole rows))

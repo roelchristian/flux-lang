@@ -122,7 +122,11 @@ pub(super) fn signature(scheme: &Scheme, arity: usize) -> bool {
 }
 
 pub(super) fn signature_for(declared: &Type, scheme: &Scheme, arity: usize) -> bool {
-    if arity == 0 || scheme.constraints.is_empty() || !scheme.row_lacks.is_empty() {
+    if arity == 0 || scheme.constraints.is_empty() {
+        return false;
+    }
+    let open_rows = !scheme.row_lacks.is_empty();
+    if open_rows && (declared != &scheme.ty || !structural_row_signature(scheme, arity)) {
         return false;
     }
     scheme.constraints.iter().all(|constraint| {
@@ -138,7 +142,9 @@ pub(super) fn signature_for(declared: &Type, scheme: &Scheme, arity: usize) -> b
                 return false;
             };
             if **input == Type::Var(id)
-                || value_transport_type(input) && template_variables(input).contains(&id)
+                || (value_transport_type(input)
+                    || open_rows && structural_value_type_in(input, true, true))
+                    && template_variables(input).contains(&id)
             {
                 return true;
             }
@@ -149,6 +155,15 @@ pub(super) fn signature_for(declared: &Type, scheme: &Scheme, arity: usize) -> b
 }
 
 pub(super) fn structural_class(class: Class, ty: &Type, owner: Option<&Definition>) -> bool {
+    structural_class_in(class, ty, owner, None)
+}
+
+pub(super) fn structural_class_in(
+    class: Class,
+    ty: &Type,
+    owner: Option<&Definition>,
+    lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
+) -> bool {
     if !crate::types::admissible_owned_type(ty) {
         return false;
     }
@@ -158,6 +173,12 @@ pub(super) fn structural_class(class: Class, ty: &Type, owner: Option<&Definitio
         .is_err()
     {
         return false;
+    }
+    if let Some((scopes, body)) = lexical {
+        return requirements.iter().all(|required| {
+            matches!(required.ty, Type::Var(variable)
+                if scopes.scalar_permits(body, variable, required.class))
+        });
     }
     requirements.is_empty()
         || owner.filter(|def| definition(def)).is_some_and(|def| {

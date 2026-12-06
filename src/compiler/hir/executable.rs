@@ -1159,10 +1159,13 @@ fn equivalent_row(a: &crate::types::Row, b: &crate::types::Row) -> bool {
 /// occurrences expose different fixed fields, a direct record formal
 /// must establish the entire exclusion set before the body can run.
 fn structural_row_contract(def: &Definition) -> bool {
-    let scheme = &def.scheme;
+    structural_row_signature(&def.scheme, def.formals.len())
+}
+
+fn structural_row_signature(scheme: &crate::types::Scheme, arity: usize) -> bool {
     let mut fully_witnessed = std::collections::BTreeSet::new();
     let mut signature = &scheme.ty;
-    for _ in &def.formals {
+    for _ in 0..arity {
         let Type::Fun(input, output) = signature else {
             return false;
         };

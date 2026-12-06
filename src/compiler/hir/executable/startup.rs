@@ -134,10 +134,10 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
                     .is_some())
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
-                map_site::leaf_reference(source, id, false, false, None)
+                map_site::leaf_reference(source, id, false, None)
             }
             ExprKind::Reference(Target::OrderedContext(..)) => {
-                map_site::leaf_reference(source, id, false, true, None)
+                map_site::leaf_reference(source, id, true, None)
             }
             ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), _) if id == def.body => {
                 super::scalar_evidence::closure_factory(source, def).is_some()
