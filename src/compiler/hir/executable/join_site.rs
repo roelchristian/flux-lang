@@ -1,4 +1,4 @@
-//! Source equations for all six stable equijoins. The site grants a typed
+//! Source equations for the keyed joins. The site grants a typed
 //! key protocol, never ownership inferred from a sampled selector producer.
 use super::*;
 
@@ -9,7 +9,7 @@ pub(crate) struct JoinSite {
 }
 
 impl JoinSite {
-    pub(super) fn supports(operation: CoreOp) -> bool {
+    pub(super) fn supports(operation: CoreOp, allow_asof: bool) -> bool {
         matches!(
             operation,
             CoreOp::InnerJoin
@@ -18,14 +18,36 @@ impl JoinSite {
                 | CoreOp::FullJoin
                 | CoreOp::SemiJoin
                 | CoreOp::AntiJoin
-        )
+        ) || allow_asof && operation == CoreOp::AsofJoin
+    }
+
+    pub(super) fn arity(self) -> usize {
+        if self.operation == CoreOp::AsofJoin {
+            6
+        } else {
+            4
+        }
     }
 
     pub(super) fn admit(source: &HirProgram, origin: ExprId) -> Option<Self> {
-        let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
+        let ir = ExecutionIr::from_prepared(source);
+        let call = ir.kernel_call(origin)?;
         let operation = call.operation();
-        let [left_key, right_key, left, right] = call.operands() else {
+        let [left_key, right_key, rest @ ..] = call.operands() else {
             return None;
+        };
+        let (left, right, tolerance) = match (operation, rest) {
+            (CoreOp::AsofJoin, [direction, tolerance, left, right])
+                if source.node(*direction).ty == Type::Prim(Prim::Z)
+                    && call.source_operation_matches(ir) =>
+            {
+                let Type::Optional(tolerance) = &source.node(*tolerance).ty else {
+                    return None;
+                };
+                (left, right, Some(tolerance))
+            }
+            (op, [left, right]) if op != CoreOp::AsofJoin => (left, right, None),
+            _ => return None,
         };
         let (
             Type::Fun(left_in, left_out),
@@ -43,12 +65,18 @@ impl JoinSite {
         else {
             return None;
         };
-        if !Self::supports(operation)
+        if !Self::supports(operation, true)
             || call.lift().is_some()
             || source.node(origin).callee_type.is_some()
             || !equivalent_type(left_in, left)
             || !equivalent_type(right_in, right)
             || !equivalent_type(left_out, right_out)
+            || tolerance.is_some_and(|tolerance| {
+                !matches!(
+                    left_out.as_ref(),
+                    Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R)
+                ) || !equivalent_type(left_out, tolerance)
+            })
         {
             return None;
         }
@@ -60,7 +88,10 @@ impl JoinSite {
             } else {
                 left.as_ref().clone()
             };
-            let right = if matches!(operation, CoreOp::LeftJoin | CoreOp::FullJoin) {
+            let right = if matches!(
+                operation,
+                CoreOp::LeftJoin | CoreOp::FullJoin | CoreOp::AsofJoin
+            ) {
                 Type::Optional(right.clone())
             } else {
                 right.as_ref().clone()
@@ -84,6 +115,46 @@ mod tests {
     use super::*;
 
     const SOURCE: &str = "<< df\nkey(row:.{id:z}):z := .id row\n!^ =>\n    left := #[.{id := 1z}]\n    right := #[.{id := 1z}]\n    ! print (df.semi &key &key left right)\n    ! print (df.anti &key &key left right)\n    ! print (*= &key &key left right)\n";
+
+    #[test]
+    fn asof_sites_recheck_the_control_types_and_exact_join_mode() {
+        let syntax = crate::parser::parse(include_str!(
+            "../../../../tests/fixtures/consummatio/asof-joins.flx"
+        ))
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = prepared.hir();
+        let mut image = ExecutableModule::admit_complete_startup(ir)
+            .unwrap()
+            .expect("eager as-of calls belong to the complete startup image");
+        let (index, site) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match call.callee {
+                Callee::Join(site) if site.operation == CoreOp::AsofJoin => Some((index, site)),
+                _ => None,
+            })
+            .unwrap();
+        let ExprKind::Call(_, operands) = &source.node(site.origin).kind else {
+            unreachable!()
+        };
+        for (operand, ty) in [
+            (operands[2], Type::Prim(Prim::N)),
+            (operands[3], Type::Optional(Box::new(Type::Prim(Prim::Q)))),
+        ] {
+            let mut forged = source.clone();
+            forged.arena[operand.0].ty = ty;
+            assert!(JoinSite::admit(&forged, site.origin).is_none());
+        }
+        verify::module(ir, &image).unwrap();
+        image.sites[index].callee = Callee::Join(JoinSite {
+            operation: CoreOp::LeftJoin,
+            ..site
+        });
+        assert!(verify::module(ir, &image).is_err());
+    }
 
     #[test]
     fn general_equijoin_protocol_rechecks_key_row_result_and_schema_equations() {

@@ -37,6 +37,7 @@ fn general_equijoin_has_complete_empty_reference_traces_and_exact_effects() {
             include_str!("../fixtures/consummatio/join-shape-failure.flx"),
             true,
         ),
+        (include_str!("../fixtures/consummatio/asof-joins.flx"), true),
     ] {
         let directory = TempDir::with_script("consummatio-general-join", "main.flx", source);
         for optimize in [false, true] {

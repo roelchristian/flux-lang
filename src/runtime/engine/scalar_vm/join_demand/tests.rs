@@ -1,4 +1,4 @@
-//! General equijoin semantic, custody and resource regressions.
+//! Keyed join semantic, custody and resource regressions.
 use crate::{
     hir_eval::cancellation::during_poll_countdown,
     parser,
@@ -20,29 +20,39 @@ const FACTORY_FAULT: &str =
 const LIMIT: &str = include_str!("../../../../../tests/fixtures/consummatio/join-output-limit.flx");
 const SHAPE_FAULT: &str =
     include_str!("../../../../../tests/fixtures/consummatio/join-shape-failure.flx");
+const ASOF: &str = include_str!("../../../../../tests/fixtures/consummatio/asof-joins.flx");
 
 #[test]
-fn general_equijoin_owns_six_variants_and_arbitrary_captured_bound_and_native_keys() {
-    for (source, golden) in [
+fn keyed_joins_own_all_modes_with_authored_and_native_selectors() {
+    for (source, golden, joins) in [
         (
             VARIANTS,
             include_str!("../../../../../tests/fixtures/consummatio/join-variants.stdout"),
+            6,
         ),
         (
             FORMS,
             include_str!("../../../../../tests/fixtures/consummatio/join-callable-forms.stdout"),
+            2,
         ),
         (
             RECORDS,
             include_str!(
                 "../../../../../tests/fixtures/consummatio/join-record-equivalence.stdout"
             ),
+            1,
         ),
         (
             DECLARED_RECORDS,
             include_str!(
                 "../../../../../tests/fixtures/consummatio/join-record-declarations.stdout"
             ),
+            1,
+        ),
+        (
+            ASOF,
+            include_str!("../../../../../tests/fixtures/consummatio/asof-joins.stdout"),
+            4,
         ),
     ] {
         let syntax = parser::parse(source).unwrap();
@@ -72,16 +82,7 @@ fn general_equijoin_owns_six_variants_and_arbitrary_captured_bound_and_native_ke
             let (_, work) = run(ExecutionBackend::Hir);
             let (vm, actual) = run(ExecutionBackend::Vm);
             assert_eq!(actual, work);
-            assert_eq!(
-                vm.vm_join_owned,
-                if source == VARIANTS {
-                    6
-                } else if source == FORMS {
-                    2
-                } else {
-                    1
-                }
-            );
+            assert_eq!(vm.vm_join_owned, joins);
             assert_eq!(vm.vm_join_owned, vm.vm_join_publications);
             assert_eq!(vm.vm_join_callback_entries, vm.vm_join_callback_returns);
             assert!(vm.vm_join_callback_entries > 0);
@@ -93,7 +94,7 @@ fn general_equijoin_owns_six_variants_and_arbitrary_captured_bound_and_native_ke
 }
 
 #[test]
-fn general_equijoin_preserves_every_work_and_controlled_cancellation_boundary() {
+fn keyed_joins_preserve_every_work_and_controlled_cancellation_boundary() {
     for source in [
         VARIANTS,
         FORMS,
@@ -103,6 +104,7 @@ fn general_equijoin_preserves_every_work_and_controlled_cancellation_boundary() 
         FACTORY_FAULT,
         LIMIT,
         SHAPE_FAULT,
+        ASOF,
     ] {
         let syntax = parser::parse(source).unwrap();
         let prepared = prepare(&syntax, Mode::Script).unwrap();

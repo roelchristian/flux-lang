@@ -5,45 +5,7 @@ use crate::hir::CoreOp;
 use crate::hir_eval::{key_with_budget, KEY_WORK_LIMIT};
 use crate::types::Type;
 
-struct Keys {
-    callback: V,
-    table: Rc<Table>,
-    input: Type,
-    output: Type,
-    column: Option<usize>,
-    projection_only: bool,
-}
-
-impl Keys {
-    fn new(
-        callback: V,
-        table: Rc<Table>,
-        input: Type,
-        output: Type,
-        projection_only: bool,
-    ) -> Self {
-        let column = (resources::optimized() && table.columnar())
-            .then(|| table.projection_slot(&callback))
-            .flatten();
-        Self {
-            callback,
-            table,
-            input,
-            output,
-            column,
-            projection_only,
-        }
-    }
-}
-
-pub(in crate::hir_eval) struct KeyRequest {
-    pub(in crate::hir_eval) callback: V,
-    pub(in crate::hir_eval) argument: V,
-    pub(in crate::hir_eval) input: Type,
-    pub(in crate::hir_eval) output: Type,
-    pub(in crate::hir_eval) span: Span,
-    pub(in crate::hir_eval) projection_only: bool,
-}
+use super::super::{retained_key_bytes, KeyRead, KeyRequest, KeySelector};
 
 pub(in crate::hir_eval) enum JoinStep {
     Done(V),
@@ -76,8 +38,8 @@ enum Stage {
 
 pub(in crate::hir_eval) struct JoinCursor {
     operation: CoreOp,
-    left: Keys,
-    right: Keys,
+    left: KeySelector,
+    right: KeySelector,
     schema: Option<Rc<TableSchema>>,
     stage: Stage,
     output: Plan,
@@ -92,18 +54,7 @@ impl JoinCursor {
     /// Rust call. Account both its inline header and the four owned checked
     /// witness trees; canonical indexes/keys/outputs retain separate leases.
     pub(in crate::hir_eval) fn retained_bytes(&self) -> crate::hir_eval::NumericResult<usize> {
-        [
-            &self.left.input,
-            &self.left.output,
-            &self.right.input,
-            &self.right.output,
-        ]
-        .into_iter()
-        .try_fold(std::mem::size_of::<Self>(), |bytes, ty| {
-            bytes
-                .checked_add(crate::hir_eval::engine::type_heap_bytes(ty)?)
-                .ok_or(resources::TRACKED_MEMORY_LIMIT)
-        })
+        retained_key_bytes(std::mem::size_of::<Self>(), &self.left, &self.right)
     }
 
     /// The owning operation has already made its one canonical tick. No
@@ -176,14 +127,14 @@ impl JoinCursor {
         };
         Ok(Self {
             operation,
-            left: Keys::new(
+            left: KeySelector::new(
                 left_fn,
                 left,
                 left_ty.as_ref().clone(),
                 left_key.as_ref().clone(),
                 projection_only,
             ),
-            right: Keys::new(
+            right: KeySelector::new(
                 right_fn,
                 right,
                 right_ty.as_ref().clone(),
@@ -205,27 +156,13 @@ impl JoinCursor {
         // the original read_key. Do not recompute after the callback returns.
         self.allowance = Some(self.budget.min(resources::available_memory()));
         let plan = if right { &self.right } else { &self.left };
-        if let Some(column) = plan.column {
-            eval.tick(self.span)?;
-            let value = plan
-                .table
-                .cell(index, column)
-                .ok_or_else(|| invariant(self.span, "checked join column index out of bounds"))?;
-            self.accept(eval, value)?;
-            return Ok(None);
+        match plan.read(index, eval, self.span)? {
+            KeyRead::Value(value) => {
+                self.accept(eval, value)?;
+                Ok(None)
+            }
+            KeyRead::Call(request) => Ok(Some(request)),
         }
-        let argument = plan
-            .table
-            .get_tracked(index, self.span)?
-            .ok_or_else(|| invariant(self.span, "checked join row index out of bounds"))?;
-        Ok(Some(KeyRequest {
-            callback: plan.callback.clone(),
-            argument,
-            input: plan.input.clone(),
-            output: plan.output.clone(),
-            span: self.span,
-            projection_only: plan.projection_only,
-        }))
     }
 
     pub(in crate::hir_eval) fn step(&mut self, eval: &mut Eval<'_>) -> R<JoinStep> {

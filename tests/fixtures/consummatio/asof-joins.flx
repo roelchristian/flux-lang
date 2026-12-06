@@ -1,0 +1,13 @@
+<< "df" : frame
+<< opt
+left := #: .{t := [0z 1z 2z 6z 9z]}
+right := #: .{t := [1z 1z 5z 7z], tag := ["a" "b" "c" "d"]}
+empty := frame.take 0n right
+shift(row:.{tag:s, t:z}):z := + 1z .t row
+label(row:?.{tag:s, t:z}):s := ?? "_" (opt.map &.tag row)
+backward := frame.asof &.t &.t -1z (?1 1z) left right
+!^ =>
+    ! print (@: &label (.2 backward))
+    ! print (@: &label (.2 (frame.asof &.t &shift 1z ?0 left right)))
+    ! print (@: &label (.2 (frame.asof &.t &.t 0z ?0 left right)))
+    ! print (@: &label (.2 (frame.asof &.t &shift 0z ?0 left empty)))

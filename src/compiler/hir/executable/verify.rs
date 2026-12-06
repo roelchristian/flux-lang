@@ -2093,7 +2093,10 @@ impl<'a> Verify<'a> {
                     }
                     (Target::Builtin(op), Callee::Join(actual))
                         if self.image.generic_calls()
-                            && JoinSite::supports(*op)
+                            && JoinSite::supports(
+                                *op,
+                                self.strict_action_claims || self.image.complete_callables,
+                            )
                             && JoinSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
