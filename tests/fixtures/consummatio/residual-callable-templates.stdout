@@ -1,0 +1,14 @@
+([(id, z) (note, s)], [(note, s) (id, z)])
+#[{column := id; type := z; rows := 0; missing := 0; mean := ?0} {column := note; type := s; rows := 0; missing := 0; mean := ?0}]
+(1, 0)
+[(id, z) (extra, ?s)]
+#[{note := b; id := 2}]
+[(id, z) (extra, ?s)]
+#[({note := a; id := 1}, {enabled := 1b; tag := one}) ({id := 2; note := b}, {enabled := 1b; tag := one})]
+#[({id := 8; flag := 1b}, {tag := 7; count := 5})]
+4
+[(1, .{id:z; note:s;}) (2, .{tag:s; enabled:b;})]
+[(1, .{id:z; note:s;}) (2, .{tag:s; enabled:b;})]
+#[{value := 9; note := one}]
+#[{value := text; enabled := 1b}]
+#[{tag := fresh; id := 2}]

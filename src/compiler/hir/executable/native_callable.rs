@@ -89,8 +89,8 @@ impl NativeCallableContract {
             return None;
         }
         let residual_table = template
+            && Self::residual_table_operation(operation)
             && match operation {
-                CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::CrossJoin => true,
                 CoreOp::Count | CoreOp::Rows => matches!(inputs.as_slice(), [Type::Table(_)]),
                 CoreOp::TableFrom => {
                     super::super::kernel_call::tabular_transport::residual_table_from_signature(
@@ -100,7 +100,7 @@ impl NativeCallableContract {
                 CoreOp::Concat | CoreOp::Reverse | CoreOp::Take | CoreOp::Drop | CoreOp::Slice => {
                     matches!(output, Type::Table(_))
                 }
-                _ => false,
+                _ => true,
             }
             && has_residual_row(signature)
             && rows.proves(&inputs, output);
@@ -216,6 +216,84 @@ impl NativeCallableContract {
             template,
             Default::default(),
         )
+    }
+
+    fn residual_table_operation(operation: CoreOp) -> bool {
+        matches!(
+            operation,
+            CoreOp::TableFrom
+                | CoreOp::TableSchemaInfo
+                | CoreOp::TableDescribeInfo
+                | CoreOp::CrossJoin
+                | CoreOp::Count
+                | CoreOp::Rows
+                | CoreOp::Concat
+                | CoreOp::Reverse
+                | CoreOp::Take
+                | CoreOp::Drop
+                | CoreOp::Slice
+        )
+    }
+
+    pub(super) fn stored_open_reference(source: &HirProgram, def: &Definition) -> bool {
+        def.formals.is_empty() && Self::open_reference(source, def)
+    }
+
+    /// A stored or directly returned reference's checked arrow supplies its
+    /// future argument evidence. Its variables must be independent of any
+    /// formals supplied before the reference is returned.
+    pub(super) fn open_reference(source: &HirProgram, def: &Definition) -> bool {
+        let node = source.node(def.body);
+        let ExprKind::Reference(Target::Builtin(operation)) = node.kind else {
+            return false;
+        };
+        let Some(spec) = crate::builtins::for_operation(operation) else {
+            return false;
+        };
+        if (!def.formals.is_empty() && operation != CoreOp::TableFrom)
+            || def.scheme.row_lacks.is_empty()
+            || !def.scheme.constraints.is_empty()
+            || !has_residual_row(&node.ty)
+            || node.lift_mode.is_some()
+            || node.callee_type.is_some()
+        {
+            return false;
+        }
+        let mut remaining = &def.scheme.ty;
+        if !def.formals.is_empty() {
+            let future = signature_variables(&node.ty);
+            for _ in &def.formals {
+                let Type::Fun(input, output) = remaining else {
+                    return false;
+                };
+                if input
+                    .find_map(|part| part.variable_id().filter(|id| future.contains(id)))
+                    .is_some()
+                {
+                    return false;
+                }
+                remaining = output;
+            }
+        }
+        if remaining != &node.ty {
+            return false;
+        }
+        let rows = ResidualRowEvidence {
+            definition: Some((def, def.formals.len() + spec.arity)),
+            lexical: None,
+        };
+        match Self::reference_contract(
+            Some(source),
+            operation,
+            &node.ty,
+            node.table_schema.as_deref(),
+            true,
+            rows,
+        ) {
+            Some(Self::DeferredConstructor) => operation.deferred_query(),
+            Some(Self::ValueTransport) => Self::residual_table_operation(operation),
+            _ => false,
+        }
     }
 
     pub(super) fn reference_contract(
@@ -463,6 +541,88 @@ fn passive_input(ty: &Type, template: bool) -> bool {
 mod tests {
     use super::*;
     use crate::types::NominalId;
+
+    #[test]
+    fn stored_residual_table_constructor_requires_the_exact_declaration() {
+        let syntax =
+            crate::parser::parse("materialize:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:\n")
+                .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let definition = &program.groups[0][0];
+        assert!(NativeCallableContract::stored_open_reference(
+            program, definition
+        ));
+
+        let mut forged = definition.clone();
+        forged
+            .scheme
+            .row_lacks
+            .values_mut()
+            .next()
+            .unwrap()
+            .insert("other".into());
+        assert!(!NativeCallableContract::stored_open_reference(
+            program, &forged
+        ));
+
+        let mut forged = program.clone();
+        forged.arena[definition.body.0].table_schema = Some(std::rc::Rc::new(
+            crate::hir::TableSchema::Positional(vec![]),
+        ));
+        assert!(!NativeCallableContract::stored_open_reference(
+            &forged, definition
+        ));
+    }
+
+    #[test]
+    fn stored_residual_native_capture_cannot_be_substituted_with_an_ordinary_reference() {
+        let syntax = crate::parser::parse(
+            "materialize:[.{id:z, | ~r}] -> #.{id:z, | ~r} := & #:\n\
+             !^ =>\n    ! print (@ materialize [.{id := 1z, note := \"a\"}])\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::complete_startup(ir).expect("stored open constructor startup");
+        verify::module(ir, &image).unwrap();
+        let capture = image
+            .code
+            .iter_mut()
+            .find(|located| {
+                matches!(
+                    located.op,
+                    Instruction::Capture(Capture::NativeTemplate { .. })
+                )
+            })
+            .unwrap();
+        let Instruction::Capture(Capture::NativeTemplate { dest }) = capture.op else {
+            unreachable!()
+        };
+        capture.op = Instruction::Capture(Capture::Native { dest });
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
+    fn returned_native_template_requires_independent_future_formals() {
+        for (signature, future) in [
+            ("[.{tag:s, | ~s}] -> #.{tag:s, | ~s}", true),
+            ("[.{id:z, | ~r}] -> #.{id:z, | ~r}", false),
+        ] {
+            let syntax = crate::parser::parse(&format!(
+                "builder(rows:#.{{id:z, | ~r}}):{signature} := & #:\n"
+            ))
+            .unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let program = prepared.hir();
+            let definition = &program.groups[0][0];
+            assert_eq!(
+                NativeCallableContract::open_reference(program, definition),
+                future
+            );
+        }
+    }
 
     #[test]
     fn stored_lifted_math_requires_the_exact_output_carrier_and_leaf() {

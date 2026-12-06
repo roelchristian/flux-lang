@@ -1,0 +1,3 @@
+<< df
+extend(rows:#.{x:z, | ~r}):#.{x:z, y:z, | ~r} := @@ &df.extend (.{y := [3z 4z]}, rows)
+collection := # (extend #[.{note := "a", x := 1z} .{note := "b", x := 2z}])

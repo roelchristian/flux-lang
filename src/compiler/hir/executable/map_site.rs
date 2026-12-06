@@ -537,7 +537,9 @@ pub(super) fn leaf_reference(
                     true,
                     if complete_demand {
                         ResidualRowEvidence {
-                            definition: owner.and_then(|owner| owner.definition(source)),
+                            definition: owner
+                                .and_then(|owner| owner.definition(source))
+                                .map(|def| (def, def.formals.len())),
                             lexical,
                         }
                     } else {

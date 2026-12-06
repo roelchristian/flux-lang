@@ -553,6 +553,10 @@ pub(crate) enum Capture {
     Native {
         dest: Reg,
     },
+    /// A verified stored native reference whose future formal witnesses a residual row.
+    NativeTemplate {
+        dest: Reg,
+    },
     Pure {
         dest: Reg,
         operand: Reg,
@@ -1306,6 +1310,31 @@ pub(super) fn value_transport_type(ty: &Type) -> bool {
     structural_value_type(ty, true) || generic_value_template(ty)
 }
 
+fn checked_row_scheme<'a>(
+    declared: &Type,
+    scheme: Option<&'a crate::types::Scheme>,
+    arity: usize,
+) -> Option<&'a crate::types::Scheme> {
+    scheme.filter(|scheme| {
+        declared == &scheme.ty
+            && !scheme.row_lacks.is_empty()
+            && declared.find_map(Type::constructor_variable_id).is_none()
+            && structural_row_signature(scheme, arity)
+    })
+}
+
+fn formal_argument_types(declared: &Type, arity: usize) -> impl Iterator<Item = &Type> {
+    std::iter::successors(Some(declared), |ty| match ty {
+        Type::Fun(_, rest) => Some(rest.as_ref()),
+        _ => None,
+    })
+    .take(arity)
+    .filter_map(|ty| match ty {
+        Type::Fun(input, _) => Some(input.as_ref()),
+        _ => None,
+    })
+}
+
 fn formal_type_evidence<'a>(
     declared: &Type,
     scheme: Option<&'a crate::types::Scheme>,
@@ -1314,19 +1343,10 @@ fn formal_type_evidence<'a>(
     std::collections::BTreeSet<u32>,
     std::collections::BTreeMap<u32, &'a std::collections::BTreeSet<String>>,
 ) {
-    let row_scheme = scheme.filter(|scheme| {
-        declared == &scheme.ty
-            && !scheme.row_lacks.is_empty()
-            && declared.find_map(Type::constructor_variable_id).is_none()
-            && structural_row_signature(scheme, arity)
-    });
+    let row_scheme = checked_row_scheme(declared, scheme, arity);
     let mut rows = std::collections::BTreeMap::new();
     let mut types = std::collections::BTreeSet::new();
-    let mut signature = declared;
-    for _ in 0..arity {
-        let Type::Fun(input, rest) = signature else {
-            break;
-        };
+    for input in formal_argument_types(declared, arity) {
         input.visit(|part| match part {
             Type::Var(id) if scheme.is_none_or(|scheme| scheme.vars.contains(id)) => {
                 types.insert(*id);
@@ -1345,7 +1365,6 @@ fn formal_type_evidence<'a>(
             }
             _ => {}
         });
-        signature = rest;
     }
     (types, rows)
 }
@@ -1354,7 +1373,7 @@ fn formal_type_evidence<'a>(
 /// formal, either here or in a retained enclosing lexical activation.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ResidualRowEvidence<'a> {
-    definition: Option<&'a Definition>,
+    definition: Option<(&'a Definition, usize)>,
     lexical: Option<(&'a evidence_scope::EvidenceScopes, ExprId)>,
 }
 
@@ -1362,7 +1381,7 @@ pub(super) struct ResidualRowEvidence<'a> {
 impl<'a> ResidualRowEvidence<'a> {
     pub(super) fn from_definition(definition: &'a Definition) -> Self {
         Self {
-            definition: Some(definition),
+            definition: Some((definition, definition.formals.len())),
             lexical: None,
         }
     }
@@ -1374,16 +1393,12 @@ impl ResidualRowEvidence<'_> {
         if !types().any(has_residual_row) {
             return false;
         }
-        let formal = self
-            .definition
-            .filter(|_| self.lexical.is_none())
-            .map(|definition| {
-                formal_type_evidence(
-                    &definition.scheme.ty,
-                    Some(&definition.scheme),
-                    definition.formals.len(),
-                )
-            });
+        let formal =
+            self.definition
+                .filter(|_| self.lexical.is_none())
+                .map(|(definition, arity)| {
+                    formal_type_evidence(&definition.scheme.ty, Some(&definition.scheme), arity)
+                });
         types().all(|ty| {
             (value_transport_type(ty) || structural_value_type_in(ty, true, true))
                 && ty
@@ -2071,7 +2086,9 @@ impl ExecutableModule {
         lexical: Option<(&evidence_scope::EvidenceScopes, ExprId)>,
     ) -> Option<super::NativeKernelSite> {
         let residual_rows = ResidualRowEvidence {
-            definition: owner.definition(ir.program()),
+            definition: owner
+                .definition(ir.program())
+                .map(|def| (def, def.formals.len())),
             lexical,
         };
         super::NativeKernelSite::admit(ir, source)
@@ -2162,7 +2179,7 @@ impl ExecutableModule {
                         }
                         Some(&closure.ty)
                     }
-                    _ => residual_rows.definition.map(|def| &def.scheme.ty),
+                    _ => residual_rows.definition.map(|(def, _)| &def.scheme.ty),
                 };
                 super::NativeKernelSite::admit_collection_template(
                     ir,

@@ -483,6 +483,16 @@ residual row sequence uses its checked result layout. Qualification
 covers typed empty sequences, positional rows, differing live orders,
 and an effectful source that runs once.
 
+A returned closure can establish a fresh residual row through its own
+checked formal while retaining an independent residual row from its
+enclosing activation. The verifier ties each row to the formal that
+supplies its exclusions and layout. Stored table constructors,
+inspectors, collection operations, and deferred query constructors
+specialize their checked arrow types at use. A function can also return
+a table constructor whose fresh row comes from the constructor's later
+argument. Qualification covers interleaved captures, ordinary field
+types, eager bindings, partial applications, and typed empty layouts.
+
 Strict VM also owns first-class nested-sequence and dense transpose,
 dense section, shape, and ravel. Direct transpose and section in generic
 dense functions use the same signature proof. The verifier checks that

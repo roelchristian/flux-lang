@@ -108,7 +108,9 @@ pub(super) fn initializer_template(source: &HirProgram, def: &Definition) -> boo
     !def.scheme.vars.is_empty()
         && (def.scheme.constraints.is_empty()
             || super::scalar_evidence::value_definition(source, def))
-        && (def.scheme.row_lacks.is_empty() || super::scalar_evidence::open_row_value(source, def))
+        && (def.scheme.row_lacks.is_empty()
+            || super::scalar_evidence::open_row_value(source, def)
+            || super::NativeCallableContract::stored_open_reference(source, def))
         && def.formals.is_empty()
         && def.scheme.ty == source.node(def.body).ty
         && initializer_template_expression(source, def, def.body)
@@ -139,7 +141,8 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
                     .is_some_and(|contract| {
                         node.table_schema.is_none() || contract.admits_template_layout()
                     }) || id == def.body
-                        && super::scalar_evidence::numeric_reference_definition(def, node)
+                        && (super::scalar_evidence::numeric_reference_definition(def, node)
+                            || super::NativeCallableContract::stored_open_reference(source, def))
                         || super::CollectionReference::admit(
                             source,
                             operation,

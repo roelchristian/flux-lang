@@ -113,14 +113,32 @@ pub(in crate::hir_eval) struct OrderedCarrier {
     pub(in crate::hir_eval) output: Type,
     pub(in crate::hir_eval) _memory: MemoryReservation,
 }
+
+#[derive(Clone, Copy)]
+pub(in crate::hir_eval) enum CallableOrigin {
+    None,
+    Context(ExprId),
+    NativeTemplate(ExprId),
+}
+
 #[derive(Clone)]
 pub(in crate::hir_eval) struct Fun {
     pub(in crate::hir_eval) code: Function,
     pub(in crate::hir_eval) bound: Option<Rc<BoundArgs>>,
-    // Only VM capture of a verified action reference supplies this origin.
-    pub(in crate::hir_eval) context_origin: Option<ExprId>,
+    pub(in crate::hir_eval) origin: CallableOrigin,
     pub(in crate::hir_eval) instance: Option<Type>,
 }
+
+impl Fun {
+    pub(in crate::hir_eval) fn context_origin(&self) -> Option<ExprId> {
+        if let CallableOrigin::Context(origin) = self.origin {
+            Some(origin)
+        } else {
+            None
+        }
+    }
+}
+
 /// Immutable argument prefix of a partial application. Retyping a function
 /// never replaces or copies this backing: its lease follows the final alias.
 pub(in crate::hir_eval) struct BoundArgs {
@@ -131,17 +149,35 @@ pub(in crate::hir_eval) struct BoundArgs {
 }
 
 pub(in crate::hir_eval) fn function(code: Function) -> V {
-    function_with_context(code, None)
+    function_with_origin(code, CallableOrigin::None)
 }
 
 pub(in crate::hir_eval) fn function_with_context(
     code: Function,
     context_origin: Option<ExprId>,
 ) -> V {
+    let origin = context_origin.map_or(CallableOrigin::None, CallableOrigin::Context);
+    function_with_origin(code, origin)
+}
+
+/// Only a VM capture instruction for an admitted native template supplies this origin.
+pub(in crate::hir_eval) fn native_template(
+    operation: CoreOp,
+    signature: Type,
+    schema: Option<Rc<TableSchema>>,
+    source: ExprId,
+) -> V {
+    function_with_origin(
+        Function::Core(operation, signature, schema),
+        CallableOrigin::NativeTemplate(source),
+    )
+}
+
+fn function_with_origin(code: Function, origin: CallableOrigin) -> V {
     V::Fun(Rc::new(Fun {
         code,
         bound: None,
-        context_origin,
+        origin,
         instance: None,
     }))
 }
