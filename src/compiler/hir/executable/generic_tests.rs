@@ -2343,6 +2343,14 @@ fn row_references_preserve_layout_work_and_nested_updates() {
 }
 
 #[test]
+fn transport_references_preserve_nominal_values_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/transport-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/transport-references.stdout"),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"

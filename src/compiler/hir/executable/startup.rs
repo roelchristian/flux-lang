@@ -126,8 +126,7 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
                         true,
                     )
                     .is_some_and(|contract| {
-                        node.table_schema.is_none()
-                            || contract == super::NativeCallableContract::DeferredConstructor
+                        node.table_schema.is_none() || contract.admits_template_layout()
                     }) || super::CollectionReference::admit(
                         source,
                         operation,

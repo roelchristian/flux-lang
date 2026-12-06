@@ -339,6 +339,10 @@ fn callback_free(op: CoreOp) -> bool {
             | Take
             | Drop
             | Slice
+            | RecThen
+            | RecGet
+            | RecSet
+            | RecPreview
             | Zip
             | Cartesian
             | Present

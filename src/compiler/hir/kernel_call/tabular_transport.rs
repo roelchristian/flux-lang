@@ -45,6 +45,25 @@ use crate::{
     },
 };
 
+pub(in crate::compiler::hir) fn window_signature(
+    operation: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+) -> bool {
+    let [bounds @ .., source] = inputs else {
+        return false;
+    };
+    let limits = match operation {
+        CoreOp::Take | CoreOp::Drop => 1,
+        CoreOp::Slice => 2,
+        _ => return false,
+    };
+    bounds.len() == limits
+        && bounds.iter().all(|bound| **bound == Type::Prim(Prim::N))
+        && matches!(output, Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S))
+        && equivalent_type(source, output)
+}
+
 impl NativeKernelSite {
     pub(crate) fn admit_tabular_transport(ir: ExecutionIr<'_>, origin: ExprId) -> Option<Self> {
         let call = ir.kernel_call(origin)?;
@@ -131,12 +150,10 @@ impl NativeKernelSite {
         }
         let valid = match (operation, call.operands(), result) {
             (CoreOp::Take | CoreOp::Drop, [count, input], Type::Table(_)) => {
-                *ty(*count) == Type::Prim(Prim::N) && equivalent_type(ty(*input), result)
+                window_signature(operation, &[ty(*count), ty(*input)], result)
             }
             (CoreOp::Slice, [start, count, input], Type::Table(_)) => {
-                *ty(*start) == Type::Prim(Prim::N)
-                    && *ty(*count) == Type::Prim(Prim::N)
-                    && equivalent_type(ty(*input), result)
+                window_signature(operation, &[ty(*start), ty(*count), ty(*input)], result)
             }
             (CoreOp::Reverse, [input], Type::Seq(_) | Type::Table(_) | Type::Prim(Prim::S)) => {
                 equivalent_type(ty(*input), result)

@@ -75,6 +75,24 @@ impl NativeCallableContract {
         if contract.callbacks != CallbackBehavior::NoCallbacks {
             return None;
         }
+        let passive_signature = match operation {
+            CoreOp::Take | CoreOp::Drop | CoreOp::Slice => Some(
+                super::super::kernel_call::tabular_transport::window_signature(
+                    operation, &inputs, output,
+                ),
+            ),
+            CoreOp::RecThen | CoreOp::RecGet | CoreOp::RecSet | CoreOp::RecPreview => Some(
+                record_transport_signature(program, operation, &inputs, output, template),
+            ),
+            _ => None,
+        };
+        if let Some(valid) = passive_signature {
+            return (contract.effect == Effect::Pure
+                && valid
+                && inputs.iter().all(|input| passive_input(input, template))
+                && passive_input(output, template))
+            .then_some(Self::ValueTransport);
+        }
         if Self::value_transport(operation, &inputs, output, template) {
             return Some(Self::ValueTransport);
         }
@@ -110,12 +128,17 @@ impl NativeCallableContract {
                     && schema.is_none_or(|schema| expected.as_deref() == Some(schema))
             }
             Self::DeferredConstructor => schema.is_none(),
+            Self::ValueTransport if schema.is_some() => layout().as_deref() == schema,
             _ if operation == CoreOp::CsvDecode => {
                 schema.is_some() && layout().as_deref() == schema
             }
             _ => true,
         };
         matches_layout.then_some(contract)
+    }
+
+    pub(crate) fn admits_template_layout(self) -> bool {
+        matches!(self, Self::DeferredConstructor | Self::ValueTransport)
     }
 
     /// Retrieve an existing checked value without changing its nominal,
@@ -141,6 +164,7 @@ impl NativeCallableContract {
             return false;
         }
         match (operation, inputs, output) {
+            (CoreOp::Present, [input], Type::Optional(output)) => equivalent_type(input, output),
             (CoreOp::Unwrap, [Type::Optional(input)], output) => equivalent_type(input, output),
             (CoreOp::ResOptional, [Type::Result(input, _)], Type::Optional(output)) => {
                 equivalent_type(input, output)
@@ -165,6 +189,37 @@ impl NativeCallableContract {
     }
 }
 
+fn record_transport_signature(
+    program: Option<&HirProgram>,
+    operation: CoreOp,
+    inputs: &[&Type],
+    output: &Type,
+    template: bool,
+) -> bool {
+    let lens = if operation == CoreOp::RecThen {
+        output
+    } else {
+        inputs[0]
+    };
+    let Some((root, _)) = lens.lens_parts() else {
+        return false;
+    };
+    program.is_some_and(|program| {
+        (matches!(root, Type::Record(_))
+            || template && matches!(root, Type::Var(_))
+            || program.nominal_row(root).is_some())
+            && super::super::validate::records::signature(
+                program,
+                operation,
+                inputs,
+                output,
+                None,
+                Span::default(),
+            )
+            .is_ok()
+    })
+}
+
 fn passive_input(ty: &Type, template: bool) -> bool {
     // The constructor only retains this value. In particular, a nominal
     // input is never sent through numeric or contextual method dispatch.
@@ -178,6 +233,28 @@ fn passive_input(ty: &Type, template: bool) -> bool {
 mod tests {
     use super::*;
     use crate::types::NominalId;
+
+    #[test]
+    fn stored_window_requires_natural_bounds_and_the_same_collection_type() {
+        let arrow = |a, b| Type::Fun(Box::new(a), Box::new(b));
+        let values = Type::Seq(Box::new(Type::Prim(Prim::S)));
+        let natural = Type::Prim(Prim::N);
+        for (bound, output, expected) in [
+            (
+                natural.clone(),
+                values.clone(),
+                Some(NativeCallableContract::ValueTransport),
+            ),
+            (Type::Prim(Prim::Z), values.clone(), None),
+            (natural, Type::Seq(Box::new(Type::Prim(Prim::B))), None),
+        ] {
+            let signature = arrow(bound, arrow(values.clone(), output));
+            assert_eq!(
+                NativeCallableContract::admit(CoreOp::Take, &signature, false),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn deferred_references_require_exact_callback_and_query_layout_witnesses() {

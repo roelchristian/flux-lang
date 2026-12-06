@@ -48,7 +48,7 @@ pub(super) use codecs::codec_signature;
 mod host_constructor;
 mod numeric_values;
 mod seeded;
-mod tabular_transport;
+pub(super) mod tabular_transport;
 pub(crate) use seeded::{SeededMode, SeededSite};
 pub(super) use tabular_transport::structural_rows_signature;
 
