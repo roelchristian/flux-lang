@@ -336,6 +336,7 @@ pub(in crate::hir_eval) fn paired_sequences([left, right]: &[V; 2], span: Span) 
 enum Sources {
     Tuple(SharedValues<V>),
     Pair([V; 2]),
+    Lift(Vec<V>),
 }
 
 pub(in crate::hir_eval) struct AlignedRows {
@@ -373,6 +374,16 @@ impl AlignedRows {
         Self::new(geometry, Sources::Pair(sources), span)
     }
 
+    pub(in crate::hir_eval) fn scalar(
+        sources: Vec<V>,
+        types: &[Type],
+        sequence: bool,
+        span: Span,
+    ) -> R<Self> {
+        let geometry = Geometry::new(&sources, types, sequence, true, span)?;
+        Self::new(geometry, Sources::Lift(sources), span)
+    }
+
     pub(in crate::hir_eval) fn next(&mut self, eval: &mut Eval<'_>, span: Span) -> R<bool> {
         if self.next == self.geometry.len {
             return Ok(false);
@@ -387,6 +398,7 @@ impl AlignedRows {
         let sources: &[V] = match &self.sources {
             Sources::Tuple(values) => values,
             Sources::Pair(values) => values,
+            Sources::Lift(values) => values,
         };
         self.geometry.cell(sources, &self.row, stage, span)
     }

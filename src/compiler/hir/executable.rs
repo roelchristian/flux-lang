@@ -18,7 +18,9 @@ pub(crate) mod ownership;
 mod query_site;
 mod ready_packed;
 mod scalar_evidence;
+mod scalar_lift_site;
 pub(crate) use ready_packed::ReadyPackedEntry;
+pub(crate) use scalar_lift_site::ScalarLiftSite;
 mod seeded_graph;
 mod shape_call;
 mod spectral_site;
@@ -331,6 +333,7 @@ pub(crate) struct CapturedTarget {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Callee {
     Scalar(CoreOp),
+    ScalarLift(ScalarLiftSite),
     Native(super::NativeKernelSite),
     Seeded(SeededPlan),
     Context(ContextSite),
@@ -381,6 +384,7 @@ impl Callee {
     pub(crate) fn direct_function(self) -> Option<FunctionId> {
         match self {
             Self::Direct(function) => Some(function),
+            Self::ScalarLift(site) => site.target,
             Self::Shaped(site) => Some(site.target),
             Self::WithEvidence(site) => Some(site.function),
             _ => None,

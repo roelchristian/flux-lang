@@ -1,4 +1,0 @@
-<< cx
-!^ =>
-    ! print "before"
-    ! print (# (,. (cx.re (: cx (form [2n] [1z 2z])))))

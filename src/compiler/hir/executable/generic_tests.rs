@@ -1743,6 +1743,53 @@ rows := @. &(+/[1]) &(|:[2 1])
     );
 }
 
+#[test]
+fn scalar_lift_preserves_argument_order_and_publishes_each_completed_collection() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/scalar-lifts.flx"),
+        b"([24 44 25 45], [24 26], [2 4], [4 5], [])\n([1 3], [2 -4])\n[cx(1, -2) cx(3, 4)]\n",
+    );
+}
+
+#[test]
+fn scalar_lift_stops_at_the_first_geometry_or_callback_fault() {
+    for (operands, reason) in [
+        ("[8z 9z 10z] [2z 0z 1z]", "division by zero"),
+        (
+            "[8z 9z 10z] [0z]",
+            "aligned application requires equal sequence lengths",
+        ),
+    ] {
+        let source = format!(
+            "divide(x:z, y:z):q := / x y\n!^ =>\n    ! print \"before\"\n    ! print (divide {operands})\n    ! print \"after\""
+        );
+        let parsed = parser::parse(&source).unwrap();
+        let prepared = prepare(&parsed, Mode::Script).unwrap();
+        for optimize in [false, true] {
+            let run = |backend: ExecutionBackend| {
+                let mut output = Vec::new();
+                let result = backend.during(|| {
+                    prepared.run_with_host_options(
+                        &mut FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut output,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                    )
+                });
+                assert_eq!(output, b"before\n");
+                let error = result.unwrap_err();
+                assert!(error.to_string().contains(reason), "{backend:?}: {error}");
+                error
+            };
+            assert_eq!(run(ExecutionBackend::Vm), run(ExecutionBackend::Hir));
+        }
+    }
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

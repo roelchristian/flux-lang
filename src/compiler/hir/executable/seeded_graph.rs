@@ -137,7 +137,11 @@ impl SeededGraph {
                 ..
             })
             | Callee::NominalMethod(target)
-            | Callee::NominalStructure(NominalStructureSite { target, .. }) => {
+            | Callee::NominalStructure(NominalStructureSite { target, .. })
+            | Callee::ScalarLift(ScalarLiftSite {
+                target: Some(target),
+                ..
+            }) => {
                 self.seeded[owner] = true;
                 edge(target);
             }
@@ -187,7 +191,7 @@ impl SeededGraph {
             }
             Callee::Direct(target) => edge(target),
             Callee::Shaped(site) => edge(site.target),
-            Callee::Scalar(_) | Callee::Native(_) => {}
+            Callee::Scalar(_) | Callee::Native(_) | Callee::ScalarLift(_) => {}
         }
         valid
     }

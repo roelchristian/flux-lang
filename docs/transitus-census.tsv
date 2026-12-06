@@ -40,6 +40,7 @@ policy	shape-return	mixed	Verified direct and source-proved indirect shaped call
 policy	fold	mixed	Strict-sequence fold can still use the reference caller or a hybrid callback route. Independently admitted same-machine seeded sites have a separate policy.	src/runtime/engine/scalar_vm.rs	fn can_resume_fold(
 policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a verified VM caller with statically owned callback stages. Shared native prefix storage and application/shape checks retain their own custody. Source, callback types, output, and both return stages are verified. Dense overloads use separately verified axis reduction lanes.	src/runtime/engine/scalar_vm/seeded.rs	fn start_seeded(
 policy	multi-input-continuation	mixed	The same verified continuation handles dense rank, Cartesian, aligned, and paired collection callbacks. It retains intermediate callable scope until each result completes.	src/runtime/engine/scalar_vm/multi_input_demand.rs	struct MultiInputPending
+policy	scalar-lift-owned	mixed	Complete startup and strict action images verify the unlifted scalar signature and collection carrier. Authored lifts resolve their declaration before evaluating operands, then apply it at full arity for each element through the VM return stack. Complex primitive lifts use the shared synchronous kernel. Both paths retain the same sequence length and dense broadcast checks and publish the result after all elements finish.	src/runtime/engine/scalar_vm/scalar_lift_demand.rs	fn scalar_lift_operation(
 policy	aligned-multi-input-owned	mixed	Strict action and complete startup images verify counted aligned and derived paired-map signatures. The VM checks sequence lengths or dense broadcast geometry before any callback and visits elements lazily in curried argument order.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-multi-input-owned	mixed	Strict action and complete startup images check curried arguments for binary rank mapping, wider rank mapping, and counted Cartesian mapping. First-class arr.rank2 references recheck their retained arguments and enter the same cursor. The VM shares frame and cell validation with HIR and schedules each callback stage through its native continuations.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-derived-contraction-owned	mixed	Strict images verify the paired mapper and reducer of dense derived contractions. The shared kernel checks paired dimensions and completes each cell mapping before entering its left fold.	src/runtime/engine/scalar_vm/derived_contraction_demand.rs	fn derived_contraction_operation(
@@ -231,7 +232,7 @@ operation.CoreOp	scalar-payload	Abs Add And Div Equal EqualWhole Ge Gt Le Lt Mul
 operation.CoreOp	scalar-payload	Sub
 operation.CoreOp	vm-calls	Apply
 
-operation.Operation	ref	ScalarLift
+operation.Operation	scalar-lift-owned	ScalarLift
 operation.Operation	shared-evidence	Builtin Numeric
 
 value.V	action	ComposedAction
@@ -325,6 +326,7 @@ image.Callee	join-owned	Join
 image.Callee	spectral-demand	Spectral
 seeded.SeededMode	seeded	Fold Scan
 image.Callee	scalar-payload	Scalar
+image.Callee	scalar-lift-owned	ScalarLift
 image.Callee	vm-calls	Direct Indirect NominalMethod NominalStructure
 image.Callee	structural-reduction	StructuralFold
 image.Callee	ordered-carrier	OrderedTraversal
@@ -364,12 +366,12 @@ native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	deferred-reference	DeferredConstructor
 native_callable.NativeCallableContract	native-callable	ValueTransport
 native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold DataFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan SequenceReduce Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical DictionaryComprehension NominalStructure StructuralFold StructuralScan OrderedCarrier OrderedTraversal
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream DataFold Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter SequenceReduction Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pivot ContextTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension NominalStructure StructuralFold OrderedCarrier OrderedRecord
+native_demand.NativePending	native-demand-edge	Tuple ScalarLift Stream LinearStream GraphStream DataFold Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter SequenceReduction Iterate RecordUpdate TableSelect DistinctBy GroupSummary Group WindowColumn TableReshape Pivot ContextTraversal Pairwise CellMap MultiInput AxisReduction DerivedContraction Grade PartialContext SequenceApplicative Numerical Bootstrap DictionaryComprehension NominalStructure StructuralFold OrderedCarrier OrderedRecord
 sequence_reduction.ReductionOutput	sequence-reduction-owned	Last Prefix
 dyadic_demand.DyadicStage	native-demand-edge	Prefix Item
 dyadic_demand.DyadicReturn	native-demand-edge	Request Value
 native_demand.NativeStep	native-demand-edge	Done Call
-native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic NominalStructure
+native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic ScalarLift NominalStructure
 join_demand.JoinStep	join-owned	Done Call
 join_demand.Stage	join-owned	RightIndex RightKeys LeftIndex LeftProbe Done
 image.Instruction	exceptio-edge	Control

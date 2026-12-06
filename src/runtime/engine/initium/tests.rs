@@ -1209,10 +1209,10 @@ fn initium_closed_data_preserves_authored_failure_and_work_boundaries() {
 
 #[test]
 fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
-    let unsupported = format!(
-        "<< cx\n{}",
-        RANGE_CAST.replace("!^ =>", "b := cx.re (: cx a)\n!^ =>")
+    let declarations = include_str!(
+        "../../../../tests/fixtures/consummatio/unowned-effect-bound-initializers.flx"
     );
+    let unsupported = RANGE_CAST.replace("!^ =>", &format!("{declarations}!^ =>"));
     program(&unsupported, |ready| {
         for optimize in [false, true] {
             let options = RuntimeOptions {

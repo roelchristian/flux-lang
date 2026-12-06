@@ -255,6 +255,7 @@ impl NativeFamily {
 #[allow(clippy::large_enum_variant)]
 pub(super) enum NativePending {
     Tuple(super::staged_tuple::DynamicTuplePending),
+    ScalarLift(Box<super::scalar_lift_demand::ScalarLiftPending>),
     Stream(super::stream_demand::StreamPending),
     LinearStream(super::stream_demand::LinearStreamPending),
     GraphStream(Box<super::stream_demand::graph::GraphStreamPending>),
@@ -310,6 +311,7 @@ impl NativePending {
     ) -> R<NativeStep> {
         match self {
             Self::Tuple(pending) => pending.next(value),
+            Self::ScalarLift(pending) => pending.accept(eval, value),
             Self::Stream(pending) => pending.accept(eval, value),
             Self::LinearStream(pending) => pending.accept(eval, value),
             Self::GraphStream(pending) => pending.accept(machine, eval, value),
@@ -386,12 +388,24 @@ enum NativeCallable {
         inputs: Vec<Type>,
         output: Type,
     },
+    ScalarLift {
+        callback: V,
+        target: FunctionId,
+        prefix: ScalarLiftPrefix,
+        output: Type,
+    },
     ScalarDyadic {
         callback: V,
         first: Type,
         second: (V, Type),
         output: Type,
     },
+}
+
+enum ScalarLiftPrefix {
+    Empty,
+    One(V),
+    Wide(Vec<V>),
 }
 
 /// Minted only by the owning machine while preflighting one live
@@ -418,6 +432,35 @@ pub(super) struct NativeRequest {
 }
 
 impl NativeRequest {
+    pub(super) fn scalar_lift(
+        (callback, target): (V, FunctionId),
+        args: CallArgs<V>,
+        output: Type,
+        span: Span,
+    ) -> R<Self> {
+        let missing = || invariant(span, "scalar lift has no cell arguments");
+        let (prefix, argument) = match args {
+            CallArgs::Empty => return Err(missing()),
+            CallArgs::Unary([value]) => (ScalarLiftPrefix::Empty, value),
+            CallArgs::Binary([first, last]) => (ScalarLiftPrefix::One(first), last),
+            CallArgs::Owned(mut values) => {
+                let last = values.pop().ok_or_else(missing)?;
+                (ScalarLiftPrefix::Wide(values), last)
+            }
+        };
+        Ok(Self {
+            callable: NativeCallable::ScalarLift {
+                callback,
+                target,
+                prefix,
+                output,
+            },
+            argument,
+            span,
+            mode: ApplicationMode::Callback,
+        })
+    }
+
     pub(super) fn nominal_structure(
         (callback, target): (V, FunctionId),
         mut args: Vec<V>,
@@ -1245,6 +1288,34 @@ impl Machine<'_> {
                                 callback,
                                 CallArgs::Owned(prefix),
                                 Some(CallArgs::Owned(inputs)),
+                                Some(output.clone()),
+                                span,
+                                None,
+                            )?;
+                            let (body, env) = self.native_body(eval, pending, &output, span)?;
+                            (target, body, env, frame_free, true)
+                        }
+                        NativeCallable::ScalarLift {
+                            callback,
+                            target,
+                            prefix,
+                            output,
+                        } => {
+                            let args = match prefix {
+                                ScalarLiftPrefix::Empty => CallArgs::unary(argument),
+                                ScalarLiftPrefix::One(first) => CallArgs::Binary([first, argument]),
+                                ScalarLiftPrefix::Wide(mut values) => {
+                                    values.push(argument);
+                                    CallArgs::Owned(values)
+                                }
+                            };
+                            let frame_free =
+                                Eval::application_frame_free(&callback, args.len(), Some(&output));
+                            eval.record(Event::VmDirectCall);
+                            let pending = eval.prepare_apply(
+                                callback,
+                                args,
+                                None,
                                 Some(output.clone()),
                                 span,
                                 None,

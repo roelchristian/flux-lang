@@ -164,6 +164,7 @@ impl ExecutableModule {
             Callee::AxisReduction(site) => (site.origin, site.arity()),
             Callee::DerivedContraction(site) => (site.origin, 6),
             Callee::MultiInput(site) => (site.origin, site.arity()),
+            Callee::ScalarLift(site) => (site.origin, usize::from(site.width)),
             Callee::SeqBind(site) => (site.origin, 2),
             Callee::Join(site) => (site.origin, site.arity()),
             Callee::Filter(site) => (site.origin, 2),
