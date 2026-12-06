@@ -693,6 +693,7 @@ impl Eval<'_> {
                 Some(bound._memory),
             )
         };
+        let context_origin = f.context_origin();
         match f.code {
             Function::User { descriptor, env } => {
                 let body = descriptor.body;
@@ -783,7 +784,7 @@ impl Eval<'_> {
             Function::Core(op, ty, schema) => {
                 let values = values.into_vec();
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
-                let value = if let Some(origin) = f.context_origin {
+                let value = if let Some(origin) = context_origin {
                     self.construct_referenced_context((op, &ty, origin), values, &types, out, span)?
                 } else if let Some(owner) = self.ordered_effect_owner(op, out) {
                     self.ordered_context(op, owner, values, &types, out, span)?

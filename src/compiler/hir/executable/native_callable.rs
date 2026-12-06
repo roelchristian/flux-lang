@@ -89,8 +89,8 @@ impl NativeCallableContract {
             return None;
         }
         let residual_table = template
+            && Self::residual_table_operation(operation)
             && match operation {
-                CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo | CoreOp::CrossJoin => true,
                 CoreOp::Count | CoreOp::Rows => matches!(inputs.as_slice(), [Type::Table(_)]),
                 CoreOp::TableFrom => {
                     super::super::kernel_call::tabular_transport::residual_table_from_signature(
@@ -100,7 +100,7 @@ impl NativeCallableContract {
                 CoreOp::Concat | CoreOp::Reverse | CoreOp::Take | CoreOp::Drop | CoreOp::Slice => {
                     matches!(output, Type::Table(_))
                 }
-                _ => false,
+                _ => true,
             }
             && has_residual_row(signature)
             && rows.proves(&inputs, output);
@@ -216,6 +216,84 @@ impl NativeCallableContract {
             template,
             Default::default(),
         )
+    }
+
+    fn residual_table_operation(operation: CoreOp) -> bool {
+        matches!(
+            operation,
+            CoreOp::TableFrom
+                | CoreOp::TableSchemaInfo
+                | CoreOp::TableDescribeInfo
+                | CoreOp::CrossJoin
+                | CoreOp::Count
+                | CoreOp::Rows
+                | CoreOp::Concat
+                | CoreOp::Reverse
+                | CoreOp::Take
+                | CoreOp::Drop
+                | CoreOp::Slice
+        )
+    }
+
+    pub(super) fn stored_open_reference(source: &HirProgram, def: &Definition) -> bool {
+        def.formals.is_empty() && Self::open_reference(source, def)
+    }
+
+    /// A stored or directly returned reference's checked arrow supplies its
+    /// future argument evidence. Its variables must be independent of any
+    /// formals supplied before the reference is returned.
+    pub(super) fn open_reference(source: &HirProgram, def: &Definition) -> bool {
+        let node = source.node(def.body);
+        let ExprKind::Reference(Target::Builtin(operation)) = node.kind else {
+            return false;
+        };
+        let Some(spec) = crate::builtins::for_operation(operation) else {
+            return false;
+        };
+        if (!def.formals.is_empty() && operation != CoreOp::TableFrom)
+            || def.scheme.row_lacks.is_empty()
+            || !def.scheme.constraints.is_empty()
+            || !has_residual_row(&node.ty)
+            || node.lift_mode.is_some()
+            || node.callee_type.is_some()
+        {
+            return false;
+        }
+        let mut remaining = &def.scheme.ty;
+        if !def.formals.is_empty() {
+            let future = signature_variables(&node.ty);
+            for _ in &def.formals {
+                let Type::Fun(input, output) = remaining else {
+                    return false;
+                };
+                if input
+                    .find_map(|part| part.variable_id().filter(|id| future.contains(id)))
+                    .is_some()
+                {
+                    return false;
+                }
+                remaining = output;
+            }
+        }
+        if remaining != &node.ty {
+            return false;
+        }
+        let rows = ResidualRowEvidence {
+            definition: Some((def, def.formals.len() + spec.arity)),
+            lexical: None,
+        };
+        match Self::reference_contract(
+            Some(source),
+            operation,
+            &node.ty,
+            node.table_schema.as_deref(),
+            true,
+            rows,
+        ) {
+            Some(Self::DeferredConstructor) => operation.deferred_query(),
+            Some(Self::ValueTransport) => Self::residual_table_operation(operation),
+            _ => false,
+        }
     }
 
     pub(super) fn reference_contract(

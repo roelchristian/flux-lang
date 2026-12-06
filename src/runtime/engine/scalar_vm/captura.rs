@@ -10,7 +10,7 @@ use crate::hir::{
     executable::{method_signature, AxisReductionSite, CollectionReference, NominalStructureSite},
     CoreOp,
 };
-use crate::hir_eval::value::function;
+use crate::hir_eval::value::{function, native_template, CallableOrigin};
 
 /// Resolve the live callable epoch and residual signature, not merely an
 /// equal source body number or a declared value tag. Both ordinary dynamic
@@ -92,15 +92,40 @@ pub(super) fn instantiate_native_reference(
     let Function::Core(operation, declared, schema) = &fun.code else {
         return Ok(value);
     };
+    let invalid = || invariant(span, "invalid instance of a native callable template");
+    let residual_template =
+        if let CallableOrigin::NativeTemplate(origin) = fun.origin {
+            if fun.bound.is_some() || !program.arena.get(origin.0).is_some_and(|node| {
+                matches!(node.kind, ExprKind::Reference(Target::Builtin(op)) if op == *operation)
+                    && node.ty == *declared
+                    && node.table_schema == *schema
+                    && node.callee_type.is_none()
+                    && node.lift_mode.is_none()
+            }) {
+                return Err(invalid());
+            }
+            true
+        } else {
+            false
+        };
     let admissible = |signature: &Type, layout: Option<&crate::hir::TableSchema>, template| {
-        NativeCallableContract::admit_reference(
+        let contract = NativeCallableContract::admit_reference(
             Some(program),
             *operation,
             signature,
             layout,
             template,
-        )
-        .is_some_and(|contract| layout.is_none() || contract.admits_template_layout())
+        );
+        if residual_template {
+            return contract.is_some_and(|contract| {
+                contract.admits_template_layout()
+                    || contract == NativeCallableContract::Leaf
+                        && *operation == CoreOp::Count
+                        && layout.is_none()
+                        && matches!(signature, Type::Fun(input, _) if matches!(input.as_ref(), Type::Table(_)))
+            });
+        }
+        contract.is_some_and(|contract| layout.is_none() || contract.admits_template_layout())
             || template
                 && layout.is_none()
                 && (NativeCallableContract::numeric_math_template(*operation, signature, |_| true)
@@ -113,7 +138,7 @@ pub(super) fn instantiate_native_reference(
     };
     if fun.bound.is_some()
         || declared.find_map(Type::variable_id).is_none()
-        || !admissible(declared, schema.as_deref(), true)
+        || !residual_template && !admissible(declared, schema.as_deref(), true)
     {
         return Ok(value);
     }
@@ -123,7 +148,29 @@ pub(super) fn instantiate_native_reference(
             "native callable template lost its verified type",
         ));
     };
-    if instance.find_map(Type::variable_id).is_some() {
+    let symbolic = instance.find_map(Type::variable_id).is_some();
+    if symbolic && !residual_template {
+        return Ok(value);
+    }
+    let fits = |pattern: &Type, actual: &Type| {
+        signature_instance_in(residual_template.then_some(program), pattern, actual)
+    };
+    let alias_matches = |existing: &Type| {
+        crate::hir::executable::equivalent_type(existing, declared)
+            || crate::hir::executable::equivalent_type(existing, &instance)
+            || existing.find_map(Type::variable_id).is_some()
+                && fits(declared, existing)
+                && fits(existing, &instance)
+    };
+    if fun
+        .instance
+        .as_ref()
+        .is_some_and(|existing| !alias_matches(existing))
+        || !fits(declared, &instance)
+    {
+        return Err(invalid());
+    }
+    if symbolic {
         return Ok(value);
     }
     let instance_schema = if schema.is_some() || query_plan_reference(*operation, &instance) {
@@ -133,31 +180,17 @@ pub(super) fn instantiate_native_reference(
                 "native callable instance lost its verified table schema",
             )
         })?)
+    } else if residual_template {
+        program.instance_schema(&instance)
     } else {
         None
     };
-    let alias_matches = |existing: &Type| {
-        crate::hir::executable::equivalent_type(existing, declared)
-            || crate::hir::executable::equivalent_type(existing, &instance)
-            || existing.find_map(Type::variable_id).is_some()
-                && signature_instance_in(None, declared, existing)
-                && signature_instance_in(None, existing, &instance)
-    };
-    if fun
-        .instance
-        .as_ref()
-        .is_some_and(|existing| !alias_matches(existing))
-        || !signature_instance_in(None, declared, &instance)
-        || !admissible(&instance, instance_schema.as_deref(), false)
-    {
-        return Err(invariant(
-            span,
-            "invalid instance of a native callable template",
-        ));
+    if !admissible(&instance, instance_schema.as_deref(), false) {
+        return Err(invalid());
     }
     Ok(crate::hir_eval::value::function_with_context(
         Function::Core(*operation, instance, instance_schema),
-        fun.context_origin,
+        fun.context_origin(),
     ))
 }
 
@@ -200,7 +233,7 @@ fn is_saturated_eager_map(callable: &V) -> bool {
 
 pub(super) fn is_saturated_action_map(callable: &V) -> bool {
     matches!(callable, V::Fun(fun)
-        if fun.context_origin.is_none()
+        if fun.context_origin().is_none()
             && fun.bound.is_some()
             && matches!(&fun.code, Function::Core(CoreOp::ActionMap, declared, None)
                 if crate::hir::executable::action_map_reference(declared)))
@@ -227,6 +260,9 @@ fn checked_core_callable(
     let Function::Core(operation, declared, schema) = &fun.code else {
         return Err(invalid());
     };
+    if matches!(fun.origin, CallableOrigin::NativeTemplate(_)) {
+        return Err(invalid());
+    }
     let spec = crate::builtins::for_operation(*operation).ok_or_else(invalid)?;
     let prefix = fun.bound.as_ref();
     let count = prefix.map_or(0, |bound| bound.values.len());
@@ -239,7 +275,7 @@ fn checked_core_callable(
         && schema.is_none()
         && (crate::hir::executable::eager_map_reference(*operation, declared)
             || *operation == CoreOp::ActionMap
-                && fun.context_origin.is_none()
+                && fun.context_origin().is_none()
                 && crate::hir::executable::action_map_reference(declared));
     let verified_collection = (partial || demand_continuation)
         && declared.find_map(Type::variable_id).is_none()
@@ -261,7 +297,7 @@ fn checked_core_callable(
             .is_some_and(|contract| {
                 contract != NativeCallableContract::InertContext
                     || program
-                        .zip(fun.context_origin)
+                        .zip(fun.context_origin())
                         .is_some_and(|(source, origin)| {
                             ContextSite::admit_reference_instance(
                                 source, origin, *operation, declared,
@@ -412,7 +448,7 @@ impl Machine<'_> {
                 let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
                     return Err(invalid());
                 };
-                let origin = fun.context_origin;
+                let origin = fun.context_origin();
                 eval.record(Event::VmIndirectCall);
                 if fun.bound.is_none() {
                     eval.begin_native_application(&fun, tail_target, span)?;
@@ -1510,6 +1546,22 @@ impl Machine<'_> {
                 return self.put(
                     dest,
                     crate::hir_eval::value::function_with_context(code, context_origin),
+                    span,
+                );
+            }
+            Capture::NativeTemplate { dest } => {
+                let node = eval.p.node(source);
+                let ExprKind::Reference(Target::Builtin(operation)) = node.kind else {
+                    return Err(invariant(span, "invalid verified native callable template"));
+                };
+                return self.put(
+                    dest,
+                    native_template(
+                        operation,
+                        node.ty.clone(),
+                        node.table_schema.clone(),
+                        source,
+                    ),
                     span,
                 );
             }

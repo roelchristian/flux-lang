@@ -3,7 +3,7 @@
 //! from the evidence retained by its actual enclosing callable activations.
 use super::*;
 use crate::types::{Class, Scheme};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum TypeEvidenceKind {
@@ -23,8 +23,13 @@ struct Scope {
     variables: Vec<u32>,
     scalar_classes: Vec<(u32, Class)>,
     formal_types: BTreeSet<u32>,
-    rows: BTreeMap<u32, Option<BTreeSet<String>>>,
+    rows: BTreeMap<u32, RowEvidence>,
     parent: Option<usize>,
+}
+
+struct RowEvidence {
+    excludes: Option<BTreeSet<String>>,
+    witnessed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +45,7 @@ pub(super) struct EvidenceScopes {
     scopes: Vec<Scope>,
     used_rows: HashMap<ExprId, BTreeSet<u32>>,
     local_values: HashMap<ExprId, LocalValueTemplate>,
+    native_templates: HashSet<ExprId>,
 }
 
 impl EvidenceScopes {
@@ -67,11 +73,41 @@ impl EvidenceScopes {
                         .collect()
                 });
             let (formal_types, witnessed) = formal_type_evidence(declared, scheme, arity);
+            let checked_rows = checked_row_scheme(declared, scheme, arity);
             let rows = scheme
                 .into_iter()
                 .flat_map(|scheme| scheme.row_lacks.keys())
-                .map(|&id| (id, witnessed.get(&id).map(|excludes| (*excludes).clone())))
+                .map(|&id| {
+                    (
+                        id,
+                        RowEvidence {
+                            excludes: checked_rows
+                                .and_then(|scheme| scheme.row_lacks.get(&id))
+                                .cloned(),
+                            witnessed: witnessed.contains_key(&id),
+                        },
+                    )
+                })
                 .collect();
+            let mut future_formals = Vec::new();
+            if scheme.is_none() && declared.find_map(Type::constructor_variable_id).is_none() {
+                for input in formal_argument_types(declared, arity) {
+                    input.visit(|part| {
+                        if let Type::Record(row) = part {
+                            if let Some(id) = row.tail {
+                                let fields = row
+                                    .fields
+                                    .iter()
+                                    .map(|(name, _)| name.clone())
+                                    .collect::<BTreeSet<_>>();
+                                if fields.len() == row.fields.len() {
+                                    future_formals.push((id, fields));
+                                }
+                            }
+                        }
+                    });
+                }
+            }
             *slot = Some((
                 Scope {
                     owner: body,
@@ -82,11 +118,13 @@ impl EvidenceScopes {
                     parent: None,
                 },
                 scheme.map(|scheme| scheme.vars.clone()),
+                future_formals,
             ));
             Some(())
         };
         let mut value_schemes = HashMap::new();
         let mut local_values = HashMap::new();
+        let mut native_templates = HashSet::new();
         let local_definitions = source.arena.iter().flat_map(|node| {
             let steps = match &node.kind {
                 ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
@@ -101,6 +139,9 @@ impl EvidenceScopes {
         });
         let global_definitions = source.groups.iter().flatten().map(|def| (def, true));
         for (def, global) in global_definitions.chain(local_definitions.map(|def| (def, false))) {
+            if NativeCallableContract::open_reference(source, def) {
+                native_templates.insert(def.body);
+            }
             if def.formals.is_empty() {
                 let closure = scalar_evidence::closure_block(source, def);
                 if !global && startup::initializer_template(source, def) {
@@ -129,7 +170,10 @@ impl EvidenceScopes {
                     }
                 } else if let Some(returned) = closure {
                     value_schemes.insert(returned, &def.scheme);
-                } else if scalar_evidence::value_definition(source, def) {
+                } else if scalar_evidence::value_definition(source, def)
+                    || matches!(source.node(def.body).kind, ExprKind::Closure { .. })
+                        && scalar_evidence::open_row_value(source, def)
+                {
                     value_schemes.insert(def.body, &def.scheme);
                 }
             } else {
@@ -262,27 +306,47 @@ impl EvidenceScopes {
         let mut closures = Vec::new();
         for index in (0..source.arena.len()).rev() {
             let parent = parents[index].and_then(|parent| active[parent]);
-            let inherited = |variable| {
-                let mut current = parent;
-                while let Some(scope) = current {
-                    let scope = &scopes[scope];
-                    if scope.variables.contains(&variable) {
-                        return true;
-                    }
-                    current = scope.parent;
-                }
-                false
-            };
-            let binder = binders[index].take().and_then(|(mut scope, quantified)| {
-                scope.variables.retain(|variable| {
-                    !inherited(*variable)
-                        || quantified
-                            .as_ref()
-                            .is_some_and(|own| own.contains(variable))
-                });
-                scope.parent = parent;
-                (!scope.variables.is_empty() || !scope.rows.is_empty()).then_some(scope)
-            });
+            let enclosing =
+                || std::iter::successors(parent, |&i| scopes[i].parent).map(|i| &scopes[i]);
+            let binder =
+                binders[index]
+                    .take()
+                    .and_then(|(mut scope, quantified, future_formals)| {
+                        // A declaration can fix a future row's exclusions without
+                        // proving its layout before an actual argument supplies it.
+                        let mut witnessed_future_formal = false;
+                        for (variable, fields) in future_formals {
+                            if enclosing()
+                                .find_map(|parent| parent.rows.get(&variable))
+                                .is_some_and(|row| {
+                                    !row.witnessed && row.excludes.as_ref() == Some(&fields)
+                                })
+                            {
+                                witnessed_future_formal = true;
+                                scope.rows.insert(
+                                    variable,
+                                    RowEvidence {
+                                        excludes: Some(fields),
+                                        witnessed: true,
+                                    },
+                                );
+                            }
+                        }
+                        scope.variables.retain(|variable| {
+                            enclosing()
+                                .find(|parent| parent.variables.contains(variable))
+                                .is_none_or(|parent| {
+                                    quantified
+                                        .as_ref()
+                                        .is_some_and(|own| own.contains(variable))
+                                        || (witnessed_future_formal
+                                            && scope.formal_types.contains(variable)
+                                            && !parent.formal_types.contains(variable))
+                                })
+                        });
+                        scope.parent = parent;
+                        (!scope.variables.is_empty() || !scope.rows.is_empty()).then_some(scope)
+                    });
             active[index] = match binder {
                 Some(scope) => {
                     let id = scopes.len();
@@ -306,6 +370,7 @@ impl EvidenceScopes {
             scopes,
             used_rows: HashMap::new(),
             local_values,
+            native_templates,
         };
         result.record_row_uses(source);
         result.record_value_templates(source, bindings, closures, absences, aliases);
@@ -316,7 +381,7 @@ impl EvidenceScopes {
         if !self
             .scopes
             .iter()
-            .any(|scope| scope.rows.values().any(Option::is_some))
+            .any(|scope| scope.rows.values().any(|row| row.witnessed))
         {
             return;
         }
@@ -459,6 +524,10 @@ impl EvidenceScopes {
         )
     }
 
+    pub(super) fn native_template(&self, origin: ExprId) -> bool {
+        self.native_templates.contains(&origin)
+    }
+
     /// A reused numeric variable ID gets its authority from its nearest binder.
     pub(super) fn scalar_permits(&self, body: ExprId, variable: u32, required: Class) -> bool {
         let mut current = self.active.get(body.0).copied().flatten();
@@ -484,7 +553,8 @@ impl EvidenceScopes {
 
     pub(super) fn row_exclusions(&self, body: ExprId, row: u32) -> Option<&BTreeSet<String>> {
         let scope = self.row_scope(body, row)?;
-        self.scopes[scope].rows.get(&row)?.as_ref()
+        let evidence = self.scopes[scope].rows.get(&row)?;
+        evidence.excludes.as_ref().filter(|_| evidence.witnessed)
     }
 
     fn row_scope(&self, body: ExprId, row: u32) -> Option<usize> {
@@ -522,9 +592,9 @@ impl EvidenceScopes {
                 }
             }
             if residual_rows {
-                for (&variable, witnessed) in &scope.rows {
+                for (&variable, row) in &scope.rows {
                     if seen_rows.insert(variable)
-                        && witnessed.is_some()
+                        && row.witnessed
                         && self
                             .used_rows
                             .get(&body)

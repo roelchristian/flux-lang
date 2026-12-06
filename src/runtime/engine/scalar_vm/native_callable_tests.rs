@@ -33,7 +33,7 @@ fn native_callable_rejects_forged_retained_prefix_and_residual_instances() {
     use crate::{
         hir_eval::{
             resources,
-            value::{BoundArgs, Fun},
+            value::{BoundArgs, CallableOrigin, Fun},
             Domain, Exact,
         },
         types::Prim,
@@ -46,7 +46,7 @@ fn native_callable_rejects_forged_retained_prefix_and_residual_instances() {
     let callable = |types, count, instance| {
         V::Fun(Rc::new(Fun {
             code: Function::Core(CoreOp::Add, declared.clone(), None),
-            context_origin: None,
+            origin: CallableOrigin::None,
             bound: Some(Rc::new(BoundArgs {
                 values: (0..count)
                     .map(|_| V::Exact(Exact::integer(7, Domain::Integer)))
@@ -105,7 +105,10 @@ fn passive_result_reference_cannot_change_its_checked_error_instance() {
 #[test]
 fn native_numeric_aliases_accept_renaming_and_reject_incompatible_instances() {
     use super::{captura::instantiate_native_reference, *};
-    use crate::{hir_eval::value::Fun, types::Prim};
+    use crate::{
+        hir_eval::value::{CallableOrigin, Fun},
+        types::Prim,
+    };
 
     let parsed = parser::parse("! =>\n    0n\n").unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
@@ -119,7 +122,7 @@ fn native_numeric_aliases_accept_renaming_and_reject_incompatible_instances() {
             prepared.hir(),
             V::Fun(Rc::new(Fun {
                 code: Function::Core(CoreOp::Sqrt, declared.clone(), None),
-                context_origin: None,
+                origin: CallableOrigin::None,
                 bound: None,
                 instance: Some(alias),
             })),

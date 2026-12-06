@@ -765,6 +765,15 @@ impl<'a> Lower<'a> {
             {
                 self.emit(id, Instruction::Capture(Capture::JoinKey { dest }))?;
             }
+            ExprKind::Reference(Target::Builtin(_))
+                if (self.strict_action_claims || self.image.complete_callables)
+                    && self
+                        .evidence_scopes
+                        .as_ref()
+                        .is_some_and(|scopes| scopes.native_template(id)) =>
+            {
+                self.emit(id, Instruction::Capture(Capture::NativeTemplate { dest }))?;
+            }
             ExprKind::Reference(Target::Contextual(_, head))
                 if (self.strict_action_claims || self.image.complete_callables)
                     && map_site::lexical_method_reference(node, *head).is_some_and(
