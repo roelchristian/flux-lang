@@ -1,0 +1,45 @@
+tag[~label, ~a] ::
+    | tagged ~label ~a
+
+map_tag(f: ~a -> ~b, source: tag[~label, ~a]): tag[~label, ~b] := ?= source =>
+    tagged label item : tagged label (@ f item)
+
+fold_tag(f: ~b -> ~a -> ~b, seed: ~b, source: tag[~label, ~a]): ~b := ?= source =>
+    tagged _ item : @ (@ f seed) item
+
+traverse_tag(f: ~a -> ~m[~b], source: tag[~label, ~a]): ~m[tag[~label, ~b]] | traversal ~m := ?= source =>
+    tagged label item : @: (\ value -> tagged label value) (@ f item)
+
+functor tag[2] ::
+    map := &map_tag
+
+foldable tag[2] ::
+    fold := &fold_tag
+
+traversable tag[2] ::
+    traverse := &traverse_tag
+
+walk(f:~a -> ~m[~b], source:~t[~a]):~m[~t[~b]] | traversable ~t, traversal ~m := @>/ f source
+walk_ref/2 : (~a -> ~m[~b]) -> ~t[~a] -> ~m[~t[~b]] | traversable ~t, traversal ~m := &@>/
+gather(xs:~t[~m[~a]]):~m[~t[~a]] | traversable ~t, traversal ~m := @// xs
+gather_ref/1 : ~t[~m[~a]] -> ~m[~t[~a]] | traversable ~t, traversal ~m := &@//
+options(x:z):[z] := [x (+ x 1z)]
+keep(x:z):?z := ?1 (+ x 1z)
+marked:tag[s, z] := tagged "fixed" 4z
+present:tag[s, ?z] := tagged "left" (?1 5z)
+fold(f:~b -> ~a -> ~b, seed:~b, source:~t[~a]):~b | foldable ~t := /: f seed source
+fold_ref/3 : (~b -> ~a -> ~b) -> ~b -> ~t[~a] -> ~b | foldable ~t := &/:
+same(f:~a -> ~m[~b], source:~m[~a]):~m[~m[~b]] | traversable ~m, traversal ~m := @>/ f source
+subtract(seed:z):z -> z := \ item -> - seed item
+absent:?z := ?0
+rejected:z^s := ^0 "structure"
+accepted:z^s := ^1 3z
+
+!^ =>
+    ! print (walk &options (?1 4z), walk_ref &options (?1 4z))
+    ! print (walk &keep marked, walk_ref &keep marked)
+    ! print (gather present, gather_ref present)
+    ! print (gather [?1 2z ?1 3z], gather_ref [?1 2z ?0], same &keep (?1 1z))
+    ! print (fold &subtract 10z [1z 2z], fold_ref &subtract 10z [1z 2z])
+    ! print (fold_ref &+ 2z absent, fold &+ 2z rejected, fold_ref &+ 2z accepted)
+    ! print (fold &+ 2z marked, fold_ref &+ 2z marked)

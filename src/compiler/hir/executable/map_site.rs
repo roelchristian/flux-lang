@@ -8,14 +8,32 @@ pub(crate) struct WitnessedContextSite {
     pub(crate) origin: ExprId,
     pub(crate) operation: CoreOp,
     pub(crate) head: u32,
+    pub(crate) source_head: Option<u32>,
     pub(crate) form: ContextForm,
+}
+
+pub(super) struct LexicalMethodEvidence {
+    effect: (u32, crate::types::Class),
+    source_head: Option<u32>,
+}
+
+impl LexicalMethodEvidence {
+    pub(super) fn supplied_by(
+        self,
+        mut permits: impl FnMut(u32, crate::types::Class) -> bool,
+    ) -> bool {
+        permits(self.effect.0, self.effect.1)
+            && self
+                .source_head
+                .is_none_or(|head| permits(head, crate::types::Class::Traversable))
+    }
 }
 
 impl WitnessedContextSite {
     pub(super) fn admit(
         source: &HirProgram,
         origin: ExprId,
-    ) -> Option<(Self, crate::types::Class)> {
+    ) -> Option<(Self, LexicalMethodEvidence)> {
         let node = source.arena.get(origin.0)?;
         let ExprKind::Call(Target::Contextual(operation, head), operands) = &node.kind else {
             return None;
@@ -29,19 +47,17 @@ impl WitnessedContextSite {
         for (input, operand) in inputs.iter_mut().zip(operands) {
             *input = &source.arena.get(operand.0)?.ty;
         }
-        let form = lexical_context_form(source, *operation, inputs.last()?)?;
-        let capability = super::super::validate::abstract_contextual_signature(
-            *operation, *head, inputs, &node.ty, node.span,
-        )
-        .ok()?;
+        let (form, evidence) =
+            lexical_context_evidence(source, (*operation, *head), inputs, &node.ty, node.span)?;
         Some((
             Self {
                 origin,
                 operation: *operation,
                 head: *head,
+                source_head: evidence.source_head,
                 form,
             },
-            capability,
+            evidence,
         ))
     }
 
@@ -54,25 +70,41 @@ impl WitnessedContextSite {
     }
 }
 
-fn lexical_context_form(
+fn lexical_context_evidence(
     source: &HirProgram,
-    operation: CoreOp,
-    input: &Type,
-) -> Option<ContextForm> {
+    (operation, head): (CoreOp, u32),
+    inputs: &[&Type],
+    output: &Type,
+    span: Span,
+) -> Option<(ContextForm, LexicalMethodEvidence)> {
     let form = ContextForm::evidence_form(operation)?;
-    let supported = if form.collects() {
+    let source_head = if form.collects() {
         // The same lexical definition may be instantiated with any
         // admitted effect in this image. Nominal ordered adapters have a
         // separate invocation protocol.
-        source.ordered_effects.is_empty()
-            && matches!(
-                TraversalShape::of(input),
-                Some(TraversalShape::Sequence | TraversalShape::Optional | TraversalShape::Result)
-            )
+        if !source.ordered_effects.is_empty() {
+            return None;
+        }
+        match TraversalShape::of(inputs.last()?)? {
+            TraversalShape::Abstract(head) => Some(head),
+            TraversalShape::Sequence | TraversalShape::Optional | TraversalShape::Result => None,
+            TraversalShape::Dense => return None,
+        }
     } else {
-        ContextMethod::from_form(form).is_some()
+        ContextMethod::from_form(form)?;
+        None
     };
-    supported.then_some(form)
+    let capability = super::super::validate::abstract_contextual_signature(
+        operation, head, inputs, output, span,
+    )
+    .ok()?;
+    Some((
+        form,
+        LexicalMethodEvidence {
+            effect: (head, capability),
+            source_head,
+        },
+    ))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -257,7 +289,7 @@ pub(super) fn lexical_method_reference(
     source: &HirProgram,
     node: &crate::hir::ExprNode,
     head: u32,
-) -> Option<crate::types::Class> {
+) -> Option<LexicalMethodEvidence> {
     let ExprKind::Reference(Target::Contextual(operation, selected)) = node.kind else {
         return None;
     };
@@ -275,11 +307,9 @@ pub(super) fn lexical_method_reference(
         *input = argument;
         output = next;
     }
-    lexical_context_form(source, operation, inputs.last()?)?;
-    super::super::validate::abstract_contextual_signature(
-        operation, head, inputs, output, node.span,
-    )
-    .ok()
+    let (_, evidence) =
+        lexical_context_evidence(source, (operation, head), inputs, output, node.span)?;
+    Some(evidence)
 }
 
 pub(crate) fn action_map_reference(signature: &Type) -> bool {

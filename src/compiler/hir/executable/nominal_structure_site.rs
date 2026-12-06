@@ -6,33 +6,63 @@ use crate::core::operation::ContextMethod;
 pub(crate) struct NominalStructureSite {
     pub(crate) origin: ExprId,
     pub(crate) operation: CoreOp,
+    pub(crate) effect_head: Option<u32>,
     pub(crate) role: ContextMethod,
     pub(crate) method: SymbolId,
     pub(crate) target: FunctionId,
     pub(crate) collect: bool,
 }
 
+struct CheckedStructure<'a> {
+    operation: CoreOp,
+    effect_head: Option<u32>,
+    operands: &'a [ExprId],
+    role: ContextMethod,
+    method: SymbolId,
+    identity: Option<&'a Type>,
+}
+
 impl NominalStructureSite {
-    fn checked_call(
-        source: &HirProgram,
-        origin: ExprId,
-    ) -> Option<(CoreOp, ContextMethod, SymbolId, Option<&Type>)> {
-        let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
-        if call.lift().is_some() || source.node(origin).callee_type.is_some() {
+    fn checked_call(source: &HirProgram, origin: ExprId) -> Option<CheckedStructure<'_>> {
+        let node = source.node(origin);
+        let ExprKind::Call(target, operands) = &node.kind else {
+            return None;
+        };
+        if node.lift_mode.is_some() || node.callee_type.is_some() {
             return None;
         }
-        let mut inputs = [&source.node(origin).ty; 3];
-        let operands = inputs.get_mut(..call.operands().len())?;
-        for (input, operand) in operands.iter_mut().zip(call.operands()) {
+        let (operation, effect_head) = match target {
+            Target::Builtin(operation) => (*operation, None),
+            Target::Contextual(operation, head) => (*operation, Some(*head)),
+            Target::OrderedContext(operation, owner)
+                if node
+                    .ty
+                    .nominal_parts()
+                    .is_some_and(|(actual, _)| actual == owner) =>
+            {
+                (*operation, None)
+            }
+            _ => return None,
+        };
+        let mut inputs = [&node.ty; 3];
+        let inputs = inputs.get_mut(..operands.len())?;
+        for (input, operand) in inputs.iter_mut().zip(operands) {
             *input = &source.node(*operand).ty;
         }
         let (role, method, identity) = super::super::validate::authored_structure_method(
             source,
-            call.operation(),
-            operands,
-            call.result(),
+            (operation, effect_head),
+            inputs,
+            &node.ty,
         )?;
-        Some((call.operation(), role, method, identity))
+        Some(CheckedStructure {
+            operation,
+            effect_head,
+            operands,
+            role,
+            method,
+            identity,
+        })
     }
 
     pub(super) fn supports(source: &HirProgram, origin: ExprId) -> bool {
@@ -42,15 +72,23 @@ impl NominalStructureSite {
     pub(super) fn admit(
         source: &HirProgram,
         origin: ExprId,
+        owns_effect: impl FnOnce(u32) -> bool,
         owner: impl FnOnce(SymbolId) -> Option<(Origin, FunctionId)>,
     ) -> Option<Self> {
-        let (operation, role, method, identity) = Self::checked_call(source, origin)?;
+        let CheckedStructure {
+            operation,
+            effect_head,
+            operands,
+            role,
+            method,
+            identity,
+        } = Self::checked_call(source, origin)?;
+        if effect_head.is_some_and(|head| !owns_effect(head)) {
+            return None;
+        }
         let (declaration, target) = owner(method)?;
         let definition = declaration.definition(source)?;
         let node = source.node(origin);
-        let ExprKind::Call(Target::Builtin(_), operands) = &node.kind else {
-            return None;
-        };
         let identity = identity.map(|ty| Type::Fun(Box::new(ty.clone()), Box::new(ty.clone())));
         let signature = method_signature(
             identity
@@ -65,6 +103,7 @@ impl NominalStructureSite {
         .then_some(Self {
             origin,
             operation,
+            effect_head,
             role,
             method,
             target,
@@ -75,11 +114,11 @@ impl NominalStructureSite {
     pub(crate) fn checked_inputs<'a>(
         self,
         source: &HirProgram,
+        operation: CoreOp,
         inputs: &'a [Type],
         output: &Type,
     ) -> Option<Option<&'a Type>> {
-        let (role, method, identity) =
-            Self::live_selection(source, self.operation, inputs, output)?;
+        let (role, method, identity) = Self::live_selection(source, operation, inputs, output)?;
         (role == self.role && method == self.method && identity.is_some() == self.collect)
             .then_some(identity)
     }
@@ -95,7 +134,12 @@ impl NominalStructureSite {
         for (reference, input) in references.iter_mut().zip(inputs) {
             *reference = input;
         }
-        super::super::validate::authored_structure_method(source, operation, references, output)
+        super::super::validate::authored_structure_method(
+            source,
+            (operation, None),
+            references,
+            output,
+        )
     }
 }
 
@@ -159,9 +203,11 @@ mod tests {
             .functions
             .iter_mut()
             .flat_map(|function| function.constructors.iter_mut())
-            .find(|entry| entry.capability.is_none())
+            .find(|entry| entry.capabilities.iter().next().is_none())
             .unwrap();
-        representation.capability = Some(crate::types::Class::Functor);
+        representation
+            .capabilities
+            .insert(crate::core::operation::ContextCapability::Functor);
         assert!(verify::module(ir, &changed).is_err());
     }
 }

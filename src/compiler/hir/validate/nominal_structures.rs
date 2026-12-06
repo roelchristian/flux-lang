@@ -8,18 +8,11 @@ use crate::types::checked_nominal_payload;
 
 pub(in crate::compiler::hir) fn authored_structure_method<'a>(
     program: &super::HirProgram,
-    op: CoreOp,
+    (op, head): (CoreOp, Option<u32>),
     inputs: &[&'a Type],
     output: &Type,
 ) -> Option<(ContextMethod, SymbolId, Option<&'a Type>)> {
-    if op != CoreOp::Fold
-        && !op
-            .context_signature()
-            .is_some_and(|sig| sig.form.collects())
-    {
-        return None;
-    }
-    let selected = checked_signature(program, op, None, inputs, output).ok()??;
+    let selected = checked_signature(program, op, head, inputs, output).ok()??;
     Some((selected.role, selected.symbol, selected.identity_item))
 }
 
@@ -42,13 +35,15 @@ pub(in crate::compiler::hir) fn authored_structure_arrow(
     }
     let selected = match role {
         ContextMethod::Fold => Some(CoreOp::Fold),
-        ContextMethod::Traverse => {
-            ContextKind::outer(arrow).and_then(|kind| ContextForm::Traverse.builtin_kernel(kind))
-        }
+        ContextMethod::Traverse => Some(
+            ContextKind::outer(arrow)
+                .and_then(|kind| ContextForm::Traverse.builtin_kernel(kind))
+                .unwrap_or(CoreOp::ContextTraverse),
+        ),
         _ => None,
     };
     selected.is_some_and(|operation| {
-        authored_structure_method(program, operation, inputs, arrow)
+        authored_structure_method(program, (operation, None), inputs, arrow)
             .is_some_and(|selected| selected == (role, method, None))
     })
 }

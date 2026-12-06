@@ -1,0 +1,48 @@
+tag[~label, ~a] ::
+    | tagged ~label ~a
+
+map_tag(f: ~a -> ~b, source: tag[~label, ~a]): tag[~label, ~b] := ?= source =>
+    tagged label item : tagged label (@ f item)
+
+fold_tag(f: ~b -> ~a -> ~b, seed: ~b, source: tag[~label, ~a]): ~b := ?= source =>
+    tagged _ item : @ (@ f seed) item
+
+traverse_tag(f: ~a -> ~m[~b], source: tag[~label, ~a]): ~m[tag[~label, ~b]] | traversal ~m := ?= source =>
+    tagged label item : @: (\ value -> tagged label value) (@ f item)
+
+functor tag[2] ::
+    map := &map_tag
+
+foldable tag[2] ::
+    fold := &fold_tag
+
+traversable tag[2] ::
+    traverse := &traverse_tag
+
+ordered[~a] ::
+    value : ?~a
+
+wrap(value: ?~a): ordered[~a] := ordered =>
+    value := value
+
+map_ordered(f: ~a -> ~b, x: ordered[~a]): ordered[~b] := wrap (@: f (.value x))
+pure_ordered(x: ~a): ordered[~a] := wrap (@1 x)
+apply_ordered(f: ordered[~a -> ~b], x: ordered[~a]): ordered[~b] :=
+    wrap (@:: (.value f) (.value x))
+
+instance ordered ::
+    @: := map_ordered
+    @1 := pure_ordered
+    @:: := apply_ordered
+
+traversal ordered ::
+    value
+
+visit(x:z):ordered[z] := wrap (?1 (+ x 1z))
+via(f:~a -> ~m[~b], input:tag[s, ~a]):~m[tag[s, ~b]] | traversal ~m := @>/ f input
+via_collect(input:tag[s, ~m[~a]]):~m[tag[s, ~a]] | traversal ~m := @// input
+source := tagged "fixed" 4z
+collected := tagged "collect" (visit 6z)
+!^ =>
+    ! print (.value (@>/ visit source), .value (via &visit source))
+    ! print (.value (@// collected), .value (via_collect collected))

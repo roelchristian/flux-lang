@@ -5,12 +5,51 @@ use super::{
     *,
 };
 use crate::{
-    core::operation::{ContextForm, ContextMethod},
+    core::operation::{ContextCapability, ContextForm, ContextKind, ContextMethod},
     hir::{
-        executable::{ContextSite, ContextTraversalSite, WitnessedContextSite},
+        executable::{
+            ContextSite, ContextTraversalSite, NominalStructureSite, WitnessedContextSite,
+        },
         NativeKernelSite,
     },
 };
+
+pub(super) fn supports_constructor_capability(
+    program: &HirProgram,
+    carrier: &Type,
+    capability: ContextCapability,
+) -> bool {
+    if let Some(kind) = ContextKind::outer(carrier) {
+        return kind.supports(capability);
+    }
+    let Some((owner, arguments)) = carrier.nominal_parts() else {
+        return false;
+    };
+    if program
+        .nominal_payload_positions
+        .get(owner)
+        .is_none_or(|position| *position >= arguments.len())
+    {
+        return false;
+    }
+    use ContextMethod::{Apply, Bind, Fold, Map, Pure, Traverse};
+    let methods: &[ContextMethod] = match capability {
+        ContextCapability::Functor => &[Map],
+        ContextCapability::Applicative => &[Map, Pure, Apply],
+        ContextCapability::Monad => &[Map, Pure, Apply, Bind],
+        ContextCapability::Foldable => &[Fold],
+        ContextCapability::Traversable => &[Map, Fold, Traverse],
+        ContextCapability::TraversalEffect if program.ordered_effects.contains_key(owner) => {
+            &[Map, Pure, Apply]
+        }
+        ContextCapability::TraversalEffect => return false,
+    };
+    methods.iter().all(|&method| {
+        program
+            .contextual_methods
+            .contains_key(&(owner.clone(), method))
+    })
+}
 
 pub(super) fn construct_witnessed_action(
     eval: &mut Eval<'_>,
@@ -68,6 +107,33 @@ impl Machine<'_> {
         let signature = selected.context_signature().ok_or_else(invalid)?;
         if signature.form != site.form {
             return Err(invalid());
+        }
+        if site.source_head.is_some()
+            && operands.last().is_some_and(|source| {
+                eval.type_at(&eval.p.node(*source).ty, env)
+                    .nominal_parts()
+                    .is_some()
+            })
+        {
+            let inputs = CallArgs::from_exact(
+                operands
+                    .iter()
+                    .map(|id| eval.type_at(&eval.p.node(*id).ty, env)),
+            );
+            let output = eval.type_at(&node.ty, env);
+            let (role, method, identity) =
+                NominalStructureSite::live_selection(eval.p, selected, &inputs, &output)
+                    .ok_or_else(invalid)?;
+            let identity = identity.cloned();
+            let (args, inputs) = captura::nominal_structure_args(args, inputs, identity, span)?;
+            return self.transfer_authored_context_call(
+                eval,
+                (at, dest),
+                (role, method, None),
+                (args, inputs, output),
+                mark,
+                span,
+            );
         }
         self.scopes.last_mut().ok_or_else(invalid)?.builtin = true;
         if signature.action() || matches!(signature.form, ContextForm::Pure | ContextForm::Collect)

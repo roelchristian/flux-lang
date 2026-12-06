@@ -10,6 +10,7 @@ pub(crate) enum CollectionReference {
     SequenceApplicative,
     ContextTraversal(CoreOp, crate::core::operation::TraversalShape),
     NominalStructure(CoreOp),
+    StructuralFold,
     PartialContext(CoreOp),
     Numerical(CoreOp),
     Spectral,
@@ -113,7 +114,10 @@ impl CollectionReference {
         }
         if schema.is_none()
             && super::super::validate::authored_structure_method(
-                program, operation, operands, output,
+                program,
+                (operation, None),
+                operands,
+                output,
             )
             .is_some()
         {
@@ -132,6 +136,14 @@ impl CollectionReference {
             }
             (CoreOp::SeqBind, [callback, source]) => {
                 SeqBindSite::checked_signature(callback, source, output).then_some(Self::SeqBind)
+            }
+            (CoreOp::Fold, [callback, seed, source])
+                if StructuralFoldSite::checked_signature(callback, seed, source, output)
+                    .is_some_and(|shape| {
+                        !matches!(shape, crate::core::operation::TraversalShape::Abstract(_))
+                    }) =>
+            {
+                Some(Self::StructuralFold)
             }
             (CoreOp::SeqAp | CoreOp::SeqLift2, operands) => {
                 SequenceApplicativeSite::checked_signature(operation, operands, output)

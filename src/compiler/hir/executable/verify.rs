@@ -366,6 +366,7 @@ fn module_with_policy(
                         | Callee::SequenceApplicative(_)
                         | Callee::DictionaryComprehension(_)
                         | Callee::ContextTraversal(_)
+                        | Callee::StructuralFold(_)
                         | Callee::Numerical(_)
                         | Callee::SeqBind(_)
                         | Callee::Join(_)
@@ -1423,11 +1424,13 @@ impl<'a> Verify<'a> {
             ExprKind::Reference(Target::Contextual(_, head))
                 if (self.strict_action_claims || self.image.complete_callables)
                     && map_site::lexical_method_reference(self.source, node, *head)
-                        .is_some_and(|required| {
-                            frame
-                                .info
-                                .constructor(*head)
-                                .is_some_and(|entry| entry.entails(required))
+                        .is_some_and(|evidence| {
+                            evidence.supplied_by(|head, required| {
+                                frame
+                                    .info
+                                    .constructor(head)
+                                    .is_some_and(|entry| entry.entails(required))
+                            })
                         }) =>
             {
                 self.expect(
@@ -1448,13 +1451,19 @@ impl<'a> Verify<'a> {
             ExprKind::Reference(
                 Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
             ) if self.image.generic_calls()
-                && map_site::leaf_reference(
+                && (map_site::leaf_reference(
                     self.source,
                     id,
                     self.strict_action_claims,
                     self.strict_action_claims || self.image.complete_callables,
                     Some(frame.owner.origin),
-                ) =>
+                ) || (self.strict_action_claims || self.image.complete_callables)
+                    && StructuralFoldSite::reference_head(node).is_some_and(|head| {
+                        frame
+                            .info
+                            .constructor(head)
+                            .is_some_and(|entry| entry.entails(crate::types::Class::Foldable))
+                    })) =>
             {
                 self.expect(id, frame, Instruction::Capture(Capture::Native { dest }))?;
             }
@@ -2041,11 +2050,30 @@ impl<'a> Verify<'a> {
                         }
                         true
                     }
-                    (Target::Builtin(_), Callee::NominalStructure(actual))
+                    (_, Callee::NominalStructure(actual))
                         if (self.strict_action_claims || self.image.complete_callables)
-                            && NominalStructureSite::admit(self.source, id, |method| {
-                                let target = *self.callables.get(&method)?;
-                                Some((self.owners.get(target.0 as usize)?.origin, target))
+                            && NominalStructureSite::admit(
+                                self.source,
+                                id,
+                                |head| {
+                                    frame.info.constructor(head).is_some_and(|entry| {
+                                        entry.entails(crate::types::Class::TraversalEffect)
+                                    })
+                                },
+                                |method| {
+                                    let target = *self.callables.get(&method)?;
+                                    Some((self.owners.get(target.0 as usize)?.origin, target))
+                                },
+                            ) == Some(actual) =>
+                    {
+                        true
+                    }
+                    (Target::Builtin(CoreOp::Fold), Callee::StructuralFold(actual))
+                        if (self.strict_action_claims || self.image.complete_callables)
+                            && StructuralFoldSite::admit(self.source, id, |head| {
+                                frame.info.constructor(head).is_some_and(|entry| {
+                                    entry.entails(crate::types::Class::Foldable)
+                                })
                             }) == Some(actual) =>
                     {
                         true
@@ -2076,17 +2104,19 @@ impl<'a> Verify<'a> {
                     {
                         actual.nominal_witness
                     }
-                    (Target::Contextual(operation, head), Callee::WitnessedContext(actual))
+                    (Target::Contextual(operation, _), Callee::WitnessedContext(actual))
                         if *operation != CoreOp::Map
                             && self.image.generic_calls()
                             && (self.strict_action_claims || self.image.complete_callables)
                             && WitnessedContextSite::admit(self.source, id).is_some_and(
-                                |(expected, capability)| {
+                                |(expected, evidence)| {
                                     expected == actual
-                                        && frame
-                                            .info
-                                            .constructor(*head)
-                                            .is_some_and(|entry| entry.entails(capability))
+                                        && evidence.supplied_by(|head, required| {
+                                            frame
+                                                .info
+                                                .constructor(head)
+                                                .is_some_and(|entry| entry.entails(required))
+                                        })
                                 },
                             ) =>
                     {
