@@ -2319,6 +2319,14 @@ fn sequence_and_table_window_references_preserve_order_and_work() {
 }
 
 #[test]
+fn terminal_references_preserve_nested_demand_and_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/terminal-references.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/terminal-references.stdout"),
+    );
+}
+
+#[test]
 fn table_window_columns_preserve_alignment_and_work_cutoffs() {
     compare_instances(
         r#"

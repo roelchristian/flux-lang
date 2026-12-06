@@ -4,6 +4,8 @@ use crate::hir::TableSchema;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CollectionReference {
+    StreamCollect,
+    QueryTerminal(CoreOp),
     SequenceReduction(CoreOp),
     AxisReduction(CoreOp),
     Pairwise(CoreOp),
@@ -30,7 +32,10 @@ impl CollectionReference {
         if !SequenceReductionSite::supports(operation, true)
             && !matches!(
                 operation,
-                CoreOp::Fold
+                CoreOp::StreamCollect
+                    | CoreOp::QueryMaterialize
+                    | CoreOp::QueryProfile
+                    | CoreOp::Fold
                     | CoreOp::Scan
                     | CoreOp::Filter
                     | CoreOp::DropNa
@@ -82,6 +87,13 @@ impl CollectionReference {
             output = residual;
         }
         match (operation, operands) {
+            (CoreOp::StreamCollect, [input]) => {
+                StreamSite::collect_signature(input, output).then_some(Self::StreamCollect)
+            }
+            (CoreOp::QueryMaterialize | CoreOp::QueryProfile, [input]) => {
+                QuerySite::terminal_signature(operation, input, output)
+                    .then_some(Self::QueryTerminal(operation))
+            }
             (_, operands) if WindowMapSite::supports(operation) => {
                 WindowMapSite::checked_signature(operation, operands, output)
                     .then_some(Self::WindowMap(operation))
