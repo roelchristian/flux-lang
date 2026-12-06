@@ -131,6 +131,13 @@ fn deferred_construction(op: CoreOp, output: &Type) -> bool {
 }
 
 impl CoreOp {
+    pub(crate) fn callback_free_indexed_sequence(self) -> bool {
+        matches!(
+            self,
+            Self::ArrayWindows | Self::ArraySelect | Self::ArrayPermute
+        )
+    }
+
     /// These tensor kernels validate their layouts and consume values directly.
     /// None can invoke an authored callable.
     pub(crate) fn callback_free_tensor(self) -> bool {
@@ -155,6 +162,7 @@ impl CoreOp {
 fn callback_free(op: CoreOp) -> bool {
     use CoreOp::*;
     op.callback_free_tensor()
+        || op.callback_free_indexed_sequence()
         || matches!(
             op,
             Add | Sub

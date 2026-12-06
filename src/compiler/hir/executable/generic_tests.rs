@@ -1208,6 +1208,60 @@ p := df.pivot &key &label &value t
 }
 
 #[test]
+fn indexed_sequences_keep_stable_grade_and_optional_selection() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/indexed-sequences.flx"),
+        b"[2 3 1 4]\n[2 4 3 1]\n[[3 2] [2 4] [4 1]]\n[]\n?1 [1 2 2]\n?0\n",
+    );
+}
+
+#[test]
+fn indexed_sequences_reject_forged_grade_keys_and_selection_elements() {
+    let syntax = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/indexed-sequences.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&syntax, Mode::Script).unwrap();
+    let source = prepared.hir();
+    let (grade, selector) = source
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(idx, node)| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::ArrayGrade), args) => {
+                Some((ExprId(idx), args[0]))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut forged = source.clone();
+    let Type::Fun(_, output) = &mut forged.arena[selector.0].ty else {
+        unreachable!()
+    };
+    **output = Type::Prim(Prim::B);
+    assert!(SortSite::admit(&forged, grade).is_none());
+
+    let select = source
+        .arena
+        .iter()
+        .position(|node| {
+            matches!(
+                node.kind,
+                ExprKind::Call(Target::Builtin(CoreOp::ArraySelect), _)
+            )
+        })
+        .map(ExprId)
+        .unwrap();
+    let mut forged = source.clone();
+    forged.arena[select.0].ty = Type::Optional(Box::new(Type::Seq(Box::new(Type::Prim(Prim::B)))));
+    assert!(super::super::NativeKernelSite::admit_leaf(
+        ExecutionIr::from_prepared(&forged),
+        select,
+    )
+    .is_none());
+}
+
+#[test]
 fn dense_derived_contraction_preserves_order_empty_cells_and_work() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/dense-derived-contraction.flx"),

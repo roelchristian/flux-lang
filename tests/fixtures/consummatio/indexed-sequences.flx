@@ -1,0 +1,11 @@
+<< arr
+key(x:z):z := % x 2z
+data := [3z 2z 4z 1z]
+indices := arr.grade &key data
+!^ =>
+    ! print indices
+    ! print (arr.permute indices data)
+    ! print (arr.windows 2n data)
+    ! print (arr.windows 8n data)
+    ! print (arr.select [4n 2n 2n] data)
+    ! print (arr.select [0n] data)

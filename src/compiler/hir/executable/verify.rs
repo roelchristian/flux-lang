@@ -1990,9 +1990,11 @@ impl<'a> Verify<'a> {
                     {
                         false
                     }
-                    (Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc), Callee::Sort(actual))
-                        if self.image.generic_calls()
-                            && SortSite::admit(self.source, id) == Some(actual) =>
+                    (
+                        Target::Builtin(CoreOp::SortAsc | CoreOp::SortDesc | CoreOp::ArrayGrade),
+                        Callee::Sort(actual),
+                    ) if self.image.generic_calls()
+                        && SortSite::admit(self.source, id) == Some(actual) =>
                     {
                         false
                     }
