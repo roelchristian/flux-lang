@@ -12,6 +12,8 @@ pub(super) mod builder;
 mod diagonal;
 pub(in crate::hir_eval) use diagonal::Diagonal;
 pub(super) mod packed;
+mod pairwise;
+pub(in crate::hir_eval) use pairwise::Pairwise;
 pub(super) mod sequence;
 mod storage;
 mod tensor;
@@ -139,16 +141,22 @@ fn broadcast_indices<'a>(
             broadcast_strides(right, shape.len()),
         )
     };
-    (0..len).map(move |mut index| {
-        let (mut x, mut y) = (0, 0);
-        for (i, &n) in shape.iter().enumerate().rev() {
-            let coord = index % n;
-            index /= n;
-            x += axes.0[i] * coord;
-            y += axes.1[i] * coord;
-        }
-        (x, y)
-    })
+    (0..len).map(move |index| broadcast_pair(shape, &axes, index))
+}
+
+fn broadcast_pair(
+    shape: &[usize],
+    axes: &([usize; MAX_RANK], [usize; MAX_RANK]),
+    mut index: usize,
+) -> (usize, usize) {
+    let (mut x, mut y) = (0, 0);
+    for (i, &n) in shape.iter().enumerate().rev() {
+        let coord = index % n;
+        index /= n;
+        x += axes.0[i] * coord;
+        y += axes.1[i] * coord;
+    }
+    (x, y)
 }
 
 /// Complex contractions reuse the checked ordered product/add loop.
@@ -227,34 +235,11 @@ fn pairwise(
     eval: &mut Eval<'_>,
     span: Span,
 ) -> R<V> {
-    let shape = if outer {
-        a.0.shape.iter().chain(b.0.shape.iter()).copied().collect()
-    } else {
-        broadcast(&a.0.shape, &b.0.shape).map_err(|message| error(span, message))?
-    };
-    let len = volume(&shape, span)?;
-    let reservation = resources::reserve_for::<V>(len).map_err(|message| error(span, message))?;
-    let mut cells = Vec::with_capacity(len);
-    if outer {
-        if len != 0 {
-            for x in a.0.iter() {
-                for y in b.0.iter() {
-                    cells.push(eval.apply_dyadic(f, (x.clone(), a.1), (y, b.1), out, span)?);
-                }
-            }
-        }
-    } else {
-        for (x, y) in broadcast_indices(&shape, &a.0.shape, &b.0.shape, len) {
-            cells.push(eval.apply_dyadic(
-                f,
-                (a.0.value(x), a.1),
-                (b.0.value(y), b.1),
-                out,
-                span,
-            )?);
-        }
+    let mut pairs = Pairwise::new(outer, a.0, b.0, span)?;
+    while let Some((x, y)) = pairs.next(a.0, b.0) {
+        pairs.push(eval.apply_dyadic(f, (x, a.1), (y, b.1), out, span)?);
     }
-    Dense::pack_values_reserved(shape, cells, reservation, span)
+    pairs.finish(span)
 }
 
 fn rankmap(

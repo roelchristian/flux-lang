@@ -77,7 +77,7 @@ impl<'hir> KernelCallDescriptor<'hir> {
     /// Lowering preserves the authored spelling when a checked collection
     /// operand selects a stream/query kernel. Reconstruct that selection
     /// rather than comparing the surface operation with its lowered target.
-    fn source_operation_matches(&self, ir: ExecutionIr<'_>) -> bool {
+    pub(super) fn source_operation_matches(&self, ir: ExecutionIr<'_>) -> bool {
         let Some(Operation::Builtin(name)) = &self.source.evidence else {
             return false;
         };

@@ -197,6 +197,7 @@ impl CallClaim {
             | Callee::DistinctBy(_)
             | Callee::TableSelect(_)
             | Callee::TableReshape(_)
+            | Callee::Pairwise(_)
             | Callee::RecordUpdate(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),
         }
