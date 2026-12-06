@@ -180,6 +180,14 @@ stages retain the live input layout. Qualification covers named and
 positional rows, empty materialization, distinct, projection, and joins
 between independently quantified row types.
 
+A named function can also construct and consume query plans over a
+residual record row when its checked formals establish the row and its
+excluded fields. Direct calls and local query references share this
+proof. Source and row-preserving stages retain the live layout, including
+typed empty tables. Qualification checks materialized cardinality,
+projection and joins, and the work and cancellation boundaries of a
+faulting sort key.
+
 Generic stream collection supports Sequence, Range, Repeat, Iterate,
 Unfold, Zip, Concat, Interleave, and dependent FlatMap sources with
 Map, Filter, TakeWhile, Take, Drop, Batch, Window, and Scan stages.
