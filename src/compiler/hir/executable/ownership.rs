@@ -200,6 +200,7 @@ impl CallClaim {
             | Callee::Pairwise(_)
             | Callee::CellMap(_)
             | Callee::AxisReduction(_)
+            | Callee::DerivedContraction(_)
             | Callee::MultiInput(_)
             | Callee::RecordUpdate(_) => VerifiedDemand(None),
             Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),

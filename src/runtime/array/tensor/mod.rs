@@ -2,6 +2,7 @@
 use super::{dense, element, invariant, rankmap, CoreOp, Dense, Eval, Rc, Span, Type, R, V};
 
 mod contract;
+pub(in crate::hir_eval) use contract::{DerivedContraction, DerivedStep};
 mod multi_input;
 pub(in crate::hir_eval) use multi_input::MultiInput;
 mod index;

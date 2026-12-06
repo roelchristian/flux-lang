@@ -24,6 +24,7 @@ policy	seeded	mixed	Only admitted strict sequence Fold and Scan expressions in a
 policy	multi-input-continuation	mixed	The same verified continuation handles dense rank, Cartesian, aligned, and paired collection callbacks. It retains intermediate callable scope until each result completes.	src/runtime/engine/scalar_vm/multi_input_demand.rs	struct MultiInputPending
 policy	aligned-multi-input-owned	mixed	Strict action and complete startup images verify counted aligned and derived paired-map signatures. The VM checks sequence lengths or dense broadcast geometry before any callback and visits elements lazily in curried argument order.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
 policy	dense-multi-input-owned	mixed	Strict action and complete startup images check curried arguments for binary rank mapping, wider rank mapping, and counted Cartesian mapping. The VM shares frame and cell validation with HIR and schedules each callback stage through its native continuations.	src/runtime/engine/scalar_vm/multi_input_demand.rs	fn multi_input_operation(
+policy	dense-derived-contraction-owned	mixed	Strict images verify the paired mapper and reducer of dense derived contractions. The shared kernel checks paired dimensions and completes each cell mapping before entering its left fold.	src/runtime/engine/scalar_vm/derived_contraction_demand.rs	fn derived_contraction_operation(
 policy	dense-axis-reduction-owned	mixed	Verified startup and action images schedule checked seeded and unseeded dense axis reducers and scanners. The VM shares ordered views, lane charges, empty-lane results, and cancellation checkpoints with HIR.	src/runtime/engine/scalar_vm/axis_reduction_demand.rs	fn axis_reduction_operation(
 policy	dense-cell-map-owned	mixed	Strict action and complete startup images verify rank-map and window-map cell and result element types. The VM schedules callbacks over checked shared-storage views and publishes the original frame shape after all cells complete.	src/runtime/engine/scalar_vm/cell_map_demand.rs	fn cell_map_operation(
 policy	dense-pairwise-owned	mixed	Strict action and complete startup images verify dense argument and result cells for zip and outer application. The VM schedules curried applications in row-major order and shares shape checks and output packing with the HIR kernel.	src/runtime/engine/scalar_vm/pairwise_demand.rs	fn pairwise_operation(
@@ -134,11 +135,12 @@ operation.CoreOp	core-gap	ActionCollect ActionCollectOptional ActionCollectResul
 operation.CoreOp	core-gap	ActionTraverse ActionTraverseOptional
 operation.CoreOp	core-gap	ActionTraverseResult Aggregate
 operation.CoreOp	staged-tuple	ApplyTuple
-operation.CoreOp	core-gap	ArrayBindVector ArrayDerivedContract
+operation.CoreOp	core-gap	ArrayBindVector
 operation.CoreOp	core-gap	ArrayGet ArrayGrade
 operation.CoreOp	core-gap	ArrayPermute
 operation.CoreOp	core-gap	ArrayScan ArraySelect
 operation.CoreOp	core-gap	ArrayWindows
+operation.CoreOp	dense-derived-contraction-owned	ArrayDerivedContract
 operation.CoreOp	dense-axis-reduction-owned	ArrayReduceAxes ArrayFoldAxes ArrayReduce ArrayFold ArrayScanAxis ArrayInclusiveScanAxis
 operation.CoreOp	native-leaf	ArrayAt ArrayDiag ArrayReshape ArrayStack
 operation.CoreOp	native-leaf	ArraySumAxis ArraySumAxes
@@ -283,6 +285,7 @@ image.Callee	stream-owned	Stream
 image.Callee	query-owned	Query
 image.Callee	traversal-owned	Traversal
 image.Callee	map-owned	Map
+image.Callee	dense-derived-contraction-owned	DerivedContraction
 image.Callee	dense-axis-reduction-owned	AxisReduction
 image.Callee	dense-cell-map-owned	CellMap
 image.Callee	multi-input-continuation	MultiInput
@@ -332,8 +335,8 @@ image.Capture	native-reference	Native
 native_callable.NativeCallableContract	native-callable	Leaf
 native_callable.NativeCallableContract	native-callable	InertHostAction
 native_callable.NativeCallableContract	native-callable	ValueTransport
-native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction
-native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction
+native_demand.NativeFamily	native-demand-edge	Tuple Stream StreamFold Query Traversal Spectral Map Sort SeqBind Join Filter DropNa InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pairwise CellMap MultiInput AxisReduction DerivedContraction
+native_demand.NativePending	native-demand-edge	Tuple Stream LinearStream GraphStream Query QueryRows QueryProfile Traversal Spectral Map Sort SeqBind Join Filter InclusiveScan RecordUpdate TableSelect DistinctBy TableReshape Pivot Pairwise CellMap MultiInput AxisReduction DerivedContraction
 inclusive_scan.Stage	inclusive-scan-owned	Prefix Element
 native_demand.NativeStep	native-demand-edge	Done Call
 native_demand.NativeCallable	native-demand-edge	Closed StreamTicket Generic ScalarDyadic
