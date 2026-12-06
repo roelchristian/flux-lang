@@ -115,6 +115,21 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 "(4, 9, 10, kept)\n(12, 4)\n",
             ),
             (
+                include_str!("../fixtures/consummatio/nested-open-record-updates.flx"),
+                0,
+                include_str!("../fixtures/consummatio/nested-open-record-updates.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/bundled-record-edits.flx"),
+                0,
+                include_str!("../fixtures/consummatio/bundled-record-edits.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/nested-optional-record-updates.flx"),
+                0,
+                include_str!("../fixtures/consummatio/nested-optional-record-updates.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/tacit-norm.flx"),
                 0,
                 "(8, -8, 1/8, 1.728, 8)\n(5, 5)\narray [1] [5]\n",

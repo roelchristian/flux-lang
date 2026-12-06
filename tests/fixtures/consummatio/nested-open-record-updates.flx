@@ -1,0 +1,11 @@
+change => .@{ nested.a := (+ _ 2z), nested.b := (- 9z _) }
+saved := &(.@{ nested.a := (+ _ 2z), nested.b := (- 9z _) })
+one := .{ label := "first", nested := .{ flag := 1b, a := 1z, b := 3z } }
+two := .{ nested := .{ b := 5z, a := 4z, spare := 12n }, keep := "second" }
+eager := @ saved one
+
+!^ =>
+    ! print (.nested.a eager, .nested.b eager, .nested.flag eager, .label eager)
+    edited := change two
+    ! print (.nested.a edited, .nested.b edited, .nested.spare edited, .keep edited)
+    ! print (.nested.a one, .nested.b one, .nested.a two, .nested.b two)

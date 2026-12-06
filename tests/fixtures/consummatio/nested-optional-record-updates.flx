@@ -1,0 +1,18 @@
+<< rec
+
+empty : ?z := ?0
+increment(value: z): z := + value 1z
+fail(value: z): z := ?! empty
+change(row) := rec.over_some (rec.then (rec.path &.nested) (rec.path &.maybe)) &increment row
+skip(row) := rec.over_some (rec.then (rec.path &.nested) (rec.path &.maybe)) &fail row
+
+present := ?1 .{ keep := "present", nested := .{ more := 4n, maybe := 7z } }
+absent : ? .{ nested: .{ maybe: z, flag: b }, spare: z } := ?0
+updated := change present
+preserved := skip absent
+
+!^ =>
+    row := ?! updated
+    ! print (.nested.maybe row, .nested.more row, .keep row)
+    ! print preserved
+    ! print (.nested.maybe (?! present))

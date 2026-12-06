@@ -353,7 +353,9 @@ impl NativeKernelSite {
         };
         let field_type = |ty| {
             Self::leaf_type_domain(ty, strict)
-                || strict && super::executable::value_transport_type(ty)
+                || strict
+                    && (super::executable::value_transport_type(ty)
+                        || super::executable::structural_value_type_in(ty, true, true))
         };
         let open = row.tail.is_some();
         if call.lift().is_some()

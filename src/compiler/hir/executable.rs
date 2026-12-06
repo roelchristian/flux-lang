@@ -1216,7 +1216,7 @@ fn structural_value_type(ty: &Type, actions: bool) -> bool {
     structural_value_type_in(ty, actions, false)
 }
 
-fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool) -> bool {
+pub(super) fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool) -> bool {
     fn argument(ty: &Type, actions: bool, open_rows: bool) -> bool {
         if let Type::Constructor(head) = ty {
             return !matches!(head.as_ref(), crate::types::ConstructorHead::Var(_))
