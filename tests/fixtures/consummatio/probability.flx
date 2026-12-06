@@ -1,0 +1,25 @@
+<< dist
+<< rng
+
+invalid := dist.normal 0r 0r
+
+!^ =>
+    ! print invalid
+    ! print (^ =>
+        bell := ^? dist.normal 0r 1r
+        flat := ^? dist.uniform 0r 1r
+        seed := ^? rng.seed 2026n
+        packed := ^? rng.samples seed flat [2n]
+        first := ^? rng.sample seed flat
+        second := ^? rng.sample .2 first flat
+        p := ^? rng.perm seed 5n
+        q := ^? rng.perm seed 5n
+        names := ^? rng.pick seed 2n 0b ["a" "b"]
+        (dist.cdf bell 0r,
+         dist.cdf bell [0r 0r],
+         dist.quantile bell [0.5r 0r -0.5r],
+         dim .1 packed,
+         == (,. .1 packed) [.1 first .1 second],
+         == .1 p .1 q,
+         .1 names)
+    )

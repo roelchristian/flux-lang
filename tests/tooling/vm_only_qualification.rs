@@ -187,6 +187,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "(?1 5/2, ?1 5/2, ?0)\n(?1 5/4, ?1 -5/4)\n(?1 17/10, ?1 5/2)\n([1 3 6 10], [3 5 7], [?0 ?0 ?1 1 ?1 2])\n([(b, 2) (a, 2) (c, 1)], [b a])\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/probability.flx"),
+                0,
+                "err badparams\nok (ok 0.5, ok [0.5 0.5], err range, [2], 1b, 1b, [b a])\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

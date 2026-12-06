@@ -1893,3 +1893,33 @@ fn statistics_reject_callable_keys_and_forged_result_types() {
         false,
     ));
 }
+
+#[test]
+fn probability_preserves_ordered_failures_and_seeded_sampling_work() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/probability.flx"),
+        b"err badparams\nok (ok 0.5, ok [0.5 0.5], err range, [2], 1b, 1b, [b a])\n",
+    );
+}
+
+#[test]
+fn probability_rejects_forged_opaque_carriers() {
+    use crate::builtins::MathType;
+
+    let unit = Type::Prim(Prim::Unit);
+    let distribution = MathType::Distribution.instantiate(&unit).unwrap();
+    let state = MathType::Rng.instantiate(&unit).unwrap();
+    let output = MathType::RngRealResult.instantiate(&unit).unwrap();
+    assert!(crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::RngSample,
+        &[&state, &distribution],
+        &output,
+        false,
+    ));
+    assert!(!crate::hir::NativeKernelSite::leaf_signature_domain(
+        CoreOp::RngSample,
+        &[&distribution, &state],
+        &output,
+        false,
+    ));
+}
