@@ -9,8 +9,11 @@ const SIDECAR: &str = "FLUX_BACKEND_AUDIT";
 const TRACE: &str = "FLUX_BACKEND_AUDIT_TRACE_LIMIT";
 const REFUSAL: &str = "strict backend audit refused reference evaluator re-entry";
 const PURE: &str = "! =>\n    0n\n";
-const REPL_UNOWNED_EAGER: &[u8] =
-    b"<< lin\nopts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}\ncollection := # [(@@ &lin.eigsh_apply (1n, 1n, &-:, opts)) (@@ &lin.eigsh_apply (1n, 1n, &-:, opts))]\ncollection\n:quit\n";
+const REPL_UNOWNED_EAGER: &[u8] = concat!(
+    include_str!("../fixtures/consummatio/unowned-traversal-initializers.flx"),
+    "collection\n:quit\n",
+)
+.as_bytes();
 const STREAM: &str = r#"<< stream
 drain(xs: stream[z]): [z] := stream.collect xs
 addone(x:z):z := + x 1z

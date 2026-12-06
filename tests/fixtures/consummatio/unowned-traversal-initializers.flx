@@ -1,0 +1,2 @@
+walk(f:~a -> ~m[~b], items:[~a]):~m[[~b]] | traversal ~m := @>/ f items
+collection := # [(walk &?1 [1n]) (walk &?1 [2n])]

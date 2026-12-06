@@ -103,7 +103,11 @@ impl SeededGraph {
             }
             Callee::Spectral(site) => {
                 self.seeded[owner] = true;
-                edge(site.callback);
+                if let Some(callback) = site.callback {
+                    edge(callback);
+                } else {
+                    self.dynamic.push(owner);
+                }
             }
             Callee::CapturedIndirect { function, .. } => {
                 self.seeded[owner] = true;

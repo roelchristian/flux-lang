@@ -214,7 +214,7 @@ impl CallClaim {
             | Callee::DerivedContraction(_)
             | Callee::MultiInput(_)
             | Callee::RecordUpdate(_) => VerifiedDemand(None),
-            Callee::Spectral(site) => VerifiedDemand(Some(qualify(site.callback))),
+            Callee::Spectral(site) => VerifiedDemand(site.callback.map(qualify)),
         }
     }
 

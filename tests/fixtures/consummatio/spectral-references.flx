@@ -1,0 +1,25 @@
+<< lin
+<< arr
+opts := .{basis:=1n, max_restarts:=0n, tolerance:=1e-10r}
+invalid := .{basis:=0n, max_restarts:=0n, tolerance:=1e-10r}
+solver := &lin.eigsh_apply
+one := @@ solver (1n, 1n)
+
+orient(axes:[n], v:array[r]):array[r] := arr.axes axes v
+make(axes:[n]):array[r] -> array[r] := \v -> orient axes v
+direct(f:array[r] -> array[r]) := lin.eigsh_apply 1n 1n f opts
+stored(f:array[r] -> array[r]) := @@ one (f, opts)
+matrix := form [1n 1n] [1r]
+wrong_shape(v:array[r]):array[r] := matrix
+never(v:array[r]):array[r] := ? (= (// 1z 0z) 0z) v v
+
+ready := stored (@ &orient [1n])
+eager_native := lin.eigsh_apply 1n 1n &-: opts
+nested := @ one (make [1n])
+
+!^ =>
+    ! print ready
+    ! print eager_native
+    ! print (direct &-:)
+    ! print (@: nested [opts invalid])
+    ! print (direct &wrong_shape, @@ one (&never, invalid))

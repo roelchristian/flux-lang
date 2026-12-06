@@ -1,12 +1,12 @@
-//! Matrix-free spectral demand may own only a callback whose exact checked
-//! body stays inside this executable image. A callable type alone does not
-//! establish callback ownership.
+//! Matrix-free spectral demand uses a checked real-vector contract. Earlier
+//! images also prove the exact callback body. Complete images resolve the
+//! live callable as each vector is requested.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SpectralSite {
     pub(crate) origin: ExprId,
-    pub(crate) callback: FunctionId,
+    pub(crate) callback: Option<FunctionId>,
 }
 
 impl SpectralSite {
@@ -20,56 +20,67 @@ impl SpectralSite {
         source: &HirProgram,
         origin: ExprId,
         bindings: &captura::CapturaBindings,
+        complete: bool,
         owner: impl FnOnce(ExprId) -> Option<FunctionId>,
     ) -> Option<Self> {
-        let call = ExecutionIr::from_prepared(source).kernel_call(origin)?;
-        let [_, _, callback, _] = call.operands() else {
+        let ir = ExecutionIr::from_prepared(source);
+        let call = ir.kernel_call(origin)?;
+        let [dim, count, callback, options] = *call.operands() else {
             return None;
         };
-        let spec = crate::builtins::for_operation(call.operation())?;
-        let algebra = spec.algebra_signature()?;
         let node = source.node(origin);
         if !Self::supports(call.operation())
             || call.lift().is_some()
             || call.schema().is_some()
-            || !matches!(&node.evidence, Some(Operation::Builtin(name))
-                if crate::builtins::lookup(name).and_then(|entry| entry.op) == Some(call.operation()))
-            || spec.arity != Self::WIDTH
-            || algebra.inputs.len() != Self::WIDTH
-            || spec.effect != crate::builtins::Effect::Pure
-            || spec.availability != crate::builtins::Availability::Runtime
+            || node.callee_type.is_some()
+            || !call.source_operation_matches(ir)
             || call.result() != &node.ty
+            || !Self::checked_signature(
+                &[dim, count, callback, options].map(|id| &source.node(id).ty),
+                call.result(),
+            )
         {
             return None;
         }
-        // Reuse the canonical checked operand and result contracts, including
-        // closed options, the real vector callback, and nominal linerr identity.
+        let callback = (|| {
+            let signature = &source.node(callback).ty;
+            let flow = bindings.flow(source, callback)?;
+            let descriptor = source.callable_descriptor(flow.body)?;
+            if flow.arity != 1
+                || flow.bound != 0
+                || &descriptor.declared != signature
+                || descriptor.shape_contract.is_some()
+                || descriptor.open_rows
+                || !matches!(descriptor.evidence, super::super::EvidencePlan::Closed)
+            {
+                return None;
+            }
+            owner(flow.body)
+        })();
+        (callback.is_some() || complete).then_some(Self { origin, callback })
+    }
+
+    pub(super) fn checked_signature(inputs: &[&Type], result: &Type) -> bool {
+        let Some(spec) = crate::builtins::for_operation(CoreOp::LinEigshApply) else {
+            return false;
+        };
+        let Some(algebra) = spec.algebra_signature() else {
+            return false;
+        };
+        // The registry ties together the real-vector callback, closed options
+        // and the result's nominal linerr identity.
         let unit = Type::Prim(Prim::Unit);
-        if !algebra
-            .inputs
-            .iter()
-            .zip(call.operands())
-            .all(|(parameter, id)| parameter.admits(&unit, &source.node(*id).ty))
-            || !algebra.admits_output(&unit, call.result())
-        {
-            return None;
-        }
-        let signature = &source.node(*callback).ty;
-        let flow = bindings.flow(source, *callback)?;
-        let descriptor = source.callable_descriptor(flow.body)?;
-        if flow.arity != 1
-            || flow.bound != 0
-            || &descriptor.declared != signature
-            || descriptor.shape_contract.is_some()
-            || descriptor.open_rows
-            || !matches!(descriptor.evidence, super::super::EvidencePlan::Closed)
-        {
-            return None;
-        }
-        Some(Self {
-            origin,
-            callback: owner(flow.body)?,
-        })
+        spec.arity == Self::WIDTH
+            && algebra.inputs.len() == Self::WIDTH
+            && inputs.len() == Self::WIDTH
+            && spec.effect == crate::builtins::Effect::Pure
+            && spec.availability == crate::builtins::Availability::Runtime
+            && algebra
+                .inputs
+                .iter()
+                .zip(inputs)
+                .all(|(parameter, ty)| parameter.admits(&unit, ty))
+            && algebra.admits_output(&unit, result)
     }
 }
 
@@ -120,7 +131,11 @@ solver(n:n):.{ values:array[r], vectors:array[r], residuals:array[r], iterations
                 ..proof
             },
             SpectralSite {
-                callback: owner,
+                callback: None,
+                ..proof
+            },
+            SpectralSite {
+                callback: Some(owner),
                 ..proof
             },
         ] {
