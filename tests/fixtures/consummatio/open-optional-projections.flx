@@ -1,0 +1,12 @@
+city := &.customer?.address?.city
+stored := city
+
+mail := .{ customer := ?1 .{ address := ?1 .{ postal := 1200z, city := "Makati" }, tag := 1n }, source := "mail" }
+coded := .{ tracked := 1b, customer := ?1 .{ address := ?1 .{ city := 37z } } }
+missing : .{ customer: ? .{ address: ? .{ city: s, postal: z }, tag: n }, source: s } := .{ customer := ?0, source := "missing" }
+prepared := @ city mail
+
+!^ =>
+    local := &.customer?.address?.city
+    ! print (prepared, @ stored coded, @ local missing)
+    ! print (@: stored [mail missing])

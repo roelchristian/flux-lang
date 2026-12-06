@@ -2,8 +2,9 @@
 //! Describing or claiming a schedule does not reserve runtime slots, call a
 //! function, evaluate a global, force the entry action or grant host authority.
 use super::{
-    diagnose, generic_value_template, map_site, scalar, signature_variables, vm_whole_type, Error,
-    ExecutableModule, ExecutionIr, ExprId, FunctionId, Origin, Span, Ty, MAX_NODES,
+    diagnose, generic_value_template, map_site, scalar, signature_variables,
+    structural_value_type_in, vm_whole_type, Error, ExecutableModule, ExecutionIr, ExprId,
+    FunctionId, Origin, Span, Ty, MAX_NODES,
 };
 use crate::{
     hir::{
@@ -88,13 +89,26 @@ pub(super) fn value_type(ty: &Type) -> bool {
     vm_whole_type(ty, true) && ty.find_map(Type::variable_id).is_none()
 }
 
+pub(super) fn initializer_signature(
+    source: &HirProgram,
+    def: &Definition,
+    complete_callables: bool,
+) -> bool {
+    def.formals.is_empty()
+        && def.scheme.ty == source.node(def.body).ty
+        && (def.scheme.vars.is_empty()
+            && def.scheme.constraints.is_empty()
+            && def.scheme.row_lacks.is_empty()
+            || complete_callables && initializer_template(source, def))
+}
+
 /// Startup may publish a generalized syntactic value. Ordinary expression
 /// verification still checks each eager child and each latent callable owner.
 pub(super) fn initializer_template(source: &HirProgram, def: &Definition) -> bool {
     !def.scheme.vars.is_empty()
         && (def.scheme.constraints.is_empty()
             || super::scalar_evidence::value_definition(source, def))
-        && def.scheme.row_lacks.is_empty()
+        && (def.scheme.row_lacks.is_empty() || super::scalar_evidence::open_row_value(source, def))
         && def.formals.is_empty()
         && def.scheme.ty == source.node(def.body).ty
         && initializer_template_expression(source, def, def.body)
@@ -136,7 +150,7 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
                         .is_some())
             }
             ExprKind::Reference(Target::Projection(_) | Target::Constructor(_)) => {
-                map_site::leaf_reference(source, id, false, None, None)
+                map_site::leaf_reference(source, id, !def.scheme.row_lacks.is_empty(), None, None)
             }
             ExprKind::Reference(Target::OrderedContext(..)) => {
                 map_site::leaf_reference(source, id, true, None, None)
@@ -153,7 +167,8 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
 
 fn initializer_template_type(def: &Definition, ty: &Type) -> bool {
     !matches!(ty, Type::Var(_))
-        && generic_value_template(ty)
+        && (generic_value_template(ty)
+            || !def.scheme.row_lacks.is_empty() && structural_value_type_in(ty, true, true))
         && signature_variables(ty)
             .iter()
             .all(|id| def.scheme.vars.contains(id))

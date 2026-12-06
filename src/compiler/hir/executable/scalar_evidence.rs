@@ -27,18 +27,34 @@ pub(super) fn value_definition(source: &HirProgram, def: &Definition) -> bool {
         && match &node.kind {
             ExprKind::Closure { formals, .. } => signature(&def.scheme, formals.len()),
             ExprKind::Load(_) | ExprKind::Reference(Target::Symbol(_)) => {
-                let mut residual = &node.ty;
-                let mut arity = 0;
-                while let Type::Fun(_, result) = residual {
-                    arity += 1;
-                    residual = result;
-                }
-                signature(&def.scheme, arity)
+                signature(&def.scheme, arrow_arity(&node.ty))
             }
             ExprKind::Reference(Target::Builtin(_)) => numeric_reference_definition(def, node),
             ExprKind::Block { .. } => closure_block(source, def).is_some(),
             _ => closure_factory(source, def).is_some(),
         }
+}
+
+fn arrow_arity(mut ty: &Type) -> usize {
+    let mut arity = 0;
+    while let Type::Fun(_, result) = ty {
+        arity += 1;
+        ty = result;
+    }
+    arity
+}
+
+/// The callable's formals establish its residual row before the value runs.
+pub(super) fn open_row_value(source: &HirProgram, def: &Definition) -> bool {
+    let node = source.node(def.body);
+    let arity = match &node.kind {
+        ExprKind::Closure { formals, .. } => formals.len(),
+        ExprKind::Reference(Target::Projection(_)) => 1,
+        ExprKind::Load(_) | ExprKind::Reference(Target::Symbol(_)) => arrow_arity(&node.ty),
+        ExprKind::Block { .. } => return closure_block(source, def).is_some(),
+        _ => return false,
+    };
+    arity != 0 && structural_row_signature(&def.scheme, arity)
 }
 
 /// A plain block can evaluate its captures before publishing a generalized
@@ -60,9 +76,10 @@ pub(super) fn closure_block(source: &HirProgram, def: &Definition) -> Option<Exp
     };
     (def.formals.is_empty()
         && !def.scheme.vars.is_empty()
-        && def.scheme.row_lacks.is_empty()
         && node.ty == def.scheme.ty
         && node.ty == returned.ty
+        && (def.scheme.row_lacks.is_empty()
+            || structural_row_signature(&def.scheme, formals.len()))
         && (def.scheme.constraints.is_empty() || signature(&def.scheme, formals.len())))
     .then_some(tail)
 }

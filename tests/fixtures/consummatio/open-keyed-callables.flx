@@ -1,0 +1,13 @@
+amount := &+/.amount
+total := amount
+order := &(>:[.rank] _)
+unique := &(=.[.rank] _)
+
+prices := [.{ rank := 2z, amount := 2.25d, label := "first" } .{ label := "earlier", amount := 1.5d, rank := 1z } .{ amount := 3.5d, rank := 2z, label := "last" }]
+counts := [.{ amount := 3n, rank := "b" } .{ rank := "a", amount := 2n }]
+sum := @ total prices
+
+!^ =>
+    ! print (sum, @ amount counts)
+    ! print (@: .label (@ order prices), @: .label (@ unique prices))
+    ! print (@: .rank (@ order counts))

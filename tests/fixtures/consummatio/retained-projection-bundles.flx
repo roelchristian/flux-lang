@@ -1,0 +1,13 @@
+project => .[.outer.a .b]
+named := &.[other := .b, item := .outer.a]
+rows := [(.{ a := 1z }, 3z) (.{ a := 2z }, 4z)]
+values := .[.1.a .2] rows
+mapped := @: .[.1.a .2] rows
+make := ! =>
+    printed := ! print "once"
+    .{ outer := .{ a := 12z }, b := 14z }
+!^ =>
+    record := ! make
+    ! print (.[.outer.a .b] record, project record)
+    ! print (.[item := .outer.a, other := .b] (! make), @ named record)
+    ! print (values, mapped)

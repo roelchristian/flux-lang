@@ -1,3 +1,0 @@
-get := &.customer?.address?.city
-present := .{ customer := ?1 .{ address := ?1 .{ city := "ab" } } }
-collection := # (?! (@ get present))

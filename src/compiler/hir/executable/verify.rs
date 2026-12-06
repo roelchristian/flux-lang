@@ -823,11 +823,11 @@ impl<'a> Verify<'a> {
                     || !seen.insert(body)
                     || function.arity != 0
                     || !function.variables.is_empty()
-                    || !(def.scheme.vars.is_empty() && def.scheme.constraints.is_empty()
-                        || self.image.complete_callables
-                            && startup::initializer_template(self.source, def))
-                    || !def.scheme.row_lacks.is_empty()
-                    || def.scheme.ty != self.source.node(body).ty
+                    || !startup::initializer_signature(
+                        self.source,
+                        def,
+                        self.image.complete_callables,
+                    )
                     || !startup::initializer_value(
                         ExecutionIr::from_prepared(self.source),
                         function.origin,

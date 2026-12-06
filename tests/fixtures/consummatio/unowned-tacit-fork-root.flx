@@ -1,0 +1,4 @@
+captured_fork => @, (@, @= & @* + . . _) _
+!^ =>
+    ! print "before"
+    ! print (# [(@ (.1 (.1 (captured_fork 3z 4z))) 5z) (@ (.1 (.1 (captured_fork 3z 4z))) 5z)])
