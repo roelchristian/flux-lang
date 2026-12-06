@@ -1162,6 +1162,17 @@ pub(crate) fn equivalent_type(a: &Type, b: &Type) -> bool {
     }
 }
 
+/// Control edges move the authored value. A complete image may join the
+/// same checked type in another named-field order without rebuilding it.
+fn control_types_match(actual: &Type, expected: &Type, checked: bool) -> bool {
+    actual == expected
+        || checked && equivalent_type(actual, expected) && equivalent_type(expected, actual)
+}
+
+fn control_arm_matches(actual: &Type, expected: &Type, checked: bool) -> bool {
+    *actual == Type::Never || control_types_match(actual, expected, checked)
+}
+
 fn lexical_binding(source: &HirProgram, owner: Origin, body: ExprId, symbol: SymbolId) -> Binding {
     owner
         .capture_site(body)

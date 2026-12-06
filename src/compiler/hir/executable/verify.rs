@@ -3050,8 +3050,15 @@ impl<'a> Verify<'a> {
         frame: &mut Frame<'_>,
         depth: usize,
     ) -> Result<(), Error> {
-        let actual = self.frame_type(&self.source.node(arm).ty, frame, false);
-        if actual != Some(ty) && actual != Some(Ty::Never) {
+        let actual_type = &self.source.node(arm).ty;
+        let expected_type = &self.source.node(id).ty;
+        let actual = self.frame_type(actual_type, frame, false);
+        let checked = self.strict_action_claims || self.image.complete_callables;
+        if !actual.is_some_and(|actual| {
+            actual == ty
+                || actual == Ty::Never
+                || checked && control_types_match(actual_type, expected_type, true)
+        }) {
             return Err(diagnose(
                 self.source.node(id).span,
                 "conditional arm type mismatch",

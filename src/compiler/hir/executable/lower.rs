@@ -2062,11 +2062,20 @@ impl<'a> Lower<'a> {
                 branches,
                 otherwise,
             } => {
+                let checked = self.strict_action_claims || self.image.complete_callables;
                 // The bounded inline scratch can skip unselected register
                 // gaps without a tracked allocation. Only the authored tail,
                 // reached after every local store, gets one two-way choice.
                 if self.root_locals_frame
                     && (depth != 0 || self.root_tail != Some(id) || branches.len() != 1)
+                {
+                    return None;
+                }
+                if !branches
+                    .iter()
+                    .map(|(_, arm)| arm)
+                    .chain([otherwise])
+                    .all(|arm| control_arm_matches(&self.source.node(*arm).ty, &node.ty, checked))
                 {
                     return None;
                 }
