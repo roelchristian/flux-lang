@@ -9,14 +9,27 @@ pub(crate) struct NativePrefixSite {
     pub(crate) origin: ExprId,
     pub(crate) template: ExprId,
     pub(crate) operation: CoreOp,
+    pub(crate) bound: u16,
+    pub(crate) width: u16,
 }
 
 impl NativePrefixSite {
     pub(crate) fn supports(operation: CoreOp) -> bool {
-        matches!(
-            operation,
-            CoreOp::QueryLimit | CoreOp::CrossJoin | CoreOp::Extend | CoreOp::Take | CoreOp::Drop
-        )
+        Self::arity(operation).is_some()
+    }
+
+    pub(crate) fn arity(operation: CoreOp) -> Option<u16> {
+        let arity = match operation {
+            CoreOp::QueryLimit
+            | CoreOp::CrossJoin
+            | CoreOp::Extend
+            | CoreOp::Take
+            | CoreOp::Drop => 2,
+            CoreOp::Slice => 3,
+            _ => return None,
+        };
+        let spec = crate::builtins::for_operation(operation)?;
+        (spec.arity == usize::from(arity)).then_some(arity)
     }
 }
 
@@ -30,8 +43,7 @@ pub(super) fn abstract_future_row(ty: &Type) -> bool {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NativeValue {
-    Template(ExprId),
-    Prefix(ExprId),
+    Callable { template: ExprId, bound: u16 },
     Aggregate,
 }
 
@@ -77,24 +89,37 @@ impl NativePrefixes {
     }
 
     pub(super) fn prefix_template(&self, origin: ExprId) -> Option<ExprId> {
-        let NativeValue::Prefix(template) = self.values.get(&origin)? else {
+        let NativeValue::Callable { template, bound } = self.values.get(&origin)? else {
             return None;
         };
-        Some(*template)
+        (*bound > 0).then_some(*template)
     }
 
     /// The remaining native formal can establish the annotation's exclusions
     /// when called. This check grants no row evidence to the factory.
     pub(super) fn checked_return(&self, source: &HirProgram, def: &Definition) -> bool {
-        if self.prefix_template(def.body).is_none() || def.formals.is_empty() {
+        let Some(NativeValue::Callable { template, bound }) = self.values.get(&def.body) else {
+            return false;
+        };
+        if *bound == 0 || def.formals.is_empty() {
             return false;
         }
+        let ExprKind::Reference(Target::Builtin(operation)) = source.node(*template).kind else {
+            return false;
+        };
+        let Some(arity) = NativePrefixSite::arity(operation) else {
+            return false;
+        };
         let Some(remaining) = remaining_type(&def.scheme.ty, def.formals.len()) else {
             return false;
         };
         remaining == &source.node(def.body).ty
-            && checked_row_scheme(&def.scheme.ty, Some(&def.scheme), def.formals.len() + 1)
-                .is_some()
+            && checked_row_scheme(
+                &def.scheme.ty,
+                Some(&def.scheme),
+                def.formals.len() + usize::from(arity - *bound),
+            )
+            .is_some()
     }
 }
 
@@ -121,7 +146,9 @@ impl Planner<'_> {
         }
         let value = self.prove(origin, remaining)?;
         // Expansive prefix bindings keep their inferred monotype.
-        if !matches!(value, NativeValue::Template(_)) && self.generalized_values.contains(&origin) {
+        if !matches!(value, NativeValue::Callable { bound: 0, .. })
+            && self.generalized_values.contains(&origin)
+        {
             self.prefixes.sites.remove(&origin);
             return None;
         }
@@ -138,7 +165,10 @@ impl Planner<'_> {
                 if NativePrefixSite::supports(*operation)
                     && self.scopes.native_template(origin) =>
             {
-                Some(NativeValue::Template(origin))
+                Some(NativeValue::Callable {
+                    template: origin,
+                    bound: 0,
+                })
             }
             ExprKind::Load(symbol) => {
                 let body = self.bindings.immutable_value(*symbol)?;
@@ -150,16 +180,20 @@ impl Planner<'_> {
                 tail: Some(tail),
                 ..
             } if equivalent_type(&source.node(*tail).ty, &node.ty) => self.value(*tail, remaining),
-            ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
+            ExprKind::Call(Target::Builtin(apply @ (CoreOp::Apply | CoreOp::ApplyTuple)), args) => {
                 let &[callee, operand] = args.as_slice() else {
                     return None;
                 };
-                let NativeValue::Template(template) = self.value(callee, remaining)? else {
+                let NativeValue::Callable { template, bound } = self.value(callee, remaining)?
+                else {
                     return None;
                 };
-                let site = self.application(origin, template, callee, operand)?;
+                let site = self.application(origin, *apply, template, bound, callee, operand)?;
                 self.prefixes.sites.insert(origin, site);
-                Some(NativeValue::Prefix(template))
+                Some(NativeValue::Callable {
+                    template,
+                    bound: bound + site.width,
+                })
             }
             ExprKind::Call(Target::Symbol(symbol), args) => {
                 let body = self.bindings.callable_body(*symbol)?;
@@ -224,7 +258,9 @@ impl Planner<'_> {
     fn application(
         &self,
         origin: ExprId,
+        apply: CoreOp,
         template: ExprId,
+        bound: u16,
         callee: ExprId,
         operand: ExprId,
     ) -> Option<NativePrefixSite> {
@@ -233,28 +269,54 @@ impl Planner<'_> {
         let ExprKind::Reference(Target::Builtin(operation)) = template_node.kind else {
             return None;
         };
-        let spec = crate::builtins::for_operation(operation)?;
+        let arity = NativePrefixSite::arity(operation)?;
         let application = source.node(origin);
         let signature = &source.node(callee).ty;
-        let Type::Fun(input, output) = signature else {
-            return None;
+        let operand_type = &source.node(operand).ty;
+        let (name, supplied) = match (apply, operand_type) {
+            (CoreOp::Apply, ty) => ("@", std::slice::from_ref(ty)),
+            (CoreOp::ApplyTuple, Type::Tuple(items))
+                if operation == CoreOp::Slice && items.len() == 2 =>
+            {
+                ("@@", items.as_slice())
+            }
+            _ => return None,
         };
-        (NativePrefixSite::supports(operation)
-            && spec.arity == 2
-            && application.lift_mode.is_none()
-            && application.callee_type.is_none()
-            && matches!(&application.evidence, Some(Operation::Builtin(name)) if name == "@")
-            && application.table_schema == source.instance_schema(&application.ty)
-            && matches!(output.as_ref(), Type::Fun(_, _))
-            && (has_residual_row(output) || abstract_future_row(output))
-            && equivalent_type(input, &source.node(operand).ty)
-            && self.scopes.witnessed_native_operand(operand, input)
-            && equivalent_type(output, &application.ty)
-            && signature_instance_in(Some(source), &template_node.ty, signature))
+        let width = u16::try_from(supplied.len()).ok()?;
+        let consumed = bound.checked_add(width)?;
+        let template_type = remaining_type(&template_node.ty, usize::from(bound))?;
+        if consumed >= arity
+            || application.lift_mode.is_some()
+            || application.callee_type.is_some()
+            || !matches!(&application.evidence, Some(Operation::Builtin(op)) if op == name)
+            || application.table_schema != source.instance_schema(&application.ty)
+            || !signature_instance_in(Some(source), template_type, signature)
+        {
+            return None;
+        }
+        let mut output = signature;
+        for actual in supplied {
+            let Type::Fun(input, rest) = output else {
+                return None;
+            };
+            if !equivalent_type(input, actual)
+                || operation == CoreOp::Slice && *actual != Type::Prim(Prim::N)
+                || !self.scopes.witnessed_native_operand(operand, actual)
+            {
+                return None;
+            }
+            output = rest;
+        }
+        let future = remaining_type(output, usize::from(arity - consumed - 1))?;
+        (matches!(future, Type::Fun(_, _))
+            && (has_residual_row(output) || abstract_future_row(future))
+            && equivalent_type(output, &application.ty))
         .then_some(NativePrefixSite {
             origin,
             template,
             operation,
+            bound,
+            width,
         })
     }
 
@@ -270,14 +332,17 @@ impl Planner<'_> {
                 return None;
             }
             if actual.find_map(Type::variable_id).is_some() {
-                has_prefix |= !matches!(self.value(id, remaining)?, NativeValue::Template(_));
+                has_prefix |= !matches!(
+                    self.value(id, remaining)?,
+                    NativeValue::Callable { bound: 0, .. }
+                );
             }
         }
         has_prefix.then_some(NativeValue::Aggregate)
     }
 }
 
-fn remaining_type(mut signature: &Type, arity: usize) -> Option<&Type> {
+pub(super) fn remaining_type(mut signature: &Type, arity: usize) -> Option<&Type> {
     for _ in 0..arity {
         let Type::Fun(_, result) = signature else {
             return None;
@@ -338,6 +403,14 @@ kept := @ limit 1n
                 operation: CoreOp::CrossJoin,
                 ..original
             },
+            NativePrefixSite {
+                bound: 1,
+                ..original
+            },
+            NativePrefixSite {
+                width: 2,
+                ..original
+            },
         ] {
             image.sites[slot].callee = Callee::NativePrefix(forged);
             assert!(verify::module(ir, &image).is_err());
@@ -376,6 +449,78 @@ kept := @ limit 1n
         let tail = definition.scheme.ty.find_map(Type::variable_id).unwrap();
         definition.scheme.vars.push(tail);
         assert!(evidence(&forged).native_prefix_site(origin).is_none());
+    }
+
+    #[test]
+    fn slice_prefixes_check_each_natural_stage_and_the_tuple_width() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+window:n -> n -> #.{id:z, | ~r} -> #.{id:z, | ~r} := &sect
+start := @ window 1n
+kept := @ start 2n
+tuple := @@ window (1n, 2n)
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let scopes = evidence(source);
+        let mut sites: Vec<_> = (0..source.arena.len())
+            .filter_map(|id| scopes.native_prefix_site(ExprId(id)))
+            .collect();
+        assert!(sites.iter().all(|site| site.operation == CoreOp::Slice));
+        sites.sort_by_key(|site| (site.bound, site.width));
+        assert_eq!(
+            sites
+                .iter()
+                .map(|site| (site.bound, site.width))
+                .collect::<Vec<_>>(),
+            [(0, 1), (0, 2), (1, 1)]
+        );
+
+        let tuple = sites[1].origin;
+        let ExprKind::Call(_, args) = &source.node(tuple).kind else {
+            unreachable!()
+        };
+        let mut forged = source.clone();
+        let Type::Tuple(items) = &mut forged.arena[args[1].0].ty else {
+            unreachable!()
+        };
+        items[1] = Type::Prim(Prim::Z);
+        assert!(evidence(&forged).native_prefix_site(tuple).is_none());
+
+        let mut image = lower::complete_startup(ir).expect("verified serial and tuple prefixes");
+        verify::module(ir, &image).unwrap();
+        let retained = image
+            .sites
+            .iter_mut()
+            .find(|call| call.callee == Callee::NativePrefix(sites[1]))
+            .unwrap();
+        retained.callee = Callee::NativePrefix(NativePrefixSite {
+            width: 1,
+            ..sites[1]
+        });
+        assert!(verify::module(ir, &image).is_err());
+    }
+
+    #[test]
+    fn slice_factory_can_return_a_single_bound_with_an_abstract_future_row() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+window:n -> n -> #~a -> #~a := &sect
+hold(start:n):n -> #~a -> #~a := @ window start
+kept := hold 1n
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("verified abstract Slice factory");
+        verify::module(ir, &image).unwrap();
+        assert!(image.sites.iter().any(|call| {
+            call.native_prefix_return.is_some() && matches!(call.callee, Callee::Direct(_))
+        }));
     }
 
     #[test]

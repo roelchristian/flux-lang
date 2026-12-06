@@ -1233,6 +1233,9 @@ impl<'a> Lower<'a> {
                     .as_ref()
                     .zip(self.evidence_scopes.as_ref())
                     .map(|((_, body, _), scopes)| (scopes, *body));
+                let native_prefix = (self.strict_action_claims || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.native_prefix_site(id))
+                    .flatten();
                 let callee = match target {
                     _ if node.evidence == Some(Operation::ScalarLift)
                         && (self.strict_action_claims || self.image.complete_callables) =>
@@ -1280,6 +1283,11 @@ impl<'a> Lower<'a> {
                     {
                         Callee::Scalar(*op)
                     }
+                    Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple)
+                        if native_prefix.is_some() =>
+                    {
+                        Callee::NativePrefix(native_prefix?)
+                    }
                     Target::Builtin(CoreOp::ApplyTuple) if self.image.islands => {
                         let factory = initializer
                             .filter(|_| self.image.complete_callables)
@@ -1319,10 +1327,6 @@ impl<'a> Lower<'a> {
                         {
                             return None;
                         }
-                        let native_prefix = (self.strict_action_claims
-                            || self.image.complete_callables)
-                            .then(|| self.evidence_scopes.as_ref()?.native_prefix_site(id))
-                            .flatten();
                         let specialized = || {
                             let ordinary = self.captura.application_flows(self.source, *callee);
                             let uses_formal = ordinary.is_none();
@@ -1360,9 +1364,7 @@ impl<'a> Lower<'a> {
                                 })
                             }
                         };
-                        native_prefix
-                            .map(Callee::NativePrefix)
-                            .or_else(specialized)
+                        specialized()
                             .or_else(|| self.image.generic_calls().then_some(Callee::Indirect))?
                     }
                     Target::Builtin(op)

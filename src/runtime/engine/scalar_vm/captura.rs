@@ -13,7 +13,7 @@ use crate::hir::{
     },
     CoreOp, ExprNode,
 };
-use crate::hir_eval::value::{function, native_template, CallableOrigin};
+use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin};
 
 /// Resolve the live callable epoch and residual signature, not merely an
 /// equal source body number or a declared value tag. Both ordinary dynamic
@@ -90,18 +90,31 @@ fn native_template_source(
     })
 }
 
-fn pending_native_template(operation: CoreOp, signature: &Type) -> bool {
-    NativePrefixSite::supports(operation)
-        && crate::builtins::for_operation(operation).is_some_and(|spec| spec.arity == 2)
-        && (!matches!(operation, CoreOp::Take | CoreOp::Drop)
-            || matches!(
-                super::super::evidence::result_type(signature, 2),
-                Type::Table(_)
-            ))
+fn pending_native_arity(operation: CoreOp, signature: &Type) -> Option<usize> {
+    let arity = usize::from(NativePrefixSite::arity(operation)?);
+    (!matches!(operation, CoreOp::Take | CoreOp::Drop | CoreOp::Slice)
+        || matches!(
+            super::super::evidence::result_type(signature, arity),
+            Type::Table(_)
+        ))
+    .then_some(arity)
 }
 
-fn signature_with_prefix(prefix: &Type, residual: &Type) -> Type {
-    Type::Fun(Box::new(prefix.clone()), Box::new(residual.clone()))
+fn retained_native_types(bound: &BoundArgs, arity: usize) -> Option<&[Type]> {
+    (!bound.types.is_empty()
+        && bound.types.len() == bound.values.len()
+        && bound.types.len() < arity
+        && bound
+            .types
+            .iter()
+            .all(|prefix| prefix.find_map(Type::variable_id).is_none()))
+    .then_some(&bound.types)
+}
+
+fn signature_with_prefix(prefix: &[Type], residual: &Type) -> Type {
+    prefix.iter().rev().fold(residual.clone(), |output, input| {
+        Type::Fun(Box::new(input.clone()), Box::new(output))
+    })
 }
 
 /// A startup template retains the declared type. A verified read supplies a
@@ -136,14 +149,9 @@ pub(super) fn instantiate_native_reference(
         if !residual_template {
             return Ok(value);
         }
-        let [prefix] = bound.types.as_slice() else {
-            return Err(invalid());
-        };
-        if !pending_native_template(*operation, declared)
-            || bound.values.len() != 1
-            || prefix.find_map(Type::variable_id).is_some()
-            || fun.instance.is_none()
-        {
+        let arity = pending_native_arity(*operation, declared).ok_or_else(invalid)?;
+        let prefix = retained_native_types(bound, arity).ok_or_else(invalid)?;
+        if fun.instance.is_none() {
             return Err(invalid());
         }
         Some(prefix)
@@ -280,14 +288,19 @@ pub(super) fn checked_native_prefix_result(
     let Function::Core(operation, declared, _) = &fun.code else {
         return Err(invalid());
     };
-    let source = native_template_source(program, template, *operation)
-        .filter(|node| pending_native_template(*operation, &node.ty))
+    let source = native_template_source(program, template, *operation).ok_or_else(invalid)?;
+    let arity = pending_native_arity(*operation, &source.ty).ok_or_else(invalid)?;
+    let prefix = fun
+        .bound
+        .as_deref()
+        .and_then(|bound| retained_native_types(bound, arity))
         .ok_or_else(invalid)?;
     if !matches!(&signature, Type::Fun(..))
-        || fun
-            .bound
-            .as_ref()
-            .is_none_or(|prefix| prefix.values.len() != 1)
+        || !crate::hir::executable::signature_instance_in(
+            Some(program),
+            &source.ty,
+            &signature_with_prefix(prefix, &signature),
+        )
     {
         return Err(invalid());
     }
@@ -957,18 +970,23 @@ impl Machine<'_> {
         eval: &mut Eval<'_>,
         site: NativePrefixSite,
         dest: Reg,
-        (callable, argument): (V, V),
+        (mut callable, argument): (V, V),
         mut mark: usize,
         span: Span,
     ) -> R<()> {
         use crate::hir::executable::{equivalent_type, signature_instance_in};
 
         let invalid = || invariant(span, "invalid verified native callable prefix");
-        let template = native_template_source(eval.p, site.template, site.operation)
-            .filter(|node| pending_native_template(site.operation, &node.ty))
-            .ok_or_else(invalid)?;
+        let template =
+            native_template_source(eval.p, site.template, site.operation).ok_or_else(invalid)?;
+        let arity = pending_native_arity(site.operation, &template.ty).ok_or_else(invalid)?;
+        let bound = usize::from(site.bound);
+        let width = usize::from(site.width);
+        if bound + width >= arity {
+            return Err(invalid());
+        }
         let source = eval.p.arena.get(site.origin.0).ok_or_else(invalid)?;
-        let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &source.kind else {
+        let ExprKind::Call(Target::Builtin(operation), args) = &source.kind else {
             return Err(invalid());
         };
         let [callee, operand] = args.as_slice() else {
@@ -978,8 +996,25 @@ impl Machine<'_> {
         let signature = eval.type_at(&eval.p.node(*callee).ty, env);
         let input = eval.type_at(&eval.p.node(*operand).ty, env);
         let output = eval.type_at(&source.ty, env);
-        let Type::Fun(expected_input, expected_output) = &signature else {
-            return Err(invalid());
+        let tuple;
+        let (arguments, inputs) = match (operation, width, argument, input) {
+            (CoreOp::Apply, 1, argument, input) => {
+                (CallArgs::unary(argument), CallArgs::unary(input))
+            }
+            (CoreOp::ApplyTuple, 2, V::Tuple(values), Type::Tuple(types))
+                if site.operation == CoreOp::Slice =>
+            {
+                tuple = values;
+                let [first, second] = &tuple[..] else {
+                    return Err(invalid());
+                };
+                let [start, size] = types.try_into().map_err(|_| invalid())?;
+                (
+                    CallArgs::Binary([first.clone(), second.clone()]),
+                    CallArgs::Binary([start, size]),
+                )
+            }
+            _ => return Err(invalid()),
         };
         let V::Fun(fun) = &callable else {
             return Err(invalid());
@@ -987,13 +1022,24 @@ impl Machine<'_> {
         let Function::Core(operation, declared, schema) = &fun.code else {
             return Err(invalid());
         };
+        let retained = match fun.bound.as_deref() {
+            Some(prefix) => retained_native_types(prefix, arity).ok_or_else(invalid)?,
+            None => &[],
+        };
+        let whole;
+        let checked = if retained.is_empty() {
+            &signature
+        } else {
+            whole = signature_with_prefix(retained, &signature);
+            &whole
+        };
         if *operation != site.operation
-            || fun.bound.is_some()
-            || input.find_map(Type::variable_id).is_some()
-            || !equivalent_type(expected_input, &input)
+            || retained.len() != bound
+            || inputs
+                .iter()
+                .any(|input| input.find_map(Type::variable_id).is_some())
             || !matches!(&output, Type::Fun(..))
-            || !equivalent_type(expected_output, &output)
-            || !signature_instance_in(Some(eval.p), &template.ty, &signature)
+            || !signature_instance_in(Some(eval.p), &template.ty, checked)
         {
             return Err(invalid());
         }
@@ -1011,20 +1057,39 @@ impl Machine<'_> {
                 if checked_native_core_callable(Some(eval.p), &callable, &signature, span)? => {}
             _ => return Err(invalid()),
         }
-        eval.record(Event::VmIndirectCall);
-        let pending = eval.prepare_apply(
-            callable,
-            CallArgs::unary(argument),
-            Some(CallArgs::unary(input)),
-            Some(output),
-            span,
-            Some(&mut mark),
-        )?;
-        let Evaluation::Value(value @ V::Fun(_)) = pending else {
-            return Err(invalid());
-        };
-        eval.record(Event::VmPartialCall);
-        self.put(dest, value, span)
+        let mut residual = &signature;
+        for (index, (argument, input)) in arguments.into_iter().zip(inputs).enumerate() {
+            let Type::Fun(expected, remaining) = residual else {
+                return Err(invalid());
+            };
+            let last = index + 1 == width;
+            if !equivalent_type(expected, &input) || last && !equivalent_type(remaining, &output) {
+                return Err(invalid());
+            }
+            eval.record(Event::VmIndirectCall);
+            let args = if last {
+                CallArgs::unary(argument)
+            } else {
+                eval.record(Event::UnaryValueBuffer);
+                CallArgs::Owned(vec![argument])
+            };
+            let result = if last { &output } else { remaining };
+            let pending = eval.prepare_apply(
+                callable,
+                args,
+                Some(CallArgs::unary(input)),
+                Some(result.clone()),
+                span,
+                last.then_some(&mut mark),
+            )?;
+            let Evaluation::Value(value @ V::Fun(_)) = pending else {
+                return Err(invalid());
+            };
+            eval.record(Event::VmPartialCall);
+            callable = value;
+            residual = remaining;
+        }
+        self.put(dest, callable, span)
     }
 
     /// Resolve a live checked callable in a complete action image. The

@@ -1991,6 +1991,14 @@ impl<'a> Verify<'a> {
                     .sites
                     .get(self.site)
                     .ok_or_else(|| invalid("missing call descriptor"))?;
+                let native_prefix = (self.strict_action_claims || self.image.complete_callables)
+                    .then(|| self.evidence_scopes.as_ref()?.native_prefix_site(id))
+                    .flatten();
+                if native_prefix
+                    .is_some_and(|expected| call.callee != Callee::NativePrefix(expected))
+                {
+                    return Err(invalid("native prefix source or retained operands differ"));
+                }
                 let native_prefix_return = (self.strict_action_claims
                     || self.image.complete_callables)
                     .then(|| {
@@ -2840,19 +2848,10 @@ impl<'a> Verify<'a> {
                         }
                         saturated
                     }
-                    (Target::Builtin(CoreOp::Apply), Callee::NativePrefix(actual))
-                        if self.strict_action_claims || self.image.complete_callables =>
-                    {
-                        if self
-                            .evidence_scopes
-                            .as_ref()
-                            .and_then(|scopes| scopes.native_prefix_site(id))
-                            != Some(actual)
-                        {
-                            return Err(invalid("native prefix and template origins differ"));
-                        }
-                        false
-                    }
+                    (
+                        Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple),
+                        Callee::NativePrefix(actual),
+                    ) if native_prefix == Some(actual) => false,
                     (Target::Builtin(CoreOp::Apply), Callee::Indirect)
                         if !self.image.islands || self.image.generic_calls() =>
                     {
@@ -2863,12 +2862,7 @@ impl<'a> Verify<'a> {
                         let Type::Fun(input, output) = signature else {
                             return Err(invalid("indirect call requires a typed function"));
                         };
-                        if (self.strict_action_claims || self.image.complete_callables)
-                            && self
-                                .evidence_scopes
-                                .as_ref()
-                                .is_some_and(|scopes| scopes.native_prefix_site(id).is_some())
-                            || !self.image.islands && !callable_type(signature)
+                        if !self.image.islands && !callable_type(signature)
                             || !(**input == self.source.node(*arg).ty
                                 || self.image.generic_calls()
                                     && equivalent_type(input, &self.source.node(*arg).ty))
