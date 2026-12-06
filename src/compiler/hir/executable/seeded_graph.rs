@@ -154,6 +154,7 @@ impl SeededGraph {
             | Callee::DictionaryComprehension(_)
             | Callee::ContextTraversal(_)
             | Callee::StructuralFold(_)
+            | Callee::OrderedTraversal(_)
             | Callee::Numerical(_)
             | Callee::SeqBind(_)
             | Callee::Join(_)

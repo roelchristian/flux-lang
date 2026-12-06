@@ -14,6 +14,13 @@ use crate::{
 };
 use std::rc::Rc;
 
+pub(super) struct OrderedTraversal {
+    pub(super) operation: CoreOp,
+    pub(super) arguments: [V; 2],
+    pub(super) inputs: [Type; 2],
+    pub(super) output: Type,
+}
+
 fn payload<'a>(ty: &'a Type, owner: &NominalId, at: Span) -> R<&'a Type> {
     if let Some((candidate, [item])) = ty.nominal_parts() {
         if candidate == owner {
@@ -24,6 +31,73 @@ fn payload<'a>(ty: &'a Type, owner: &NominalId, at: Span) -> R<&'a Type> {
         at,
         "ordered traversal changed its checked effect wrapper",
     ))
+}
+
+pub(super) fn prepare_ordered_traversal(
+    (form, kind, owner): (ContextForm, ContextKind, &NominalId),
+    args: Vec<V>,
+    inputs: &[Type],
+    result: &Type,
+    at: Span,
+) -> R<OrderedTraversal> {
+    let source_type = inputs
+        .last()
+        .ok_or_else(|| invariant(at, "missing ordered traversal source"))?;
+    let mut values = args.into_iter();
+    let (adapter, domain, effect) = match (form, inputs) {
+        (ContextForm::Traverse, [Type::Fun(domain, effect), _]) => {
+            let callback = values
+                .next()
+                .ok_or_else(|| invariant(at, "missing ordered traversal callback"))?;
+            let item = payload(effect, owner, at)?;
+            let bytes = (|| {
+                type_heap_bytes(domain)?
+                    .checked_add(type_heap_bytes(effect)?)
+                    .and_then(|bytes| bytes.checked_add(size_of::<OrderedCarrier>()))
+                    .ok_or(resources::TRACKED_MEMORY_LIMIT)
+            })()
+            .map_err(|why| error(at, why))?;
+            let memory = resources::reserve(bytes).map_err(|why| error(at, why))?;
+            let adapter = function(Function::OrderedCarrier(Rc::new(OrderedCarrier {
+                callback,
+                input: domain.as_ref().clone(),
+                output: effect.as_ref().clone(),
+                _memory: memory,
+            })));
+            (adapter, domain.as_ref(), item)
+        }
+        (ContextForm::Collect, [_]) => {
+            let Some((wrapped, _)) =
+                TraversalShape::of(source_type).and_then(|shape| shape.parts(source_type))
+            else {
+                return Err(invariant(at, "invalid checked ordered collect source"));
+            };
+            (
+                function(Function::Projection("value".into(), None)),
+                wrapped,
+                payload(wrapped, owner, at)?,
+            )
+        }
+        _ => return Err(invariant(at, "invalid checked ordered traversal operands")),
+    };
+    let source = values
+        .next()
+        .ok_or_else(|| invariant(at, "missing ordered traversal value"))?;
+    let operation = ContextForm::Traverse
+        .builtin_kernel(kind)
+        .ok_or_else(|| invariant(at, "missing ordered carrier traversal kernel"))?;
+    Ok(OrderedTraversal {
+        operation,
+        arguments: [adapter, source],
+        inputs: [
+            Type::Fun(
+                Box::new(domain.clone()),
+                Box::new(kind.wrap(effect.clone(), None)),
+            ),
+            source_type.clone(),
+        ],
+        output: kind.wrap(result.clone(), None),
+    })
 }
 
 impl Eval<'_> {
@@ -83,49 +157,8 @@ impl Eval<'_> {
             return self.witnessed_core(native, args, inputs, output, None, at);
         }
 
-        let mut values = args.into_iter();
-        let (adapter, domain, effect) = match (form, inputs) {
-            (ContextForm::Traverse, [Type::Fun(domain, effect), _]) => {
-                let callback = values
-                    .next()
-                    .ok_or_else(|| invariant(at, "missing ordered traversal callback"))?;
-                let item = payload(effect, owner, at)?;
-                let bytes = (|| {
-                    type_heap_bytes(domain)?
-                        .checked_add(type_heap_bytes(effect)?)
-                        .and_then(|bytes| bytes.checked_add(size_of::<OrderedCarrier>()))
-                        .ok_or(resources::TRACKED_MEMORY_LIMIT)
-                })()
-                .map_err(|why| error(at, why))?;
-                let memory = resources::reserve(bytes).map_err(|why| error(at, why))?;
-                let adapter = function(Function::OrderedCarrier(Rc::new(OrderedCarrier {
-                    callback,
-                    input: domain.as_ref().clone(),
-                    output: effect.as_ref().clone(),
-                    _memory: memory,
-                })));
-                (adapter, domain.as_ref(), item)
-            }
-            (ContextForm::Collect, [_]) => {
-                let Some((wrapped, _)) =
-                    TraversalShape::of(source_ty).and_then(|shape| shape.parts(source_ty))
-                else {
-                    return Err(invariant(at, "invalid checked ordered collect source"));
-                };
-                (
-                    function(Function::Projection("value".into(), None)),
-                    wrapped,
-                    payload(wrapped, owner, at)?,
-                )
-            }
-            _ => return Err(invariant(at, "invalid checked ordered traversal operands")),
-        };
-        let source = values
-            .next()
-            .ok_or_else(|| invariant(at, "missing ordered traversal value"))?;
-        let native = ContextForm::Traverse
-            .builtin_kernel(kind)
-            .and_then(witnessed_op)
+        let prepared = prepare_ordered_traversal((form, kind, owner), args, inputs, result, at)?;
+        let native = witnessed_op(prepared.operation)
             .ok_or_else(|| invariant(at, "missing ordered carrier traversal kernel"))?;
         // Admit the result record before entering the kernel, as for
         // ordinary record construction, including its field-name allocation.
@@ -136,15 +169,9 @@ impl Eval<'_> {
             std::iter::once_with(|| {
                 let value = self.witnessed_core(
                     native,
-                    vec![adapter, source],
-                    &[
-                        Type::Fun(
-                            Box::new(domain.clone()),
-                            Box::new(kind.wrap(effect.clone(), None)),
-                        ),
-                        source_ty.clone(),
-                    ],
-                    &kind.wrap(result.clone(), None),
+                    Vec::from(prepared.arguments),
+                    &prepared.inputs,
+                    &prepared.output,
                     None,
                     at,
                 )?;

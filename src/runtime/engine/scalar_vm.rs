@@ -72,6 +72,7 @@ mod join_demand;
 mod map_demand;
 mod multi_input_demand;
 mod numerical_demand;
+mod ordered_traversal;
 mod pairwise_demand;
 mod partial_context_demand;
 mod record_update_demand;
@@ -271,6 +272,7 @@ fn in_legacy_action_preview(image: &ExecutableModule) -> bool {
                     | Callee::NominalMethod(_)
                     | Callee::NominalStructure(_)
                     | Callee::StructuralFold(_)
+                    | Callee::OrderedTraversal(_)
                     | Callee::WitnessedContext(_)
                     | Callee::Sort(_)
                     | Callee::WindowMap(_)
@@ -1766,6 +1768,7 @@ impl<'a> Machine<'a> {
                                 "authored_contextual"
                             }
                             Callee::StructuralFold(_) => "structural_fold",
+                            Callee::OrderedTraversal(_) => "ordered_traversal",
                             Callee::WitnessedContext(_) => "witnessed_contextual",
                             Callee::Sort(_) => "stable_sort",
                             Callee::WindowMap(_) => "window_map",
@@ -2213,6 +2216,16 @@ impl<'a> Machine<'a> {
                         }
                         Callee::StructuralFold(site) => {
                             self.structural_fold_call(eval, (at, dest), site, args, mark, span)?;
+                        }
+                        Callee::OrderedTraversal(site) => {
+                            self.ordered_traversal_call(
+                                eval,
+                                (at, dest),
+                                (Callee::OrderedTraversal(site), None),
+                                args,
+                                mark,
+                                span,
+                            )?;
                         }
                         Callee::WitnessedContext(site) => {
                             self.witnessed_context_call(eval, (at, dest), site, args, mark, span)?;

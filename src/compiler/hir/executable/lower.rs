@@ -717,14 +717,15 @@ impl<'a> Lower<'a> {
             }
             ExprKind::Reference(Target::Contextual(_, head))
                 if (self.strict_action_claims || self.image.complete_callables)
-                    && map_site::lexical_method_reference(self.source, node, *head)
-                        .is_some_and(|evidence| {
+                    && map_site::lexical_method_reference(node, *head).is_some_and(
+                        |evidence| {
                             evidence.supplied_by(|head, required| {
                                 self.active_constructors
                                     .iter()
                                     .any(|entry| entry.head == head && entry.entails(required))
                             })
-                        }) =>
+                        },
+                    ) =>
             {
                 self.emit(
                     id,
@@ -740,8 +741,25 @@ impl<'a> Lower<'a> {
             {
                 self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
             }
+            ExprKind::Reference(Target::OrderedContext(..))
+                if self.image.generic_calls()
+                    && (self.strict_action_claims || self.image.complete_callables)
+                    && OrderedTraversalSite::reference_head(self.source, node).is_some_and(
+                        |head| {
+                            self.active_constructors.iter().any(|entry| {
+                                entry.head == head
+                                    && entry.entails(crate::types::Class::Traversable)
+                            })
+                        },
+                    ) =>
+            {
+                self.emit(id, Instruction::Capture(Capture::Native { dest }))?;
+            }
             ExprKind::Reference(
-                Target::Builtin(_) | Target::Projection(_) | Target::Constructor(_),
+                Target::Builtin(_)
+                | Target::OrderedContext(..)
+                | Target::Projection(_)
+                | Target::Constructor(_),
             ) if self.image.generic_calls()
                 && (map_site::leaf_reference(
                     self.source,
@@ -1135,6 +1153,20 @@ impl<'a> Lower<'a> {
                     .flatten();
                 let callee = match target {
                     _ if structure.is_some() => Callee::NominalStructure(structure?),
+                    Target::OrderedContext(..)
+                        if self.strict_action_claims || self.image.complete_callables =>
+                    {
+                        Callee::OrderedTraversal(OrderedTraversalSite::admit(
+                            self.source,
+                            id,
+                            |head| {
+                                self.active_constructors.iter().any(|entry| {
+                                    entry.head == head
+                                        && entry.entails(crate::types::Class::Traversable)
+                                })
+                            },
+                        )?)
+                    }
                     Target::Builtin(op)
                         if scalar_kernel(*op)
                             && (scalar(&node.ty).is_some()
@@ -1340,7 +1372,7 @@ impl<'a> Lower<'a> {
                         Callee::Map(MapSite::admit_with_witness(
                             self.source,
                             id,
-                            self.strict_action_claims,
+                            self.strict_action_claims || self.image.complete_callables,
                         )?)
                     }
                     Target::Contextual(operation, _)
@@ -1799,6 +1831,7 @@ impl<'a> Lower<'a> {
                                         .is_some())
                     }
                     Callee::Map(site) => site.method.is_some() || site.nominal_witness,
+                    Callee::OrderedTraversal(site) => site.transfers_to_authored(),
                     Callee::NominalMethod(_)
                     | Callee::NominalStructure(_)
                     | Callee::StructuralFold(_)

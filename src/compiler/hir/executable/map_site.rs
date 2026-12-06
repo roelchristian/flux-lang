@@ -48,7 +48,7 @@ impl WitnessedContextSite {
             *input = &source.arena.get(operand.0)?.ty;
         }
         let (form, evidence) =
-            lexical_context_evidence(source, (*operation, *head), inputs, &node.ty, node.span)?;
+            lexical_context_evidence((*operation, *head), inputs, &node.ty, node.span)?;
         Some((
             Self {
                 origin,
@@ -71,7 +71,6 @@ impl WitnessedContextSite {
 }
 
 fn lexical_context_evidence(
-    source: &HirProgram,
     (operation, head): (CoreOp, u32),
     inputs: &[&Type],
     output: &Type,
@@ -79,12 +78,6 @@ fn lexical_context_evidence(
 ) -> Option<(ContextForm, LexicalMethodEvidence)> {
     let form = ContextForm::evidence_form(operation)?;
     let source_head = if form.collects() {
-        // The same lexical definition may be instantiated with any
-        // admitted effect in this image. Nominal ordered adapters have a
-        // separate invocation protocol.
-        if !source.ordered_effects.is_empty() {
-            return None;
-        }
         match TraversalShape::of(inputs.last()?)? {
             TraversalShape::Abstract(head) => Some(head),
             TraversalShape::Sequence | TraversalShape::Optional | TraversalShape::Result => None,
@@ -286,7 +279,6 @@ pub(crate) fn eager_map_reference(operation: CoreOp, signature: &Type) -> bool {
 }
 
 pub(super) fn lexical_method_reference(
-    source: &HirProgram,
     node: &crate::hir::ExprNode,
     head: u32,
 ) -> Option<LexicalMethodEvidence> {
@@ -307,8 +299,7 @@ pub(super) fn lexical_method_reference(
         *input = argument;
         output = next;
     }
-    let (_, evidence) =
-        lexical_context_evidence(source, (operation, head), inputs, output, node.span)?;
+    let (_, evidence) = lexical_context_evidence((operation, head), inputs, output, node.span)?;
     Some(evidence)
 }
 
@@ -454,6 +445,22 @@ pub(super) fn leaf_reference(
         return false;
     }
     match node.kind {
+        ExprKind::Reference(Target::OrderedContext(operation, ref effect)) if complete_demand => {
+            OrderedTraversalSite::reference_owner(operation, &node.ty) == Some(effect)
+                && matches!(
+                    CollectionReference::admit(
+                        source,
+                        operation,
+                        &node.ty,
+                        node.table_schema.as_deref(),
+                        None
+                    ),
+                    Some(
+                        CollectionReference::OrderedTraversal(_)
+                            | CollectionReference::NominalStructure(_)
+                    )
+                )
+        }
         ExprKind::Reference(Target::Builtin(op)) if op.action_combinator() => {
             ContextSite::admit_reference(source, origin).is_some()
         }

@@ -594,6 +594,34 @@ fn vm_only_qualification_owns_imported_tree_traversal() {
 }
 
 #[test]
+fn vm_only_qualification_owns_imported_ordered_carriers() {
+    use crate::support::ordered_traversal::{
+        write_modules, ACTION_CALLS, NOMINAL_CALLS, STRICT_CALLS,
+    };
+
+    for case in [STRICT_CALLS, ACTION_CALLS, NOMINAL_CALLS] {
+        let directory = TempDir::with_script("vm-only-ordered-carrier", "main.flx", case.source);
+        write_modules(|file, source| {
+            directory.write(file, source);
+        });
+        for generic in [false, true] {
+            let mut command = flux();
+            configure_execution(&mut command, generic, &[]);
+            let output = command
+                .current_dir(directory.path())
+                .args(["--backend", "vm", "main.flx"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+            assert_eq!(output.stdout, case.stdout.as_bytes());
+        }
+    }
+}
+
+#[test]
 fn vm_only_qualification_missing_owner_fails_before_authored_effects() {
     let directory = TempDir::with_script("vm-only-unowned", "unowned.flx", UNOWNED);
     for backend in [None, Some("vm"), Some("hir")] {

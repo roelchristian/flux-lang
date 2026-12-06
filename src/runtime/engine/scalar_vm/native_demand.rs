@@ -8,6 +8,7 @@ use super::{
 };
 use crate::hir_eval::{
     relational::query::demand::Pending as PendingQuery, resources, streams::OriginalCollectLayout,
+    value::OrderedCarrier,
 };
 use std::borrow::Cow;
 
@@ -91,6 +92,8 @@ pub(super) enum NativeFamily {
     Traversal,
     NominalStructure,
     StructuralFold,
+    OrderedCarrier,
+    OrderedTraversal,
     Numerical,
     Spectral,
     Map,
@@ -130,6 +133,8 @@ impl NativeFamily {
             Self::Traversal => Event::VmTraversalCallbackEnter,
             Self::NominalStructure => Event::VmNominalStructureEnter,
             Self::StructuralFold => Event::VmStructuralFoldEnter,
+            Self::OrderedCarrier => Event::VmOrderedCarrierEnter,
+            Self::OrderedTraversal => Event::VmTraversalCallbackEnter,
             Self::Numerical => Event::VmNumericalCallbackEnter,
             Self::Spectral => Event::VmSpectralCallbackEnter,
             Self::Map => Event::VmMapCallbackEnter,
@@ -168,6 +173,8 @@ impl NativeFamily {
             Self::Traversal => Event::VmTraversalCallbackReturn,
             Self::NominalStructure => Event::VmNominalStructureReturn,
             Self::StructuralFold => Event::VmStructuralFoldReturn,
+            Self::OrderedCarrier => Event::VmOrderedCarrierReturn,
+            Self::OrderedTraversal => Event::VmTraversalCallbackReturn,
             Self::Numerical => Event::VmNumericalCallbackReturn,
             Self::Spectral => Event::VmSpectralCallbackReturn,
             Self::Map => Event::VmMapCallbackReturn,
@@ -207,6 +214,8 @@ impl NativeFamily {
             Self::Traversal => Event::VmTraversalPublication,
             Self::NominalStructure => Event::VmNominalStructurePublication,
             Self::StructuralFold => Event::VmStructuralFoldPublication,
+            Self::OrderedCarrier => Event::VmOrderedCarrierPublication,
+            Self::OrderedTraversal => Event::VmOrderedRecordPublication,
             Self::Numerical => Event::VmNumericalPublication,
             Self::Spectral => Event::VmSpectralPublication,
             Self::Map => Event::VmMapPublication,
@@ -252,6 +261,8 @@ pub(super) enum NativePending {
     Traversal(TraversalPending),
     NominalStructure(Option<resources::MemoryReservation>),
     StructuralFold(Box<super::structural_fold_demand::FoldPending>),
+    OrderedCarrier(std::rc::Rc<OrderedCarrier>, Span),
+    OrderedRecord(Box<super::ordered_traversal::OrderedRecordPending>),
     Numerical(super::numerical_demand::SolverPending),
     Bootstrap(super::numerical_demand::BootstrapPending),
     ContextTraversal(super::traversal_demand::ContextTraversalPending),
@@ -287,7 +298,12 @@ pub(super) enum NativePending {
 }
 
 impl NativePending {
-    fn accept(self, machine: &Machine<'_>, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+    pub(super) fn accept(
+        self,
+        machine: &Machine<'_>,
+        eval: &mut Eval<'_>,
+        value: V,
+    ) -> R<NativeStep> {
         match self {
             Self::Tuple(pending) => pending.next(value),
             Self::Stream(pending) => pending.accept(eval, value),
@@ -302,6 +318,11 @@ impl NativePending {
             Self::Traversal(pending) => pending.accept(eval, value),
             Self::NominalStructure(_argument_storage) => Ok(NativeStep::Done(value)),
             Self::StructuralFold(pending) => pending.accept(eval, value),
+            Self::OrderedCarrier(_adapter, span) => {
+                crate::hir_eval::value::projection_at("value", Some(0), value, span)
+                    .map(NativeStep::Done)
+            }
+            Self::OrderedRecord(pending) => pending.accept(machine, eval, value),
             Self::Numerical(pending) => pending.accept(eval, value),
             Self::Bootstrap(pending) => pending.accept(eval, value),
             Self::ContextTraversal(pending) => pending.accept(eval, value),
@@ -607,6 +628,8 @@ impl NativeReturn {
             NativeFamily::Traversal => "sequence_traversal",
             NativeFamily::NominalStructure => "nominal_structure",
             NativeFamily::StructuralFold => "structural_fold",
+            NativeFamily::OrderedCarrier => "ordered_carrier",
+            NativeFamily::OrderedTraversal => "ordered_traversal",
             NativeFamily::Spectral => "spectral_operator",
             NativeFamily::Map => "sequence_map",
             NativeFamily::Sort => "collection_sort",
@@ -725,6 +748,17 @@ impl Machine<'_> {
         signature: &Type,
         span: Span,
     ) -> R<Option<FunctionId>> {
+        if let Some((_, adapter)) =
+            super::ordered_traversal::checked_adapter(eval.p, value, signature, span)?
+        {
+            self.checked_native_callable(
+                eval,
+                &adapter.callback,
+                &super::ordered_traversal::adapter_signature(adapter),
+                span,
+            )?;
+            return Ok(None);
+        }
         if matches!(value, V::Fun(fun) if matches!(fun.code, Function::User { .. })) {
             let (target, _) = captura::checked_user_callable(
                 self.image,
@@ -1031,6 +1065,31 @@ impl Machine<'_> {
                         } => {
                             let signature =
                                 Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
+                            if matches!(&callback, V::Fun(fun) if matches!(fun.code, Function::OrderedCarrier(_)))
+                            {
+                                step = super::ordered_traversal::prepare_adapter(
+                                    eval,
+                                    (&callback, argument),
+                                    &signature,
+                                    span,
+                                )?;
+                                let frame_free =
+                                    Eval::application_frame_free(&callback, 1, Some(&output));
+                                drive.push_parent(
+                                    DemandParent::Native(NativeCallbackReturn {
+                                        family: drive.family,
+                                        span: drive.span,
+                                        token,
+                                        mark,
+                                        frame_free,
+                                    }),
+                                    span,
+                                )?;
+                                eval.record(drive.family.entered());
+                                drive.family = NativeFamily::OrderedCarrier;
+                                drive.span = span;
+                                continue;
+                            }
                             if captura::is_saturated_action_map(&callback) {
                                 let source = self.image.code.code
                                     [drive.destination.resume.0 as usize]

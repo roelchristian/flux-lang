@@ -51,6 +51,27 @@ fn carrier_payload<'a>(ty: &'a Type, owner: &NominalId) -> Option<&'a Type> {
     (actual == owner).then_some(item)
 }
 
+pub(in crate::compiler::hir) fn native_shape(
+    op: CoreOp,
+    owner: &NominalId,
+    inputs: &[&Type],
+    output: &Type,
+) -> Option<TraversalShape> {
+    let shape =
+        TraversalShape::of(inputs.last()?).filter(|shape| *shape != TraversalShape::Dense)?;
+    let form = ContextForm::alias(op).filter(|form| form.collects())?;
+    contextual_equations(
+        form,
+        inputs,
+        output,
+        carrier_payload(output, owner)?,
+        |ty| carrier_payload(ty, owner),
+        |_| Some(shape),
+        false,
+    )?
+    .then_some(shape)
+}
+
 pub(super) fn signature(
     capabilities: &CheckedCapabilities<'_>,
     op: CoreOp,
@@ -78,20 +99,10 @@ pub(super) fn signature(
             }),
         _ => None,
     };
-    let output_payload = carrier_payload(output, owner).ok_or_else(bad)?;
+    carrier_payload(output, owner).ok_or_else(bad)?;
     carrier_payload(input_effect.ok_or_else(bad)?, owner).ok_or_else(bad)?;
     if !nominal_structures::signature(capabilities, op, None, inputs, output, at)?
-        && contextual_equations(
-            ContextForm::alias(op)
-                .filter(|form| form.collects())
-                .ok_or_else(bad)?,
-            inputs,
-            output,
-            output_payload,
-            |ty| carrier_payload(ty, owner),
-            |ty| TraversalShape::of(ty).filter(|shape| *shape != TraversalShape::Dense),
-            false,
-        ) != Some(true)
+        && native_shape(op, owner, inputs, output).is_none()
     {
         return Err(bad());
     }

@@ -386,6 +386,7 @@ impl Machine<'_> {
                 let (V::Fun(fun), Type::Fun(input, output)) = (callable, signature) else {
                     return Err(invalid());
                 };
+                let origin = fun.context_origin;
                 eval.record(Event::VmIndirectCall);
                 if fun.bound.is_none() {
                     eval.begin_native_application(&fun, tail_target, span)?;
@@ -420,6 +421,20 @@ impl Machine<'_> {
                                 None,
                                 span,
                             ),
+                        (CollectionReference::OrderedTraversal(operation), source) => {
+                            let step = super::ordered_traversal::prepare(
+                                eval,
+                                (operation, origin),
+                                (
+                                    CallArgs::unary(source),
+                                    CallArgs::unary(input.as_ref().clone()),
+                                ),
+                                output,
+                                None,
+                                span,
+                            )?;
+                            Ok((NativeFamily::OrderedTraversal, step))
+                        }
                         _ => Err(invalid()),
                     };
                 }
@@ -454,6 +469,17 @@ impl Machine<'_> {
                             span,
                         )?;
                         Ok((NativeFamily::StructuralFold, step))
+                    }
+                    CollectionReference::OrderedTraversal(operation) => {
+                        let step = super::ordered_traversal::prepare(
+                            eval,
+                            (operation, origin),
+                            (CallArgs::Owned(values), CallArgs::Owned(types)),
+                            output,
+                            Some(_memory),
+                            span,
+                        )?;
+                        Ok((NativeFamily::OrderedTraversal, step))
                     }
                     CollectionReference::Spectral => {
                         let step = super::spectral_demand::prepare_spectral(
@@ -1336,6 +1362,29 @@ impl Machine<'_> {
                         let value = Eval::specialize_result(callable, signature);
                         (dest, value, Event::VmNamedReification)
                     }
+                    ContextualMethod::Ordered(owner)
+                        if crate::hir::executable::OrderedTraversalSite::reference_owner(
+                            operation, &signature,
+                        ) == Some(&owner)
+                            && matches!(
+                                CollectionReference::admit(
+                                    eval.p, operation, &signature, None, None
+                                ),
+                                Some(
+                                    CollectionReference::OrderedTraversal(_)
+                                        | CollectionReference::NominalStructure(_)
+                                )
+                            ) =>
+                    {
+                        return self.put(
+                            dest,
+                            crate::hir_eval::value::function_with_context(
+                                Function::Core(operation, signature, None),
+                                Some(source),
+                            ),
+                            span,
+                        );
+                    }
                     ContextualMethod::Native(operation)
                         if eager_map_reference(operation, &signature)
                             || operation == CoreOp::ActionMap
@@ -1382,7 +1431,7 @@ impl Machine<'_> {
             Capture::Native { dest } => {
                 let node = eval.p.node(source);
                 let code = match &node.kind {
-                    ExprKind::Reference(Target::Builtin(op)) => {
+                    ExprKind::Reference(Target::Builtin(op) | Target::OrderedContext(op, _)) => {
                         let signature = eval.type_at(&node.ty, env);
                         let schema = if node.table_schema.is_some()
                             && node.ty != signature
@@ -1414,8 +1463,12 @@ impl Machine<'_> {
                     }
                 };
                 let context_origin =
-                    crate::hir::executable::ContextSite::admit_reference(eval.p, source)
-                        .map(|site| site.origin);
+                    if matches!(node.kind, ExprKind::Reference(Target::OrderedContext(..))) {
+                        Some(source)
+                    } else {
+                        crate::hir::executable::ContextSite::admit_reference(eval.p, source)
+                            .map(|site| site.origin)
+                    };
                 return self.put(
                     dest,
                     crate::hir_eval::value::function_with_context(code, context_origin),
