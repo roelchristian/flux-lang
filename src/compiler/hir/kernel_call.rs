@@ -1224,10 +1224,13 @@ impl NativeKernelSite {
         let operation = call.operation();
         let input = &ir.program().node(*operand).ty;
         let element = input.array_element()?;
+        // Reading extents does not depend on an inherited element instance.
         if !(matches!(element, Type::Prim(_))
             || complete
                 && super::executable::value_transport_type(element)
-                && (template || element.find_map(Type::variable_id).is_none()))
+                && (template
+                    || operation == CoreOp::ArrayShape
+                    || element.find_map(Type::variable_id).is_none()))
         {
             return None;
         }

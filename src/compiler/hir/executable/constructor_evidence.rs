@@ -44,8 +44,8 @@ impl ConstructorEvidence {
 pub(super) fn heads(ty: &Type) -> Vec<u32> {
     let mut heads = BTreeSet::new();
     ty.visit(|part| {
-        if let Type::ApplyCtor(head, _) = part {
-            heads.insert(*head);
+        if let Some(head) = part.constructor_variable_id() {
+            heads.insert(head);
         }
     });
     heads.into_iter().collect()
@@ -183,11 +183,7 @@ pub(super) fn carrier_template(ty: &Type) -> bool {
     if heads.is_empty()
         || ty
             .find_map(|part| {
-                matches!(
-                    part,
-                    Type::Constructor(_) | Type::Record(crate::types::Row { tail: Some(_), .. })
-                )
-                .then_some(())
+                matches!(part, Type::Record(crate::types::Row { tail: Some(_), .. })).then_some(())
             })
             .is_some()
     {
@@ -209,6 +205,44 @@ pub(super) fn carrier_template(ty: &Type) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nominal_constructor_slot_and_applied_payload_share_one_witness() {
+        let syntax = crate::parser::parse(
+            "box[~m/1, ~a] ::\n    value : ~m[~a]\nwrap(x:~m[~a]):box[~m, ~a] := box { value := x }\nsaved := wrap [1z]",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let source = prepared.hir();
+        let definition = source
+            .groups
+            .iter()
+            .flatten()
+            .find(|definition| !definition.formals.is_empty())
+            .unwrap();
+        let mut instance = source
+            .arena
+            .iter()
+            .find(|node| {
+                matches!(node.kind, ExprKind::Call(Target::Symbol(symbol), _)
+                if symbol == definition.symbol)
+            })
+            .and_then(|node| node.callee_type.clone())
+            .unwrap();
+        let matches =
+            |instance: &Type| signature_instance_in(Some(source), &definition.scheme.ty, instance);
+        assert!(matches(&instance));
+        let Type::Fun(_, output) = &mut instance else {
+            panic!("checked arrow");
+        };
+        assert!(vm_whole_type(output, true));
+        let Type::Applied(_, arguments) = output.as_mut() else {
+            panic!("checked nominal wrapper");
+        };
+        assert!(!vm_whole_type(&arguments[0], true));
+        arguments[0] = Type::Constructor(Box::new(ConstructorHead::Optional));
+        assert!(!matches(&instance));
+    }
 
     #[test]
     fn constructor_map_distinguishes_equal_numeric_heads_in_independent_lexical_binders() {

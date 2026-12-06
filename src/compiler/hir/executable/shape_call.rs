@@ -1,4 +1,4 @@
-//! Source-owned descriptors for the closed direct shape-contract cohort.
+//! Source-owned descriptors for checked shape contracts.
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -9,15 +9,24 @@ pub(crate) struct ShapeSite {
     pub(crate) returns_shape: bool,
 }
 
-pub(super) fn shaped_declaration(source: &HirProgram, owner: Origin) -> Option<&Definition> {
+pub(super) fn shaped_declaration(
+    source: &HirProgram,
+    owner: Origin,
+    typed: bool,
+) -> Option<&Definition> {
     if !matches!(owner, Origin::Named { .. }) {
         return None;
     }
     let def = owner.definition(source)?;
     source.shape_contracts(def.symbol)?;
+    if !def.scheme.row_lacks.is_empty() {
+        return None;
+    }
+    if typed {
+        return (!def.formals.is_empty() && value_transport_type(&def.scheme.ty)).then_some(def);
+    }
     if !def.scheme.vars.is_empty()
         || !def.scheme.constraints.is_empty()
-        || !def.scheme.row_lacks.is_empty()
         || !matches!(
             crate::hir::EvidencePlan::checked(&def.scheme.ty, def.formals.len()),
             crate::hir::EvidencePlan::Closed
@@ -51,8 +60,9 @@ impl ShapeSite {
         origin: ExprId,
         owner: Origin,
         target: FunctionId,
+        typed: bool,
     ) -> Option<Self> {
-        let def = shaped_declaration(source, owner)?;
+        let def = shaped_declaration(source, owner, typed)?;
         let node = source.node(origin);
         let ExprKind::Call(Target::Symbol(symbol), args) = &node.kind else {
             return None;

@@ -139,7 +139,8 @@ impl MapSite {
         {
             return None;
         }
-        signature_instance(
+        signature_instance_in(
+            Some(source),
             &definition.scheme.ty,
             &method_signature([callback, collection].into_iter(), &node.ty),
         )
@@ -357,7 +358,7 @@ fn authored_method_declaration(
         && declaration.definition(source).is_some_and(|definition| {
             definition.symbol == method
                 && definition.formals.len() == role.arity()
-                && signature_instance(&definition.scheme.ty, signature)
+                && signature_instance_in(Some(source), &definition.scheme.ty, signature)
         })
 }
 

@@ -884,12 +884,8 @@ fn generic_value_template(ty: &Type) -> bool {
     if !crate::types::admissible_owned_type(ty)
         || ty
             .find_map(|part| {
-                matches!(
-                    part,
-                    Type::ApplyCtor(..)
-                        | Type::Constructor(_)
-                        | Type::Record(crate::types::Row { tail: Some(_), .. })
-                )
+                (part.constructor_variable_id().is_some()
+                    || matches!(part, Type::Record(crate::types::Row { tail: Some(_), .. })))
                 .then_some(())
             })
             .is_some()
@@ -927,6 +923,7 @@ fn generic_value_template(ty: &Type) -> bool {
 
 /// Prove one checked signature is an instantiation, including repeated
 /// variables. This never derives types from runtime value tags.
+#[cfg(test)]
 pub(crate) fn signature_instance(pattern: &Type, actual: &Type) -> bool {
     signature_instance_in(None, pattern, actual)
 }
@@ -936,56 +933,50 @@ pub(crate) fn signature_instance_in(
     pattern: &Type,
     actual: &Type,
 ) -> bool {
+    use crate::types::{ConstructorHead as H, ConstructorHeadRef as R};
+    use std::collections::BTreeMap;
+
     fn fit<'a>(
         source: Option<&HirProgram>,
         pattern: &Type,
         actual: &'a Type,
-        bindings: &mut std::collections::BTreeMap<u32, &'a Type>,
-        heads: &mut std::collections::BTreeMap<u32, crate::types::ConstructorHead>,
-        rows: &mut std::collections::BTreeMap<u32, crate::types::Row>,
+        bindings: &mut BTreeMap<u32, &'a Type>,
+        heads: &mut BTreeMap<u32, R<'a>>,
+        rows: &mut BTreeMap<u32, crate::types::Row>,
     ) -> bool {
+        let head_matches = |heads: &mut BTreeMap<u32, R<'a>>, id, head| {
+            super::validate::same_head(*heads.entry(id).or_insert(head), head)
+        };
         match (pattern, actual) {
             (Type::ApplyCtor(id, item), actual) => {
-                use crate::types::{ConstructorHead as H, ConstructorHeadRef as R};
                 let Some((head, payload)) = actual.constructor_parts(|owner| {
                     source?.nominal_payload_positions.get(owner).copied()
                 }) else {
                     return false;
                 };
-                let head = match head {
-                    R::Var(id) => H::Var(id),
-                    R::Optional => H::Optional,
-                    R::Seq => H::Seq,
-                    R::Action => H::Action,
-                    R::Result(error) => H::Result(Box::new(error.clone())),
-                    R::ActOpt => H::ActOpt,
-                    R::ActRes(error) => H::ActRes(Box::new(error.clone())),
-                    // The checked caller supplies the representation. Lexical
-                    // constructor evidence separately governs method selection.
-                    R::Named(_) | R::NamedFixed(..) if source.is_some() => head.owned(),
-                    _ => return false,
-                };
-                let consistent = match heads.get(id) {
-                    Some(H::Result(previous)) => {
-                        matches!(&head, H::Result(error) if equivalent_type(previous, error))
-                    }
-                    Some(H::ActRes(previous)) => {
-                        matches!(&head, H::ActRes(error) if equivalent_type(previous, error))
-                    }
-                    Some(H::NamedFixed(previous)) => matches!(&head, H::NamedFixed(current)
-                        if previous.owner == current.owner
-                            && previous.position == current.position
-                            && previous.fixed.len() == current.fixed.len()
-                            && previous.fixed.iter().zip(&current.fixed)
-                                .all(|(a, b)| equivalent_type(a, b))),
-                    Some(previous) => previous == &head,
-                    None => {
-                        heads.insert(*id, head);
-                        true
-                    }
-                };
-                consistent && fit(source, item, payload, bindings, heads, rows)
+                (source.is_some() || !matches!(head, R::Named(_) | R::NamedFixed(..)))
+                    && head_matches(heads, *id, head)
+                    && fit(source, item, payload, bindings, heads, rows)
             }
+            (Type::Constructor(a), Type::Constructor(b)) if source.is_some() => {
+                match (a.as_ref(), b.as_ref()) {
+                    (H::Var(id), actual) => head_matches(heads, *id, actual.borrowed()),
+                    (H::Result(a), H::Result(b)) | (H::ActRes(a), H::ActRes(b)) => {
+                        fit(source, a, b, bindings, heads, rows)
+                    }
+                    (H::NamedFixed(a), H::NamedFixed(b)) => {
+                        a.owner == b.owner
+                            && a.position == b.position
+                            && a.fixed.len() == b.fixed.len()
+                            && a.fixed
+                                .iter()
+                                .zip(&b.fixed)
+                                .all(|(a, b)| fit(source, a, b, bindings, heads, rows))
+                    }
+                    _ => a == b,
+                }
+            }
+            (Type::Var(_), Type::Constructor(_)) => false,
             (Type::Var(id), actual) => match bindings.get(id) {
                 Some(previous) => equivalent_type(previous, actual),
                 None => {
@@ -1090,6 +1081,9 @@ pub(crate) fn equivalent_type(a: &Type, b: &Type) -> bool {
         (Type::Applied(a, xs), Type::Applied(b, ys)) => {
             a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(a, b)| equivalent_type(a, b))
         }
+        (Type::Constructor(a), Type::Constructor(b)) => {
+            super::validate::same_head(a.borrowed(), b.borrowed())
+        }
         (Type::Record(a), Type::Record(b)) => equivalent_row(a, b),
         _ => false,
     }
@@ -1185,11 +1179,21 @@ fn structural_value_type(ty: &Type, actions: bool) -> bool {
 }
 
 fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool) -> bool {
+    fn argument(ty: &Type, actions: bool, open_rows: bool) -> bool {
+        if let Type::Constructor(head) = ty {
+            return !matches!(head.as_ref(), crate::types::ConstructorHead::Var(_))
+                && head
+                    .fixed_arguments()
+                    .iter()
+                    .all(|ty| argument(ty, actions, open_rows));
+        }
+        visit(ty, actions, open_rows)
+    }
+
     fn visit(ty: &Type, actions: bool, open_rows: bool) -> bool {
         match ty {
-            Type::Tuple(items) | Type::Applied(_, items) => {
-                items.iter().all(|item| visit(item, actions, open_rows))
-            }
+            Type::Tuple(items) => items.iter().all(|item| visit(item, actions, open_rows)),
+            Type::Applied(_, items) => items.iter().all(|item| argument(item, actions, open_rows)),
             Type::Record(row) if (row.tail.is_none() || open_rows) => row
                 .fields
                 .iter()

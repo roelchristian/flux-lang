@@ -85,12 +85,7 @@ impl StartupClaim {
 /// Closed, bounded register types for startup. Transporting an inert plan does
 /// not authorize demand: every consuming operation retains its own proof.
 pub(super) fn value_type(ty: &Type) -> bool {
-    vm_whole_type(ty, true)
-        && ty
-            .find_map(|t| {
-                matches!(t, Type::Var(_) | Type::ApplyCtor(..) | Type::Constructor(_)).then_some(())
-            })
-            .is_none()
+    vm_whole_type(ty, true) && ty.find_map(Type::variable_id).is_none()
 }
 
 /// Startup may publish a generalized syntactic value. Ordinary expression

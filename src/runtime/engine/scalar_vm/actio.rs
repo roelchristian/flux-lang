@@ -1,5 +1,6 @@
 //! The action segment of Reditus' one logical ordered return stack.
 use super::*;
+use crate::hir_eval::value::ActionFlavor;
 
 pub(super) type PendingForce = (usize, Option<BlockReturn>);
 
@@ -119,8 +120,25 @@ impl Machine<'_> {
         closed_target: Option<FunctionId>,
         span: Span,
     ) -> R<()> {
-        let V::Action(hold) = self.take(action, span)? else {
-            return Err(invariant(span, "verified force operand is not an action"));
+        let invalid = || invariant(span, "verified force operand is not an action");
+        let hold = match self.take(action, span)? {
+            V::Action(hold) => hold,
+            V::ComposedAction(flavor, hold) if closed_target.is_none() => {
+                let origin = self.image.code.code[at.0 as usize].source;
+                let ExprKind::Call(_, operands) = &eval.p.node(origin).kind else {
+                    return Err(invalid());
+                };
+                let [operand] = operands.as_slice() else {
+                    return Err(invalid());
+                };
+                let ty = &eval.p.node(*operand).ty;
+                match flavor {
+                    ActionFlavor::Result if ty.actres_parts().is_some() => hold,
+                    ActionFlavor::Optional if ty.actopt_item().is_some() => hold,
+                    _ => return Err(invalid()),
+                }
+            }
+            _ => return Err(invalid()),
         };
         // Match the checked core Execute charge before the force pre-check.
         eval.tick(span)?;

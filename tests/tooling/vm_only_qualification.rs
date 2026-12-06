@@ -750,6 +750,18 @@ fn vm_only_qualification_owns_nominal_data_transport() {
     ]);
 }
 
+#[test]
+fn vm_only_qualification_owns_transformers_and_checked_batches() {
+    assert_owned_examples(&[
+        "examples/io/composed-actions.flx",
+        "examples/modules/algebra/checked-batch-demo.flx",
+        "examples/modules/effects/composition-demo.flx",
+        "examples/modules/effects/nominal-environments.flx",
+        "examples/modules/effects/nominal-transformers.flx",
+        "examples/modules/effects/parser-demo.flx",
+    ]);
+}
+
 fn assert_owned_examples(entries: &[&str]) {
     let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let examples: Vec<serde_json::Value> =

@@ -881,7 +881,7 @@ impl<'a> Lower<'a> {
                     return None;
                 };
                 if !matches!(self.active_owner, Some((Origin::ActionBody { .. }, _, _)))
-                    || !action_force_type(self.source, id, *operand)
+                    || !action_force_type(self.source, id, *operand, self.strict_action_claims)
                 {
                     return None;
                 }
@@ -1746,7 +1746,15 @@ impl<'a> Lower<'a> {
                         let shape = self
                             .image
                             .islands
-                            .then(|| ShapeSite::admit(self.source, id, decl.origin, target))
+                            .then(|| {
+                                ShapeSite::admit(
+                                    self.source,
+                                    id,
+                                    decl.origin,
+                                    target,
+                                    self.strict_action_claims || self.image.complete_callables,
+                                )
+                            })
                             .flatten();
                         if args.len() > decl.formals.len()
                             || args.is_empty()
@@ -2287,7 +2295,12 @@ impl<'a> Lower<'a> {
             return;
         };
         if descriptor.shape_contract.is_some()
-            && shape_call::shaped_declaration(self.source, origin).is_none()
+            && shape_call::shaped_declaration(
+                self.source,
+                origin,
+                self.strict_action_claims || self.image.complete_callables,
+            )
+            .is_none()
             || self.decls.len() >= MAX_NODES
         {
             return;

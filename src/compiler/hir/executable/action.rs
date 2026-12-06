@@ -72,8 +72,9 @@ pub(crate) fn finalization_body(source: &HirProgram, scope: ExprId) -> bool {
         let ExprKind::Load(binding) = operand.kind else {
             return None;
         };
-        (definition.formals.is_empty() && action_force_type(source, definition.body, operand_id))
-            .then_some((binding, &node.ty))
+        (definition.formals.is_empty()
+            && action_force_type(source, definition.body, operand_id, false))
+        .then_some((binding, &node.ty))
     };
     let (
         Some((first, Type::Result(primary_value, _))),
@@ -729,9 +730,22 @@ pub(super) fn action_force_ownership(
 }
 
 /// The lexical owner is checked separately by the instruction walk.
-pub(super) fn action_force_type(source: &HirProgram, id: ExprId, operand: ExprId) -> bool {
+pub(super) fn action_force_type(
+    source: &HirProgram,
+    id: ExprId,
+    operand: ExprId,
+    composed: bool,
+) -> bool {
     let node = source.node(id);
-    matches!(&source.node(operand).ty, Type::Action(item) if **item == node.ty)
+    let exact_payload = match (&source.node(operand).ty, &node.ty) {
+        (Type::Action(item), output) => item.as_ref() == output,
+        (input, Type::Result(item, error)) if composed => {
+            input.actres_parts() == Some((error.as_ref(), item.as_ref()))
+        }
+        (input, Type::Optional(item)) if composed => input.actopt_item() == Some(item.as_ref()),
+        _ => false,
+    };
+    exact_payload
         && node.lift_mode.is_none()
         && matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "!")
 }
@@ -747,6 +761,33 @@ mod tests {
 
     const SOURCE: &str =
         include_str!("../../../../tests/fixtures/effects/control/local-factory-force.flx");
+
+    #[test]
+    fn composed_force_requires_its_exact_optional_or_result_payload() {
+        let source = include_str!("../../../../examples/io/composed-actions.flx");
+        let syntax = parse(source).unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        let program = prepared.hir();
+        let mut checked = 0;
+        for (index, node) in program.arena.iter().enumerate() {
+            let ExprKind::Call(Target::Builtin(CoreOp::Execute), operands) = &node.kind else {
+                continue;
+            };
+            let operand = operands[0];
+            let ty = &program.node(operand).ty;
+            if ty.actres_parts().is_none() && ty.actopt_item().is_none() {
+                continue;
+            }
+            let id = ExprId(index);
+            assert!(action_force_type(program, id, operand, true));
+            assert!(!action_force_type(program, id, operand, false));
+            let mut forged = program.clone();
+            forged.arena[index].ty = Type::Prim(Prim::Unit);
+            assert!(!action_force_type(&forged, id, operand, true));
+            checked += 1;
+        }
+        assert_eq!(checked, 2);
+    }
 
     #[test]
     fn generic_force_metadata_requires_complete_action_coverage_and_exact_dynamic_claim() {
