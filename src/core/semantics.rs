@@ -251,6 +251,7 @@ fn callback_free(op: CoreOp) -> bool {
             | Equal
             | NotEqual
             | EqualWhole
+            | Distinct
             | Lt
             | Le
             | Gt

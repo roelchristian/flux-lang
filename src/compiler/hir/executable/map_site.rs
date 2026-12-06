@@ -465,6 +465,31 @@ pub(super) fn leaf_reference(
         ExprKind::Reference(Target::Builtin(op)) if op.action_combinator() => {
             ContextSite::admit_reference(source, origin).is_some()
         }
+        ExprKind::Reference(Target::Builtin(CoreOp::Distinct)) => {
+            complete_demand
+                && node.table_schema.is_none()
+                && (NativeCallableContract::admit_reference(
+                    Some(source),
+                    CoreOp::Distinct,
+                    &node.ty,
+                    None,
+                    false,
+                )
+                .is_some()
+                    || lexical.is_some_and(|scope| {
+                        NativeCallableContract::sequence_distinct_item(&node.ty).is_some_and(
+                            |item| {
+                                item.find_map(Type::variable_id).is_some()
+                                    && scalar_evidence::structural_class_in(
+                                        crate::types::Class::Eq,
+                                        item,
+                                        None,
+                                        Some(scope),
+                                    )
+                            },
+                        )
+                    }))
+        }
         ExprKind::Reference(Target::Builtin(op)) => {
             if !complete_demand
                 && matches!(

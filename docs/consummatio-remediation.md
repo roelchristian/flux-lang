@@ -383,6 +383,12 @@ fields were authored in different orders. Keyed distinct uses the same
 ordered grouping cursor as HIR, suspends while the VM evaluates each
 key, keeps the first original row, and publishes only after completion. Generic keyed callables retain lexical Hash evidence from their checked input type. The verifier rechecks Hash at authored references and direct calls.
 
+Strict VM images also own first-class sequence distinct. A generic
+reference requires lexical Eq evidence for its element type. Invocation
+rechecks the closed sequence signature and equality capability before
+using the existing stable distinct kernel. This covers eager startup,
+ordinary invocation and use as a Map callback.
+
 Verified table assembly also owns column-record construction with
 optional or structural cells, disjoint named extension, and collection
 concatenation. The site verifies each column-to-field type and the
