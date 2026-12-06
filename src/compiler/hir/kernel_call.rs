@@ -935,13 +935,6 @@ impl NativeKernelSite {
             return None;
         }
         let ty = |id| &ir.program().node(id).ty;
-        let optional_items = |source, result| match ty(source) {
-            Type::Seq(item) => match item.as_ref() {
-                Type::Optional(payload) => equivalent_type(payload, result),
-                _ => false,
-            },
-            _ => false,
-        };
         let operation = call.operation();
         let valid = match (operation, call.operands(), call.result(), call.schema()) {
             (CoreOp::TableSchemaInfo, [table], Type::Seq(result), None) => {
@@ -958,11 +951,11 @@ impl NativeKernelSite {
                 tabular_transport::cross_join_signature(&[ty(*left), ty(*right)], result)
                     && ir.program().instance_schema(result).as_ref() == Some(layout)
             }
-            (CoreOp::Fill, [replacement, source], Type::Seq(result), None) => {
-                equivalent_type(ty(*replacement), result) && optional_items(*source, result)
+            (CoreOp::Fill, [replacement, source], result, None) => {
+                optional_sequence_signature(operation, &[ty(*replacement), ty(*source)], result)
             }
-            (CoreOp::PresentOnly, [source], Type::Seq(result), None) => {
-                optional_items(*source, result)
+            (CoreOp::PresentOnly, [source], result, None) => {
+                optional_sequence_signature(operation, &[ty(*source)], result)
             }
             _ => false,
         };
@@ -1035,6 +1028,15 @@ impl NativeKernelSite {
         output: &Type,
         template: bool,
     ) -> bool {
+        if matches!(operation, CoreOp::Fill | CoreOp::PresentOnly) {
+            return optional_sequence_signature(operation, inputs, output)
+                && std::iter::once(output)
+                    .chain(inputs.iter().copied())
+                    .all(|ty| {
+                        super::executable::value_transport_type(ty)
+                            && (template || ty.find_map(Type::variable_id).is_none())
+                    });
+        }
         if matches!(
             operation,
             CoreOp::CsvDecode | CoreOp::CsvEncode | CoreOp::JsonDecode | CoreOp::JsonEncode
@@ -1651,6 +1653,21 @@ fn indexed_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type
         }
         _ => false,
     }
+}
+
+fn optional_sequence_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {
+    use super::executable::equivalent_type;
+
+    let Type::Seq(item) = output else {
+        return false;
+    };
+    let source = match (operation, inputs) {
+        (CoreOp::Fill, [replacement, source]) if equivalent_type(replacement, item) => source,
+        (CoreOp::PresentOnly, [source]) => source,
+        _ => return false,
+    };
+    matches!(source, Type::Seq(entry) if matches!(entry.as_ref(),
+        Type::Optional(payload) if equivalent_type(payload, item)))
 }
 
 fn context_value_signature(operation: CoreOp, inputs: &[&Type], output: &Type) -> bool {

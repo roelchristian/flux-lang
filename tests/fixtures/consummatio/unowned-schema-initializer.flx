@@ -1,0 +1,2 @@
+<< df
+collection := # (@ &df.schema #[.{id := 1z, label := "a"}])

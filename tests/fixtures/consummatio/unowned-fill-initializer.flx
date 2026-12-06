@@ -1,2 +1,0 @@
-<< df
-collection := # (@ (@ &df.fill 2z) [?0 ?1 2z])

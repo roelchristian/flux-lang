@@ -160,7 +160,14 @@ impl NativeCallableContract {
                     && schema.is_none_or(|schema| expected.as_deref() == Some(schema))
             }
             Self::DeferredConstructor | Self::LiftedMath => schema.is_none(),
-            Self::Leaf if operation == CoreOp::Distinct => schema.is_none(),
+            Self::Leaf
+                if matches!(
+                    operation,
+                    CoreOp::Distinct | CoreOp::Fill | CoreOp::PresentOnly
+                ) =>
+            {
+                schema.is_none()
+            }
             Self::Leaf if matches!(operation, CoreOp::TableDistinct | CoreOp::TableUnion) => {
                 schema.is_some() && layout().as_deref() == schema
             }

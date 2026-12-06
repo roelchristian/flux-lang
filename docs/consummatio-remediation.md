@@ -395,6 +395,11 @@ its schema from the checked callable instance before invocation. The
 existing table kernels preserve the input schema for distinct and the
 left schema for union, including empty results.
 
+First-class `df.fill` and `df.present` share the optional-sequence type
+check used for direct calls. Eager bindings can retain polymorphic
+references, which specialize at each use. Tuple application, a retained
+fill prefix, and Map callbacks use the original native kernels.
+
 Verified table assembly also owns column-record construction with
 optional or structural cells, disjoint named extension, and collection
 concatenation. The site verifies each column-to-field type and the

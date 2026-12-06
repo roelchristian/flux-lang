@@ -254,6 +254,8 @@ fn callback_free(op: CoreOp) -> bool {
             | Distinct
             | TableDistinct
             | TableUnion
+            | Fill
+            | PresentOnly
             | Lt
             | Le
             | Gt
