@@ -57,6 +57,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 0,
                 "array [0] []\narray [2] [2 10]\narray [3 2] [2 5 3 6 4 7]\narray [2] [12 24]\narray [2] [14 18]\n",
             ),
+            (
+                include_str!("../fixtures/consummatio/action-stream-fold-callback.flx"),
+                0,
+                "source\n6\n",
+            ),
+            (
+                include_str!("../fixtures/consummatio/action-sequence-map-callback.flx"),
+                0,
+                "source\n[2 5]\nsource\n[]\n",
+            ),
             (CLOSED, 42, ""),
             (SUSPENSION, 42, ""),
             (

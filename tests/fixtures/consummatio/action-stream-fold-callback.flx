@@ -1,0 +1,10 @@
+<< stream
+add(a:n,x:n):n := + a x
+source(count:n):!stream[n] := ! =>
+    printed := ! print "source"
+    stream.range 1n count
+make_action(f:stream[n] -> n): !stream[n] -> !n := @ &@: f
+!^ =>
+    fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+    plan := @ (make_action (@ (@ fold &add) 0n)) (source 3n)
+    ! print (! plan)
