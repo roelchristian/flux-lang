@@ -4298,6 +4298,29 @@ fn live_query_filters_preserve_absent_cells_layouts_and_callback_faults() {
 }
 
 #[test]
+fn whole_table_query_reshape_runs_on_verified_empty_sources() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/query-reshape-empty-inputs.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/query-reshape-empty-inputs.stdout"),
+    );
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/symbolic-query-reshape-fault.flx"),
+        b"before\n[(tag, s) (value, ~t0)]\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
+fn symbolic_query_profile_references_preserve_ordinary_and_exact_demands() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/symbolic-query-profile-reference.flx"),
+        include_bytes!(
+            "../../../../tests/fixtures/consummatio/symbolic-query-profile-reference.stdout"
+        ),
+    );
+}
+
+#[test]
 fn exact_empty_query_mappers_preserve_layout_and_live_callback_faults() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-query-mappers.flx"),

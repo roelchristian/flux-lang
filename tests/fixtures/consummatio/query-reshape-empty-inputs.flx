@@ -1,0 +1,26 @@
+<< df
+<< query
+empty(unit:()):#.{value:~t,tag:s} := #[]
+same(rows:#.{tag:s,value:~t}):#.{tag:s,value:~t} :=
+    =>
+        checked := // 8n 2n
+        rows
+fresh(rows:#.{tag:s,value:~t}):#.{name:s,cell:~t} :=
+    #: .{cell := [], name := []}
+fill(rows:#.{tag:s,value:~t}):#.{score:z,name:s} :=
+    #: .{name := ["first" "second"], score := [5z 7z]}
+initial := query.from (empty ())
+saved := query.reshape &same initial
+!^ =>
+    ! print "whole table"
+    echoed := query.run saved
+    ! print (df.schema echoed, # echoed)
+    ! print (df.schema (query.run (query.limit 1n (query.reshape &fresh initial))))
+    filled := query.reshape &fill (query.limit 0n initial)
+    none := query.run (query.limit 0n filled)
+    first := query.run (query.limit 1n filled)
+    all := query.run filled
+    ! print (df.schema none, # none)
+    ! print (df.schema first, first)
+    ! print all
+    ! print "after"

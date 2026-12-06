@@ -186,8 +186,8 @@ mod tests {
 empty(unit:()):#.{id:z,cell:~a} := #[]
 same(rows:#.{id:z,cell:~a}):#.{id:z,cell:~a} := rows
 fill(rows:#.{id:z,cell:~a}):#.{id:z} := #[.{id := 1z}]
-plan := query.from (empty ())
 !^ =>
+    plan := query.from (empty ())
     ! print (df.schema (query.run (query.reshape &same plan)))
     ! print (query.run (query.limit 1n (query.reshape &fill plan)))
 "#,

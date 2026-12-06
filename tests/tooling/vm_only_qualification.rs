@@ -511,6 +511,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/live-absent-query-filter.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/query-reshape-empty-inputs.flx"),
+                0,
+                include_str!("../fixtures/consummatio/query-reshape-empty-inputs.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-query-profile-reference.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-profile-reference.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.flx"),
                 0,
                 include_str!("../fixtures/consummatio/shared-query-mapper-routes.stdout"),

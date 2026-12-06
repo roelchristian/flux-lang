@@ -1,0 +1,13 @@
+<< df
+<< query
+empty(unit:()):#.{label:s,id:z,payload:~a} := #[]
+keep(row:.{payload:~a,id:z,label:s}):b := = (// 1z (.id row)) 1z
+pick(row:.{payload:~a,id:z,label:s}):.{text:s} := .{text := .label row}
+profile := &query.profile
+inspect(plan:query[~r]):n := .rows (@ profile plan)
+!^ =>
+    ! print "before"
+    ! print (inspect (query.from #[.{x := 1z} .{x := 2z}]))
+    info := @ profile (query.select (\row -> .{cell := .payload row, label := .label row}) (query.limit 2n (query.filter &keep (query.from (empty ())))))
+    ! print (.plan info, .rows info, .work info, df.schema (.table info))
+    ! print "after"
