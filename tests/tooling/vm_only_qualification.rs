@@ -441,6 +441,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/control-table-layouts.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/absent-table-rows.flx"),
+                0,
+                include_str!("../fixtures/consummatio/absent-table-rows.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/absent-table-columns.flx"),
+                0,
+                include_str!("../fixtures/consummatio/absent-table-columns.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/empty-table-materializers.flx"),
                 0,
                 include_str!("../fixtures/consummatio/empty-table-materializers.stdout"),
@@ -1143,6 +1153,22 @@ fn vm_only_qualification_preserves_selected_arm_faults() {
         include_str!("../fixtures/consummatio/control-layout-fault.flx"),
         b"before\n{label := second; id := 2}\nselected\n",
         "division by zero",
+    );
+}
+
+#[test]
+fn vm_only_qualification_preserves_absent_table_fault_order() {
+    assert_vm_only_fault(
+        "vm-only-absent-table-cell",
+        include_str!("../fixtures/consummatio/absent-table-cell-fault.flx"),
+        b"before\nseed\n([(mark, ?n) (payload, ?~t2)], [1 2], [?1 7 ?0], 2)\nselected\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-absent-table-query",
+        include_str!("../fixtures/consummatio/unowned-absent-table-query.flx"),
+        b"",
+        "VM backend cannot own",
     );
 }
 

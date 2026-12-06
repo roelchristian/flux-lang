@@ -553,6 +553,13 @@ aliases. A checked `query.from` over the empty table can be passed to
 `query.run`. The ordinary query cursor still charges for the source
 and the terminal, and returns the same empty table.
 
+Exact named and positional row constructors and `#:` can also retain
+an unresolved Optional payload type in a nonempty table. The verifier
+follows the authored `?0` cells through literal producers and immutable
+aliases. The VM checks the cells and layout before publishing the
+table. Schema, Describe, and Count preserve its type names, column order,
+row count, and missing-value statistics.
+
 Fallible success values, Match and Recover arms, and conditional joins
 can transfer checked records and tables with equivalent named fields
 in different orders. A nominal constructor can carry the same checked

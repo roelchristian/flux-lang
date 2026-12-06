@@ -1,0 +1,17 @@
+<< df
+seed(unit:()):!(n^ioerr) := !^ =>
+    ! print "seed"
+    7n
+make(value:n, divisor:n, fail:b):#.{mark:?n,payload:?~t} := #[
+    .{payload := ?0, mark := ?1 (? fail (// value divisor) value)}
+    .{mark := ?0, payload := ?0}
+]
+!^ =>
+    ! print "before"
+    actual := ^? ! (seed ())
+    held := make actual 0n 0b
+    observed := df.describe held
+    ! print (df.schema held, .missing observed, .mean observed, # held)
+    ! print "selected"
+    ! print (df.schema (make actual 0n 1b))
+    ! print "after"

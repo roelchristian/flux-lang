@@ -4157,6 +4157,27 @@ fn control_flow_preserves_skipped_and_selected_arm_faults() {
 }
 
 #[test]
+fn absent_table_cells_preserve_named_positional_and_packed_layouts() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/absent-table-rows.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/absent-table-rows.stdout"),
+    );
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/absent-table-columns.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/absent-table-columns.stdout"),
+    );
+}
+
+#[test]
+fn absent_table_cells_preserve_conditional_known_cell_faults() {
+    compare_instance_failure(
+        include_str!("../../../../tests/fixtures/consummatio/absent-table-cell-fault.flx"),
+        b"before\nseed\n([(mark, ?n) (payload, ?~t2)], [1 2], [?1 7 ?0], 2)\nselected\n",
+        "division by zero",
+    );
+}
+
+#[test]
 fn empty_table_materializers_preserve_named_and_positional_layouts() {
     compare_instances(
         include_str!("../../../../tests/fixtures/consummatio/empty-table-materializers.flx"),

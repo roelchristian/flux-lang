@@ -1,0 +1,12 @@
+<< df
+<< query
+make(unit:()):#.{id:z, value:?~t} := #[.{value := ?0, id := 2z} .{id := 3z, value := ?0}]
+saved := make ()
+forward := saved
+pred(row:.{id:z, value:?~t}):b := > (// 1n 0n) 0n
+!^ =>
+    ! print "before"
+    ! print (@ &df.schema saved, @ & # forward)
+    ! print "demand"
+    ! print (# (query.run (query.filter &pred (query.from forward))))
+    ! print "after"
