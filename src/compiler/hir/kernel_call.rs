@@ -658,8 +658,7 @@ impl NativeKernelSite {
                 let input = &ir.program().node(*input).ty;
                 let output = call.result();
                 (operation == CoreOp::Count
-                    && matches!(input, Type::Table(row)
-                        if matches!(row.as_ref(), Type::Record(row) if row.tail.is_some()))
+                    && matches!(input, Type::Table(row) if super::executable::has_residual_row(row))
                     && *output == Type::Prim(Prim::N)
                     && call.lift().is_none()
                     && call.source.callee_type.is_none()
@@ -2341,31 +2340,34 @@ paired(left:stream[~a], right:stream[~b]):stream[(~a,~b)] := stream.zip left rig
 
     #[test]
     fn residual_table_count_requires_witnessed_rows_and_a_natural_result() {
-        with_program("size(rows:#.{x:z, | ~r}):n := # rows\n", |ir| {
-            let owner = &ir.program().groups[0][0];
-            let origin = owner.body;
-            let variables = &owner.scheme.vars;
-            assert!(
-                NativeKernelSite::admit_collection_template(ir, origin, variables, None).is_none()
-            );
-            assert!(NativeKernelSite::admit_collection_template(
-                ir,
-                origin,
-                variables,
-                Some(owner),
-            )
-            .is_some());
+        for ty in ["#.{x:z, | ~r}", "#(.{x:z, | ~r}, (z, z))"] {
+            with_program(&format!("size(rows:{ty}):n := # rows\n"), |ir| {
+                let owner = &ir.program().groups[0][0];
+                let origin = owner.body;
+                let variables = &owner.scheme.vars;
+                assert!(
+                    NativeKernelSite::admit_collection_template(ir, origin, variables, None)
+                        .is_none()
+                );
+                assert!(NativeKernelSite::admit_collection_template(
+                    ir,
+                    origin,
+                    variables,
+                    Some(owner),
+                )
+                .is_some());
 
-            let mut forged = ir.program().clone();
-            forged.arena[origin.0].ty = Type::Prim(Prim::Z);
-            assert!(NativeKernelSite::admit_collection_template(
-                ExecutionIr::from_prepared(&forged),
-                origin,
-                variables,
-                Some(owner),
-            )
-            .is_none());
-        });
+                let mut forged = ir.program().clone();
+                forged.arena[origin.0].ty = Type::Prim(Prim::Z);
+                assert!(NativeKernelSite::admit_collection_template(
+                    ExecutionIr::from_prepared(&forged),
+                    origin,
+                    variables,
+                    Some(owner),
+                )
+                .is_none());
+            });
+        }
     }
 
     #[test]

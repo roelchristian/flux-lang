@@ -1264,11 +1264,13 @@ pub(super) fn structural_value_type_in(ty: &Type, actions: bool, open_rows: bool
     if !crate::types::admissible_owned_type(ty) {
         return false;
     }
-    let open_rows = open_rows
-        && ty
-            .find_map(|part| matches!(part, Type::Record(row) if row.tail.is_some()).then_some(()))
-            .is_some();
+    let open_rows = open_rows && has_residual_row(ty);
     visit(ty, actions, open_rows)
+}
+
+pub(super) fn has_residual_row(ty: &Type) -> bool {
+    ty.find_map(|part| matches!(part, Type::Record(row) if row.tail.is_some()).then_some(()))
+        .is_some()
 }
 
 fn structural_type(ty: &Type) -> bool {
