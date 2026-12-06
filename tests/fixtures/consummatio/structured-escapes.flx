@@ -1,0 +1,22 @@
+get(u: ()): { z: z } ^ s := ^ =>
+    #{ 1z : 11z, (^: "key") : 21z }
+read(u: ()): { z: z } ^ s := ^ =>
+    #{ 1z : 11z, 2z : (^: "value") }
+seq(u: ()): [z] ^ s := ^ =>
+    [1z (^: "sequence") 2z]
+rec(u: ()): .{ a: z, b: z } ^ s := ^ =>
+    .{ a := 1z, b := (^: "record") }
+
+log(message: s, value: ~a): !~a := ! =>
+    printed := ! print message
+    value
+
+!^ =>
+    ! print (get (), read (), seq (), rec ())
+    ! print (#{ 2z : 21z })
+    found: { z: z } ^ s := ^ =>
+        #{ (! (log "first-key" 1z)) : (! (log "first-value" 11z)),
+           (! (log "second-key" 2z)) : (^: "stopped"),
+           (! (log "unreachable" 3z)) : 31z }
+    ! print found
+    ! print (#{ 4z : 41z })

@@ -339,7 +339,7 @@ fn host_reentry_is_independent_even_when_the_nested_execution_has_no_audit() {
 #[test]
 fn static_unsupported_receipt_cannot_claim_execution_ingress_or_runtime_events() {
     let source = include_str!(
-        "../../../../../tests/fixtures/consummatio/unowned-dictionary-key-escape-root.flx"
+        "../../../../../tests/fixtures/consummatio/unowned-tacit-numeric-aggregation-root.flx"
     );
     for optimize in [false, true] {
         let syntax = parser::parse(source).unwrap();

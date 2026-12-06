@@ -1845,6 +1845,89 @@ fn closed_record_call_equivalence_still_requires_the_same_labels_and_field_types
     }
 }
 
+#[test]
+fn abrupt_aggregate_keeps_prefix_work_and_publication_order() {
+    compare_instances(
+        include_str!("../../../../tests/fixtures/consummatio/structured-escapes.flx"),
+        include_bytes!("../../../../tests/fixtures/consummatio/structured-escapes.stdout"),
+    );
+}
+
+#[test]
+fn abrupt_dictionary_verifier_checks_the_full_reserved_extent() {
+    let parsed = parser::parse(
+        "reject(u:()):{z:z}^s := ^ =>\n    #{ 1z : 10z, (^: \"key\") : 20z }\n\n!^ =>\n    ! print (reject ())\n",
+    )
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let mut image = lower::actions_with_seeded_choices(ir).unwrap();
+    assert!(verify::module_with_seeded_choices(ir, &image).is_ok());
+    let begin = image
+        .code
+        .iter_mut()
+        .find(|instruction| {
+            instruction.op
+                == Instruction::Construct(Construct::Begin {
+                    kind: Aggregate::Dictionary,
+                    width: 2,
+                })
+        })
+        .unwrap();
+    begin.op = Instruction::Construct(Construct::Begin {
+        kind: Aggregate::Dictionary,
+        width: 1,
+    });
+    assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+}
+
+#[test]
+fn dictionary_equality_checks_rigid_types_and_the_eq_capability() {
+    let parsed = parser::parse(include_str!(
+        "../../../../tests/fixtures/consummatio/structured-dictionaries.flx"
+    ))
+    .unwrap();
+    let prepared = prepare(&parsed, Mode::Script).unwrap();
+    let ir = prepared.execution_ir();
+    let source = ir.program();
+    let (origin, operands) = source
+        .arena
+        .iter()
+        .enumerate()
+        .find_map(|(origin, node)| match &node.kind {
+            ExprKind::Call(Target::Builtin(CoreOp::EqualWhole), operands) => {
+                Some((ExprId(origin), operands))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let [left, right] = operands.as_slice() else {
+        unreachable!()
+    };
+    let Type::Dict(key, _) = &source.node(*left).ty else {
+        unreachable!()
+    };
+    assert!(super::super::NativeKernelSite::admit_dictionary_equality(ir, origin).is_some());
+
+    let mut forged = source.clone();
+    forged.arena[right.0].ty = Type::Dict(key.clone(), Box::new(Type::Prim(Prim::Z)));
+    assert!(super::super::NativeKernelSite::admit_dictionary_equality(
+        ExecutionIr::from_prepared(&forged),
+        origin,
+    )
+    .is_none());
+    let unit = Box::new(Type::Prim(Prim::Unit));
+    let callable = Type::Fun(unit.clone(), unit);
+    let no_eq = Type::Dict(key.clone(), Box::new(callable));
+    forged.arena[left.0].ty = no_eq.clone();
+    forged.arena[right.0].ty = no_eq;
+    assert!(super::super::NativeKernelSite::admit_dictionary_equality(
+        ExecutionIr::from_prepared(&forged),
+        origin,
+    )
+    .is_none());
+}
+
 fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();

@@ -1,0 +1,17 @@
+code[~a] ::
+    | red ~a
+    | blue ~a
+first := #{ .{ slot := 7z, code := red ((?1 -0r), 1.00d) } : "red", .{ slot := 8z, code := blue (?0, -12.300d) } : "blue" }
+second := #{ .{ code := blue (?0, -12.3d), slot := 8z } : "blue", .{ code := red ((?1 0r), 1d), slot := 7z } : "red" }
+different_key := #{ .{ code := blue (?0, -12.3d), slot := 8z } : "blue", .{ code := blue ((?1 0r), 1d), slot := 7z } : "red" }
+different_value := #{ .{ code := blue (?0, -12.3d), slot := 8z } : "blue", .{ code := red ((?1 0r), 1d), slot := 7z } : "wrong" }
+values := #{
+    .{ id := 1z, flag := 0b } : .{ count := 7z, label := "one" },
+    .{ flag := 1b, id := 2z } : .{ label := "two", count := 8z }
+}
+
+equal := == first second
+
+!^ =>
+    ! print (equal, == first different_key, == first different_value)
+    ! print values

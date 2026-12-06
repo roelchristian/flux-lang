@@ -415,16 +415,15 @@ impl Aggregate {
         actual: &Type,
         expected: &Type,
         owner: Option<Origin>,
-        strict_actions: bool,
+        complete: bool,
     ) -> bool {
-        // Sequence slots retain their authored values. Startup can therefore
-        // store a closed record in its original order under a checked row type
-        // with the same labels and field types.
+        // Equivalent field layouts keep the original value and field order
+        // through packing.
         actual == expected
-            || self == Self::Sequence
-                && (strict_actions
-                    || matches!(owner, Some(Origin::Initializer { .. }))
-                        && matches!(expected, Type::Record(row) if row.tail.is_none()))
+            || (complete
+                || self == Self::Sequence
+                    && matches!(owner, Some(Origin::Initializer { .. }))
+                    && matches!(expected, Type::Record(row) if row.tail.is_none()))
                 && equivalent_type(actual, expected)
     }
 }
@@ -433,6 +432,38 @@ impl Aggregate {
 pub(crate) enum Part {
     Value,
     Key,
+}
+
+type AggregateStage = (u16, Part, ExprId);
+
+fn aggregate_stages(
+    node: &super::ExprNode,
+) -> Option<(Aggregate, u16, impl Iterator<Item = AggregateStage> + '_)> {
+    let (kind, width) = match &node.kind {
+        ExprKind::Sequence(items) => (Aggregate::Sequence, items.len()),
+        ExprKind::Record(fields) => (Aggregate::Record, fields.len()),
+        ExprKind::Dictionary(entries) => (Aggregate::Dictionary, entries.len()),
+        _ => return None,
+    };
+    let width = u16::try_from(width).ok()?;
+    let stages = (0..width).flat_map(move |index| {
+        let slot = usize::from(index);
+        match &node.kind {
+            ExprKind::Sequence(items) => [Some((index, Part::Value, items[slot])), None],
+            ExprKind::Record(fields) => [Some((index, Part::Value, fields[slot].1)), None],
+            ExprKind::Dictionary(entries) => {
+                let (key, value) = entries[slot];
+                [
+                    Some((index, Part::Key, key)),
+                    Some((index, Part::Value, value)),
+                ]
+            }
+            _ => unreachable!("checked aggregate owner"),
+        }
+        .into_iter()
+        .flatten()
+    });
+    Some((kind, width, stages))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1965,7 +1996,11 @@ impl ExecutableModule {
             })
             .or_else(|| {
                 (strict || self.complete_callables)
-                    .then(|| super::NativeKernelSite::admit_nominal_set(ir, source))
+                    .then(|| {
+                        super::NativeKernelSite::admit_nominal_set(ir, source).or_else(|| {
+                            super::NativeKernelSite::admit_dictionary_equality(ir, source)
+                        })
+                    })
                     .flatten()
             })
             .or_else(|| {

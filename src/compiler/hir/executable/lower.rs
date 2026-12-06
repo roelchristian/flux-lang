@@ -640,7 +640,16 @@ impl<'a> Lower<'a> {
             return None;
         }
         let ty = self.ty(&node.ty)?;
-        if ty == Ty::Never && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_)) {
+        let abrupt_aggregate = ty == Ty::Never
+            && (self.strict_action_claims || self.image.complete_callables)
+            && matches!(
+                node.kind,
+                ExprKind::Record(_) | ExprKind::Sequence(_) | ExprKind::Dictionary(_)
+            );
+        if ty == Ty::Never
+            && !abrupt_aggregate
+            && !matches!(node.kind, ExprKind::Raise { .. } | ExprKind::Pipeline(_))
+        {
             return None;
         }
         let dest = if let Some(reg) = assigned {
@@ -942,6 +951,10 @@ impl<'a> Lower<'a> {
             ExprKind::Record(_) | ExprKind::Sequence(_) | ExprKind::Dictionary(_)
                 if self.image.islands =>
             {
+                if abrupt_aggregate {
+                    self.emit_abrupt_aggregate(id, locals, registers, depth)?;
+                    return Some(dest);
+                }
                 self.emit_aggregate(id, dest, locals, registers, depth)?;
             }
             ExprKind::Call(Target::Constructor(_), _) if self.image.islands => {
@@ -2383,7 +2396,7 @@ impl<'a> Lower<'a> {
                         self.strict_action_claims || self.image.complete_callables,
                     )
                     && SequenceReductionSite::admit(self.source, body).is_some()
-                || self.strict_action_claims
+                || (self.strict_action_claims || self.image.complete_callables)
                     && RecordUpdateSite::admit(self.source, body).is_some()
                 || (self.strict_action_claims || self.image.complete_callables)
                     && (TableSelectSite::admit(self.source, body).is_some()

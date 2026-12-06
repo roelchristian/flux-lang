@@ -1,6 +1,0 @@
-reject(u:()):{z:z}^s := ^ =>
-    #{ (^: "bad key") : 8z }
-
-!^ =>
-    ! print "before"
-    ! print (# [(reject ()) (reject ())])

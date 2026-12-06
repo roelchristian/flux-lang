@@ -1,0 +1,6 @@
+square/1 => * . .
+sumsq/1 => +/ (@: square)
+
+!^ =>
+    ! print "before"
+    ! print (# [(sumsq [3z 4z]) (sumsq [5z 6z])])
