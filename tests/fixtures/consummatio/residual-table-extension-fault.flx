@@ -1,0 +1,17 @@
+<< df
+get_columns(values:[s]):!(.{label:[s]}^ioerr) := !^ =>
+    ! print "columns"
+    .{label := values}
+get_source(rows:#.{id:z, | ~r}):!(#.{id:z, | ~r}^ioerr) := !^ =>
+    ! print "source"
+    df.take 1n rows
+grow(columns:!(.{label:[s]}^ioerr), source:!(#.{id:z, | ~r}^ioerr)):!(#.{id:z, label:s, | ~r}^ioerr) :=
+    !^ =>
+        @ (@ &df.extend (^? ! columns)) (^? ! source)
+left := #[.{note := "a", id := 1z} .{note := "b", id := 2z}]
+ready := grow (get_columns ["extra" "bad"]) (get_source left)
+!^ =>
+    ! print "before"
+    checked := ^? ! ready
+    ! print (df.schema checked)
+    ! print checked

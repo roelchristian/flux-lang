@@ -1,0 +1,53 @@
+<< df
+<< query
+direct(rows:#.{id:z, | ~r}):#.{id:z, label:s, | ~r} :=
+    df.extend .{label := ["first" "second"]} rows
+aliased(rows:#.{id:z, | ~r}):#.{id:z, label:s, | ~r} :=
+    =>
+        source := rows
+        df.extend .{label := ["alias"]} source
+computed(rows:#.{id:z, | ~r}):#.{id:z, label:s, | ~r} :=
+    df.extend .{label := ["query"]} (query.run (query.limit 1n (query.from rows)))
+pack(rows:#.{id:z, | ~r}):(#.{id:z, label:s, | ~r}, n) :=
+    (df.extend .{label := ["packed"]} (df.take 1n rows), # rows)
+build(rows:#.{id:z, | ~r}, labels:[s], weights:[n]):n -> #.{id:z, label:s, weight:n, | ~r} :=
+    \cap ->
+        =>
+            decorate:.{label:[s], weight:[n]} -> #.{id:z, | ~fresh} -> #.{id:z, label:s, weight:n, | ~fresh} := &df.extend
+            @ (@ decorate .{weight := weights, label := labels}) (df.take cap rows)
+sibling(witness:#.{id:z, | ~r}, rows:#.{id:z, | ~r}):#.{id:z, label:s, | ~r} :=
+    @@ &df.extend (.{label := ["source"]}, rows)
+sibling_count(rows:#.{id:z, | ~r}, witness:#.{id:z, label:s, | ~r}):n :=
+    # (df.extend .{label := ["added"]} rows)
+local(rows:#.{id:z, | ~r}):#.{id:z, label:s, | ~r} :=
+    =>
+        attach:.{label:[s]} -> #.{id:z, | ~r} -> #.{id:z, label:s, | ~r} := &df.extend
+        retained := @ attach .{label := ["local"]}
+        @ retained rows
+empty_direct(rows:#.{id:z, | ~r}):#.{id:z, label:n, score:?q, | ~r} :=
+    df.extend .{score := [], label := []} rows
+attach:.{label:[~a],score:[?q]} -> #.{id:z, | ~r} -> #.{id:z, label:~a, score:?q, | ~r} :=
+    &df.extend
+left := #[.{note := "left", id := 1z} .{id := 2z, note := "second"}]
+right := #[.{id := 3z, note := "right"}]
+witness := #[.{label := "existing", id := 3z, note := "right"}]
+other := #[.{flag := 1b, id := 4z}]
+empty:#.{flag:b,id:z} := #[]
+empty_score:[?q] := []
+empty_label:[n] := []
+saved := @ (@ attach .{score := [?1 3q ?0], label := ["x" "y"]}) left
+planned := computed left
+retained := build right ["retained"] [2n]
+!^ =>
+    ! print (direct left)
+    ! print (aliased right)
+    ! print planned
+    ! print (pack left)
+    ! print (@ retained 1n)
+    ! print (df.schema (sibling left right))
+    ! print (sibling_count right witness)
+    ! print (local other)
+    ! print saved
+    ! print (@@ attach (.{label := [7n], score := [?0]}, other))
+    ! print (df.schema (empty_direct empty))
+    ! print (df.schema (@@ attach (.{score := empty_score, label := empty_label}, empty)))

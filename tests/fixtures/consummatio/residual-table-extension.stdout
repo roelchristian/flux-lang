@@ -1,0 +1,12 @@
+#[{note := left; id := 1; label := first} {note := second; id := 2; label := second}]
+#[{id := 3; note := right; label := alias}]
+#[{note := left; id := 1; label := query}]
+(#[{note := left; id := 1; label := packed}], 2)
+#[{id := 3; note := right; label := retained; weight := 2}]
+[(id, z) (note, s) (label, s)]
+1
+#[{flag := 1b; id := 4; label := local}]
+#[{note := left; id := 1; label := x; score := ?1 3} {note := second; id := 2; label := y; score := ?0}]
+#[{flag := 1b; id := 4; label := 7; score := ?0}]
+[(flag, b) (id, z) (score, ?q) (label, n)]
+[(flag, b) (id, z) (label, n) (score, ?q)]

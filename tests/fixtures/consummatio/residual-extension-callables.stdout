@@ -1,0 +1,6 @@
+(#[{note := source; id := 2; label := fresh}], [(note, s) (id, z) (label, s)])
+[(active, b) (id, z) (label, s)]
+#[{note := source; id := 2; column := value}]
+[(active, b) (id, z) (column, ?n)]
+#[{note := source; id := 2; label := returned}]
+[(active, b) (id, z) (label, s)]
