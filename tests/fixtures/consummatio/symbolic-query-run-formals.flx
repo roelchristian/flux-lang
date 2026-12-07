@@ -1,0 +1,24 @@
+<< df
+<< query
+produce(unit:()):#.{tag:s,hole:?~a,id:z} :=
+    #[.{hole := ?0, id := 3z, tag := "last"}
+      .{tag := "first", hole := ?0, id := 1z}]
+observe(run:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s}, plan:query[.{id:z,hole:?~a,tag:s}]):[(s,s)] :=
+    df.schema (@ run plan)
+forward(run:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s}, plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} :=
+    @ run plan
+known(plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} := @ &query.run plan
+zero(plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} := query.run plan
+runner:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s} := &query.run
+raw := query.from (produce ())
+saved := known raw
+!^ =>
+    ! print "before"
+    alias := raw
+    ! print (df.schema saved, # saved)
+    ! print (observe runner raw, observe runner alias)
+    output := forward runner alias
+    ! print (df.schema output, .id output)
+    empty := zero (query.limit 0n raw)
+    ! print (df.schema empty, # empty)
+    ! print "after"

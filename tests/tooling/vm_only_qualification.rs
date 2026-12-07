@@ -566,6 +566,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-named-flow.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-run-formals.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-run-formals.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/passive-symbolic-query-profile.flx"),
                 0,
                 include_str!("../fixtures/consummatio/passive-symbolic-query-profile.stdout"),
@@ -1735,6 +1740,32 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         b"",
         "VM backend cannot own",
     );
+}
+
+#[test]
+fn vm_only_qualification_preserves_run_formal_table_ownership() {
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-run-formal-key-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-run-formal-key-fault.flx"),
+        b"before\nplanned\n",
+        "division by zero",
+    );
+    for (name, source) in [
+        (
+            "vm-only-unowned-symbolic-query-run-plan-suppliers",
+            include_str!("../fixtures/consummatio/unowned-symbolic-query-run-plan-suppliers.flx"),
+        ),
+        (
+            "vm-only-unowned-symbolic-query-run-formal-provider",
+            include_str!("../fixtures/consummatio/unowned-symbolic-query-run-formal-provider.flx"),
+        ),
+        (
+            "vm-only-unowned-symbolic-query-run-table-escape",
+            include_str!("../fixtures/consummatio/unowned-symbolic-query-run-table-escape.flx"),
+        ),
+    ] {
+        assert_vm_only_fault(name, source, b"", "VM backend cannot own");
+    }
 }
 
 #[test]

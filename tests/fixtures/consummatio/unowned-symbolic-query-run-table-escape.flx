@@ -1,0 +1,12 @@
+<< df
+<< query
+produce(unit:()):#.{tag:s,hole:?~a,id:z} :=
+    #[.{hole := ?0, id := 3z, tag := "last"}
+      .{tag := "first", hole := ?0, id := 1z}]
+known(plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} := @ &query.run plan
+opaque(rows:#.{id:z,hole:?~a,tag:s}):#.{id:z,hole:?~a,tag:s} := rows
+!^ =>
+    ! print "before"
+    raw := query.from (produce ())
+    ! print (df.schema (opaque (known raw)))
+    ! print "after"

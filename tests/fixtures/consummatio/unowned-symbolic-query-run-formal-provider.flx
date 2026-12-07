@@ -1,0 +1,12 @@
+<< df
+<< query
+produce(unit:()):#.{tag:s,hole:?~a,id:z} :=
+    #[.{hole := ?0, id := 3z, tag := "last"}
+      .{tag := "first", hole := ?0, id := 1z}]
+observe(run:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s}, plan:query[.{id:z,hole:?~a,tag:s}]):[(s,s)] := df.schema (@ run plan)
+other(plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} := @ &query.run plan
+!^ =>
+    ! print "before"
+    raw := query.from (produce ())
+    ! print (observe &other raw)
+    ! print "after"

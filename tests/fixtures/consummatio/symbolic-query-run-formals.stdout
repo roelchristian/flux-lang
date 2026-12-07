@@ -1,0 +1,6 @@
+before
+([(tag, s) (hole, ?~t0) (id, z)], 2)
+([(tag, s) (hole, ?~t0) (id, z)], [(tag, s) (hole, ?~t0) (id, z)])
+([(tag, s) (hole, ?~t0) (id, z)], [3 1])
+([(tag, s) (hole, ?~t0) (id, z)], 0)
+after
