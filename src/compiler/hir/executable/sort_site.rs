@@ -147,7 +147,7 @@ mod tests {
                 |loc| matches!(loc.op, Instruction::Call { site, .. } if site.0 as usize == *first),
             )
             .unwrap();
-        forged.code[at + 1].op = Instruction::Finish(Reg(u16::MAX));
+        forged.code[at + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &forged).is_err());
     }
 }

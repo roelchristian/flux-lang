@@ -278,7 +278,7 @@ impl Lower<'_> {
         if let Some(tail) = action.tail {
             self.expr(tail, &locals, registers, 0, None)
         } else {
-            let dest = Reg(u16::try_from(registers.len()).ok()?);
+            let dest = Reg::new(registers.len())?;
             registers.push(result);
             self.emit(owner, Instruction::Construct(Construct::EmptyBlock(dest)))?;
             Some(dest)

@@ -698,7 +698,7 @@ mod tests {
             })
             .unwrap();
         let finish = image.code[at + 1].clone();
-        image.code[at + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[at + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
         image.code[at + 1] = finish;
         let at = image
@@ -888,7 +888,7 @@ mod tests {
                 function: *foreign_body,
             },
             Capture::NominalMethod {
-                dest: Reg(u16::MAX),
+                dest: Reg(u32::MAX),
                 method: *method,
                 function: *function,
             },

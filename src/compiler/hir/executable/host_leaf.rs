@@ -132,8 +132,8 @@ mod tests {
         let [owner] = image.functions.as_slice() else {
             panic!("expected one closed root owner");
         };
-        let dest_ty = owner.registers[usize::from(dest.0)];
-        let action_ty = owner.registers[usize::from(action.0)];
+        let dest_ty = owner.registers[dest.index()];
+        let action_ty = owner.registers[action.index()];
         assert!(matches!(dest_ty, Ty::Whole(_)) && matches!(action_ty, Ty::Whole(_)));
         assert_ne!(dest_ty, action_ty);
 
@@ -174,7 +174,7 @@ mod tests {
         // Both register types are already interned and independently legal;
         // only the exact verified ![s] entry may hold the action operand.
         let mut forged = lower::actions(ir).unwrap();
-        forged.functions[0].registers[usize::from(action.0)] = dest_ty;
+        forged.functions[0].registers[action.index()] = dest_ty;
         let error = verify::module(ir, &forged).unwrap_err();
         assert!(error.message.contains("invalid typed host action register"));
         assert_eq!(error.structured().unwrap().primary, span);

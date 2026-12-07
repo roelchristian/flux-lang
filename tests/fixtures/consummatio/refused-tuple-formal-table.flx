@@ -1,0 +1,4 @@
+<< df
+grow(bundle:(#.{id:z, | ~r}, ())):#.{id:z,x:n, | ~r} :=
+    df.extend .{x := []} (.1 bundle)
+empty:(#.{id:z}, ()) := (#[], ())

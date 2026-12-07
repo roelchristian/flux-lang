@@ -160,12 +160,11 @@ use crate::{
     Error,
 };
 
-const MAX_NODES: usize = 65_536;
-const MAX_CODE: usize = MAX_NODES * 8;
-const MAX_CALLABLE_TYPES: usize = 4_096;
-// Each whole type has a u16 index. Source, code and individual type
-// complexity retain their independent admission bounds.
-const MAX_WHOLE_TYPES: usize = u16::MAX as usize + 1;
+// Image offsets, including one-past-the-end function and code offsets,
+// fit in u32. Leave room for the synthetic entry after source-owned bodies.
+const MAX_IMAGE_ENTRIES: usize = u32::MAX as usize;
+const MAX_NODES: usize = MAX_IMAGE_ENTRIES - 1;
+const MAX_CODE: usize = MAX_IMAGE_ENTRIES;
 const MAX_ROOT_LOCALS: usize = 16;
 pub(crate) const MAX_ROOT_LOCAL_REGISTERS: usize = 64;
 pub(crate) const MAX_ROOT_LOCAL_DEPTH: usize = 16;
@@ -197,14 +196,25 @@ const SCALARS: [Prim; 9] = [
 enum Ty {
     Never,
     Scalar(u8),
-    Callable(u16),
-    Whole(u16),
+    Callable(u32),
+    Whole(u32),
     Suspended(u8),
     ScalarResult { success: u8, failure: u8 },
     Variable(u32),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Reg(pub(crate) u16);
+pub(crate) struct Reg(pub(crate) u32);
+
+impl Reg {
+    fn new(index: usize) -> Option<Self> {
+        Some(Self(u32::try_from(index).ok()?))
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Pc(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -453,20 +463,20 @@ pub(crate) enum Part {
     Key,
 }
 
-type AggregateStage = (u16, Part, ExprId);
+type AggregateStage = (u32, Part, ExprId);
 
 fn aggregate_stages(
     node: &super::ExprNode,
-) -> Option<(Aggregate, u16, impl Iterator<Item = AggregateStage> + '_)> {
+) -> Option<(Aggregate, u32, impl Iterator<Item = AggregateStage> + '_)> {
     let (kind, width) = match &node.kind {
         ExprKind::Sequence(items) => (Aggregate::Sequence, items.len()),
         ExprKind::Record(fields) => (Aggregate::Record, fields.len()),
         ExprKind::Dictionary(entries) => (Aggregate::Dictionary, entries.len()),
         _ => return None,
     };
-    let width = u16::try_from(width).ok()?;
+    let width = u32::try_from(width).ok()?;
     let stages = (0..width).flat_map(move |index| {
-        let slot = usize::from(index);
+        let slot = index as usize;
         match &node.kind {
             ExprKind::Sequence(items) => [Some((index, Part::Value, items[slot])), None],
             ExprKind::Record(fields) => [Some((index, Part::Value, fields[slot].1)), None],
@@ -512,10 +522,10 @@ pub(crate) enum Construct {
     EmptyBlock(Reg),
     Begin {
         kind: Aggregate,
-        width: u16,
+        width: u32,
     },
     Push {
-        index: u16,
+        index: u32,
         part: Part,
         operand: Reg,
     },
@@ -799,9 +809,9 @@ pub(crate) struct OperandWindow {
 }
 impl OperandWindow {
     fn new(first: usize, width: usize) -> Option<Self> {
-        u16::try_from(first.checked_add(width)?.saturating_sub(1)).ok()?;
+        Reg::new(first.checked_add(width.saturating_sub(1))?)?;
         Some(Self {
-            first: Reg(u16::try_from(first).ok()?),
+            first: Reg::new(first)?,
             width: u16::try_from(width).ok()?,
         })
     }
@@ -809,7 +819,7 @@ impl OperandWindow {
         usize::from(self.width)
     }
     pub(crate) fn iter(self) -> impl ExactSizeIterator<Item = Reg> {
-        (0..self.width).map(move |offset| Reg(self.first.0 + offset))
+        (0..self.width).map(move |offset| Reg(self.first.0 + u32::from(offset)))
     }
 }
 
@@ -1322,9 +1332,10 @@ fn checked_structural_row_signature(
         let mut pending = vec![result];
         while let Some(result) = pending.pop() {
             match result {
-                Type::Action(value) | Type::Result(value, _) | Type::Fun(_, value) => {
-                    pending.push(value)
-                }
+                Type::Action(value)
+                | Type::Result(value, _)
+                | Type::Fun(_, value)
+                | Type::Seq(value) => pending.push(value),
                 Type::Tuple(items) => pending.extend(items),
                 _ => {
                     let Some((row, id)) =
@@ -2245,7 +2256,7 @@ impl ExecutableModule {
     }
 
     pub(crate) fn register_primitive(&self, function: FunctionId, register: Reg) -> Prim {
-        let id = self.functions[function.0 as usize].registers[usize::from(register.0)];
+        let id = self.functions[function.0 as usize].registers[register.index()];
         let Ty::Scalar(id) = id else {
             unreachable!("verified scalar kernel destination");
         };
@@ -2265,11 +2276,11 @@ impl ExecutableModule {
     }
 
     pub(crate) fn register_callable(&self, function: FunctionId, register: Reg) -> Option<&Type> {
-        match self.functions[function.0 as usize].registers[usize::from(register.0)] {
-            Ty::Callable(id) => self.callable_types.get(usize::from(id)),
+        match self.functions[function.0 as usize].registers[register.index()] {
+            Ty::Callable(id) => self.callable_types.get(id as usize),
             Ty::Whole(id) => self
                 .whole_types
-                .get(usize::from(id))
+                .get(id as usize)
                 .filter(|ty| matches!(ty, Type::Fun(..))),
             Ty::Scalar(_)
             | Ty::Variable(_)
@@ -2280,11 +2291,10 @@ impl ExecutableModule {
     }
 
     pub(crate) fn register_whole(&self, function: FunctionId, register: Reg) -> Option<&Type> {
-        let Ty::Whole(id) = self.functions[function.0 as usize].registers[usize::from(register.0)]
-        else {
+        let Ty::Whole(id) = self.functions[function.0 as usize].registers[register.index()] else {
             return None;
         };
-        self.whole_types.get(usize::from(id))
+        self.whole_types.get(id as usize)
     }
 
     fn checked_type(&self, ty: Ty) -> Option<Type> {
@@ -2292,8 +2302,8 @@ impl ExecutableModule {
             Ty::Never => Type::Never,
             Ty::Scalar(id) => Type::Prim(*self.types.get(usize::from(id))?),
             Ty::Variable(id) => Type::Var(id),
-            Ty::Callable(id) => self.callable_types.get(usize::from(id))?.clone(),
-            Ty::Whole(id) => self.whole_types.get(usize::from(id))?.clone(),
+            Ty::Callable(id) => self.callable_types.get(id as usize)?.clone(),
+            Ty::Whole(id) => self.whole_types.get(id as usize)?.clone(),
             Ty::Suspended(id) => {
                 Type::Action(Box::new(Type::Prim(*self.types.get(usize::from(id))?)))
             }
@@ -2308,8 +2318,8 @@ impl ExecutableModule {
         match (left, right) {
             (Ty::Whole(left), Ty::Whole(right)) if left != right => self
                 .whole_types
-                .get(usize::from(left))
-                .zip(self.whole_types.get(usize::from(right)))
+                .get(left as usize)
+                .zip(self.whole_types.get(right as usize))
                 .is_some_and(|(left, right)| equivalent_type(left, right)),
             _ => left == right,
         }
@@ -2321,7 +2331,7 @@ impl ExecutableModule {
                 .functions
                 .get(function.0 as usize)?
                 .registers
-                .get(usize::from(register.0))?,
+                .get(register.index())?,
         )
     }
 

@@ -1272,10 +1272,13 @@ impl<'a> Machine<'a> {
     fn index(&self, reg: Reg, span: Span) -> R<usize> {
         let formals = self.image.code.functions[self.active.function.0 as usize].arity;
         let index = reg
-            .0
-            .checked_sub(formals)
+            .index()
+            .checked_sub(usize::from(formals))
             .ok_or_else(|| invariant(span, "formal used as a VM temporary"))?;
-        Ok(self.active.base + usize::from(index))
+        self.active
+            .base
+            .checked_add(index)
+            .ok_or_else(|| invariant(span, "VM register index overflow"))
     }
 
     fn take(&mut self, reg: Reg, span: Span) -> R<V> {
@@ -1359,7 +1362,7 @@ impl<'a> Machine<'a> {
             Binding::Formal(id) => self.image.code.functions[self.active.function.0 as usize]
                 .origin
                 .formals(program)
-                .and_then(|formals| formals.get(usize::from(id.0)))
+                .and_then(|formals| formals.get(id.index()))
                 .map(|symbol| (self.active.env, *symbol))
                 .ok_or_else(|| invariant(span, "invalid verified scalar formal")),
             Binding::Lexical(symbol) => Ok((self.active.env, symbol)),

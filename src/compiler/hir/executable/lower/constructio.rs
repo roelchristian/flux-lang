@@ -188,9 +188,9 @@ impl Lower<'_> {
             ExprKind::Dictionary(entries) => (Aggregate::Dictionary, entries.len()),
             _ => return None,
         };
-        let width = u16::try_from(width).ok()?;
+        let width = u32::try_from(width).ok()?;
         self.construct(owner, Construct::Begin { kind, width })?;
-        let mut push = |this: &mut Self, index: u16, part, child, expected: &Type| -> Option<()> {
+        let mut push = |this: &mut Self, index: u32, part, child, expected: &Type| -> Option<()> {
             let actual = &this.source.node(child).ty;
             let owner_origin = this.active_owner.as_ref().map(|(origin, _, _)| *origin);
             if !kind.accepts_child(

@@ -49,7 +49,7 @@ impl Word8 {
             Instruction::Enter => (ENTER, 0, 0, 0),
             Instruction::Constant { dest } => (CONSTANT, 0, dest.0, 0),
             Instruction::Read { dest, binding } => match binding {
-                Binding::Formal(reg) => (READ_FORMAL, 0, dest.0, u32::from(reg.0)),
+                Binding::Formal(reg) => (READ_FORMAL, 0, dest.0, u16::try_from(reg.0).ok()?.into()),
                 Binding::Global(slot) => (READ_GLOBAL, 0, dest.0, slot.0),
                 Binding::Lexical(symbol) | Binding::Capture { symbol, .. } => {
                     let (narrow, extended, flags) = match binding {
@@ -81,7 +81,9 @@ impl Word8 {
             }
             Instruction::BranchFalse { cond, next } => (BRANCH_FALSE, 0, cond.0, next.0),
             Instruction::TailArm => (TAIL_ARM, 0, 0, 0),
-            Instruction::Move { dest, source } => (MOVE, 0, dest.0, u32::from(source.0)),
+            Instruction::Move { dest, source } => {
+                (MOVE, 0, dest.0, u16::try_from(source.0).ok()?.into())
+            }
             Instruction::Jump(next) => (JUMP, 0, 0, next.0),
             Instruction::Finish(reg) => (FINISH, 0, reg.0, 0),
             Instruction::Return(reg) => (RETURN, 0, reg.0, 0),
@@ -110,7 +112,7 @@ impl Word8 {
             Self {
                 code,
                 flags,
-                reg,
+                reg: u16::try_from(reg).ok()?,
                 operand,
             },
             wide,
@@ -131,7 +133,7 @@ impl Word8 {
             reg,
             operand,
         } = self;
-        let dest = Reg(reg);
+        let dest = Reg(reg.into());
         if flags != 0 && !matches!(code, READ_CAPTURE | READ_CAPTURE_WIDE) {
             return None;
         }
@@ -140,7 +142,7 @@ impl Word8 {
             CONSTANT if operand == 0 => Instruction::Constant { dest },
             READ_FORMAL => Instruction::Read {
                 dest,
-                binding: Binding::Formal(Reg(u16::try_from(operand).ok()?)),
+                binding: Binding::Formal(Reg(u16::try_from(operand).ok()?.into())),
             },
             READ_GLOBAL => Instruction::Read {
                 dest,
@@ -190,7 +192,7 @@ impl Word8 {
             TAIL_ARM if reg == 0 && operand == 0 => Instruction::TailArm,
             MOVE => Instruction::Move {
                 dest,
-                source: Reg(u16::try_from(operand).ok()?),
+                source: Reg(u16::try_from(operand).ok()?.into()),
             },
             JUMP if reg == 0 => Instruction::Jump(Pc(operand)),
             FINISH if operand == 0 => Instruction::Finish(dest),
@@ -405,7 +407,7 @@ fn impulsus_layout_accounting_and_independent_roundtrip() {
 
 #[test]
 fn impulsus_supported_opcode_and_full_operand_boundaries_roundtrip() {
-    let reg = Reg(u16::MAX);
+    let reg = Reg(u16::MAX.into());
     let mut ops = vec![
         Instruction::Enter,
         Instruction::Constant { dest: reg },

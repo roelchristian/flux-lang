@@ -34,8 +34,8 @@ enum Buffer {
 struct PendingAggregate {
     activation: usize,
     owner: ExprId,
-    count: u16,
-    next: u16,
+    count: u32,
+    next: u32,
     need_key: bool,
     buffer: Buffer,
 }
@@ -243,7 +243,7 @@ impl Machine<'_> {
                 self.put(dest, V::Unit, span)?;
             }
             Construct::Begin { kind, width } => {
-                let count = usize::from(width);
+                let count = width as usize;
                 let buffer = match kind {
                     Aggregate::Sequence => {
                         if count > resources::limits().max_elements {
@@ -320,7 +320,7 @@ impl Machine<'_> {
                         let ExprKind::Dictionary(pairs) = &eval.p.node(owner).kind else {
                             return Err(invariant(span, "verified dictionary lacks authored keys"));
                         };
-                        let at = eval.p.node(pairs[usize::from(index)].0).span;
+                        let at = eval.p.node(pairs[index as usize].0).span;
                         builder.accept_key(eval, value, at)?;
                         pending.need_key = false;
                     }

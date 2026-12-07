@@ -219,9 +219,9 @@ impl Verify<'_> {
                 ))
             }
         };
-        let width = u16::try_from(count).map_err(|_| invalid("aggregate stage count overflow"))?;
+        let width = u32::try_from(count).map_err(|_| invalid("aggregate stage count overflow"))?;
         self.construct(owner, frame, Construct::Begin { kind, width })?;
-        let mut check = |this: &mut Self, index: u16, part, child, expected: &Type| {
+        let mut check = |this: &mut Self, index: u32, part, child, expected: &Type| {
             let actual = &this.source.node(child).ty;
             if !kind.accepts_child(
                 actual,

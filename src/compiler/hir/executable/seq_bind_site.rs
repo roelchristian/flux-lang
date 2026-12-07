@@ -112,7 +112,7 @@ mod tests {
         image.code[call + 1].source = foreign.origin;
         assert!(verify::module(ir, &image).is_err());
         image.code[call + 1] = finish.clone();
-        image.code[call + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[call + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
         image.code[call + 1] = finish;
         verify::module(ir, &image).unwrap();

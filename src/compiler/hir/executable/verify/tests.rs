@@ -51,7 +51,7 @@ fn admissio_checks_exact_whole_return_type_not_only_its_kind() {
             let result_for = |primitive| {
                 let ty = Type::Seq(Box::new(Type::Prim(primitive)));
                 let index = image.whole_types.iter().position(|t| t == &ty).unwrap();
-                Ty::Whole(index as u16)
+                Ty::Whole(index as u32)
             };
             let ints = result_for(Prim::Z);
             let nats = result_for(Prim::N);

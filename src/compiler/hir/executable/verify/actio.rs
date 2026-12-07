@@ -130,8 +130,8 @@ impl Verify<'_> {
         if let Some(tail) = action.tail {
             self.expression(tail, frame, 0, None)
         } else {
-            let dest = Reg(u16::try_from(frame.next_register)
-                .map_err(|_| invalid("empty action result register overflow"))?);
+            let dest = Reg::new(frame.next_register)
+                .ok_or_else(|| invalid("empty action result register overflow"))?;
             frame.next_register += 1;
             self.construct(scope, frame, Construct::EmptyBlock(dest))?;
             Ok(dest)

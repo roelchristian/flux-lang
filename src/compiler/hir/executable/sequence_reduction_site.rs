@@ -116,7 +116,7 @@ mod tests {
         let at = image.code.iter().position(|instruction| {
             matches!(instruction.op, Instruction::Call { site, .. } if site.0 as usize == *index)
         }).unwrap();
-        image.code[at + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[at + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
     }
 }

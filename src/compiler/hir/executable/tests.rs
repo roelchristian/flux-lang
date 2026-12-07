@@ -808,10 +808,10 @@ shape(a:array[r]):[n] := dim a
     let Ty::Whole(id) = image.functions[0].registers[0] else {
         panic!("matrix formal should have a whole-value register type");
     };
-    let entry = &mut image.whole_types[usize::from(id)];
+    let entry = &mut image.whole_types[id as usize];
     let original = std::mem::replace(entry, Type::Action(Box::new(Type::Prim(Prim::R))));
     assert!(verify::module(ir, &image).is_err());
-    image.whole_types[usize::from(id)] = original;
+    image.whole_types[id as usize] = original;
     verify::module(ir, &image).unwrap();
 }
 
@@ -1267,7 +1267,7 @@ fn transitus_tuple_rejects_forged_preflight_child_end_and_provenance() {
         .unwrap();
     let original = image.code[end].clone();
     image.code[end].op = Instruction::FinishTuple {
-        dest: Reg(u16::MAX),
+        dest: Reg(u32::MAX),
     };
     assert!(verify::module(ir, &image).is_err());
     image.code[end] = original;
@@ -1504,8 +1504,8 @@ dec(x:n):n := - x 1n
             .iter()
             .enumerate()
             .find_map(|(slot, ty)| {
-                (slot != usize::from(dest.0) && *ty == caller.registers[usize::from(dest.0)])
-                    .then_some(Reg(slot as u16))
+                (slot != dest.index() && *ty == caller.registers[dest.index()])
+                    .then_some(Reg(slot as u32))
             })
             .unwrap();
         let Callee::Direct(original) = image.sites[site.0 as usize].callee else {

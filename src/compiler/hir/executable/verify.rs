@@ -509,8 +509,8 @@ impl<'a> Verify<'a> {
             || source.groups.len() > MAX_NODES
             || image.code.len() > MAX_CODE
             || image.functions.len() > MAX_NODES + 1
-            || image.callable_types.len() > MAX_CALLABLE_TYPES
-            || image.whole_types.len() > MAX_WHOLE_TYPES
+            || image.callable_types.len() > MAX_IMAGE_ENTRIES
+            || image.whole_types.len() > MAX_IMAGE_ENTRIES
             || !image.islands && !image.whole_types.is_empty()
             // A checked source arm can also have an independently owned
             // entry, duplicating its descriptors in separate code ranges.
@@ -536,8 +536,7 @@ impl<'a> Verify<'a> {
 
         let mut callable_types = HashMap::new();
         for (index, signature) in image.callable_types.iter().enumerate() {
-            let id =
-                Ty::Callable(u16::try_from(index).map_err(|_| invalid("too many callable types"))?);
+            let id = Ty::Callable(index as u32);
             if !callable_type(signature) || callable_types.insert(signature, id).is_some() {
                 return Err(invalid("unsupported or duplicate callable type"));
             }
@@ -549,7 +548,7 @@ impl<'a> Verify<'a> {
         for (index, ty) in image.whole_types.iter().enumerate() {
             if !(image.admits_whole_type(ty, strict_action_claims)
                 || has_startup && image.startup_claim.register_type(ty))
-                || whole_types.insert(ty, Ty::Whole(index as u16)).is_some()
+                || whole_types.insert(ty, Ty::Whole(index as u32)).is_some()
             {
                 return Err(invalid("unsupported or duplicate whole register type"));
             }
@@ -1224,7 +1223,7 @@ impl<'a> Verify<'a> {
             } else {
                 self.expression(owner.body, &mut frame, 0, None)?
             };
-            let returned = info.registers.get(usize::from(result.0));
+            let returned = info.registers.get(result.index());
             let equivalent_return = self.image.generic_calls()
                 && returned
                     .and_then(|returned| self.image.checked_type(*returned))
@@ -1393,12 +1392,11 @@ impl<'a> Verify<'a> {
         let dest = if let Some(reg) = assigned {
             reg
         } else {
-            let reg =
-                Reg(u16::try_from(frame.next_register).map_err(|_| invalid("register overflow"))?);
+            let reg = Reg::new(frame.next_register).ok_or_else(|| invalid("register overflow"))?;
             frame.next_register += 1;
             reg
         };
-        if frame.info.registers.get(usize::from(dest.0)) != Some(&ty) {
+        if frame.info.registers.get(dest.index()) != Some(&ty) {
             return Err(invalid("missing or incorrectly typed destination register"));
         }
         let entry = if frame.recovery_handler == Some(id) {
@@ -1450,7 +1448,7 @@ impl<'a> Verify<'a> {
                     frame.owner.formals.iter().position(|s| s == symbol)
                 {
                     (
-                        Binding::Formal(Reg(i as u16)),
+                        Binding::Formal(Reg(i as u32)),
                         frame.info.registers.get(i).copied(),
                     )
                 } else if self.image.islands {
@@ -1710,8 +1708,8 @@ impl<'a> Verify<'a> {
                     _ => suspension_type(operand_type),
                 }
                 .ok_or_else(|| invalid("host leaf has an unsupported action type"))?;
-                let action = Reg(u16::try_from(frame.next_register)
-                    .map_err(|_| invalid("host action register overflow"))?);
+                let action = Reg::new(frame.next_register)
+                    .ok_or_else(|| invalid("host action register overflow"))?;
                 if frame.info.registers.get(frame.next_register) != Some(&action_type) {
                     return Err(invalid("invalid typed host action register"));
                 }
@@ -1901,7 +1899,7 @@ impl<'a> Verify<'a> {
                 frame.recovery_handler = Some(handler);
                 let source = self.expression(handler, frame, depth + 1, None)?;
                 frame.recovery_handler = None;
-                if frame.info.registers[usize::from(source.0)] != ty {
+                if frame.info.registers[source.index()] != ty {
                     return Err(invalid("recovery handler result register type mismatch"));
                 }
                 self.expect(id, frame, Instruction::Move { dest, source })?;
@@ -2017,7 +2015,7 @@ impl<'a> Verify<'a> {
                 let source = self.expression(table, frame, depth + 1, None)?;
                 if !self
                     .image
-                    .equivalent_register_types(frame.info.registers[usize::from(source.0)], ty)
+                    .equivalent_register_types(frame.info.registers[source.index()], ty)
                 {
                     return Err(invalid("table round trip changes its operand type"));
                 }

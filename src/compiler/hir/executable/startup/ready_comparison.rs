@@ -113,7 +113,7 @@ impl ExecutableModule {
             || self.register_whole(owner, neg) != Some(negation.result())
             || le.result().array_element() != Some(&Type::Prim(Prim::B))
             || self.register_whole(owner, out) != Some(le.result())
-            || function.registers.get(usize::from(out.0)) != Some(&function.result)
+            || function.registers.get(out.index()) != Some(&function.result)
             || ret.source != compare.source
             || ret.op != Instruction::Return(out)
         {
