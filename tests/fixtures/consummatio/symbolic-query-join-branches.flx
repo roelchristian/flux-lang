@@ -1,0 +1,28 @@
+<< query
+left_source(unit:()):#.{id:z,absent:?~a,tag:s} :=
+    #[.{tag := "third", absent := ?0, id := 3z}
+      .{absent := ?0, id := 1z, tag := "first"}
+      .{id := 2z, tag := "second", absent := ?0}]
+right_source(unit:()):#.{slot:z,vacant:?~b,note:s} :=
+    #[.{vacant := ?0, note := "first-three", slot := 3z}
+      .{note := "one", vacant := ?0, slot := 1z}
+      .{slot := 3z, vacant := ?0, note := "second-three"}]
+pick_left(row:.{id:z,absent:?~a,tag:s}):.{key:z,tag:s} :=
+    .{tag := .tag row, key := .id row}
+pick_right(row:.{slot:z,vacant:?~b,note:s}):.{key:z,note:s} :=
+    .{note := .note row, key := .slot row}
+key(row:.{key:z,tag:s}):z := .key row
+keep(row:.{key:z,tag:s}):b := > (.key row) 0z
+!^ =>
+    ! print "before"
+    left := query.filter &keep (query.select &pick_left (query.from (left_source ())))
+    right := query.select &pick_right (query.from (right_source ()))
+    ordinary := query.from #[.{key := 2z, note := "closed"}]
+    ! print (@ &query.run (query.join &key &.key left ordinary))
+    plan := query.left &key &.key left right
+    folded := @ &query.profile (query.distinct plan)
+    ! print (.plan folded, .rows folded, .work folded, .table folded)
+    shared := left
+    selected := query.semi &key &key left (query.limit 1n shared)
+    ! print (query.run (query.anti &key &.key selected right))
+    ! print "after"

@@ -161,6 +161,7 @@ impl Packages {
                 if let Some(parent) = scopes.parents[index].map(ExprId) {
                     if table_layouts::passive_observation(source, bindings, parent, origin, kind)
                         || scopes.projected_query_source(source, parent, origin)
+                        || scopes.is_read_only_table_argument(source, bindings, parent, origin)
                     {
                         pending.push(origin);
                     }

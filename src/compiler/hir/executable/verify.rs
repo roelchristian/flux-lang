@@ -606,6 +606,13 @@ impl<'a> Verify<'a> {
         if image.empty_query_callbacks != empty_query_callbacks {
             return Err(invalid("unproved empty query callback links"));
         }
+        let empty_query_joins = result
+            .evidence_scopes
+            .as_ref()
+            .map_or(&[][..], evidence_scope::EvidenceScopes::empty_query_joins);
+        if image.empty_query_joins != empty_query_joins {
+            return Err(invalid("unproved symbolic query joins"));
+        }
         if image.generic_calls() {
             result.constructor_scopes = Some(
                 constructor_evidence::ConstructorScopes::derive(

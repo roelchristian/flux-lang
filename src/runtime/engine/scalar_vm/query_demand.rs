@@ -16,7 +16,7 @@ use crate::{
     hir_eval::{
         joins::{JoinCursor, JoinStep},
         relational::query::{
-            demand::{Cursor, GraphAdmission, RowOperation, Step, SymbolicTicket, Ticket},
+            demand::{Cursor, GraphAdmission, RowOperation, Step, Ticket},
             Query,
         },
     },
@@ -292,7 +292,7 @@ pub(super) fn prepare_symbolic_query(
     proof: EmptyQueryPlan,
     span: Span,
 ) -> R<NativeStep> {
-    let ticket = symbolic_query_ticket(eval.p, image, &plan, row, proof)
+    let ticket = Ticket::prepare_verified_symbolic(&plan, row, proof, eval.p, image)?
         .ok_or_else(|| invariant(span, "verified symbolic query lost its source plan"))?;
     run_query_terminal(eval, operation, plan, span, |compact| {
         if compact {
@@ -323,50 +323,11 @@ pub(super) fn check_symbolic_query_return(
         .ok_or_else(invalid)?;
     let row = plan.row_type();
     if !signature_instance_in(Some(program), authored, row)
-        || symbolic_query_ticket(program, image, plan, row, proof.plan).is_none()
+        || Ticket::prepare_verified_symbolic(plan, row, proof.plan, program, image)?.is_none()
     {
         return Err(invalid());
     }
     Ok(())
-}
-
-fn symbolic_query_ticket(
-    program: &HirProgram,
-    image: &ExecutableModule,
-    plan: &Rc<Query>,
-    row: &Type,
-    proof: EmptyQueryPlan,
-) -> Option<SymbolicTicket> {
-    use crate::{
-        core::operation::Operation,
-        hir::{executable::equivalent_type, ExprKind, Target},
-    };
-
-    let source = program.arena.get(proof.source.0)?;
-    let authored_row = source.ty.query_row()?;
-    let valid_source = match &source.kind {
-        ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), args) => {
-            let ir = ExecutionIr::from_prepared(program);
-            matches!(args.as_slice(), [table] if matches!(&program.node(*table).ty,
-                Type::Table(row) if equivalent_type(row, authored_row)))
-                && matches!(&source.evidence, Some(Operation::Builtin(name)) if name == "query.from")
-                && ir.kernel_call(proof.source).is_some_and(|call| {
-                    call.operation() == CoreOp::QueryFrom && call.lift().is_none()
-                })
-        }
-        ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
-            matches!(&source.evidence, Some(Operation::Builtin(name)) if name == "@")
-                && matches!(args.as_slice(), [_, table] if matches!(&program.node(*table).ty,
-                    Type::Table(row) if equivalent_type(row, authored_row)))
-        }
-        _ => false,
-    };
-    if !valid_source || source.lift_mode.is_some() || source.callee_type.is_some() {
-        return None;
-    }
-    Ticket::prepare_symbolic_plan(plan, row, authored_row, source.span, proof, program, |id| {
-        image.empty_query_callback(id)
-    })
 }
 
 fn open_query_terminal(

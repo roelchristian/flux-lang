@@ -1,0 +1,6 @@
+before
+(Group aggregate <- Project <- Source, 3, 67)
+#[{key := 3; members := 2} {key := 1; members := 1} {key := 2; members := 1}]
+#[{key := 3; members := 2} {key := 1; members := 1} {key := 2; members := 1}]
+([(key, z) (members, z)], 0)
+after

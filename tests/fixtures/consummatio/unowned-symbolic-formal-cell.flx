@@ -1,0 +1,10 @@
+<< df
+data(unit:()):#.{tag:s,id:z,ghost:?~t} := #[.{ghost := ?0, id := 3z, tag := "third"}]
+read(rows:#.{tag:s,id:z,ghost:?~t}):n := =>
+    height := # rows
+    ghost := ?! (?! (.: 1n (.ghost rows)))
+    height
+!^ =>
+    ! print "before"
+    ! print (read (data ()))
+    ! print "after"

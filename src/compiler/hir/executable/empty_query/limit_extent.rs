@@ -25,6 +25,7 @@ pub(super) fn is_authored_zero(source: &HirProgram, origin: ExprId, kind: QueryS
             _ => return false,
         },
         QueryStageKind::Callback { .. }
+        | QueryStageKind::Join(_)
         | QueryStageKind::ClosedUnary { .. }
         | QueryStageKind::Reshape { .. } => return false,
     };

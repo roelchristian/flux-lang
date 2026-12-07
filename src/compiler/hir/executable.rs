@@ -6,9 +6,10 @@ mod constructor_evidence;
 mod empty_query;
 mod passive_print;
 pub(crate) use empty_query::{
-    checked_closed_query_suffix, EmptyQueryApplication, EmptyQueryCallbackSource,
-    EmptyQueryCallbackStage, EmptyQueryMapper, EmptyQueryMapperApplication, EmptyQueryPlan,
-    EmptyQueryReturn, EmptyQueryTupleLimit, QueryTableClass,
+    checked_closed_query_suffix, closed_query_source, EmptyQueryApplication,
+    EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryJoin, EmptyQueryMapper,
+    EmptyQueryMapperApplication, EmptyQueryPlan, EmptyQueryReturn, EmptyQueryTupleLimit,
+    QueryJoinInput, QueryJoinSite, QueryPlanAnchor, QueryTableClass,
 };
 mod empty_table_observer;
 pub(crate) use empty_table_observer::EmptyTableObserver;
@@ -861,6 +862,7 @@ pub(crate) struct ExecutableModule {
     whole_types: Vec<Type>,
     sources: Vec<Source>,
     empty_query_callbacks: Vec<EmptyQueryCallbackStage>,
+    empty_query_joins: Vec<EmptyQueryJoin>,
 }
 
 impl Function {
@@ -2137,6 +2139,14 @@ impl ExecutableModule {
             .binary_search_by_key(&origin.0, |stage| stage.origin.0)
             .ok()?;
         Some(self.empty_query_callbacks[index])
+    }
+
+    pub(crate) fn empty_query_join(&self, origin: ExprId) -> Option<EmptyQueryJoin> {
+        let index = self
+            .empty_query_joins
+            .binary_search_by_key(&origin.0, |join| join.origin.0)
+            .ok()?;
+        Some(self.empty_query_joins[index])
     }
 
     pub(crate) fn query_window_lane(&self) -> bool {

@@ -2,7 +2,7 @@
 //! retains from the checked input or from its own producer.
 use super::*;
 use crate::hir::executable::table_operand::TableOperandProof;
-use crate::hir::{kernel_call::tabular_transport::TableMaterializer, TableSchema};
+use crate::hir::kernel_call::tabular_transport::TableMaterializer;
 
 #[derive(Clone, Copy)]
 pub(super) enum ReshapeResult {
@@ -54,7 +54,7 @@ pub(super) fn stage(
         return None;
     }
 
-    let closed = closed.get_or_insert_with(|| closed_regions(source, scopes));
+    let closed = closed.get_or_insert_with(|| scopes.closed_table_regions(source));
     let mut result_expr = body;
     while let ExprKind::Block {
         steps,
@@ -62,7 +62,10 @@ pub(super) fn stage(
         suspended: false,
     } = &source.node(result_expr).kind
     {
-        if !steps.iter().all(|step| closed_step(step, closed)) {
+        if !steps
+            .iter()
+            .all(|step| evidence_scope::closed_table_step(step, closed))
+        {
             return None;
         }
         result_expr = *tail;
@@ -81,7 +84,7 @@ pub(super) fn stage(
         ReshapeResult::Produced(QueryTableClass::Empty)
     } else if literal_absent_table(ir, bindings, scopes, result_expr, closed) {
         ReshapeResult::Produced(QueryTableClass::AbsentOptionals)
-    } else if closed[body.0] && closed_type(result) {
+    } else if closed[body.0] {
         ReshapeResult::Produced(QueryTableClass::Closed)
     } else {
         return None;
@@ -183,57 +186,6 @@ pub(super) fn signature(ir: ExecutionIr<'_>, origin: ExprId) -> Option<(ExprId, 
         && control_types_match(before, input.query_row()?, true)
         && control_types_match(after, node.ty.query_row()?, true))
     .then_some((*callback, *child))
-}
-
-fn closed_type(ty: &Type) -> bool {
-    ty.find_map(Type::variable_id).is_none() && ty.find_map(Type::constructor_variable_id).is_none()
-}
-
-fn closed_step(step: &Step, closed: &[bool]) -> bool {
-    match step {
-        Step::Define(def) => {
-            def.formals.is_empty()
-                && def.scheme.vars.is_empty()
-                && def.scheme.constraints.is_empty()
-                && def.scheme.row_lacks.is_empty()
-                && closed_type(&def.scheme.ty)
-                && closed[def.body.0]
-        }
-        Step::Evaluate { body, .. } => closed[body.0],
-    }
-}
-
-/// Mark regions whose eager code cannot consume an unresolved table field.
-/// Checked expression children precede their parents in the source arena.
-fn closed_regions(source: &HirProgram, scopes: &evidence_scope::EvidenceScopes) -> Vec<bool> {
-    let mut closed = vec![true; source.arena.len()];
-    for (index, node) in source.arena.iter().enumerate() {
-        let layout_closed = node
-            .table_schema
-            .as_deref()
-            .is_none_or(|schema| match schema {
-                TableSchema::Named(fields) => fields.iter().all(|(_, ty)| closed_type(ty)),
-                TableSchema::Positional(items) => items.iter().all(closed_type),
-            });
-        let steps_closed = match &node.kind {
-            ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => {
-                steps.iter().all(|step| closed_step(step, &closed))
-            }
-            _ => true,
-        };
-        if !closed[index]
-            || !closed_type(&node.ty)
-            || !node.callee_type.as_ref().is_none_or(closed_type)
-            || !layout_closed
-            || !steps_closed
-        {
-            closed[index] = false;
-            if let Some(parent) = scopes.parents[index] {
-                closed[parent] = false;
-            }
-        }
-    }
-    closed
 }
 
 #[cfg(test)]

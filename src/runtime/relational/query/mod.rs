@@ -21,6 +21,15 @@ pub(in crate::hir_eval) fn checked_user_predicate(
     callback: &crate::hir_eval::value::Fun,
     signature: &Type,
 ) -> bool {
+    checked_user_callback(program, callback, signature, 1..=1)
+}
+
+fn checked_user_callback(
+    program: &crate::hir::HirProgram,
+    callback: &crate::hir_eval::value::Fun,
+    signature: &Type,
+    remaining_formals: std::ops::RangeInclusive<usize>,
+) -> bool {
     use crate::hir::executable::{method_signature, signature_instance_in};
     use crate::hir_eval::value::Function;
 
@@ -43,7 +52,11 @@ pub(in crate::hir_eval) fn checked_user_predicate(
     } else {
         (0, signature)
     };
-    descriptor.formals.len() == bound + 1
+    descriptor
+        .formals
+        .len()
+        .checked_sub(bound)
+        .is_some_and(|arity| remaining_formals.contains(&arity))
         && descriptor.shape_contract.is_none()
         && program
             .callable_descriptor(descriptor.body)
