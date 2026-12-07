@@ -13,7 +13,7 @@ pub(super) struct ReadOnlyTables {
     direct_bodies: HashMap<ExprId, Vec<usize>>,
     forwarding_bodies: HashSet<ExprId>,
     arguments: HashSet<ExprId>,
-    reader_callees: HashSet<ExprId>,
+    reader_values: HashSet<ExprId>,
 }
 
 #[derive(Default)]
@@ -210,13 +210,9 @@ impl ReadOnlyTables {
                 && closed[def.body.0])
     }
 
-    pub(super) fn record_arguments(
-        &mut self,
-        arguments: HashSet<ExprId>,
-        reader_callees: HashSet<ExprId>,
-    ) {
+    pub(super) fn record_calls(&mut self, arguments: HashSet<ExprId>, values: HashSet<ExprId>) {
         self.arguments = arguments;
-        self.reader_callees = reader_callees;
+        self.reader_values = values;
     }
 
     pub(super) fn reads(&self, origin: ExprId) -> bool {
@@ -231,8 +227,8 @@ impl ReadOnlyTables {
         self.arguments.contains(&origin)
     }
 
-    pub(super) fn retains_callee(&self, origin: ExprId) -> bool {
-        self.reader_callees.contains(&origin)
+    pub(super) fn retains_value(&self, origin: ExprId) -> bool {
+        self.reader_values.contains(&origin)
     }
 }
 

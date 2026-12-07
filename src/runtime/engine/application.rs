@@ -264,8 +264,7 @@ impl Eval<'_> {
     /// Use the lexical instance if a declaration's result is still generic
     /// in HIR. Never infer container contents from runtime value tags.
     pub(super) fn frame_free_at(&self, ty: &Type, env: usize) -> bool {
-        frame_free_type(ty)
-            || (self.type_scope(env).is_some() && frame_free_type(&self.type_at(ty, env)))
+        ty.frame_free() || (self.type_scope(env).is_some() && self.type_at(ty, env).frame_free())
     }
 
     /// Keep intermediate callback closures alive until the whole checked
@@ -283,7 +282,7 @@ impl Eval<'_> {
 
     /// Complete the same scope after a VM-owned callback continuation.
     pub(super) fn finish_checked_frame_scope(&mut self, mark: usize, value: &V, output: &Type) {
-        self.finish_frame_scope(mark, value, |_| frame_free_type(output));
+        self.finish_frame_scope(mark, value, |_| output.frame_free());
     }
 
     pub(in crate::hir_eval) fn stream_frame_scope(
@@ -434,7 +433,7 @@ impl Eval<'_> {
             V::Fun(f) => f.instance.as_ref().map(|sig| result_type(sig, width)),
             _ => None,
         });
-        checked_output.is_some_and(frame_free_type)
+        checked_output.is_some_and(Type::frame_free)
     }
 
     pub(super) fn finish_application(
@@ -582,7 +581,7 @@ impl Eval<'_> {
         let Type::Fun(_, output) = &descriptor.declared else {
             unreachable!("sealed unary callback has a function signature");
         };
-        let frame_free = frame_free_type(output);
+        let frame_free = output.frame_free();
         self.begin_application(span, false)?;
         self.record(Event::ClosedInstanceCall);
         self.record(Event::InlineUserValues);
@@ -970,26 +969,6 @@ fn admit_args<'a>(
         types: checked_types,
         _memory: memory,
     })
-}
-
-/// Closed built-in data shapes cannot contain a lexical environment if all
-/// of their children are also frame-free. In particular, visit both the
-/// success and failure types of Result, not just the returned constructor.
-fn frame_free_type(ty: &Type) -> bool {
-    ty.find_map(|node| match node {
-        Type::Prim(_)
-        | Type::Never
-        | Type::Seq(_)
-        | Type::Tuple(_)
-        | Type::Dict(..)
-        | Type::Optional(_)
-        | Type::Result(..)
-        | Type::Table(_) => None,
-        Type::Applied(..) if node.array_element().is_some() => None,
-        Type::Record(row) if row.tail.is_none() => None,
-        _ => Some(()),
-    })
-    .is_none()
 }
 
 // Structurally finite collections of scalars have bounded value nesting,

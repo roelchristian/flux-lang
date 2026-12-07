@@ -1,15 +1,15 @@
-//! Checked saturated calls and bounded concrete prefixes of named readers.
+//! Checked saturated calls and bounded prefixes of named readers.
 use super::*;
 
 pub(in crate::compiler::hir::executable::evidence_scope) struct ReaderCall {
     pub(in crate::compiler::hir::executable::evidence_scope) arguments: Vec<ExprId>,
-    pub(in crate::compiler::hir::executable::evidence_scope) callees: Vec<ExprId>,
+    pub(in crate::compiler::hir::executable::evidence_scope) values: Vec<ExprId>,
 }
 
 struct RetainedReader {
     body: ExprId,
-    bound: usize,
-    callees: Vec<ExprId>,
+    prefixes: Vec<ExprId>,
+    values: Vec<ExprId>,
 }
 
 impl ReadOnlyTables {
@@ -21,7 +21,11 @@ impl ReadOnlyTables {
         verified: impl Fn(ExprId) -> bool,
     ) -> Option<ReaderCall> {
         let node = source.node(origin);
-        if node.table_schema != source.instance_schema(&node.ty) || node.lift_mode.is_some() {
+        if self.direct_bodies.is_empty()
+            || !closed_type(&node.ty)
+            || node.table_schema != source.instance_schema(&node.ty)
+            || node.lift_mode.is_some()
+        {
             return None;
         }
         match &node.kind {
@@ -29,60 +33,63 @@ impl ReadOnlyTables {
                 let body = bindings.callable_body(*symbol)?;
                 let descriptor = source.callable_descriptor(body)?;
                 let slots = self.direct_bodies.get(&body)?;
-                if descriptor.formals.len() != args.len() {
-                    return None;
-                }
-                let mut arguments = Vec::new();
-                let mut position = 0;
-                let fits = table_operand::checked_arguments_with(
-                    source,
-                    origin,
-                    &descriptor.declared,
-                    args,
-                    |_, operand| {
-                        let ty = &source.node(operand).ty;
-                        let closed = closed_type(ty);
-                        let accepted = closed
-                            || slots.binary_search(&position).is_ok()
-                                && fixed_symbolic_table(ty)
-                                && verified(operand);
-                        if accepted && !closed {
-                            arguments.push(operand);
-                        }
-                        position += 1;
-                        accepted
-                    },
-                );
-                (fits && !arguments.is_empty()).then_some(ReaderCall {
-                    arguments,
-                    callees: Vec::new(),
-                })
-            }
-            ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
-                let &[callee, operand] = args.as_slice() else {
-                    return None;
-                };
-                if node.callee_type.is_some()
-                    || !fixed_symbolic_table(&source.node(operand).ty)
-                    || !verified(operand)
+                if descriptor.formals.len() != args.len()
+                    || !table_operand::checked_arguments_with(
+                        source,
+                        origin,
+                        &descriptor.declared,
+                        args,
+                        |_, _| true,
+                    )
                 {
                     return None;
                 }
-                let signature @ Type::Fun(input, output) = &source.node(callee).ty else {
+                Some(ReaderCall {
+                    arguments: symbolic_arguments(source, slots, args.iter().copied(), verified)?,
+                    values: Vec::new(),
+                })
+            }
+            ExprKind::Call(Target::Builtin(apply @ (CoreOp::Apply | CoreOp::ApplyTuple)), args) => {
+                let [callee, operand] = args.as_slice() else {
                     return None;
                 };
-                let reader = named_reader(source, bindings, callee)?;
+                if node.callee_type.is_some() {
+                    return None;
+                }
+                let mut reader = named_reader(source, bindings, *callee)?;
                 let descriptor = source.callable_descriptor(reader.body)?;
                 let slots = self.direct_bodies.get(&reader.body)?;
-                let residual = after_prefix(&descriptor.declared, reader.bound)?;
-                (descriptor.formals.len() == reader.bound + 1
-                    && slots.binary_search(&reader.bound).is_ok()
-                    && equivalent_type(input, &source.node(operand).ty)
-                    && equivalent_type(output, &node.ty)
-                    && signature_instance_in(Some(source), residual, signature))
-                .then_some(ReaderCall {
-                    arguments: vec![operand],
-                    callees: reader.callees,
+                let supplied = if *apply == CoreOp::ApplyTuple {
+                    reader.values.push(*operand);
+                    authored_tuple(source, *operand)?
+                } else {
+                    std::slice::from_ref(operand)
+                };
+                let bound = reader.prefixes.len();
+                let signature = &source.node(*callee).ty;
+                let residual = after_prefix(&descriptor.declared, bound)?;
+                if descriptor.formals.len() != bound + supplied.len()
+                    || !signature_instance_in(Some(source), residual, signature)
+                    || !equivalent_type(apply_signature(source, signature, supplied)?, &node.ty)
+                {
+                    return None;
+                }
+                let symbolic_prefix = reader
+                    .prefixes
+                    .iter()
+                    .any(|&operand| !closed_type(&source.node(operand).ty));
+                // A returned callable needs a separate lexical evidence proof.
+                if (*apply == CoreOp::ApplyTuple || symbolic_prefix) && !node.ty.frame_free() {
+                    return None;
+                }
+                let actuals = reader
+                    .prefixes
+                    .into_iter()
+                    .rev()
+                    .chain(supplied.iter().copied());
+                Some(ReaderCall {
+                    arguments: symbolic_arguments(source, slots, actuals, verified)?,
+                    values: reader.values,
                 })
             }
             _ => None,
@@ -90,13 +97,68 @@ impl ReadOnlyTables {
     }
 }
 
+fn symbolic_arguments(
+    source: &HirProgram,
+    slots: &[usize],
+    actuals: impl Iterator<Item = ExprId>,
+    verified: impl Fn(ExprId) -> bool,
+) -> Option<Vec<ExprId>> {
+    let mut arguments = Vec::new();
+    for (slot, operand) in actuals.enumerate() {
+        let ty = &source.node(operand).ty;
+        if closed_type(ty) {
+            continue;
+        }
+        if slots.binary_search(&slot).is_err() || !fixed_symbolic_table(ty) || !verified(operand) {
+            return None;
+        }
+        arguments.push(operand);
+    }
+    (!arguments.is_empty()).then_some(arguments)
+}
+
+fn authored_tuple(source: &HirProgram, origin: ExprId) -> Option<&[ExprId]> {
+    let node = source.node(origin);
+    let (ExprKind::Tuple(items), Type::Tuple(types)) = (&node.kind, &node.ty) else {
+        return None;
+    };
+    (items.len() >= 2
+        && items.len() == types.len()
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && node.table_schema.is_none()
+        && items
+            .iter()
+            .zip(types)
+            .all(|(&item, ty)| &source.node(item).ty == ty))
+    .then_some(items.as_slice())
+}
+
+fn apply_signature<'a>(
+    source: &HirProgram,
+    mut ty: &'a Type,
+    operands: &[ExprId],
+) -> Option<&'a Type> {
+    for &operand in operands {
+        let Type::Fun(input, output) = ty else {
+            return None;
+        };
+        if !equivalent_type(input, &source.node(operand).ty) {
+            return None;
+        }
+        ty = output;
+    }
+    Some(ty)
+}
+
 fn named_reader(
     source: &HirProgram,
     bindings: &captura::CapturaBindings,
     mut origin: ExprId,
 ) -> Option<RetainedReader> {
-    let mut bound = 0;
-    let mut callees = Vec::new();
+    let mut prefixes = Vec::new();
+    let mut values = Vec::new();
+    let mut retained = false;
     for _ in 0..32 {
         let node = source.node(origin);
         if node.lift_mode.is_some()
@@ -105,7 +167,7 @@ fn named_reader(
         {
             return None;
         }
-        callees.push(origin);
+        values.push(origin);
         match &node.kind {
             ExprKind::Reference(Target::Symbol(symbol)) => {
                 let body = bindings.callable_body(*symbol)?;
@@ -113,8 +175,8 @@ fn named_reader(
                 return signature_instance_in(Some(source), &descriptor.declared, &node.ty)
                     .then_some(RetainedReader {
                         body,
-                        bound,
-                        callees,
+                        prefixes,
+                        values,
                     });
             }
             ExprKind::Load(symbol) => {
@@ -122,6 +184,9 @@ fn named_reader(
                 if !signature_instance_in(Some(source), &source.node(next).ty, &node.ty) {
                     return None;
                 }
+                // A symbolic argument can remain inside an immediate callee
+                // chain. Following a binding is only permitted for closed prefixes.
+                retained = true;
                 origin = next;
             }
             ExprKind::Call(Target::Builtin(CoreOp::Apply), args) => {
@@ -131,13 +196,13 @@ fn named_reader(
                 let Type::Fun(input, output) = &source.node(callee).ty else {
                     return None;
                 };
-                if !closed_type(input)
+                if retained && !closed_type(input)
                     || !equivalent_type(input, &source.node(operand).ty)
                     || !equivalent_type(output, &node.ty)
                 {
                     return None;
                 }
-                bound += 1;
+                prefixes.push(operand);
                 origin = callee;
             }
             _ => return None,

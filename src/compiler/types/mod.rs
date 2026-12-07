@@ -288,6 +288,25 @@ impl Type {
         }
     }
 
+    /// A built-in data shape cannot contain a lexical environment if its
+    /// children are also frame-free. Visit both types in a Result.
+    pub(crate) fn frame_free(&self) -> bool {
+        self.find_map(|node| match node {
+            Type::Prim(_)
+            | Type::Never
+            | Type::Seq(_)
+            | Type::Tuple(_)
+            | Type::Dict(..)
+            | Type::Optional(_)
+            | Type::Result(..)
+            | Type::Table(_) => None,
+            Type::Applied(..) if node.array_element().is_some() => None,
+            Type::Record(row) if row.tail.is_none() => None,
+            _ => Some(()),
+        })
+        .is_none()
+    }
+
     /// Explicit short-circuiting Result action, distinct from an ordinary
     /// action returning a Result. Store the fixed error parameter first.
     pub fn actres(error: Type, item: Type) -> Self {
