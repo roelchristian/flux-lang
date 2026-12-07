@@ -1602,6 +1602,12 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
+        "vm-only-symbolic-query-staged-limit-startup-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-staged-limit-startup-fault.flx"),
+        b"",
+        "division by zero",
+    );
+    assert_vm_only_fault(
         "vm-only-symbolic-query-nominal-key-fault",
         include_str!("../fixtures/consummatio/symbolic-query-nominal-key-fault.flx"),
         b"before\n",

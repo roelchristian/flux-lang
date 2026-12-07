@@ -127,7 +127,10 @@ fn closed_limit_reference(program: &HirProgram, template: &ExprNode) -> bool {
     use crate::hir::executable::NativeCallableContract;
 
     template.table_schema.is_some()
-        && template.ty.find_map(Type::constructor_variable_id).is_none()
+        && template
+            .ty
+            .find_map(Type::constructor_variable_id)
+            .is_none()
         && template.table_schema == program.instance_schema(&template.ty)
         && NativeCallableContract::admit_reference(
             Some(program),
