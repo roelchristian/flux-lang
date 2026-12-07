@@ -890,7 +890,9 @@ impl EvidenceScopes {
         if !matches!(callee, Callee::Direct(_)) {
             return None;
         }
-        self.native_prefixes.prefix_template(origin)
+        self.native_prefixes
+            .prefix_template(origin)
+            .or_else(|| self.empty_queries.sort_factory_call(origin))
     }
 
     pub(super) fn checked_native_prefix_return(
@@ -899,6 +901,7 @@ impl EvidenceScopes {
         def: &Definition,
     ) -> bool {
         self.native_prefixes.checked_return(source, def)
+            || self.empty_queries.sort_factory(def.body)
     }
 
     pub(super) fn predicate_return(&self, origin: ExprId) -> Option<ExprId> {

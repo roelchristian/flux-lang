@@ -653,6 +653,22 @@ impl Eval<'_> {
         }
         let mut types = supplied_types
             .unwrap_or_else(|| CallArgs::from_exact((0..args.len()).map(|_| Type::Var(u32::MAX))));
+        let sort_key = if count == arity
+            && matches!(f.origin, CallableOrigin::NativeTemplate(_))
+            && matches!(f.code, Function::Core(crate::hir::CoreOp::QuerySort, ..))
+        {
+            let invalid = || invariant(span, "invalid returned Sort application");
+            let signature = crate::hir::executable::method_signature(
+                types.iter(),
+                out.as_ref().ok_or_else(invalid)?,
+            );
+            Some(
+                crate::hir_eval::relational::query::retained_sort_key(self.p, &f, &signature)
+                    .ok_or_else(invalid)?,
+            )
+        } else {
+            None
+        };
         let filter_predicate = if count == arity
             && matches!(f.origin, CallableOrigin::NativeTemplate(_))
             && matches!(f.code, Function::Core(crate::hir::CoreOp::QueryFilter, ..))
@@ -801,6 +817,12 @@ impl Eval<'_> {
             Function::Core(op, ty, schema) => {
                 let mut values = values.into_vec();
                 let out = out.as_ref().unwrap_or_else(|| result_type(&ty, arity));
+                if let Some(key) = sort_key {
+                    // Only this checked saturation reifies the stored key.
+                    let callback = std::mem::replace(&mut values[0], V::Unit);
+                    values[0] = Self::specialize_result(callback, key.clone());
+                    types[0] = key;
+                }
                 let _predicate_memory = if let Some(predicate) = filter_predicate {
                     let invalid = || invariant(span, "retained query filter changed its input row");
                     let ([V::Fun(callback), V::Query(query)], Type::Fun(row, _)) =

@@ -3,6 +3,8 @@
 use super::*;
 use crate::hir::validate;
 
+mod factory;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EmptyQuerySuffixApplication {
     pub(crate) reference: ExprId,
@@ -68,6 +70,7 @@ pub(super) struct RetainedSuffix {
     pub(super) bundles: Vec<ArgumentBundle>,
     pub(super) applications: Vec<(ExprId, EmptyQuerySuffixApplication)>,
     pub(super) symbolic: bool,
+    pub(super) factory: Option<factory::SortFactory>,
 }
 
 impl RetainedSuffix {
@@ -83,12 +86,14 @@ impl RetainedSuffix {
         application(source, bindings, origin)?;
         let mut groups = Vec::<ArgumentGroup<'_>>::new();
         let mut callees = Vec::new();
+        let mut factory = None;
         let mut arity = 0;
         let mut current = origin;
         for _ in 0..32 {
             let node = source.node(current);
             if node.lift_mode.is_some()
                 || node.callee_type.is_some()
+                    && !matches!(node.kind, ExprKind::Call(Target::Symbol(_), _))
                 || node.table_schema != source.instance_schema(&node.ty)
             {
                 return None;
@@ -101,6 +106,15 @@ impl RetainedSuffix {
                     }
                     current = value;
                     callees.push(value);
+                }
+                ExprKind::Call(Target::Symbol(_), _) => {
+                    if factory.is_some() || arity == 0 {
+                        return None;
+                    }
+                    let producer = factory::admit(source, bindings, current)?;
+                    current = producer.body;
+                    callees.push(current);
+                    factory = Some(producer);
                 }
                 ExprKind::Reference(Target::Builtin(operation)) => {
                     if arity != usize::from(suffix_arity(operation)?) {
@@ -118,10 +132,15 @@ impl RetainedSuffix {
                         .flat_map(|group| group.operands)
                         .copied()
                         .collect();
-                    let inputs: Vec<_> = groups
+                    let mut inputs: Vec<_> = groups
                         .iter()
                         .flat_map(|group| group.inputs(source))
                         .collect();
+                    let rebound_key;
+                    if factory.is_some() {
+                        rebound_key = factory::checked_key(source, inputs[0], *inputs.last()?)?;
+                        inputs[0] = &rebound_key;
+                    }
                     let signature = method_signature(inputs.iter().copied(), output);
                     let symbolic = signature.find_map(Type::variable_id).is_some();
                     if !signature_instance_in(Some(source), &node.ty, &signature) {
@@ -132,7 +151,7 @@ impl RetainedSuffix {
                         .iter()
                         .zip(&inputs)
                         .any(|(&id, ty)| !equivalent_type(&source.node(id).ty, ty));
-                    if symbolic || specialized_bundle {
+                    if symbolic || specialized_bundle || factory.is_some() {
                         if !validate::deferred_signature(Some(source), operation, &inputs, output) {
                             return None;
                         }
@@ -176,6 +195,7 @@ impl RetainedSuffix {
                             .collect(),
                         applications,
                         symbolic,
+                        factory,
                     });
                 }
                 _ => {

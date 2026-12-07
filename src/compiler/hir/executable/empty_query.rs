@@ -258,6 +258,8 @@ pub(super) struct EmptyQueries {
     join_links: Vec<EmptyQueryJoin>,
     ordinary_query_links: Vec<OrdinaryQueryLink>,
     retained_suffix_references: HashSet<ExprId>,
+    sort_factory_calls: HashMap<ExprId, ExprId>,
+    sort_factories: HashSet<ExprId>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     query_returns: HashMap<ExprId, EmptyQueryReturn>,
@@ -450,10 +452,17 @@ impl EmptyQueries {
             }
             let retained = retained_suffixes.get(&origin).filter(|suffix| {
                 stages.contains_key(&origin)
-                    && (!suffix.symbolic || result.values.contains_key(&origin))
+                    && (!suffix.symbolic && suffix.factory.is_none()
+                        || result.values.contains_key(&origin))
             });
             if let Some(suffix) = retained {
                 result.retained_suffix_references.insert(suffix.reference);
+                if let Some(factory) = suffix.factory {
+                    result
+                        .sort_factory_calls
+                        .insert(factory.call, suffix.reference);
+                    result.sort_factories.insert(factory.body);
+                }
                 result
                     .reference_values
                     .extend(suffix.callees.iter().copied());
@@ -734,6 +743,23 @@ impl EmptyQueries {
                 }
             }
         }
+        if !result.sort_factories.is_empty() {
+            for (index, node) in source.arena.iter().enumerate() {
+                let symbol = match node.kind {
+                    ExprKind::Call(Target::Symbol(symbol), _)
+                    | ExprKind::Reference(Target::Symbol(symbol)) => symbol,
+                    _ => continue,
+                };
+                let origin = ExprId(index);
+                if bindings
+                    .callable_body(symbol)
+                    .is_some_and(|body| result.sort_factories.contains(&body))
+                    && !result.sort_factory_calls.contains_key(&origin)
+                {
+                    result.rejected.insert(origin);
+                }
+            }
+        }
         let stored = table_layouts::monomorphic_bindings(source, definitions);
         for &origin in result.values.keys() {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
@@ -868,6 +894,7 @@ impl EmptyQueries {
             let mut reference = origin;
             for _ in 0..32 {
                 let suffix = self.retained_suffix_references.contains(&reference)
+                    || self.sort_factory_calls.contains_key(&reference)
                     || matches!(self.applications.get(&reference), Some(EmptyQueryApplication::Suffix(proof)) if !proof.saturated());
                 if suffix {
                     if !self.reference_values.contains(&origin) {
@@ -974,6 +1001,14 @@ impl EmptyQueries {
 
     pub(super) fn reference(&self, origin: ExprId) -> bool {
         self.references.contains_key(&origin) || self.retained_suffix_references.contains(&origin)
+    }
+
+    pub(super) fn sort_factory_call(&self, origin: ExprId) -> Option<ExprId> {
+        self.sort_factory_calls.get(&origin).copied()
+    }
+
+    pub(super) fn sort_factory(&self, body: ExprId) -> bool {
+        self.sort_factories.contains(&body)
     }
 
     pub(super) fn limit_reference(&self, origin: ExprId) -> bool {
