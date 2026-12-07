@@ -895,10 +895,11 @@ fn checked_core_callable(
             CollectionReference::admit(program, *operation, declared, schema.as_deref(), None)
                 .is_some()
         });
-    // Counting only inspects the carrier, and query constructors only
-    // retain their callbacks. Query terminals use the separate demand lane.
+    // These readers inspect only the carrier or its checked schema. Query
+    // constructors retain callbacks; terminals use a separate demand lane.
     let symbolic_reference = symbolic
         && (operation.deferred_query()
+            || *operation == CoreOp::TableSchemaInfo
             || *operation == CoreOp::Count
                 && matches!(declared, Type::Fun(input, _) if matches!(input.as_ref(), Type::Seq(_) | Type::Table(_))))
         && NativeCallableContract::admit_reference(

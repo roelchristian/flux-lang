@@ -39,7 +39,6 @@ struct Lower<'a> {
     recovery_handler: Option<ExprId>,
     boundaries: Vec<ExprId>,
     decls: Vec<Decl>,
-    literal_bytes: usize,
     callable_types: HashMap<&'a Type, Ty>,
     whole_types: HashMap<&'a Type, Ty>,
     active_owner: Option<(Origin, ExprId, Vec<u32>)>,
@@ -160,7 +159,6 @@ impl<'a> Lower<'a> {
                 dynamic_forces: false,
                 globals: Vec::new(),
                 entry: None,
-                constants: Vec::new(),
                 sites: Vec::new(),
                 types: SCALARS,
                 callable_types: Vec::new(),
@@ -178,7 +176,6 @@ impl<'a> Lower<'a> {
             recovery_handler: None,
             boundaries: Vec::new(),
             decls: Vec::new(),
-            literal_bytes: 0,
             callable_types: HashMap::new(),
             whole_types: HashMap::new(),
             active_owner: None,
@@ -652,12 +649,25 @@ impl<'a> Lower<'a> {
         depth: usize,
         assigned: Option<Reg>,
     ) -> Option<Reg> {
+        with_expression_stack(|| self.emit_expression(id, locals, registers, depth, assigned))
+    }
+
+    #[inline(never)]
+    fn emit_expression(
+        &mut self,
+        id: ExprId,
+        locals: &HashMap<SymbolId, Reg>,
+        registers: &mut Vec<Ty>,
+        depth: usize,
+        assigned: Option<Reg>,
+    ) -> Option<Reg> {
         let nested_action = self.declares_nested_action();
-        if depth >= MAX_DEPTH
-            || self.image.general_actions() && depth >= MAX_ACTION_IMAGE_DEPTH
-            || self.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
-            || nested_action && depth >= MAX_SUSPENDED_BODY_DEPTH
-        {
+        if !self.image.expression_depth_allowed(
+            depth,
+            self.root_locals_frame,
+            nested_action,
+            self.strict_action_claims,
+        ) {
             return None;
         }
         let node = self.source.node(id);
@@ -733,29 +743,17 @@ impl<'a> Lower<'a> {
             })
             .flatten();
         match &node.kind {
-            ExprKind::Literal(Literal::String(text)) if self.image.islands => {
+            ExprKind::Literal(Literal::String(_)) if self.image.islands => {
                 if node.ty != Type::Prim(Prim::S) {
-                    return None;
-                }
-                self.literal_bytes += text.len();
-                if self.literal_bytes > MAX_LITERAL_BYTES {
                     return None;
                 }
                 self.emit(id, Instruction::Construct(Construct::Text(dest)))?;
             }
             ExprKind::Literal(literal) => {
-                // Keep the exact admitted token. Runtime policy still decides
-                // whether and when numeric admission succeeds.
-                self.literal_bytes += literal_bytes(ty, literal)?;
-                if self.literal_bytes > MAX_LITERAL_BYTES {
+                if !scalar_literal(ty, literal) {
                     return None;
                 }
-                let value = ConstId(self.image.constants.len() as u32);
-                self.image.constants.push(Constant {
-                    ty,
-                    literal: literal.clone(),
-                });
-                self.emit(id, Instruction::Constant { dest, value })?;
+                self.emit(id, Instruction::Constant { dest })?;
             }
             ExprKind::Load(symbol) if self.root_locals_frame => {
                 let slot = *self.root_locals.get(symbol)?;
@@ -942,14 +940,12 @@ impl<'a> Lower<'a> {
                     && HostLeafSite::admit(self.source, id).is_some() =>
             {
                 let site = HostLeafSite::admit(self.source, id)?;
-                let bound = if self.image.general_actions() {
-                    MAX_ACTION_IMAGE_DEPTH
-                } else if nested_action {
-                    MAX_SUSPENDED_BODY_DEPTH
-                } else {
-                    MAX_ROOT_LOCAL_DEPTH
-                };
-                if depth + 1 >= bound {
+                if !self.image.expression_depth_allowed(
+                    depth + 1,
+                    self.root_locals_frame,
+                    nested_action,
+                    self.strict_action_claims,
+                ) {
                     return None;
                 }
                 let operand_ty = &self.source.node(site.operand).ty;
@@ -2329,16 +2325,14 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
         island_retention_tests::record_emission();
         let mut emitted = lower.emit_body(i);
         if retaining && emitted.is_none() {
-            // Cumulative code/literal bounds can decline a body that the
+            // The cumulative code bound can decline a body that the
             // original independent preflight accepted. Retry only that body
             // with empty pools, then use the original partial-image path.
             // No tentative instructions, IDs or offsets cross this boundary.
             retaining = false;
             retained_functions.clear();
             lower.image.code.clear();
-            lower.image.constants.clear();
             lower.image.sites.clear();
-            lower.literal_bytes = 0;
             code_start = 0;
             site_start = 0;
             #[cfg(test)]
@@ -2367,9 +2361,7 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
         }
         if !retaining {
             lower.image.code.clear();
-            lower.image.constants.clear();
             lower.image.sites.clear();
-            lower.literal_bytes = 0;
         }
     }
     // A deferred demand might invoke a callback not owned by this image.
@@ -2422,9 +2414,7 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
     // Dependency or capture rejection needs the existing relocation pass.
     // Discard all tentative bytecode rather than rewriting its provenance.
     lower.image.code.clear();
-    lower.image.constants.clear();
     lower.image.sites.clear();
-    lower.literal_bytes = 0;
     let mut index = 0;
     let mut next = 0;
     let relocated: Vec<_> = rejected
@@ -2847,17 +2837,5 @@ mod island_retention_tests {
             "a partial image can retry at most one body"
         );
         verify::module(ir, &image).unwrap();
-    }
-
-    #[test]
-    fn cumulative_literal_limit_uses_original_decline_without_publishing_tentative_bytecode() {
-        let literal = "x".repeat(MAX_LITERAL_BYTES / 2 + 1);
-        let source = format!("first := \"{literal}\"\nsecond := \"{literal}\"\n");
-        let syntax = crate::parser::parse(&source).unwrap();
-        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        let (image, retained, original) =
-            compare(prepared.execution_ir(), startup::StartupClaim::Ordinary);
-        assert!(image.is_none());
-        assert_eq!(retained, original + 1);
     }
 }

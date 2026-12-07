@@ -657,10 +657,11 @@ impl EvidenceScopes {
     }
 
     pub(super) fn register_template(&self, source: &HirProgram, origin: ExprId) -> bool {
-        self.local_value(origin) || Self::ordinary_template(source.node(origin))
+        self.local_value(origin) || self.ordinary_template(source, origin)
     }
 
-    fn ordinary_template(node: &crate::hir::ExprNode) -> bool {
+    fn ordinary_template(&self, source: &HirProgram, origin: ExprId) -> bool {
+        let node = source.node(origin);
         // A bare native reference still needs a declaration or lexical
         // evidence unless its contract merely inspects a carrier or stores
         // a checked query and its callbacks.
@@ -678,6 +679,12 @@ impl EvidenceScopes {
             }
         }
         generic_value_template(&node.ty)
+            || has_residual_row(&node.ty)
+                && (ResidualRowEvidence {
+                    definition: None,
+                    lexical: Some((self, origin)),
+                })
+                .proves_layout(&[], &node.ty)
     }
 
     pub(super) fn local_value(&self, origin: ExprId) -> bool {
@@ -798,7 +805,7 @@ impl EvidenceScopes {
     // Ordinary instructions can instead use a fixed-layout value template.
     // Their operations still need their own exact source and type contracts.
     pub(super) fn requires_table_layout_proof(&self, source: &HirProgram, origin: ExprId) -> bool {
-        self.rejects_table_layout_use(origin) && !Self::ordinary_template(source.node(origin))
+        self.rejects_table_layout_use(origin) && !self.ordinary_template(source, origin)
     }
 
     pub(super) fn rejects_table_layout_use(&self, origin: ExprId) -> bool {

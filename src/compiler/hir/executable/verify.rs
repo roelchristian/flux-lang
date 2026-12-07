@@ -456,8 +456,6 @@ struct Verify<'a> {
     callable_types: HashMap<&'a Type, Ty>,
     whole_types: HashMap<&'a Type, Ty>,
     pc: usize,
-    constant: usize,
-    literal_bytes: usize,
     site: usize,
     evidence_scopes: Option<evidence_scope::EvidenceScopes>,
     constructor_scopes: Option<constructor_evidence::ConstructorScopes>,
@@ -517,7 +515,6 @@ impl<'a> Verify<'a> {
             // A checked source arm can also have an independently owned
             // entry, duplicating its descriptors in separate code ranges.
             // Every pool entry must still be consumed by an instruction.
-            || image.constants.len() > image.code.len()
             || image.sites.len() > image.code.len()
             || !image.islands
                 && source
@@ -585,8 +582,6 @@ impl<'a> Verify<'a> {
             callable_types,
             whole_types,
             pc: 0,
-            constant: 0,
-            literal_bytes: 0,
             site: 0,
             evidence_scopes: if image.generic_calls() {
                 Some(
@@ -1255,13 +1250,10 @@ impl<'a> Verify<'a> {
                 "unverified stream-formal supplier",
             ));
         }
-        if self.pc != self.image.code.len()
-            || self.constant != self.image.constants.len()
-            || self.site != self.image.sites.len()
-        {
+        if self.pc != self.image.code.len() || self.site != self.image.sites.len() {
             return Err(diagnose(
                 Span::default(),
-                "unowned instruction, constant or call site",
+                "unowned instruction or call site",
             ));
         }
         Ok(())
@@ -1328,6 +1320,17 @@ impl<'a> Verify<'a> {
         depth: usize,
         assigned: Option<Reg>,
     ) -> Result<Reg, Error> {
+        with_expression_stack(|| self.verify_expression(id, frame, depth, assigned))
+    }
+
+    #[inline(never)]
+    fn verify_expression(
+        &mut self,
+        id: ExprId,
+        frame: &mut Frame<'_>,
+        depth: usize,
+        assigned: Option<Reg>,
+    ) -> Result<Reg, Error> {
         let node = self.source.node(id);
         let invalid = |message| diagnose(node.span, message);
         if (self.strict_action_claims || self.image.complete_callables)
@@ -1358,11 +1361,12 @@ impl<'a> Verify<'a> {
             ));
         }
         let nested = self.nested_owner();
-        if depth >= MAX_DEPTH
-            || self.image.general_actions() && depth >= MAX_ACTION_IMAGE_DEPTH
-            || frame.root_locals_frame && depth >= MAX_ROOT_LOCAL_DEPTH
-            || nested.is_some() && depth >= MAX_SUSPENDED_BODY_DEPTH
-        {
+        if !self.image.expression_depth_allowed(
+            depth,
+            frame.root_locals_frame,
+            nested.is_some(),
+            self.strict_action_claims,
+        ) {
             return Err(invalid("expression nesting exceeds executable limit"));
         }
         let Some(ty) = self.frame_type(&node.ty, frame, local_template) else {
@@ -1419,35 +1423,17 @@ impl<'a> Verify<'a> {
             })
             .flatten();
         match &node.kind {
-            ExprKind::Literal(Literal::String(text)) if self.image.islands => {
+            ExprKind::Literal(Literal::String(_)) if self.image.islands => {
                 if node.ty != Type::Prim(Prim::S) {
                     return Err(invalid("text literal type mismatch"));
-                }
-                self.literal_bytes += text.len();
-                if self.literal_bytes > MAX_LITERAL_BYTES {
-                    return Err(invalid("literal spelling storage exceeds executable limit"));
                 }
                 self.expect(id, frame, Instruction::Construct(Construct::Text(dest)))?;
             }
             ExprKind::Literal(literal) => {
-                let value = ConstId(self.constant as u32);
-                let constant = self
-                    .image
-                    .constants
-                    .get(self.constant)
-                    .ok_or_else(|| invalid("missing constant"))?;
-                if constant.ty != ty || &constant.literal != literal {
-                    return Err(invalid("incorrect constant payload or type"));
+                if !scalar_literal(ty, literal) {
+                    return Err(invalid("incorrect constant representation"));
                 }
-                self.literal_bytes += literal_bytes(ty, literal)
-                    .ok_or_else(|| invalid("incorrect constant representation"))?;
-                if self.literal_bytes > MAX_LITERAL_BYTES {
-                    return Err(invalid(
-                        "constant spelling storage exceeds executable limit",
-                    ));
-                }
-                self.constant += 1;
-                self.expect(id, frame, Instruction::Constant { dest, value })?;
+                self.expect(id, frame, Instruction::Constant { dest })?;
             }
             ExprKind::Load(symbol) if frame.root_locals_frame => {
                 let (slot, expected) = *frame
@@ -1708,14 +1694,12 @@ impl<'a> Verify<'a> {
             {
                 let site = HostLeafSite::admit(self.source, id)
                     .ok_or_else(|| invalid("unsupported host leaf contract"))?;
-                let bound = if self.image.general_actions() {
-                    MAX_ACTION_IMAGE_DEPTH
-                } else if nested.is_some() {
-                    MAX_SUSPENDED_BODY_DEPTH
-                } else {
-                    MAX_ROOT_LOCAL_DEPTH
-                };
-                if depth + 1 >= bound {
+                if !self.image.expression_depth_allowed(
+                    depth + 1,
+                    frame.root_locals_frame,
+                    nested.is_some(),
+                    self.strict_action_claims,
+                ) {
                     return Err(invalid("host operand exceeds executable depth proof"));
                 }
                 let operand_type = &self.source.node(site.operand).ty;

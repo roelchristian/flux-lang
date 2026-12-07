@@ -156,7 +156,8 @@ impl StreamSite {
             callbacks: 0,
             callback: None,
         };
-        let mut stages = MAX_DEPTH;
+        const MAX_PLAN_STAGES: usize = 96;
+        let mut stages = MAX_PLAN_STAGES;
         let mut aliases = LOCAL_ALIAS_LIMIT;
         loop {
             let authored = source.arena.get(node.0)?;

@@ -8,8 +8,8 @@ const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNOWNED: &str = concat!(
-    include_str!("../fixtures/consummatio/refused-open-sequence-column.flx"),
-    "!^ =>\n    ! print \"before\"\n    ! print (df.schema (grow empty))\n",
+    include_str!("../fixtures/consummatio/refused-nested-residual-table.flx"),
+    "!^ =>\n    ! print \"before\"\n    ! print (grow empty)\n",
 );
 
 #[test]

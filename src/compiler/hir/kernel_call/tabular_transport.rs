@@ -498,6 +498,15 @@ impl NativeKernelSite {
         })
     }
 
+    pub(in crate::compiler::hir) fn admit_carrier_count(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+    ) -> Option<Self> {
+        Self::admit_layout_count(ir, origin, |operand| {
+            value_transport_type(&ir.program().node(operand).ty)
+        })
+    }
+
     pub(in crate::compiler::hir) fn admit_layout_count(
         ir: ExecutionIr<'_>,
         origin: ExprId,
@@ -612,7 +621,7 @@ impl NativeKernelSite {
             && output == &call.source.ty
             && call.source_operation_matches(ir)
             && table_extension_signature(&inputs, output, true)
-            && evidence.proves(&inputs, output))
+            && evidence.proves_layout(&inputs, output))
         .then_some(Self {
             origin,
             operation: CoreOp::Extend,

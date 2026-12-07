@@ -162,11 +162,6 @@ use crate::{
 
 const MAX_NODES: usize = 65_536;
 const MAX_CODE: usize = MAX_NODES * 8;
-const MAX_DEPTH: usize = 96;
-// The broader plain-action emitter declines very deep authored trees before
-// forming an executable image. This is not the dynamic action depth limit.
-const MAX_ACTION_IMAGE_DEPTH: usize = 48;
-const MAX_LITERAL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CALLABLE_TYPES: usize = 4_096;
 // Each whole type has a u16 index. Source, code and individual type
 // complexity retain their independent admission bounds.
@@ -176,6 +171,16 @@ pub(crate) const MAX_ROOT_LOCAL_REGISTERS: usize = 64;
 pub(crate) const MAX_ROOT_LOCAL_DEPTH: usize = 16;
 // Both authored blocks keep their scopes live at an explicit force.
 const MAX_SUSPENDED_BODY_DEPTH: usize = MAX_ROOT_LOCAL_DEPTH / 2;
+// Keep the legacy Preview action cohort at its original depth.
+const MAX_PREVIEW_ACTION_DEPTH: usize = 48;
+
+// Lowering and verification follow the checked expression tree. Reserve
+// native headroom before each recursive step, including in small-stack
+// embeddings. The checked arena and image dimensions bound the traversal.
+fn with_expression_stack<T>(visit: impl FnOnce() -> T) -> T {
+    stacker::maybe_grow(128 * 1024, 1024 * 1024, visit)
+}
+
 const SCALARS: [Prim; 9] = [
     Prim::N,
     Prim::Z,
@@ -206,8 +211,6 @@ pub(crate) struct Pc(pub(crate) u32);
 pub(crate) struct FunctionId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GlobalSlot(pub(crate) u32);
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ConstId(pub(crate) u32);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct CallId(pub(crate) u32);
 
@@ -630,7 +633,6 @@ pub(crate) enum Instruction {
     EnterRecoveryArm,
     Constant {
         dest: Reg,
-        value: ConstId,
     },
     Read {
         dest: Reg,
@@ -747,12 +749,6 @@ struct Source {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Constant {
-    ty: Ty,
-    literal: Literal,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CallSite {
     pub(crate) callee: Callee,
     pub(crate) operands: OperandWindow,
@@ -856,7 +852,6 @@ pub(crate) struct ExecutableModule {
     dynamic_forces: bool,
     pub(crate) globals: Vec<FunctionId>,
     entry: Option<Entry>,
-    constants: Vec<Constant>,
     pub(crate) sites: Vec<CallSite>,
     types: [Prim; SCALARS.len()],
     callable_types: Vec<Type>,
@@ -1646,7 +1641,13 @@ impl ResidualRowEvidence<'_> {
             && self.proves_types(inputs, output, |_| false)
     }
 
-    fn proves_types(self, inputs: &[&Type], output: &Type, vacant: impl Fn(u32) -> bool) -> bool {
+    // Layout-only operations can carry ordinary parameters symbolically.
+    // Row tails still require an independently checked lexical witness.
+    pub(super) fn proves_layout(self, inputs: &[&Type], output: &Type) -> bool {
+        self.proves_types(inputs, output, |_| true)
+    }
+
+    fn proves_types(self, inputs: &[&Type], output: &Type, symbolic: impl Fn(u32) -> bool) -> bool {
         let formal =
             self.definition
                 .filter(|_| self.lexical.is_none())
@@ -1677,7 +1678,7 @@ impl ResidualRowEvidence<'_> {
                                 .lexical
                                 .is_some_and(|(scopes, body)| scopes.formal_type(body, *id))
                                 && !formal.as_ref().is_some_and(|(types, _)| types.contains(id))
-                                && !vacant(*id))
+                                && !symbolic(*id))
                             .then_some(()),
                             _ => part.constructor_variable_id().map(|_| ()),
                         })
@@ -1807,20 +1808,20 @@ fn scalar(ty: &crate::types::Type) -> Option<Ty> {
 
 /// Require the literal representation to agree with the checked scalar
 /// slot, without parsing a numeric atom or charging its execution policy.
-fn literal_bytes(ty: Ty, literal: &Literal) -> Option<usize> {
+fn scalar_literal(ty: Ty, literal: &Literal) -> bool {
     let Ty::Scalar(index) = ty else {
-        return None;
+        return false;
     };
-    match (SCALARS.get(usize::from(index))?, literal) {
-        (Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R, Literal::Integer(_)) => Some(0),
-        (Prim::R, Literal::Numeric(text)) => Some(text.len()),
-        (Prim::N | Prim::Z | Prim::Q | Prim::D, Literal::Numeric(text)) if !text.ends_with('r') => {
-            Some(text.len())
+    match (SCALARS.get(usize::from(index)), literal) {
+        (Some(Prim::N | Prim::Z | Prim::Q | Prim::D), Literal::Numeric(text)) => {
+            !text.ends_with('r')
         }
-        (Prim::B, Literal::Bool(_)) | (Prim::C, Literal::Char(_)) | (Prim::Unit, Literal::Unit) => {
-            Some(0)
-        }
-        _ => None,
+        (Some(Prim::N | Prim::Z | Prim::Q | Prim::D | Prim::R), Literal::Integer(_))
+        | (Some(Prim::R), Literal::Numeric(_))
+        | (Some(Prim::B), Literal::Bool(_))
+        | (Some(Prim::C), Literal::Char(_))
+        | (Some(Prim::Unit), Literal::Unit) => true,
+        _ => false,
     }
 }
 
@@ -2141,6 +2142,20 @@ impl ExecutableModule {
         self.islands && self.closed_root_action().is_some()
     }
 
+    fn expression_depth_allowed(
+        &self,
+        depth: usize,
+        root_locals: bool,
+        nested_action: bool,
+        strict_action: bool,
+    ) -> bool {
+        // Compact scalar roots use fixed inline scopes. Strict ordinary
+        // action images use the VM machine's tracked expression stack.
+        (!root_locals || depth < MAX_ROOT_LOCAL_DEPTH)
+            && (!nested_action || depth < MAX_SUSPENDED_BODY_DEPTH)
+            && (!self.general_actions() || strict_action || depth < MAX_PREVIEW_ACTION_DEPTH)
+    }
+
     pub(crate) fn generic_calls(&self) -> bool {
         self.general_actions() || self.islands && self.complete_callables
     }
@@ -2314,14 +2329,6 @@ impl ExecutableModule {
         self.checked_type(self.functions.get(function.0 as usize)?.result)
     }
 
-    pub(crate) fn constant(&self, id: ConstId) -> (&Literal, Prim) {
-        let constant = &self.constants[id.0 as usize];
-        let Ty::Scalar(id) = constant.ty else {
-            unreachable!("verified scalar constant")
-        };
-        (&constant.literal, self.types[usize::from(id)])
-    }
-
     pub(crate) fn admit_actions(ir: ExecutionIr<'_>) -> Result<Option<Self>, Error> {
         let image = phase_detail::lowering(|| lower::actions(ir));
         if let Some(image) = &image {
@@ -2392,9 +2399,7 @@ impl ExecutableModule {
             .or_else(|| complete_scopes?.table_layout_count(ir, source))
             .or_else(|| {
                 complete_scopes?;
-                super::NativeKernelSite::admit_layout_count(ir, source, |operand| {
-                    value_transport_type(&ir.program().node(operand).ty)
-                })
+                super::NativeKernelSite::admit_carrier_count(ir, source)
             })
             .or_else(|| {
                 (strict
@@ -2748,11 +2753,15 @@ fn describe_body_image(ir: ExecutionIr<'_>) -> Result<String, Error> {
         Some(Entry::Reference(_)) => "reference",
         None => "none",
     };
+    let constants = image
+        .code
+        .iter()
+        .filter(|instruction| matches!(instruction.op, Instruction::Constant { .. }))
+        .count();
     Ok(format!(
-        "executable_ir\tvalidated\nfunctions\t{}\ninstructions\t{}\nconstants\t{}\ncall_sites\t{}\nentry\t{entry}\n",
+        "executable_ir\tvalidated\nfunctions\t{}\ninstructions\t{}\nconstants\t{constants}\ncall_sites\t{}\nentry\t{entry}\n",
         image.functions.len(),
         image.code.len(),
-        image.constants.len(),
         image.sites.len()
     ))
 }

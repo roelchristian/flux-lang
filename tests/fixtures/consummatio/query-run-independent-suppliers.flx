@@ -1,0 +1,18 @@
+<< df
+<< query
+make(id:z):#.{tag:s,hole:?~a,id:z} :=
+    #[.{hole := ?0, id := id, tag := "first"}
+      .{tag := "other", hole := ?0, id := 1z}]
+key(row:.{id:z,hole:?~a,tag:s}):z := // 10z (.id row)
+relay(run:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s}, plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} :=
+    execute := \supplied -> @ run supplied
+    @ execute plan
+!^ =>
+    ! print "before"
+    first := query.sort &key 0b (query.from (make 2z))
+    second := query.sort &key 0b (query.from (make 3z))
+    a := query.run (query.from (relay &query.run first))
+    ! print (.id a)
+    b := query.run (query.from (relay &query.run second))
+    ! print (.id b)
+    ! print "after"

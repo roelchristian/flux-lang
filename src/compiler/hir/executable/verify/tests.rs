@@ -98,7 +98,7 @@ fn generic_startup_leaf_sites_reject_forged_source_operation_window_and_evidence
 }
 
 #[test]
-fn nested_match_descriptor_pools_are_bounded_by_verified_code_and_fully_consumed() {
+fn nested_match_sites_are_bounded_by_verified_code_and_fully_consumed() {
     fn tree(depth: usize, indent: usize) -> String {
         if depth == 0 {
             return "+ 1z 0z".into();
@@ -110,7 +110,6 @@ fn nested_match_descriptor_pools_are_bounded_by_verified_code_and_fully_consumed
             tree(depth - 1, indent + 4)
         )
     }
-    let mut repeated_constants = false;
     let mut repeated_sites = false;
     for depth in 1..=5 {
         let source = format!(
@@ -121,7 +120,6 @@ fn nested_match_descriptor_pools_are_bounded_by_verified_code_and_fully_consumed
         let prepared = prepare(&syntax, Mode::Script).unwrap();
         let ir = prepared.execution_ir();
         let image = lower::islands(ir).unwrap();
-        repeated_constants |= image.constants.len() > ir.program().arena.len();
         repeated_sites |= image.sites.len() > ir.program().arena.len();
         module(ir, &image).unwrap();
         for optimize in [false, true] {
@@ -181,18 +179,6 @@ fn nested_match_descriptor_pools_are_bounded_by_verified_code_and_fully_consumed
             }
         }
         for oversized in [false, true] {
-            let mut extra_constants = lower::islands(ir).unwrap();
-            let entry = extra_constants.constants[0].clone();
-            let count = if oversized {
-                extra_constants.code.len() + 1
-            } else {
-                extra_constants.constants.len() + 1
-            };
-            extra_constants.constants.resize(count, entry);
-            assert!(
-                module(ir, &extra_constants).is_err(),
-                "unconsumed constant pool depth={depth} oversized={oversized}"
-            );
             let mut extra_sites = lower::islands(ir).unwrap();
             let entry = extra_sites.sites[0].clone();
             let count = if oversized {
@@ -207,10 +193,6 @@ fn nested_match_descriptor_pools_are_bounded_by_verified_code_and_fully_consumed
             );
         }
     }
-    assert!(
-        repeated_constants,
-        "exercise the old source-arena constant ceiling"
-    );
     assert!(
         repeated_sites,
         "exercise the old source-arena call-site ceiling"

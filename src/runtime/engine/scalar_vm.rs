@@ -2057,10 +2057,15 @@ impl<'a> Machine<'a> {
                         self.attempt_ready_packed(eval, at, span)?;
                     }
                 }
-                Instruction::Constant { dest, value } => {
-                    let (literal, primitive) = self.image.code.constant(value);
-                    let value =
-                        eval.eval_literal(literal, &Type::Prim(primitive), self.active.env, span)?;
+                Instruction::Constant { dest } => {
+                    let node = eval.p.node(instruction.source);
+                    let ExprKind::Literal(literal) = &node.kind else {
+                        return Err(invariant(
+                            span,
+                            "verified constant lacks its source literal",
+                        ));
+                    };
+                    let value = eval.eval_literal(literal, &node.ty, self.active.env, span)?;
                     self.put(dest, value, span)?;
                     #[cfg(test)]
                     if literal_finish_trial {

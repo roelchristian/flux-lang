@@ -32,6 +32,7 @@ mod transitus_structural;
 #[cfg(feature = "backend-audit")]
 mod probatio_reference;
 
+mod vm_lowering;
 mod vocatio_formals;
 
 #[cfg(feature = "vm-only-qualification")]
