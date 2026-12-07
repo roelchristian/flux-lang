@@ -1691,10 +1691,10 @@ impl Machine<'_> {
                         return Err(invalid());
                     };
                     let actual = plan.row_type();
-                    if !plan.matches_row(row)
-                        && !(signature_instance_in(Some(eval.p), row, actual)
-                            && signature_instance_in(Some(eval.p), actual, row))
-                    {
+                    let matches_row = plan.matches_row(row)
+                        || signature_instance_in(Some(eval.p), row, actual)
+                            && signature_instance_in(Some(eval.p), actual, row);
+                    if !matches_row {
                         return Err(invalid());
                     }
                 }
