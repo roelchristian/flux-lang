@@ -52,7 +52,10 @@ enum SymbolicStage {
     Limit,
     Rows(QueryTableClass),
     Join([QueryTableClass; 2]),
-    ClosedUnary(QueryTableClass),
+    ClosedUnary {
+        input: QueryTableClass,
+        curried_summary: bool,
+    },
     Reshape {
         input: QueryTableClass,
         output: QueryTableClass,
@@ -336,9 +339,23 @@ fn checked_symbolic_spine<'a>(
                         preserves_input,
                     },
                 ),
-                EmptyQueryCallbackSource::ClosedUnary { operation, summary } => (
-                    closed_suffix::check(node, stage, operation, summary, program)?,
-                    SymbolicStage::ClosedUnary(stage.input_class),
+                EmptyQueryCallbackSource::ClosedUnary {
+                    operation,
+                    summary,
+                    summary_closure,
+                } => (
+                    closed_suffix::check(
+                        node,
+                        stage,
+                        operation,
+                        summary,
+                        summary_closure,
+                        program,
+                    )?,
+                    SymbolicStage::ClosedUnary {
+                        input: stage.input_class,
+                        curried_summary: summary_closure.is_some(),
+                    },
                 ),
                 EmptyQueryCallbackSource::RetainedUnary {
                     reference,
@@ -367,8 +384,11 @@ fn checked_symbolic_spine<'a>(
                         )
                     } else {
                         (
-                            closed_suffix::check(node, stage, operation, None, program)?,
-                            SymbolicStage::ClosedUnary(stage.input_class),
+                            closed_suffix::check(node, stage, operation, None, None, program)?,
+                            SymbolicStage::ClosedUnary {
+                                input: stage.input_class,
+                                curried_summary: false,
+                            },
                         )
                     }
                 }
@@ -1013,6 +1033,7 @@ pub(in crate::hir_eval) enum RowOperation {
         summarize: V,
         signature: Type,
         target: Rc<TableSchema>,
+        curried_summary: bool,
     },
 }
 
@@ -1021,6 +1042,7 @@ pub(in crate::hir_eval) struct RowStage {
     owner: Child,
     input: V,
     cursor: Cursor,
+    curried_summary: bool,
 }
 
 pub(in crate::hir_eval) struct RowResume {
@@ -1047,6 +1069,7 @@ impl RowStage {
                     summarize: summarize.callback.clone(),
                     signature: summarize.ty.clone(),
                     target: self.owner.schema.clone(),
+                    curried_summary: self.curried_summary,
                 },
             ),
             _ => unreachable!("checked query row stage owner"),
@@ -1079,6 +1102,19 @@ impl RowStage {
 }
 
 impl RowResume {
+    pub(in crate::hir_eval) fn curried_summary_bodies(
+        &self,
+        program: &crate::hir::HirProgram,
+    ) -> Option<(crate::hir::ExprId, crate::hir::ExprId)> {
+        let Plan::Aggregate(_, summary, _) = &self.owner.kind else {
+            return None;
+        };
+        if !self.cursor.owned || !self.cursor.protocol.generic() {
+            return None;
+        }
+        closed_suffix::curried_summary_bodies(program, summary)
+    }
+
     fn validate_output(&self, output: &V) -> R<()> {
         let span = self.owner.span;
         let owns =
@@ -1230,7 +1266,7 @@ impl Cursor {
                 Visit::Execute(node, symbolic) => {
                     let right = node.kind.children()[1].map(|_| self.pop());
                     let left = self.pop();
-                    if let Some(SymbolicStage::ClosedUnary(input)) = symbolic {
+                    if let Some(SymbolicStage::ClosedUnary { input, .. }) = symbolic {
                         let child = node.kind.children()[0].expect("checked closed query input");
                         if !matches!(&left, V::Table(table) if matching_barrier_input(eval, table, &child.row, input))
                         {
@@ -1276,7 +1312,7 @@ impl Cursor {
                             Some(SymbolicStage::Rows(input)) => {
                                 matching_symbolic_input(eval, table, &child.row, input)
                             }
-                            Some(SymbolicStage::ClosedUnary(_)) => true,
+                            Some(SymbolicStage::ClosedUnary { .. }) => true,
                             _ => schema_matches_row(eval.p, &child.row, table.schema().as_ref()),
                         };
                         if !matching_input {
@@ -1310,6 +1346,13 @@ impl Cursor {
                             owner: node,
                             input: left,
                             cursor: self,
+                            curried_summary: matches!(
+                                symbolic,
+                                Some(SymbolicStage::ClosedUnary {
+                                    curried_summary: true,
+                                    ..
+                                })
+                            ),
                         }));
                     }
                     if matches!(node.kind, Plan::Reshape(..) | Plan::Window(..)) {

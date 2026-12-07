@@ -1,0 +1,15 @@
+<< df
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+live(unit:()):#.{ghost:?(?~b),id:z} :=
+    #[.{ghost := ?0, id := 3z} .{id := 1z, ghost := ?0}]
+read(left:#.{tag:s,cell:~a},right:#.{id:z,ghost:?(?~b)}):n->n := =>
+    count := + (# left) (# right)
+    \extra -> + extra count
+eager := @ (@@ &read (empty (), live ())) 1n
+!^ =>
+    ! print "before"
+    ! print eager
+    pair := .{zero := empty (), data := live ()}
+    ! print (@ (read (.zero pair) (.data pair)) 2n)
+    ! print (@ (@ (@ &read (.zero pair)) (.data pair)) 3n)
+    ! print "after"

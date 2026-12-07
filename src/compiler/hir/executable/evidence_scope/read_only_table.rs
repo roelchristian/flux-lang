@@ -3,6 +3,7 @@
 use super::*;
 
 mod calls;
+mod returned;
 
 #[derive(Default)]
 pub(super) struct ReadOnlyTables {
@@ -13,10 +14,11 @@ pub(super) struct ReadOnlyTables {
     direct_bodies: HashMap<ExprId, Vec<usize>>,
     forwarding_bodies: HashSet<ExprId>,
     arguments: HashSet<ExprId>,
-    reader_callees: HashSet<ExprId>,
+    reader_values: HashSet<ExprId>,
+    returned: returned::ReturnedReaders,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct FormalReads {
     observed: Vec<(ExprId, Option<ExprId>)>,
     aliases: Vec<ExprId>,
@@ -125,14 +127,7 @@ impl ReadOnlyTables {
                 continue;
             }
             for reads in reads {
-                proof.alias_initializers.extend(reads.aliases);
-                for (read, callee) in reads.observed {
-                    proof.reads.insert(read);
-                    if let Some(callee) = callee {
-                        proof.native_reads.insert(read);
-                        proof.observer_callees.insert(callee);
-                    }
-                }
+                proof.record_reads(&reads);
             }
             if !passthrough && closed_type(output) {
                 proof.direct_bodies.insert(
@@ -160,7 +155,34 @@ impl ReadOnlyTables {
                 }
             }
         }
+        proof.returned = returned::ReturnedReaders::derive(&readers, &proof);
         proof
+    }
+
+    fn record_reads(&mut self, reads: &FormalReads) {
+        self.alias_initializers
+            .extend(reads.aliases.iter().copied());
+        for &(read, callee) in &reads.observed {
+            self.reads.insert(read);
+            if let Some(callee) = callee {
+                self.native_reads.insert(read);
+                self.observer_callees.insert(callee);
+            }
+        }
+    }
+
+    pub(super) fn curried_summary(&self, factory: ExprId) -> Option<ExprId> {
+        self.returned.curried_summary(factory)
+    }
+
+    pub(super) fn activate_curried(&mut self, factory: ExprId, body: ExprId) {
+        if let Some(reads) = self.returned.activate_curried(factory, body) {
+            self.record_reads(&reads);
+        }
+    }
+
+    pub(super) fn omits_capture(&self, body: ExprId, owner: ExprId, variable: u32) -> bool {
+        self.returned.omits_capture(body, owner, variable)
     }
 
     pub(super) fn closed_regions(
@@ -210,13 +232,9 @@ impl ReadOnlyTables {
                 && closed[def.body.0])
     }
 
-    pub(super) fn record_arguments(
-        &mut self,
-        arguments: HashSet<ExprId>,
-        reader_callees: HashSet<ExprId>,
-    ) {
+    pub(super) fn record_calls(&mut self, arguments: HashSet<ExprId>, values: HashSet<ExprId>) {
         self.arguments = arguments;
-        self.reader_callees = reader_callees;
+        self.reader_values = values;
     }
 
     pub(super) fn reads(&self, origin: ExprId) -> bool {
@@ -231,8 +249,8 @@ impl ReadOnlyTables {
         self.arguments.contains(&origin)
     }
 
-    pub(super) fn retains_callee(&self, origin: ExprId) -> bool {
-        self.reader_callees.contains(&origin)
+    pub(super) fn retains_value(&self, origin: ExprId) -> bool {
+        self.reader_values.contains(&origin)
     }
 }
 

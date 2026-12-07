@@ -1,0 +1,22 @@
+<< df
+<< query
+make(unit:()):#.{label:s,ghost:?~a,id:z} :=
+    #[.{label := "first", ghost := ?0, id := 3z}
+      .{id := 1z, ghost := ?0, label := "second"}
+      .{ghost := ?0, id := 3z, label := "third"}]
+key(row:.{id:z,ghost:?~a,label:s}):z := .id row
+summary(group_key:z):(#.{id:z,ghost:?~a,label:s} -> .{id:z,count:n,labels:[s],shape:[(s,s)]}) :=
+    \ rows -> =>
+        kept := rows
+        .{id := group_key, count := @ & # kept, labels := .label kept, shape := df.schema rows}
+constant(group_key:z):(#.{id:z,ghost:?~a,label:s} -> .{id:z,count:n}) :=
+    \ rows -> .{count := 0n, id := group_key}
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    ! print (query.run (query.aggregate &key &summary source))
+    report := @ &query.profile (query.aggregate &key &constant source)
+    ! print (.rows report, .table report)
+    empty := query.run (query.aggregate &key &summary (query.limit 0n source))
+    ! print (df.schema empty, # empty)
+    ! print "after"

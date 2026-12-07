@@ -12,6 +12,11 @@ use crate::hir_eval::{
 };
 use std::borrow::Cow;
 
+enum SymbolicCallbackResult {
+    Reshape(ExprId),
+    AggregatePrefix(ExprId),
+}
+
 /// Resolve direct callbacks in their lexical frame. A saturated reference
 /// carries its checked argument type and the original application lease.
 pub(super) enum CallbackSignature {
@@ -1258,10 +1263,21 @@ impl Machine<'_> {
                                 // resume this loop, never the Rust call stack.
                                 continue;
                             }
-                            let symbolic_reshape = match &token {
-                                NativePending::Query(pending) => pending.symbolic_reshape_body(),
+                            let symbolic_result = match &token {
+                                NativePending::Query(pending) => pending
+                                    .symbolic_reshape_body()
+                                    .map(SymbolicCallbackResult::Reshape),
+                                NativePending::QueryRows(pending) => pending
+                                    .curried_summary_factory(eval.p)?
+                                    .map(SymbolicCallbackResult::AggregatePrefix),
                                 NativePending::QueryProfile(pending) => {
-                                    pending.symbolic_reshape_body()
+                                    if let Some(body) = pending.symbolic_reshape_body() {
+                                        Some(SymbolicCallbackResult::Reshape(body))
+                                    } else {
+                                        pending
+                                            .curried_summary_factory(eval.p)?
+                                            .map(SymbolicCallbackResult::AggregatePrefix)
+                                    }
                                 }
                                 _ => None,
                             };
@@ -1269,7 +1285,7 @@ impl Machine<'_> {
                                 eval,
                                 pending,
                                 &expected_output,
-                                symbolic_reshape,
+                                symbolic_result,
                                 span,
                             )?;
                             let target = target.ok_or_else(|| {
@@ -1477,7 +1493,7 @@ impl Machine<'_> {
         eval: &Eval<'_>,
         pending: Evaluation,
         expected_output: &Type,
-        symbolic_reshape: Option<ExprId>,
+        symbolic_result: Option<SymbolicCallbackResult>,
         span: Span,
     ) -> R<(ExprId, usize)> {
         let (body, env) = match pending {
@@ -1497,13 +1513,25 @@ impl Machine<'_> {
         let actual_output = eval.type_at(&eval.p.node(body).ty, env);
         let resolved = crate::hir::executable::equivalent_type(&actual_output, expected_output)
             && actual_output.find_map(Type::variable_id).is_none();
-        // The exact Reshape token checks the physical table on resume even
-        // when the authored cells carry no concrete type witness.
-        let verified_symbolic_reshape = symbolic_reshape == Some(body)
-            && matches!(
-                (&actual_output, expected_output),
-                (Type::Table(_), Type::Table(_))
-            )
+        // These continuations recheck the table or closure on resume.
+        let verified_shape = match symbolic_result {
+            Some(SymbolicCallbackResult::Reshape(expected)) => {
+                expected == body
+                    && matches!(
+                        (&actual_output, expected_output),
+                        (Type::Table(_), Type::Table(_))
+                    )
+            }
+            Some(SymbolicCallbackResult::AggregatePrefix(expected)) => {
+                let summary_arrow = |ty: &Type| {
+                    matches!(ty, Type::Fun(table, row)
+                        if matches!(table.as_ref(), Type::Table(_)) && row.frame_free())
+                };
+                expected == body && summary_arrow(&actual_output) && summary_arrow(expected_output)
+            }
+            None => false,
+        };
+        let verified_symbolic_result = verified_shape
             && crate::hir::executable::signature_instance_in(
                 Some(eval.p),
                 expected_output,
@@ -1514,7 +1542,7 @@ impl Machine<'_> {
                 &actual_output,
                 expected_output,
             );
-        if !resolved && !verified_symbolic_reshape {
+        if !resolved && !verified_symbolic_result {
             return Err(invariant(
                 span,
                 "native callback return changed its checked type instance",

@@ -465,18 +465,29 @@ impl EvidenceScopes {
                     .or_else(|| packages.table_kind(id))
             })
         };
+        for stage in result.empty_queries.callback_links() {
+            if let EmptyQueryCallbackSource::ClosedUnary {
+                summary: Some(EmptyQueryMapper::User(factory)),
+                summary_closure: Some(body),
+                ..
+            } = stage.source
+            {
+                result.read_only_tables.activate_curried(factory, body);
+            }
+        }
         // Query terminals also produce verified tables that can be packaged
         // and projected before their passive consumers.
         result.record_row_uses(source);
-        result.passive_tables =
-            passive_print::Packages::derive(source, bindings, &result, &definitions)
-                .authorize(source, bindings, &result);
-        let mut reader_callees = HashSet::new();
+        let packages = passive_print::Packages::derive(source, bindings, &result, &definitions);
+        let mut reader_values = HashSet::new();
         let mut read_only_arguments = HashSet::new();
         for (index, node) in source.arena.iter().enumerate() {
             if !matches!(
                 node.kind,
-                ExprKind::Call(Target::Symbol(_) | Target::Builtin(CoreOp::Apply), _)
+                ExprKind::Call(
+                    Target::Symbol(_) | Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple),
+                    _,
+                )
             ) {
                 continue;
             }
@@ -485,15 +496,17 @@ impl EvidenceScopes {
                     .read_only_tables
                     .call(source, bindings, ExprId(index), |id| {
                         result.verified_table_layout(id).is_some()
+                            || packages.table_kind(id).is_some()
                     })
             {
                 read_only_arguments.extend(call.arguments);
-                reader_callees.extend(call.callees);
+                reader_values.extend(call.values);
             }
         }
+        result.passive_tables = packages.authorize(source, bindings, &result, &read_only_arguments);
         result
             .read_only_tables
-            .record_arguments(read_only_arguments, reader_callees);
+            .record_calls(read_only_arguments, reader_values);
         result.empty_table_observers = empty_table_observer::EmptyTableObservers::derive(
             source,
             bindings,
@@ -652,7 +665,7 @@ impl EvidenceScopes {
             || self.empty_queries.retains_profile(origin)
             || self.empty_queries.retains_reference(origin)
             || self.passive_tables.retains(origin)
-            || self.read_only_tables.retains_callee(origin)
+            || self.read_only_tables.retains_value(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
@@ -759,22 +772,12 @@ impl EvidenceScopes {
                     || self.empty_queries.rejects_passive_use(origin))
     }
 
-    pub(super) fn projected_read_only_arguments(
-        &self,
-        source: &HirProgram,
-        bindings: &captura::CapturaBindings,
-        call: ExprId,
-        projected: impl Fn(ExprId) -> bool,
-    ) -> Vec<ExprId> {
-        self.read_only_tables
-            .call(source, bindings, call, |id| {
-                self.verified_table_layout(id).is_some() || projected(id)
-            })
-            .map_or_else(Vec::new, |claim| claim.arguments)
-    }
-
     pub(super) fn closed_table_regions(&self, source: &HirProgram) -> Vec<bool> {
         self.read_only_tables.closed_regions(source, &self.parents)
+    }
+
+    pub(super) fn curried_table_summary(&self, factory: ExprId) -> Option<ExprId> {
+        self.read_only_tables.curried_summary(factory)
     }
 
     pub(super) fn closed_table_step(&self, step: &Step, closed: &[bool]) -> bool {
@@ -961,6 +964,9 @@ impl EvidenceScopes {
                     && !self
                         .table_layouts
                         .omits_ordinary_capture(body, scope.owner, variable)
+                    && !self
+                        .read_only_tables
+                        .omits_capture(body, scope.owner, variable)
                 {
                     captures.push(TypeEvidenceCapture {
                         owner: scope.owner,
