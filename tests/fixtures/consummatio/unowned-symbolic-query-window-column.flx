@@ -1,0 +1,8 @@
+<< df
+<< query
+data(unit:()):#.{id:z,ghost:?(?~t)} := #[.{ghost := ?0, id := 3z}]
+count_ghost(rows:#.{id:z,ghost:?(?~t)}):[n] := [# (.ghost rows)]
+!^ =>
+    ! print "before"
+    ! print (query.run (query.window &count_ghost (query.from (data ()))))
+    ! print "after"

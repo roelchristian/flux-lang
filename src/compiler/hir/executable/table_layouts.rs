@@ -405,24 +405,37 @@ pub(super) fn passive_observation(
                 _ => false,
             }
         }
-        ExprKind::Call(Target::Projection(field), args) if args.as_slice() == [operand] => {
-            let input = &source.node(operand).ty;
-            let fixed_layout = matches!(input, Type::Table(row) if matches!(row.as_ref(),
-                Type::Record(row) if row.tail.is_none()) || matches!(row.as_ref(), Type::Tuple(_)));
-            fixed_layout
-                && matches!(&node.ty, Type::Seq(item) if item.find_map(Type::variable_id).is_none())
-                && node.lift_mode.is_none()
-                && node.callee_type.is_none()
-                && node.table_schema.is_none()
-                && matches!(&node.evidence, Some(Operation::Builtin(name))
-                    if name.strip_prefix('.') == Some(field.as_ref()))
-                && structural_projection(Some(source), input, field, &node.ty, true).is_some()
+        ExprKind::Call(Target::Projection(_), _) => {
+            passive_column_projection(source, parent, operand)
         }
         _ => false,
     };
     direct
         || empty_table_observer::admit_for_operand(source, bindings, parent, operand, kind)
             .is_some()
+}
+
+pub(super) fn passive_column_projection(
+    source: &HirProgram,
+    origin: ExprId,
+    operand: ExprId,
+) -> bool {
+    let node = source.node(origin);
+    let ExprKind::Call(Target::Projection(field), args) = &node.kind else {
+        return false;
+    };
+    let input = &source.node(operand).ty;
+    let fixed_layout = matches!(input, Type::Table(row) if matches!(row.as_ref(),
+        Type::Record(row) if row.tail.is_none()) || matches!(row.as_ref(), Type::Tuple(_)));
+    args.as_slice() == [operand]
+        && fixed_layout
+        && matches!(&node.ty, Type::Seq(item) if item.find_map(Type::variable_id).is_none())
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && node.table_schema.is_none()
+        && matches!(&node.evidence, Some(Operation::Builtin(name))
+            if name.strip_prefix('.') == Some(field.as_ref()))
+        && structural_projection(Some(source), input, field, &node.ty, true).is_some()
 }
 
 enum ProducerLayout<'a> {

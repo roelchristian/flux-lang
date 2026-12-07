@@ -1,0 +1,9 @@
+before
+#[{id := 1; value := ?0; label := second} {id := 3; value := ?0; label := first} {id := 3; value := ?0; label := third} {id := 3; value := ?0; label := first}]
+#[{id := 1; value := ?0; label := second} {id := 3; value := ?0; label := first} {id := 3; value := ?0; label := third}]
+#[({label := second; id := 1; value := ?0}, 3) ({value := ?0; id := 3; label := first}, 4) ({id := 3; label := third; value := ?0}, 5)]
+#[({label := second; id := 1; value := ?0}, 3) ({value := ?0; id := 3; label := first}, 4) ({id := 3; label := third; value := ?0}, 5)]
+#[{id := 3; score := 4}]
+[3 1 3 3]
+#[({label := second; id := 1; value := ?0}, 1) ({value := ?0; id := 3; label := first}, 3) ({id := 3; label := third; value := ?0}, 3)]
+after

@@ -1,21 +1,22 @@
-//! Exact Filter and Select callbacks over live rows with certified absent payloads.
+//! Exact row callbacks over certified absent payloads.
 use super::*;
-use crate::{
-    hir::{ExprNode, TableSchema},
-    resolve::SymbolId,
-};
+use crate::{hir::TableSchema, resolve::SymbolId};
 
 pub(super) fn checked_live_mapper(
     source: &HirProgram,
     operation: CoreOp,
     mapper: EmptyQueryMapper,
 ) -> bool {
+    let sort_key = matches!(
+        operation,
+        CoreOp::QuerySort | CoreOp::QuerySortAsc | CoreOp::QuerySortDesc
+    );
     let body = match mapper {
         EmptyQueryMapper::User(body) => body,
         EmptyQueryMapper::Projection(reference) => {
-            return operation == CoreOp::QuerySelect
-                && matches!(&source.node(reference).ty, Type::Fun(_, output)
-                    if closed_output_row(output))
+            return matches!(&source.node(reference).ty, Type::Fun(_, output)
+                    if operation == CoreOp::QuerySelect && closed_output_row(output)
+                        || sort_key && closed(output))
                 && map_site::leaf_reference(source, reference, true, None, None);
         }
     };
@@ -29,7 +30,7 @@ pub(super) fn checked_live_mapper(
     let has_checked_result = match operation {
         CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
         CoreOp::QuerySelect => closed_output_row(output),
-        _ => false,
+        _ => sort_key && closed(output),
     };
     if !has_checked_result
         || !equivalent_type(&source.node(body).ty, output)
@@ -45,10 +46,8 @@ pub(super) fn checked_live_mapper(
         if checked_optional_tag(source, origin, *formal, row) {
             continue;
         }
-        if let ExprKind::Call(Target::Projection(field), operands) = &node.kind {
-            if reads_closed_field(source, *formal, row, field, operands, node) {
-                continue;
-            }
+        if closed(&node.ty) && reads_checked_projection(source, *formal, row, origin) {
+            continue;
         }
         if !closed(&node.ty)
             || node.callee_type.as_ref().is_some_and(|ty| !closed(ty))
@@ -64,8 +63,10 @@ pub(super) fn checked_live_mapper(
         }
         match &node.kind {
             ExprKind::Literal(_) | ExprKind::Load(_) => {}
-            ExprKind::Tuple(items) if operation == CoreOp::QuerySelect => pending.extend(items),
-            ExprKind::Record(fields) if operation == CoreOp::QuerySelect => {
+            ExprKind::Tuple(items) if operation == CoreOp::QuerySelect || sort_key => {
+                pending.extend(items)
+            }
+            ExprKind::Record(fields) if operation == CoreOp::QuerySelect || sort_key => {
                 pending.extend(fields.iter().map(|(_, value)| *value));
             }
             ExprKind::Call(target, operands) => {
@@ -118,17 +119,6 @@ fn closed(ty: &Type) -> bool {
     ty.find_map(Type::variable_id).is_none()
 }
 
-fn reads_closed_field(
-    source: &HirProgram,
-    formal: SymbolId,
-    row: &Type,
-    field: &str,
-    operands: &[ExprId],
-    projection: &ExprNode,
-) -> bool {
-    closed(&projection.ty) && reads_checked_field(source, formal, row, field, operands, projection)
-}
-
 fn checked_optional_tag(source: &HirProgram, origin: ExprId, formal: SymbolId, row: &Type) -> bool {
     let ir = ExecutionIr::from_prepared(source);
     let Some(call) = ir.kernel_call(origin) else {
@@ -142,52 +132,56 @@ fn checked_optional_tag(source: &HirProgram, origin: ExprId, formal: SymbolId, r
     {
         return false;
     }
-    let projection = source.node(*field);
-    let ExprKind::Call(Target::Projection(label), operands) = &projection.kind else {
-        return false;
-    };
-    matches!(&projection.ty, Type::Optional(item) if !closed(item))
-        && reads_checked_field(source, formal, row, label, operands, projection)
+    matches!(&source.node(*field).ty, Type::Optional(item) if !closed(item))
+        && reads_checked_projection(source, formal, row, *field)
 }
 
-fn reads_checked_field(
+fn reads_checked_projection(
     source: &HirProgram,
     formal: SymbolId,
     row: &Type,
-    field: &str,
-    operands: &[ExprId],
-    projection: &ExprNode,
+    mut origin: ExprId,
 ) -> bool {
-    let &[operand] = operands else {
-        return false;
-    };
-    let read = source.node(operand);
-    if !matches!(read.kind, ExprKind::Load(symbol) if symbol == formal)
-        || !equivalent_type(&read.ty, row)
-        || projection.lift_mode.is_some()
-        || projection.table_schema.is_some()
-    {
-        return false;
+    loop {
+        let projection = source.node(origin);
+        let ExprKind::Call(Target::Projection(field), operands) = &projection.kind else {
+            return false;
+        };
+        let &[operand] = operands.as_slice() else {
+            return false;
+        };
+        let read = source.node(operand);
+        if projection.lift_mode.is_some()
+            || projection.table_schema.is_some()
+            || !projection.callee_type.as_ref().is_none_or(|signature| {
+                matches!(signature, Type::Fun(input, output)
+                    if equivalent_type(input, &read.ty)
+                        && equivalent_type(output, &projection.ty))
+            })
+        {
+            return false;
+        }
+        let selected = match &read.ty {
+            Type::Record(row) if row.tail.is_none() => row
+                .fields
+                .iter()
+                .find(|(name, _)| name == field.as_ref())
+                .map(|(_, ty)| ty),
+            Type::Tuple(items) => field
+                .parse::<usize>()
+                .ok()
+                .and_then(|position| position.checked_sub(1))
+                .and_then(|slot| items.get(slot)),
+            _ => None,
+        };
+        if !selected.is_some_and(|ty| equivalent_type(ty, &projection.ty)) {
+            return false;
+        }
+        if let ExprKind::Load(symbol) = read.kind {
+            return symbol == formal && equivalent_type(&read.ty, row);
+        }
+        origin = operand;
     }
-    let selected = match row {
-        Type::Record(row) => row
-            .fields
-            .iter()
-            .find(|(name, _)| name == field)
-            .map(|(_, ty)| ty),
-        Type::Tuple(items) => field
-            .parse::<usize>()
-            .ok()
-            .and_then(|position| position.checked_sub(1))
-            .and_then(|slot| items.get(slot)),
-        _ => None,
-    };
-    selected.is_some_and(|ty| equivalent_type(ty, &projection.ty))
-        && projection.callee_type.as_ref().is_none_or(|signature| {
-            matches!(signature, Type::Fun(input, output)
-                if equivalent_type(input.as_ref(), row)
-                    && equivalent_type(output.as_ref(), &projection.ty))
-        })
 }
 
 #[cfg(test)]

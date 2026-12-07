@@ -92,11 +92,7 @@ impl VerifiedReshape {
     }
 
     pub(super) fn accepts_input(&self, eval: &Eval<'_>, table: &Table, row: &Type) -> bool {
-        matching_symbolic_input(eval, table, row, self.input)
-            && (self.input != QueryTableClass::AbsentOptionals
-                || table.len() == 0
-                || closed_row(row)
-                || table.matches_absent_optionals(row))
+        matching_barrier_input(eval, table, row, self.input)
     }
 
     pub(super) fn preserves_input(&self) -> bool {
@@ -718,13 +714,20 @@ fn admit_generic(
 }
 
 fn checked_unary(node: &Query) -> Option<Option<&Mapper>> {
+    checked_unary_in(node, equivalent_type, false)
+}
+
+fn checked_unary_in(
+    node: &Query,
+    same: impl Fn(&Type, &Type) -> bool,
+    symbolic: bool,
+) -> Option<Option<&Mapper>> {
     let mapper = match &node.kind {
         Plan::Source(table) => {
             return Rc::ptr_eq(table.schema(), node.schema()).then_some(None);
         }
         Plan::Limit(_, child) | Plan::Distinct(child) => {
-            if !equivalent_type(&node.row, &child.row) || !Rc::ptr_eq(node.schema(), child.schema())
-            {
+            if !same(&node.row, &child.row) || !Rc::ptr_eq(node.schema(), child.schema()) {
                 return None;
             }
             None
@@ -738,33 +741,31 @@ fn checked_unary(node: &Query) -> Option<Option<&Mapper>> {
                 return None;
             };
             if !matches!(mapper.callback, V::Fun(_))
-                || mapper.ty.find_map(Type::variable_id).is_some()
+                || !symbolic && mapper.ty.find_map(Type::variable_id).is_some()
             {
                 return None;
             }
             let valid = match &node.kind {
                 Plan::Sort(..) => {
-                    equivalent_type(input, &child.row)
-                        && equivalent_type(&node.row, &child.row)
+                    same(input, &child.row)
+                        && same(&node.row, &child.row)
                         && Rc::ptr_eq(node.schema(), child.schema())
                 }
-                Plan::Project(..) => {
-                    equivalent_type(input, &child.row) && equivalent_type(output, &node.row)
-                }
+                Plan::Project(..) => same(input, &child.row) && same(output, &node.row),
                 Plan::Filter(..) => {
-                    equivalent_type(input, &child.row)
+                    same(input, &child.row)
                         && **output == Type::Prim(Prim::B)
-                        && equivalent_type(&node.row, &child.row)
+                        && same(&node.row, &child.row)
                         && Rc::ptr_eq(node.schema(), child.schema())
                 }
                 Plan::Reshape(..) => {
-                    matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
-                        && matches!(output.as_ref(), Type::Table(after) if equivalent_type(after, &node.row))
+                    matches!(input.as_ref(), Type::Table(before) if same(before, &child.row))
+                        && matches!(output.as_ref(), Type::Table(after) if same(after, &node.row))
                 }
                 Plan::Window(..) => {
-                    matches!(input.as_ref(), Type::Table(before) if equivalent_type(before, &child.row))
+                    matches!(input.as_ref(), Type::Table(before) if same(before, &child.row))
                         && matches!((output.as_ref(), &node.row), (Type::Seq(cell), Type::Tuple(fields))
-                            if matches!(fields.as_slice(), [before, after] if equivalent_type(before, &child.row) && equivalent_type(after, cell)))
+                            if matches!(fields.as_slice(), [before, after] if same(before, &child.row) && same(after, cell)))
                 }
                 _ => unreachable!("checked unary callback protocol"),
             };
@@ -784,6 +785,15 @@ pub(in crate::hir_eval) use graph::GraphAdmission;
 /// A row's logical type relates fields by label; a table keeps its actual
 /// ordered layout. Validate that relation without reordering either value.
 fn schema_matches_row(program: &crate::hir::HirProgram, row: &Type, schema: &TableSchema) -> bool {
+    schema_matches_row_in(program, row, schema, equivalent_type)
+}
+
+fn schema_matches_row_in(
+    program: &crate::hir::HirProgram,
+    row: &Type,
+    schema: &TableSchema,
+    same: impl Fn(&Type, &Type) -> bool,
+) -> bool {
     let Some(expected) = program.instance_schema(&Type::Table(Box::new(row.clone()))) else {
         return false;
     };
@@ -794,15 +804,11 @@ fn schema_matches_row(program: &crate::hir::HirProgram, row: &Type, schema: &Tab
                     actual
                         .iter()
                         .find(|(field, _)| field == name)
-                        .is_some_and(|(_, actual)| equivalent_type(ty, actual))
+                        .is_some_and(|(_, actual)| same(ty, actual))
                 })
         }
         (TableSchema::Positional(expected), TableSchema::Positional(actual)) => {
-            expected.len() == actual.len()
-                && expected
-                    .iter()
-                    .zip(actual)
-                    .all(|(a, b)| equivalent_type(a, b))
+            expected.len() == actual.len() && expected.iter().zip(actual).all(|(a, b)| same(a, b))
         }
         _ => false,
     }
@@ -1168,7 +1174,7 @@ impl Cursor {
                     let left = self.pop();
                     if let Some(SymbolicStage::ClosedUnary(input)) = symbolic {
                         let child = node.kind.children()[0].expect("checked closed query input");
-                        if !matches!(&left, V::Table(table) if matching_symbolic_input(eval, table, &child.row, input))
+                        if !matches!(&left, V::Table(table) if matching_barrier_input(eval, table, &child.row, input))
                         {
                             return Err(invariant(
                                 node.span,
@@ -1201,6 +1207,7 @@ impl Cursor {
                             Some(SymbolicStage::Rows(input)) => {
                                 matching_symbolic_input(eval, table, &child.row, input)
                             }
+                            Some(SymbolicStage::ClosedUnary(_)) => true,
                             _ => schema_matches_row(eval.p, &child.row, table.schema().as_ref()),
                         };
                         if !matching_input {
@@ -1340,6 +1347,19 @@ impl Cursor {
     fn pop(&mut self) -> V {
         self.values.pop().expect("checked query stack balance")
     }
+}
+
+fn matching_barrier_input(
+    eval: &Eval<'_>,
+    table: &Table,
+    row: &Type,
+    class: QueryTableClass,
+) -> bool {
+    matching_symbolic_input(eval, table, row, class)
+        && (class != QueryTableClass::AbsentOptionals
+            || table.len() == 0
+            || closed_row(row)
+            || table.matches_absent_optionals(row))
 }
 
 fn matching_symbolic_input(

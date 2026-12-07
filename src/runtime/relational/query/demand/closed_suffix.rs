@@ -1,5 +1,5 @@
-//! Validate the live closed stage without reopening the symbolic prefix as a
-//! fully concrete graph. Execution uses the ordinary unary cursor.
+//! Validate the live unary stage against its exact symbolic prefix. The
+//! ordinary cursor owns the callback and result consumer.
 use super::*;
 use crate::hir::{
     executable::{checked_closed_query_suffix, signature_instance_in, EmptyQueryMapper},
@@ -27,22 +27,29 @@ pub(super) fn check<'a>(
             | (Plan::Aggregate(..), CoreOp::QueryAggregate)
             | (Plan::Window(..), CoreOp::QueryWindow)
     );
+    let symbolic = !closed_row(&child.row) || !closed_row(&node.row);
+    let same = |authored: &Type, actual: &Type| {
+        if symbolic {
+            signature_instance_in(Some(program), authored, actual)
+                && signature_instance_in(Some(program), actual, authored)
+        } else {
+            equivalent_type(authored, actual)
+        }
+    };
     if !live_operation
         || operation != site.operation
-        || stage.input_class == QueryTableClass::AbsentOptionals
+        || symbolic && stage.input_class == QueryTableClass::Closed
         || stage.output_class != stage.input_class
         || origin.span != node.span
-        || !closed_row(&node.row)
-        || !closed_row(&child.row)
-        || !equivalent_type(origin.ty.query_row()?, &node.row)
-        || !equivalent_type(program.node(site.input).ty.query_row()?, &child.row)
-        || !schema_matches_row(program, &node.row, node.schema())
-        || !schema_matches_row(program, &child.row, child.schema())
+        || !same(origin.ty.query_row()?, &node.row)
+        || !same(program.node(site.input).ty.query_row()?, &child.row)
+        || !schema_matches_row_in(program, &node.row, node.schema(), same)
+        || !schema_matches_row_in(program, &child.row, child.schema(), same)
     {
         return None;
     }
     let callback_fits = |actual: &Mapper, authored: crate::hir::ExprId| {
-        closed_row(&actual.ty)
+        (symbolic || closed_row(&actual.ty))
             && signature_instance_in(Some(program), &program.node(authored).ty, &actual.ty)
     };
     if let Plan::Aggregate(key, reduce, _) = &node.kind {
@@ -57,7 +64,9 @@ pub(super) fn check<'a>(
         else {
             return None;
         };
-        if !graph::checked_aggregate(node)
+        if symbolic
+            || stage.input_class == QueryTableClass::AbsentOptionals
+            || !graph::checked_aggregate(node)
             || !callback_fits(key, key_expr)
             || !callback_fits(reduce, summary_expr)
             || !matches_symbolic_mapper(program, key_proof, &key.callback, &key.ty)
@@ -72,7 +81,11 @@ pub(super) fn check<'a>(
     if summary.is_some() || site.summary.is_some() {
         return None;
     }
-    match (checked_unary(node)?, site.callback, stage.mapper) {
+    match (
+        checked_unary_in(node, same, symbolic)?,
+        site.callback,
+        stage.mapper,
+    ) {
         (None, None, None) => Some(child),
         (Some(actual), Some(authored), Some(mapper))
             if callback_fits(actual, authored)

@@ -216,7 +216,7 @@ fn owned_by(
 
 fn exact_observer(ir: ExecutionIr<'_>, origin: ExprId, operand: ExprId) -> bool {
     let ExprKind::Call(Target::Builtin(operation), args) = &ir.program().node(origin).kind else {
-        return false;
+        return table_layouts::passive_column_projection(ir.program(), origin, operand);
     };
     if args.as_slice() != [operand] {
         return false;

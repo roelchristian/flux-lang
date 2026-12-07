@@ -1,0 +1,11 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t} := #[.{value := ?0, id := 5z}]
+scores(rows:#.{id:z,value:?~t}):[n] := [# rows]
+!^ =>
+    ! print "before"
+    nobody := query.limit 0n (query.from (make ()))
+    plan := query.window &scores nobody
+    ! print "planned"
+    ! print (query.run (query.limit 0n plan))
+    ! print "after"

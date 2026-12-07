@@ -178,6 +178,8 @@ enum QueryStageKind {
     ClosedUnary {
         operation: CoreOp,
         mapper: Option<EmptyQueryMapper>,
+        reference: Option<ExprId>,
+        accepts_absent: bool,
         summary: Option<EmptyQueryMapper>,
     },
     Reshape {
@@ -272,7 +274,7 @@ impl EmptyQueries {
             return result;
         }
         let mut stages = HashMap::new();
-        let mut closed_reshape = None;
+        let mut closed_table_bodies = None;
         for (index, node) in source.arena.iter().enumerate() {
             if !fixed_query(&node.ty) {
                 continue;
@@ -293,8 +295,10 @@ impl EmptyQueries {
                 })
                 .or_else(|| callback_stage(ir, bindings, origin))
                 .or_else(|| signed_join::stage(ir, bindings, origin))
-                .or_else(|| closed_suffix::stage(ir, bindings, origin))
-                .or_else(|| reshape::stage(ir, bindings, scopes, origin, &mut closed_reshape))
+                .or_else(|| {
+                    closed_suffix::stage(ir, bindings, scopes, origin, &mut closed_table_bodies)
+                })
+                .or_else(|| reshape::stage(ir, bindings, scopes, origin, &mut closed_table_bodies))
                 .or_else(|| {
                     let candidate = staged_mapper::admit(ir, bindings, origin)?;
                     let proof = candidate.application;
@@ -461,9 +465,15 @@ impl EmptyQueries {
                         QueryStageKind::ClosedUnary {
                             operation,
                             mapper,
+                            reference,
                             summary,
+                            ..
                         } => {
                             result.constructors.insert(origin, operation);
+                            if let Some(reference) = reference {
+                                result.callback_references.insert(reference);
+                                result.callback_uses.insert(origin, reference);
+                            }
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
                                 mapper,
@@ -916,8 +926,8 @@ impl PlanTrace<'_> {
             QueryStageKind::Reshape { output, .. } => {
                 plan.output_class = output.output(plan.output_class);
             }
-            QueryStageKind::ClosedUnary { .. } => {
-                if plan.output_class == QueryTableClass::AbsentOptionals {
+            QueryStageKind::ClosedUnary { accepts_absent, .. } => {
+                if plan.output_class == QueryTableClass::AbsentOptionals && !accepts_absent {
                     return None;
                 }
             }

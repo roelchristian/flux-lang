@@ -613,6 +613,22 @@ fn absent_filter_source_requires_missing_cells_in_the_authored_symbolic_columns(
         };
         assert_eq!(table.matches_absent_optionals(&authored_row), matches);
     }
+
+    let score = Type::Prim(Prim::Z);
+    let nested = Type::Tuple(vec![authored_row.clone(), score.clone()]);
+    let nested_layout = Rc::new(TableSchema::Positional(vec![authored_row, score]));
+    for (cell, matches) in [(V::Optional(None), true), (present.clone(), false)] {
+        let windowed = V::Tuple(SharedValues::from([
+            row(cell),
+            exact_i128(1, Domain::Integer),
+        ]));
+        let V::Table(table) =
+            Table::from_rows(SharedValues::from([windowed]), nested_layout.clone())
+        else {
+            unreachable!()
+        };
+        assert_eq!(table.matches_absent_optionals(&nested), matches);
+    }
 }
 
 #[test]
