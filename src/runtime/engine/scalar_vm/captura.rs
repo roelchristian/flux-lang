@@ -522,7 +522,7 @@ fn checked_empty_query_mapper_prefix(
     };
     proof.prefix == source
         && proof.operands(program).is_some()
-        && proof.admits_signature(mapper, input, output)
+        && proof.admits_signature(program, mapper, input, output)
         && matches_empty_query_mapper(program, proof.mapper, argument, mapper)
 }
 
@@ -575,7 +575,7 @@ fn checked_empty_query_mapper_saturation(
             .as_ref()
             .is_some_and(|earlier| fits(earlier, signature))
         && plan.matches_row(input.query_row()?)
-        && proof.admits_signature(mapper_type, input, output)
+        && proof.admits_signature(program, mapper_type, input, output)
         && matches_empty_query_mapper(program, proof.mapper, mapper, mapper_type))
     .then_some(retained_filter)
 }

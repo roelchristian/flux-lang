@@ -64,7 +64,7 @@ pub(super) fn stage(
     {
         if !steps
             .iter()
-            .all(|step| evidence_scope::closed_table_step(step, closed))
+            .all(|step| scopes.closed_table_step(step, closed))
         {
             return None;
         }
@@ -179,8 +179,8 @@ pub(super) fn signature(ir: ExecutionIr<'_>, origin: ExprId) -> Option<(ExprId, 
         && call.lift().is_none()
         && node.callee_type.is_none()
         && call.source_operation_matches(ir)
-        && fixed_query(input)
-        && fixed_query(&node.ty)
+        && fixed_query_in(source, input)
+        && fixed_query_in(source, &node.ty)
         && node.table_schema.is_some()
         && node.table_schema == source.instance_schema(&node.ty)
         && control_types_match(before, input.query_row()?, true)
@@ -191,6 +191,71 @@ pub(super) fn signature(ir: ExecutionIr<'_>, origin: ExprId) -> Option<(ExprId, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nominal_unary_stages_require_the_same_declared_row_instance() {
+        let syntax = crate::parser::parse(
+            r#"<< query
+reading[~a] ::
+    key : z
+    note : s
+keep(rows:#reading[s]):#reading[s] := rows
+keep_row(row:reading[s]):b := 1b
+same_row(row:reading[s]):reading[s] := row
+first:#reading[s] := #[]
+second:#reading[z] := #[]
+left := query.from first
+right := query.from second
+!^ =>
+    ! print (query.run (query.limit 1n left))
+    ! print (query.run (query.reshape &keep left))
+    ! print (query.run (query.filter &keep_row left))
+    ! print (query.run (query.select &same_row left))
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let find = |op| {
+            (0..source.arena.len()).map(ExprId).filter(move |&id| {
+                ir.kernel_call(id)
+                    .is_some_and(|call| call.operation() == op)
+            })
+        };
+        let right = find(CoreOp::QueryFrom)
+            .find(|&id| {
+                source.node(id).ty.query_row().is_some_and(|row| {
+                    row.nominal_parts()
+                        .is_some_and(|(_, args)| args == [Type::Prim(Prim::Z)])
+                })
+            })
+            .unwrap();
+        fn checked_input(ir: ExecutionIr<'_>, op: CoreOp, site: ExprId) -> Option<ExprId> {
+            match op {
+                CoreOp::QueryLimit => limit_input(ir, site),
+                CoreOp::QueryReshape => signature(ir, site).map(|(_, input)| input),
+                _ => callback_signature(ir, site).map(|(_, _, input)| input),
+            }
+        }
+        for op in [
+            CoreOp::QueryLimit,
+            CoreOp::QueryReshape,
+            CoreOp::QueryFilter,
+            CoreOp::QuerySelect,
+        ] {
+            let site = find(op).next().unwrap();
+            let input = checked_input(ir, op, site).unwrap();
+            assert_ne!(source.node(input).ty, source.node(right).ty);
+            assert_eq!(
+                source.node(input).table_schema,
+                source.node(right).table_schema
+            );
+            let mut forged = source.clone();
+            forged.arena[input.0].ty = source.node(right).ty.clone();
+            assert!(checked_input(ExecutionIr::from_prepared(&forged), op, site).is_none());
+        }
+    }
 
     #[test]
     fn reshape_link_rechecks_the_callback_and_output_extent() {

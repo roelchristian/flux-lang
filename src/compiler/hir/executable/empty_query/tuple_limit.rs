@@ -56,7 +56,7 @@ pub(super) fn admit(
         || **count_formal != natural
         || *count_type != natural
         || source.node(*count).ty != natural
-        || !fixed_query(&node.ty)
+        || !fixed_query_in(source, &node.ty)
         || !equivalent_type(plan, input_type)
         || !equivalent_type(input_type, &source.node(*input).ty)
         || !equivalent_type(plan, output)

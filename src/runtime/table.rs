@@ -380,7 +380,35 @@ impl Table {
         program: &crate::hir::HirProgram,
         row: &Type,
     ) -> bool {
-        use crate::{hir::executable::signature_instance_in, types::Row};
+        use crate::{
+            hir::executable::{equivalent_type, signature_instance_in},
+            types::Row,
+        };
+
+        if let Some(declared) = program.nominal_row(row) {
+            let TableSchema::Named(actual) = self.schema.as_ref() else {
+                return false;
+            };
+            let is_concrete = |ty: &Type| {
+                ty.find_map(|part| {
+                    (part.variable_id().is_some()
+                        || part.constructor_variable_id().is_some()
+                        || matches!(part, Type::Record(fields) if fields.tail.is_some()))
+                    .then_some(())
+                })
+                .is_none()
+            };
+            // The caller supplies the checked nominal instance. Here we only
+            // compare its declared fields to the live table by label.
+            return is_concrete(row)
+                && declared.tail.is_none()
+                && declared.fields.len() == actual.len()
+                && declared.fields.iter().all(|(name, ty)| {
+                    is_concrete(ty)
+                        && field_slot(&self.schema, name)
+                            .is_some_and(|(_, actual)| equivalent_type(ty, actual))
+                });
+        }
 
         let actual = match (row, self.schema.as_ref()) {
             (Type::Record(row), TableSchema::Named(fields)) if row.tail.is_none() => {
@@ -645,6 +673,34 @@ mod tests {
             panic!("expected a table");
         };
         value
+    }
+
+    #[test]
+    fn nominal_instance_checks_named_fields_without_reordering_the_live_schema() {
+        let syntax = crate::parser::parse(
+            "reading[~a] ::\n    key : z\n    note : ~a\ntext:#reading[s] := #[]\nnumber:#reading[n] := #[]\n",
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let instance = |argument| {
+            program.groups.iter().flatten().find_map(|def| {
+                let Type::Table(row) = &def.scheme.ty else {
+                    return None;
+                };
+                let (_, args) = row.nominal_parts()?;
+                (args == [Type::Prim(argument)]).then_some(row.as_ref())
+            })
+        };
+        let schema = Rc::new(TableSchema::Named(vec![
+            ("note".into(), Type::Prim(Prim::S)),
+            ("key".into(), Type::Prim(Prim::Z)),
+        ]));
+        let value = Table::from_rows(SharedValues::from([]), schema.clone());
+        let table = table(&value);
+        assert!(table.matches_empty_schema(program, instance(Prim::S).unwrap()));
+        assert!(!table.matches_empty_schema(program, instance(Prim::N).unwrap()));
+        assert!(Rc::ptr_eq(table.schema(), &schema));
     }
 
     fn column(name: &str, cells: &[i128]) -> (Box<str>, V) {

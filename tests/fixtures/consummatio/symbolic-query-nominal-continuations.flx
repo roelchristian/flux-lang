@@ -1,0 +1,42 @@
+<< df
+<< query
+reading ::
+    key : z
+    note : s
+reported[~a] ::
+    key : z
+    cell : ~a
+make(unit:()):#.{id:z,hole:?~a,name:s} :=
+    #[.{name := "three", id := 3z, hole := ?0}
+      .{id := 1z, hole := ?0, name := "one"}
+      .{hole := ?0, name := "three", id := 3z}
+      .{id := 2z, name := "two", hole := ?0}]
+pick(row:.{id:z,hole:?~a,name:s}):reading :=
+    reading {note := .name row, key := .id row}
+applied(row:reading):reported[s] :=
+    reported {cell := .note row, key := .key row}
+keep(row:reading):b := > (.key row) 1z
+key(row:reading):z := .key row
+scores(rows:#reading):[z] := .key rows
+cells(rows:#reported[s]):[s] := .cell rows
+same(rows:#reading):#reading := rows
+refill(rows:#reading):#reported[s] :=
+    #[reported {cell := "empty input", key := (: z (# rows))}]
+selected := query.select &pick (query.from (make ()))
+limited := query.limit 4n selected
+ordered := query.sort &key 1b limited
+distinct := query.distinct ordered
+eager := query.reshape &same (query.filter &keep distinct)
+!^ =>
+    ! print "before"
+    info := @ &query.profile (query.window &scores eager)
+    ! print (.plan info, .rows info, df.schema (.table info), .table info)
+    cap := &query.limit
+    empty := @@ cap (0n, selected)
+    refreshed := query.reshape &refill empty
+    ! print (df.schema (query.run refreshed), @ &query.run (query.window &cells refreshed))
+    check := @ &query.filter &keep
+    project := @ &query.select &applied
+    applied_plan := @ project (@ check selected)
+    ! print (@ &query.run (query.window &cells (query.limit 1n applied_plan)))
+    ! print "after"

@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 mod read_only_table;
-pub(super) use read_only_table::closed_table_step;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum TypeEvidenceKind {
@@ -473,35 +472,25 @@ impl EvidenceScopes {
             passive_print::Packages::derive(source, bindings, &result, &definitions)
                 .authorize(source, bindings, &result);
         let mut reader_callees = HashSet::new();
-        let read_only_arguments = source
-            .arena
-            .iter()
-            .enumerate()
-            .filter_map(|(index, node)| {
-                let ExprKind::Call(target, args) = &node.kind else {
-                    return None;
-                };
-                let (callee, argument) = match (target, args.as_slice()) {
-                    (Target::Symbol(_), [argument]) => (None, *argument),
-                    (Target::Builtin(CoreOp::Apply), [callee, argument]) => {
-                        (Some(*callee), *argument)
-                    }
-                    _ => return None,
-                };
-                if result.verified_table_layout(argument).is_none()
-                    || !result.is_read_only_table_argument(
-                        source,
-                        bindings,
-                        ExprId(index),
-                        argument,
-                    )
-                {
-                    return None;
-                }
-                reader_callees.extend(callee);
-                Some(argument)
-            })
-            .collect();
+        let mut read_only_arguments = HashSet::new();
+        for (index, node) in source.arena.iter().enumerate() {
+            if !matches!(
+                node.kind,
+                ExprKind::Call(Target::Symbol(_) | Target::Builtin(CoreOp::Apply), _)
+            ) {
+                continue;
+            }
+            if let Some(call) =
+                result
+                    .read_only_tables
+                    .call(source, bindings, ExprId(index), |id| {
+                        result.verified_table_layout(id).is_some()
+                    })
+            {
+                read_only_arguments.extend(call.arguments);
+                reader_callees.extend(call.callees);
+            }
+        }
         result
             .read_only_tables
             .record_arguments(read_only_arguments, reader_callees);
@@ -770,19 +759,26 @@ impl EvidenceScopes {
                     || self.empty_queries.rejects_passive_use(origin))
     }
 
-    pub(super) fn is_read_only_table_argument(
+    pub(super) fn projected_read_only_arguments(
         &self,
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
         call: ExprId,
-        operand: ExprId,
-    ) -> bool {
+        projected: impl Fn(ExprId) -> bool,
+    ) -> Vec<ExprId> {
         self.read_only_tables
-            .is_argument(source, bindings, call, operand)
+            .call(source, bindings, call, |id| {
+                self.verified_table_layout(id).is_some() || projected(id)
+            })
+            .map_or_else(Vec::new, |claim| claim.arguments)
     }
 
     pub(super) fn closed_table_regions(&self, source: &HirProgram) -> Vec<bool> {
         self.read_only_tables.closed_regions(source, &self.parents)
+    }
+
+    pub(super) fn closed_table_step(&self, step: &Step, closed: &[bool]) -> bool {
+        self.read_only_tables.closed_step(step, closed)
     }
 
     pub(super) fn passive_table_leaf(&self, origin: ExprId, ty: &Type) -> bool {

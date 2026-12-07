@@ -621,6 +621,21 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-nominal-peers.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-nominal-continuations.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-nominal-continuations.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-table-reader-arguments.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-table-reader-arguments.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-query-live-aggregate.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-live-aggregate.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.flx"),
                 0,
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.stdout"),
@@ -1606,6 +1621,42 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         include_str!("../fixtures/consummatio/symbolic-query-staged-limit-startup-fault.flx"),
         b"",
         "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-nominal-window-length-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-nominal-window-length-fault.flx"),
+        b"before\ndemand\n",
+        "query window length differs from input row count",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-table-reader-argument-fault",
+        include_str!("../fixtures/consummatio/symbolic-table-reader-argument-fault.flx"),
+        b"before\nargument\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-unowned-symbolic-table-reader-argument",
+        include_str!("../fixtures/consummatio/unowned-symbolic-table-reader-argument.flx"),
+        b"",
+        "VM backend cannot own",
+    );
+    for (name, source) in [
+        (
+            "vm-only-symbolic-query-live-aggregate-key-fault",
+            include_str!("../fixtures/consummatio/symbolic-query-live-aggregate-key-fault.flx"),
+        ),
+        (
+            "vm-only-symbolic-query-live-aggregate-summary-fault",
+            include_str!("../fixtures/consummatio/symbolic-query-live-aggregate-summary-fault.flx"),
+        ),
+    ] {
+        assert_vm_only_fault(name, source, b"before\n0\nplanned\n", "division by zero");
+    }
+    assert_vm_only_fault(
+        "vm-only-unowned-symbolic-query-curried-summary",
+        include_str!("../fixtures/consummatio/unowned-symbolic-query-curried-summary.flx"),
+        b"",
+        "VM backend cannot own",
     );
     assert_vm_only_fault(
         "vm-only-symbolic-query-nominal-key-fault",

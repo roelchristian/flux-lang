@@ -1,0 +1,12 @@
+<< df
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+data(number:n):#.{id:z,ghost:?(?~b)} := #[.{ghost := ?0, id := 3z}]
+both(left:#.{tag:s,cell:~a},right:#.{id:z,ghost:?(?~b)}):(n,n) :=
+    (# left, # right)
+mark(unit:()):!(n^ioerr) := !^ =>
+    ! print "argument"
+    0n
+!^ =>
+    ! print "before"
+    ! print (both (empty ()) (data (// 1n (^? ! (mark ())))))
+    ! print "after"

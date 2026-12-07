@@ -121,6 +121,13 @@ impl From<TableValueKind> for QueryTableClass {
 }
 
 impl QueryTableClass {
+    pub(crate) fn aggregate_output(self) -> Self {
+        match self {
+            Self::Empty => Self::Empty,
+            Self::AbsentOptionals | Self::Closed => Self::Closed,
+        }
+    }
+
     pub(crate) fn table_kind(self) -> Option<TableValueKind> {
         match self {
             Self::Empty => Some(TableValueKind::Empty),
@@ -192,7 +199,7 @@ enum QueryStageKind {
     ClosedUnary {
         operation: CoreOp,
         mapper: Option<EmptyQueryMapper>,
-        reference: Option<ExprId>,
+        references: [Option<(ExprId, ExprId)>; 2],
         accepts_absent: bool,
         summary: Option<EmptyQueryMapper>,
     },
@@ -460,13 +467,18 @@ impl EmptyQueries {
                         QueryStageKind::ClosedUnary {
                             operation,
                             mapper,
-                            reference,
+                            references,
                             summary,
                             ..
                         } => {
                             result.constructors.insert(origin, operation);
-                            if let Some(reference) = reference {
-                                result.record_callback_use(source, origin, None, reference);
+                            for (operand, reference) in references.into_iter().flatten() {
+                                result.record_callback_use(
+                                    source,
+                                    origin,
+                                    Some(operand),
+                                    reference,
+                                );
                             }
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
@@ -948,9 +960,16 @@ impl PlanTrace<'_> {
             QueryStageKind::Reshape { output, .. } => {
                 plan.output_class = output.output(plan.output_class);
             }
-            QueryStageKind::ClosedUnary { accepts_absent, .. } => {
+            QueryStageKind::ClosedUnary {
+                operation,
+                accepts_absent,
+                ..
+            } => {
                 if plan.output_class == QueryTableClass::AbsentOptionals && !accepts_absent {
                     return None;
+                }
+                if operation == CoreOp::QueryAggregate {
+                    plan.output_class = plan.output_class.aggregate_output();
                 }
             }
             QueryStageKind::Limit
@@ -1137,7 +1156,7 @@ fn limit_input(ir: ExecutionIr<'_>, origin: ExprId) -> Option<ExprId> {
         && call.lift().is_none()
         && node.callee_type.is_none()
         && call.source_operation_matches(ir)
-        && fixed_query(&node.ty)
+        && fixed_query_in(source, &node.ty)
         && source.node(*count).ty == Type::Prim(Prim::N)
         && equivalent_type(&source.node(*child).ty, call.result())
         && node.table_schema == source.instance_schema(&node.ty))
@@ -1217,7 +1236,7 @@ fn callback_signature(ir: ExecutionIr<'_>, origin: ExprId) -> Option<(CoreOp, Ex
     let Type::Fun(parameter, result) = &source.node(*callback).ty else {
         return None;
     };
-    if !fixed_query(input)
+    if !fixed_query_in(source, input)
         || !fixed_query_in(source, &node.ty)
         || call.lift().is_some()
         || node.callee_type.is_some()

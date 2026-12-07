@@ -1,0 +1,5 @@
+before
+#[{id := 3; count := 2; labels := [first third]} {id := 1; count := 1; labels := [second]}]
+(2, #[{id := 3; count := 2} {id := 1; count := 1}])
+([(id, z) (count, n) (labels, [s])], 0)
+after

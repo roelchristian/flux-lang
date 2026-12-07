@@ -1,0 +1,15 @@
+<< df
+<< query
+make(unit:()):#.{id:z,ghost:?~a} :=
+    #[.{ghost := ?0, id := 3z} .{id := 1z, ghost := ?0}]
+key(row:.{ghost:?~a,id:z}):z := .id row
+summary(group_key:z, rows:#.{id:z,ghost:?~a}):.{id:z,count:n} :=
+    .{id := group_key, count := // 1n 0n}
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    empty := query.run (query.aggregate &key &summary (query.limit 0n source))
+    ! print (# empty)
+    plan := query.aggregate &key &summary source
+    ! print "planned"
+    ! print (query.run (query.limit 0n plan))

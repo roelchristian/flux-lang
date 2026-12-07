@@ -36,10 +36,15 @@ pub(super) fn check<'a>(
             equivalent_type(authored, actual)
         }
     };
+    let output_class = if operation == CoreOp::QueryAggregate {
+        stage.input_class.aggregate_output()
+    } else {
+        stage.input_class
+    };
     if !live_operation
         || operation != site.operation
         || symbolic && stage.input_class == QueryTableClass::Closed
-        || stage.output_class != stage.input_class
+        || stage.output_class != output_class
         || origin.span != node.span
         || !same(origin.ty.query_row()?, &node.row)
         || !same(program.node(site.input).ty.query_row()?, &child.row)
@@ -64,15 +69,18 @@ pub(super) fn check<'a>(
         else {
             return None;
         };
-        if symbolic
-            || stage.input_class == QueryTableClass::AbsentOptionals
-            || !graph::checked_aggregate(node)
+        let minimum_arity = if symbolic && stage.input_class == QueryTableClass::AbsentOptionals {
+            2
+        } else {
+            1
+        };
+        if !graph::checked_aggregate_in(node, same, symbolic)
             || !callback_fits(key, key_expr)
             || !callback_fits(reduce, summary_expr)
             || !matches_symbolic_mapper(program, key_proof, &key.callback, &key.ty)
             || summarizer.bound.is_some()
             || !matches!(&summarizer.code, Function::User { descriptor, .. } if descriptor.body == body)
-            || !checked_user_callback(program, summarizer, &reduce.ty, 1..=2)
+            || !checked_user_callback(program, summarizer, &reduce.ty, minimum_arity..=2)
         {
             return None;
         }

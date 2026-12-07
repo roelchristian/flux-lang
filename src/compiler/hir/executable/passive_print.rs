@@ -148,6 +148,7 @@ impl Packages {
         let certified = |origin| scopes.passive_table_leaf(origin, &source.node(origin).ty);
         let can_retain = |origin| certified(origin) || self.0.contains_key(&origin);
         let mut pending = Vec::new();
+        let mut checked_readers = HashSet::new();
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
             if let ExprKind::Call(Target::Builtin(CoreOp::IoPrint), operands) = &node.kind {
@@ -161,9 +162,17 @@ impl Packages {
                 if let Some(parent) = scopes.parents[index].map(ExprId) {
                     if table_layouts::passive_observation(source, bindings, parent, origin, kind)
                         || scopes.projected_query_source(source, parent, origin)
-                        || scopes.is_read_only_table_argument(source, bindings, parent, origin)
                     {
                         pending.push(origin);
+                    }
+                    if checked_readers.insert(parent) {
+                        let projected = |id| self.table_kind(id).is_some();
+                        pending.extend(
+                            scopes
+                                .projected_read_only_arguments(source, bindings, parent, projected)
+                                .into_iter()
+                                .filter(|&argument| projected(argument)),
+                        );
                     }
                 }
             }
