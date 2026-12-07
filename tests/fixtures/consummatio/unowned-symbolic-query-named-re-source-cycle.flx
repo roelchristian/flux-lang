@@ -1,0 +1,11 @@
+<< df
+<< query
+make(unit:()):#.{id:z,hole:?~a} := #[.{hole := ?0, id := 3z}]
+relay(run:query[.{id:z,hole:?~a}] -> #.{id:z,hole:?~a}, plan:query[.{id:z,hole:?~a}]):#.{id:z,hole:?~a} := @ run plan
+!^ =>
+    ! print "before"
+    plan := query.from (make ())
+    prior := relay &query.run plan
+    next := query.from prior
+    ! print (df.schema (relay &query.run next))
+    ! print "after"
