@@ -181,7 +181,7 @@ mod tests {
             unreachable!();
         };
         image.sites[site.0 as usize].operands =
-            super::super::super::OperandWindow::new(usize::from(proof.shape.0) + 1, 2).unwrap();
+            super::super::super::OperandWindow::new(proof.shape.index() + 1, 2).unwrap();
         assert!(image.packed_range_form(ir, owner, at).is_none());
     }
 

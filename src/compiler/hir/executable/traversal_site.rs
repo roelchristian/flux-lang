@@ -117,7 +117,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(image.code[pc + 1].op, Instruction::Finish(dest));
-        image.code[pc + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[pc + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
     }
 

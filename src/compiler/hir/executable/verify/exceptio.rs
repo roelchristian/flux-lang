@@ -138,10 +138,7 @@ impl<'a> Verify<'a> {
         else {
             return Err(invalid("missing lexical boundary edge"));
         };
-        if layout != expected_layout
-            || target != dest
-            || usize::from(floor.0) != frame.next_register
-        {
+        if layout != expected_layout || target != dest || floor.index() != frame.next_register {
             return Err(invalid("boundary frame, result or register floor mismatch"));
         }
         frame.boundaries.push(owner);
@@ -152,8 +149,8 @@ impl<'a> Verify<'a> {
             }
             self.expression(*tail, frame, depth + 1, None)?
         } else {
-            let reg = Reg(u16::try_from(frame.next_register)
-                .map_err(|_| invalid("empty boundary register overflow"))?);
+            let reg = Reg::new(frame.next_register)
+                .ok_or_else(|| invalid("empty boundary register overflow"))?;
             if **ok != Type::Prim(Prim::Unit)
                 || frame.info.registers.get(frame.next_register) != scalar(ok).as_ref()
             {

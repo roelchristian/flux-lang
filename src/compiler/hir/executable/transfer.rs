@@ -518,7 +518,7 @@ impl ExecutableModule {
             }
             _ => return None,
         };
-        let dest_type = *owner.registers.get(usize::from(dest.0))?;
+        let dest_type = *owner.registers.get(dest.index())?;
         let compatible = instantiated
             || dest_type == target.result
             || self.generic_calls()

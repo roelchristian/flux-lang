@@ -623,7 +623,10 @@ impl Position {
 
 impl OperandWindow {
     fn in_registers(self, total: usize) -> bool {
-        usize::from(self.first.0) + self.len() <= total
+        self.first
+            .index()
+            .checked_add(self.len())
+            .is_some_and(|end| end <= total)
     }
 }
 
@@ -1107,9 +1110,9 @@ last := step 5n
                 .iter()
                 .enumerate()
                 .find_map(|(index, ty)| {
-                    (index != usize::from(call.position.dest.0)
-                        && *ty == owner.registers[usize::from(call.position.dest.0)])
-                    .then_some(Reg(index as u16))
+                    (index != call.position.dest.index()
+                        && *ty == owner.registers[call.position.dest.index()])
+                    .then_some(Reg(index as u32))
                 })
                 .unwrap();
             let sibling = full

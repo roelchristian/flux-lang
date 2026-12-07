@@ -357,7 +357,7 @@ mod tests {
         forged.arena[origin.0].ty = Type::Prim(Prim::B);
         let bindings = captura::CapturaBindings::new(&forged, true);
         assert!(TuplePlan::admit(&forged, origin, &bindings, true, |_| None).is_none());
-        image.code[pc + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[pc + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
     }
 
@@ -410,7 +410,7 @@ mod tests {
             }).map(|pc| (Pc(pc), FunctionId(owner as u32)))
         }).unwrap();
         assert!(image.tuple_stage_site(caller, pc, plan).is_some());
-        image.code[pc.0 as usize + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[pc.0 as usize + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(image.tuple_stage_site(caller, pc, plan).is_none());
         assert!(verify::module(ir, &image).is_err());
     }

@@ -114,7 +114,7 @@ fn pipeline_verifier_rejects_foreign_stage_layout_and_operand() {
     for (stage, layout, operand) in [
         (stage + 1, layout, operand),
         (stage, LayoutId::ROOT, operand),
-        (stage, layout, Reg(u16::MAX)),
+        (stage, layout, Reg(u32::MAX)),
     ] {
         image.code[index].op = Instruction::Construct(Construct::OpenPipelineStage {
             stage,

@@ -164,7 +164,7 @@ impl ExecutableModule {
             || finish.op != Instruction::Finish(dest)
             || returned.source != root
             || returned.op != Instruction::Return(dest)
-            || fun.registers.get(usize::from(dest.0)) != Some(&fun.result)
+            || fun.registers.get(dest.index()) != Some(&fun.result)
         {
             return None;
         }
@@ -237,7 +237,7 @@ impl ExecutableModule {
                 || descriptor.operands.len() != 1
                 || finish.op != Instruction::Finish(dest)
                 || finish.source != call.source
-                || dest.0 < fun.arity
+                || dest.0 < u32::from(fun.arity)
                 || self.register_whole(owner, dest) != Some(&node.ty)
                 || node.ty.array_element() != Some(&Type::Prim(Prim::R))
             {
@@ -304,7 +304,7 @@ mod tests {
         };
         let window = image.sites[site.0 as usize].operands;
         image.sites[site.0 as usize].operands =
-            OperandWindow::new(usize::from(staged.output.0), 1).unwrap();
+            OperandWindow::new(staged.output.index(), 1).unwrap();
         assert!(image.staged_negate_entry(ir, owner, pc).is_none());
         image.sites[site.0 as usize].operands = window;
         image.code[staged.finish.0 as usize].op = Instruction::Finish(staged.middle);
@@ -343,7 +343,7 @@ opaque(a:array[r], b:array[r]):array[b] := <= (-: (staged a)) b
         };
         let site = site.0 as usize;
         let original_window = image.sites[site].operands;
-        let first = usize::from(original_window.iter().next().unwrap().0);
+        let first = original_window.iter().next().unwrap().index();
         image.sites[site].operands = OperandWindow::new(first + 1, 2).unwrap();
         assert!(verify::module(ir, &image).is_err());
         image.sites[site].operands = original_window;

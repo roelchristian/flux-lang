@@ -586,7 +586,7 @@ mod tests {
             )
             .unwrap();
         let finish = image.code[at + 1].clone();
-        image.code[at + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[at + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
         image.code[at + 1] = finish;
         verify::module(ir, &image).unwrap();
@@ -836,7 +836,7 @@ mod window_tests {
             };
             matches!(donor.origin, Origin::Named { .. })
                 && donor.arity == donor_arity
-                && image.whole_types[usize::from(result)].query_row().is_some()
+                && image.whole_types[result as usize].query_row().is_some()
         }), "the production image must lower the actual donor as an ordinary direct query-returning call");
         let (index, terminal) = image
             .sites

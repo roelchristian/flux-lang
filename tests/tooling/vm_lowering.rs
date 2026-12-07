@@ -13,13 +13,20 @@ fn check_parity(source: &str, stdout: &str, limits: &[(&str, &str)], fault: Opti
         #[cfg(feature = "backend-audit")]
         vm.env("FLUX_BACKEND_AUDIT", &audit)
             .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict");
+        #[cfg(not(feature = "vm-only-qualification"))]
+        vm.args(["--backend", "vm"]);
         let vm = vm
             .current_dir(directory.path())
-            .args(["--backend", "vm", "case.flx"])
+            .arg("case.flx")
             .output()
             .unwrap();
-        assert_eq!(vm.stdout, stdout.as_bytes(), "{label}");
         let diagnostic = std::str::from_utf8(&vm.stderr).unwrap();
+        assert_eq!(
+            vm.stdout,
+            stdout.as_bytes(),
+            "{label}: {}",
+            diagnostic.lines().next().unwrap_or_default()
+        );
         if let Some(fault) = fault {
             assert_eq!(vm.status.code(), Some(1), "{label}: {diagnostic}");
             assert!(
@@ -63,6 +70,7 @@ fn check_parity(source: &str, stdout: &str, limits: &[(&str, &str)], fault: Opti
             for counter in [
                 "hir_eval_entries",
                 "hir_fallback_entries",
+                "hir_root_action_entries",
                 "reference_eval_entries",
                 "reference_reentries_refused",
                 "unsupported_entries",
@@ -107,6 +115,28 @@ fn vm_only_qualification_lowering_large_eager_text_observes_runtime_memory() {
 }
 
 #[test]
+fn vm_only_qualification_lowering_large_eager_sequence() {
+    // This initializer crosses the old source, instruction, register and
+    // aggregate limits. Count its realized values through the action root.
+    let source = format!(
+        "values := [{}(+ 1n 2n)]\n!^ =>\n    ! print (# values)\n",
+        "1n ".repeat(131_071),
+    );
+    check_parity(
+        &source,
+        "131072\n",
+        &[("FLUX_MAX_ELEMENTS", "131072")],
+        None,
+    );
+    check_parity(
+        &source,
+        "",
+        &[("FLUX_MAX_ELEMENTS", "131071")],
+        Some("case.flx:1:11: R0001: sequence exceeds the collection limit"),
+    );
+}
+
+#[test]
 fn vm_only_qualification_lowering_computed_extension_columns() {
     let source = include_str!("../fixtures/consummatio/computed-extension-columns.flx");
     let opaque = source.replace("df.take 0n []", "df.take 0n (@ (\\values -> values) [])");
@@ -117,6 +147,33 @@ fn vm_only_qualification_lowering_computed_extension_columns() {
     let live = opaque.replace("#[]", "#[.{memo := \"live\", id := 1z}]");
     check_parity(
         &live,
+        "",
+        &[],
+        Some("R0001: extension column length does not match table height"),
+    );
+}
+
+#[test]
+fn vm_only_qualification_lowering_nested_residual_table_returns() {
+    let declarations = include_str!("../fixtures/consummatio/nested-residual-table.flx");
+    let root = format!("{declarations}!^ =>\n    ! print \"before\"\n    ! print (grow empty)\n");
+    check_parity(&root, "before\n[#[]]\n", &[], None);
+
+    let eager = format!("{declarations}retained := grow empty\n!^ =>\n    ! print retained\n");
+    check_parity(&eager, "[#[]]\n", &[], None);
+
+    let populated = eager.replace(
+        "empty:#.{id:z} := #[]",
+        "empty:#.{memo:s,id:z} := #[.{memo := \"keep\", id := 4z}]",
+    );
+    check_parity(
+        &populated.replace(".{x := []}", ".{x := [7n]}"),
+        "[#[{memo := keep; id := 4; x := 7}]]\n",
+        &[],
+        None,
+    );
+    check_parity(
+        &populated,
         "",
         &[],
         Some("R0001: extension column length does not match table height"),

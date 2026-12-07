@@ -628,7 +628,7 @@ impl VerifiedStartup {
                 };
                 scalar(&def.scheme.ty) == Some(function.result)
                     || matches!(function.result, Ty::Whole(index)
-                        if image.whole_types.get(usize::from(index)) == Some(&def.scheme.ty)
+                        if image.whole_types.get(index as usize) == Some(&def.scheme.ty)
                             && initializer_value(ir, function.origin, def, &image.startup_claim, lexical_value))
             } else {
                 matches!(function.result, Ty::Scalar(_))

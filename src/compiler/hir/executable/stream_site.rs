@@ -354,7 +354,7 @@ mod tests {
                 |loc| matches!(loc.op, Instruction::Call { site, .. } if site.0 as usize == index),
             )
             .unwrap();
-        image.code[call + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[call + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
     }
 
@@ -411,7 +411,7 @@ mod tests {
             })
             .unwrap();
         let finish = image.code[call + 1].clone();
-        image.code[call + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[call + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
         image.code[call + 1] = finish;
         verify::module(ir, &image).unwrap();
@@ -636,7 +636,7 @@ load(k:n):[n] := stream.collect (stream.range k 2n)
             })
             .unwrap();
         assert_eq!(image.code[pc + 1].op, Instruction::Finish(dest));
-        image.code[pc + 1].op = Instruction::Finish(Reg(u16::MAX));
+        image.code[pc + 1].op = Instruction::Finish(Reg(u32::MAX));
         assert!(verify::module(ir, &image).is_err());
         image.code[pc + 1].op = Instruction::Finish(dest);
         verify::module(ir, &image).unwrap();

@@ -267,7 +267,7 @@ impl<'a> Lower<'a> {
             .formals
             .iter()
             .enumerate()
-            .map(|(i, symbol)| Some((*symbol, Reg(u16::try_from(i).ok()?))))
+            .map(|(i, symbol)| Some((*symbol, Reg::new(i)?)))
             .collect::<Option<_>>()?;
         let mut registers = decl.inputs.clone();
         let (origin, body, result, arity) = (
@@ -349,7 +349,7 @@ impl<'a> Lower<'a> {
         } else {
             self.expr(body, &locals, &mut registers, 0, None)?
         };
-        let returned = registers[usize::from(last.0)];
+        let returned = registers[last.index()];
         let equivalent_return = self.image.generic_calls()
             && self
                 .image
@@ -428,10 +428,10 @@ impl<'a> Lower<'a> {
         if let Some(id) = self.callable_types.get(ty) {
             return Some(*id);
         }
-        if self.image.callable_types.len() == MAX_CALLABLE_TYPES {
+        if self.image.callable_types.len() == MAX_IMAGE_ENTRIES {
             return None;
         }
-        let id = Ty::Callable(u16::try_from(self.image.callable_types.len()).ok()?);
+        let id = Ty::Callable(self.image.callable_types.len() as u32);
         self.image.callable_types.push(ty.clone());
         self.callable_types.insert(ty, id);
         Some(id)
@@ -450,7 +450,10 @@ impl<'a> Lower<'a> {
         if let Some(id) = self.whole_types.get(ty) {
             return Some(*id);
         }
-        let id = Ty::Whole(u16::try_from(self.image.whole_types.len()).ok()?);
+        if self.image.whole_types.len() == MAX_IMAGE_ENTRIES {
+            return None;
+        }
+        let id = Ty::Whole(self.image.whole_types.len() as u32);
         self.image.whole_types.push(ty.clone());
         self.whole_types.insert(ty, id);
         Some(id)
@@ -713,12 +716,12 @@ impl<'a> Lower<'a> {
             return None;
         }
         let dest = if let Some(reg) = assigned {
-            if registers.get(usize::from(reg.0)) != Some(&ty) {
+            if registers.get(reg.index()) != Some(&ty) {
                 return None;
             }
             reg
         } else {
-            let reg = Reg(u16::try_from(registers.len()).ok()?);
+            let reg = Reg::new(registers.len())?;
             registers.push(ty);
             reg
         };
@@ -953,7 +956,7 @@ impl<'a> Lower<'a> {
                     Ty::Whole(_) if self.image.general_actions() => self.whole_type(operand_ty),
                     _ => suspension_type(operand_ty),
                 }?;
-                let action = Reg(u16::try_from(registers.len()).ok()?);
+                let action = Reg::new(registers.len())?;
                 registers.push(action_ty);
                 // Honor the constructor's authored evaluation and guard
                 // separately from the outer force and its cancellation polls.
@@ -1209,7 +1212,7 @@ impl<'a> Lower<'a> {
                 let source = self.expr(table?, locals, registers, depth + 1, None)?;
                 if !self
                     .image
-                    .equivalent_register_types(registers[usize::from(source.0)], ty)
+                    .equivalent_register_types(registers[source.index()], ty)
                 {
                     return None;
                 }

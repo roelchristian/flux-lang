@@ -114,7 +114,7 @@ impl<'a> Lower<'a> {
             return None;
         };
         let layout = self.source.lexical_slots()?.block(owner)?;
-        let floor = Reg(u16::try_from(registers.len()).ok()?);
+        let floor = Reg::new(registers.len())?;
         let open = self.edge(
             owner,
             ControlEdge::Open {
@@ -136,7 +136,7 @@ impl<'a> Lower<'a> {
                 if **ok != Type::Prim(Prim::Unit) {
                     return None;
                 }
-                let empty = Reg(u16::try_from(registers.len()).ok()?);
+                let empty = Reg::new(registers.len())?;
                 registers.push(scalar(ok)?);
                 self.construct(owner, Construct::EmptyBlock(empty))?;
                 Some(empty)
