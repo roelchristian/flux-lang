@@ -1,0 +1,25 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+data(unit:()):#.{id:z,ghost:?(?~b)} := #[.{ghost := ?0, id := 3z}]
+both(left:#.{tag:s,cell:~a},right:#.{ghost:?(?~b),id:z}):([(s,s)],n,n) := =>
+    retained := left
+    copied := right
+    (@ &df.schema retained, # retained, @ & # copied)
+labeled(label:s,rows:#.{id:z,ghost:?(?~t)}):(s,n) := =>
+    kept := rows
+    (label, # kept)
+measure(rows:#.{id:z,ghost:?(?~t)}):#.{height:n} := =>
+    kept := rows
+    #[.{height := # kept}]
+hold := @ &labeled "saved"
+alias := hold
+known:#.{id:z,ghost:?(?n)} := #[.{id := 2z, ghost := ?1 (?1 8n)}]
+!^ =>
+    ! print "before"
+    pair := .{zero := empty (), live := data ()}
+    ! print (both (.zero pair) (.live pair))
+    ! print (both (empty ()) known)
+    ! print (@ alias (data ()))
+    ! print (query.run (query.reshape &measure (query.from (data ()))))
+    ! print "after"

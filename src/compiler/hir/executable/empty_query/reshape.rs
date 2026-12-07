@@ -64,7 +64,7 @@ pub(super) fn stage(
     {
         if !steps
             .iter()
-            .all(|step| evidence_scope::closed_table_step(step, closed))
+            .all(|step| scopes.closed_table_step(step, closed))
         {
             return None;
         }
