@@ -1,10 +1,9 @@
 << df
 << query
-make(unit:()):#.{id:z,ghost:?~a} := #[.{id := 3z, ghost := ?0}]
+make(unit:()):#.{id:z,ghost:?~a} := #[.{ghost := ?0, id := 3z} .{id := 3z, ghost := ?0}]
 key(row:.{id:z,ghost:?~a}):z := .id row
-summary(group_key:z):(#.{id:z,ghost:?~a} -> .{id:z,count:n}) :=
-    \ rows -> .{count := 0n, id := group_key}
+summary(k:z):(#.{id:z,ghost:?~a} -> .{id:z,count:n}) := \ rows -> .{count := # (.ghost rows), id := k}
 !^ =>
     ! print "before"
-    report := @ &query.profile (query.aggregate &key &summary (query.from (make ())))
-    ! print (.rows report, .table report)
+    ! print (query.run (query.aggregate &key &summary (query.from (make ()))))
+    ! print "after"

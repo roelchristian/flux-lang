@@ -104,6 +104,7 @@ pub(crate) enum EmptyQueryCallbackSource {
     ClosedUnary {
         operation: CoreOp,
         summary: Option<EmptyQueryMapper>,
+        summary_closure: Option<ExprId>,
     },
     RetainedUnary {
         reference: ExprId,
@@ -217,6 +218,7 @@ enum QueryStageKind {
         references: [Option<(ExprId, ExprId)>; 2],
         accepts_absent: bool,
         summary: Option<EmptyQueryMapper>,
+        summary_closure: Option<ExprId>,
     },
     Reshape {
         body: ExprId,
@@ -577,6 +579,7 @@ impl EmptyQueries {
                             mapper,
                             references,
                             summary,
+                            summary_closure,
                             ..
                         } => {
                             let callback_source = if let Some(suffix) = retained {
@@ -604,7 +607,11 @@ impl EmptyQueries {
                                         reference,
                                     );
                                 }
-                                EmptyQueryCallbackSource::ClosedUnary { operation, summary }
+                                EmptyQueryCallbackSource::ClosedUnary {
+                                    operation,
+                                    summary,
+                                    summary_closure,
+                                }
                             };
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,

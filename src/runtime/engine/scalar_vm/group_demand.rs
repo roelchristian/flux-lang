@@ -34,7 +34,14 @@ pub(super) struct Summarizer {
     pub(super) callback: V,
     pub(super) signature: Type,
     pub(super) target: Rc<TableSchema>,
-    pub(super) keyed: bool,
+    pub(super) mode: SummaryMode,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum SummaryMode {
+    Keyed,
+    Curried,
+    VerifiedCurried,
 }
 
 struct State {
@@ -51,7 +58,7 @@ impl State {
         let Some((key, group)) = groups.next() else {
             return Ok(Progress::Done(groups.finish()));
         };
-        let (argument, work) = if summary.keyed {
+        let (argument, work) = if summary.mode == SummaryMode::Keyed {
             (groups.table(group), Work::Keyed(groups, key))
         } else {
             (key, Work::Prefix(groups, group))
@@ -154,6 +161,16 @@ pub(super) struct GroupPending {
 }
 
 impl GroupPending {
+    pub(super) fn curried_summary_signature(&self) -> Option<(&Type, Span)> {
+        let summary = self.state.summary.as_ref()?;
+        let Type::Fun(_, residual) = &summary.signature else {
+            return None;
+        };
+        (summary.mode == SummaryMode::VerifiedCurried
+            && matches!(&self.state.work, Some(Work::Prefix(..))))
+        .then_some((residual.as_ref(), self.state.span))
+    }
+
     pub(super) fn start(
         eval: &mut Eval<'_>,
         key: (V, Type),
@@ -261,7 +278,11 @@ pub(super) fn prepare_group(
                 .p
                 .instance_schema(output)
                 .ok_or_else(|| invariant(span, "grouped result lost its checked output layout"))?,
-            keyed: operation == CoreOp::GroupedReduce,
+            mode: if operation == CoreOp::GroupedReduce {
+                SummaryMode::Keyed
+            } else {
+                SummaryMode::Curried
+            },
         })
     };
     GroupPending::start(eval, key, summary, source, true, argument_storage, span).map(Into::into)

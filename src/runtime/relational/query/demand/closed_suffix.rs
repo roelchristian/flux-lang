@@ -11,6 +11,7 @@ pub(super) fn check<'a>(
     stage: EmptyQueryCallbackStage,
     operation: CoreOp,
     summary: Option<EmptyQueryMapper>,
+    summary_closure: Option<crate::hir::ExprId>,
     program: &HirProgram,
 ) -> Option<&'a Child> {
     let (input, callback, summary_operand) = match stage.source {
@@ -80,7 +81,10 @@ pub(super) fn check<'a>(
         else {
             return None;
         };
-        let minimum_arity = if symbolic && stage.input_class == QueryTableClass::AbsentOptionals {
+        let minimum_arity = if symbolic
+            && stage.input_class == QueryTableClass::AbsentOptionals
+            && summary_closure.is_none()
+        {
             2
         } else {
             1
@@ -92,12 +96,14 @@ pub(super) fn check<'a>(
             || summarizer.bound.is_some()
             || !matches!(&summarizer.code, Function::User { descriptor, .. } if descriptor.body == body)
             || !checked_user_callback(program, summarizer, &reduce.ty, minimum_arity..=2)
+            || summary_closure
+                .is_some_and(|inner| curried_summary_bodies(program, reduce) != Some((body, inner)))
         {
             return None;
         }
         return Some(child);
     }
-    if summary.is_some() || summary_operand.is_some() {
+    if summary.is_some() || summary_closure.is_some() || summary_operand.is_some() {
         return None;
     }
     match (
@@ -114,4 +120,36 @@ pub(super) fn check<'a>(
         }
         _ => None,
     }
+}
+
+pub(super) fn curried_summary_bodies(
+    program: &HirProgram,
+    summary: &Mapper,
+) -> Option<(crate::hir::ExprId, crate::hir::ExprId)> {
+    use crate::hir::ExprKind;
+    use crate::hir_eval::value::Function;
+
+    let (V::Fun(factory), Type::Fun(_, residual)) = (&summary.callback, &summary.ty) else {
+        return None;
+    };
+    let (Function::User { descriptor, .. }, Type::Fun(table, output)) =
+        (&factory.code, residual.as_ref())
+    else {
+        return None;
+    };
+    let origin = program.arena.get(descriptor.body.0)?;
+    let ExprKind::Closure { formals, body } = &origin.kind else {
+        return None;
+    };
+    let inner = program.callable_descriptor(*body)?;
+    (factory.bound.is_none()
+        && descriptor.formals.len() == 1
+        && formals.len() == 1
+        && inner.formals.as_ref() == formals.as_slice()
+        && inner.shape_contract.is_none()
+        && equivalent_type(&inner.declared, &origin.ty)
+        && matches!(table.as_ref(), Type::Table(_))
+        && output.frame_free()
+        && signature_instance_in(Some(program), &origin.ty, residual))
+    .then_some((descriptor.body, *body))
 }

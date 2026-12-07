@@ -78,8 +78,10 @@ impl ReadOnlyTables {
                     .prefixes
                     .iter()
                     .any(|&operand| !closed_type(&source.node(operand).ty));
-                // A returned callable needs a separate lexical evidence proof.
-                if (*apply == CoreOp::ApplyTuple || symbolic_prefix) && !node.ty.frame_free() {
+                if (*apply == CoreOp::ApplyTuple || symbolic_prefix)
+                    && !node.ty.frame_free()
+                    && !self.returned.closed_factory(reader.body)
+                {
                     return None;
                 }
                 let actuals = reader

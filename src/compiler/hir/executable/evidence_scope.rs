@@ -465,6 +465,16 @@ impl EvidenceScopes {
                     .or_else(|| packages.table_kind(id))
             })
         };
+        for stage in result.empty_queries.callback_links() {
+            if let EmptyQueryCallbackSource::ClosedUnary {
+                summary: Some(EmptyQueryMapper::User(factory)),
+                summary_closure: Some(body),
+                ..
+            } = stage.source
+            {
+                result.read_only_tables.activate_curried(factory, body);
+            }
+        }
         // Query terminals also produce verified tables that can be packaged
         // and projected before their passive consumers.
         result.record_row_uses(source);
@@ -766,6 +776,10 @@ impl EvidenceScopes {
         self.read_only_tables.closed_regions(source, &self.parents)
     }
 
+    pub(super) fn curried_table_summary(&self, factory: ExprId) -> Option<ExprId> {
+        self.read_only_tables.curried_summary(factory)
+    }
+
     pub(super) fn closed_table_step(&self, step: &Step, closed: &[bool]) -> bool {
         self.read_only_tables.closed_step(step, closed)
     }
@@ -950,6 +964,9 @@ impl EvidenceScopes {
                     && !self
                         .table_layouts
                         .omits_ordinary_capture(body, scope.owner, variable)
+                    && !self
+                        .read_only_tables
+                        .omits_capture(body, scope.owner, variable)
                 {
                     captures.push(TypeEvidenceCapture {
                         owner: scope.owner,

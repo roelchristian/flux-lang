@@ -2,7 +2,7 @@
 //! protocol. A suspended barrier cannot re-enter the HIR evaluator.
 use super::super::call_args::CallArgs;
 use super::filter_demand::{start_filter, FilterPending, FilterStep};
-use super::group_demand::{GroupPending, GroupStep, Summarizer};
+use super::group_demand::{GroupPending, GroupStep, Summarizer, SummaryMode};
 use super::join_demand::key_request;
 use super::native_demand::{NativeFamily, NativePending, NativeRequest, NativeStep};
 use super::sort_demand::{start_sort, SortPending, SortStep};
@@ -90,8 +90,66 @@ pub(super) struct QueryRowPending {
     storage: Box<RowStorage>,
 }
 
+struct CurriedSummary<'a> {
+    factory: ExprId,
+    closure: ExprId,
+    signature: &'a Type,
+    span: Span,
+}
+
 impl QueryRowPending {
+    fn curried_summary(&self, program: &HirProgram) -> R<Option<CurriedSummary<'_>>> {
+        let RowPending::Aggregate(aggregate) = &self.row else {
+            return Ok(None);
+        };
+        let Some((signature, span)) = aggregate.curried_summary_signature() else {
+            return Ok(None);
+        };
+        let (factory, closure) = self
+            .storage
+            .resume
+            .curried_summary_bodies(program)
+            .ok_or_else(|| invariant(span, "aggregate lost its verified summary closure"))?;
+        Ok(Some(CurriedSummary {
+            factory,
+            closure,
+            signature,
+            span,
+        }))
+    }
+
+    pub(super) fn curried_summary_factory(&self, program: &HirProgram) -> R<Option<ExprId>> {
+        Ok(self
+            .curried_summary(program)?
+            .map(|summary| summary.factory))
+    }
+
     pub(super) fn accept(self, eval: &mut Eval<'_>, value: V) -> R<NativeStep> {
+        use crate::hir::executable::signature_instance_in;
+        use crate::hir_eval::relational::query::checked_user_predicate;
+
+        let value = if let Some(summary) = self.curried_summary(eval.p)? {
+            let invalid =
+                || invariant(summary.span, "aggregate returned a foreign summary closure");
+            let V::Fun(fun) = &value else {
+                return Err(invalid());
+            };
+            let Function::User { descriptor, .. } = &fun.code else {
+                return Err(invalid());
+            };
+            if descriptor.body != summary.closure
+                || fun.bound.is_some()
+                || !checked_user_predicate(eval.p, fun, summary.signature)
+                || !fun.instance.as_ref().is_some_and(|instance| {
+                    signature_instance_in(Some(eval.p), summary.signature, instance)
+                })
+            {
+                return Err(invalid());
+            }
+            Eval::specialize_result(value, summary.signature.clone())
+        } else {
+            value
+        };
         let next = match self.row {
             RowPending::Sort(sort) => RowStep::from(sort.accept(eval, value)?),
             RowPending::Filter(filter) => RowStep::from(filter.accept(eval, value)?),
@@ -431,6 +489,7 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                         summarize,
                         signature: summary_signature,
                         target,
+                        curried_summary,
                     } => RowStep::from(GroupPending::start(
                         eval,
                         (callback, signature),
@@ -438,7 +497,11 @@ pub(super) fn query_step(mut step: Step, eval: &mut Eval<'_>) -> R<NativeStep> {
                             callback: summarize,
                             signature: summary_signature,
                             target,
-                            keyed: false,
+                            mode: if curried_summary {
+                                SummaryMode::VerifiedCurried
+                            } else {
+                                SummaryMode::Curried
+                            },
                         }),
                         collection(source, span)?,
                         false,

@@ -136,6 +136,7 @@ pub(super) fn stage_for_site(
         }
         None => (None, None),
     };
+    let mut summary_closure = None;
     let accepts_absent = match site.operation {
         CoreOp::QueryDistinct => equality_with_absent_payloads(source, row),
         CoreOp::QuerySort | CoreOp::QuerySortAsc | CoreOp::QuerySortDesc => {
@@ -158,10 +159,15 @@ pub(super) fn stage_for_site(
             let EmptyQueryMapper::User(body) = summary? else {
                 return None;
             };
-            let closed = closed.get_or_insert_with(|| scopes.closed_table_regions(source));
             absent_filter::checked_live_mapper(source, site.operation, mapper?)
-                && source.callable_descriptor(body)?.formals.len() == 2
-                && closed[body.0]
+                && match source.callable_descriptor(body)?.formals.len() {
+                    2 => closed.get_or_insert_with(|| scopes.closed_table_regions(source))[body.0],
+                    1 => {
+                        summary_closure = scopes.curried_table_summary(body);
+                        summary_closure.is_some()
+                    }
+                    _ => false,
+                }
         }
         CoreOp::QueryAggregate => true,
         _ => return None,
@@ -192,6 +198,7 @@ pub(super) fn stage_for_site(
             references: [reference, summary_reference],
             accepts_absent,
             summary,
+            summary_closure,
         },
     })
 }
@@ -227,6 +234,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn curried_aggregate_requires_its_exact_returned_closure() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+<< query
+make(unit:()):#.{id:z,ghost:?~a} := #[.{id := 3z, ghost := ?0}]
+key(row:.{id:z,ghost:?~a}):z := .id row
+summary(group_key:z):(#.{id:z,ghost:?~a} -> .{id:z,count:n}) :=
+    \ rows -> .{id := group_key, count := # rows}
+!^ =>
+    ! print (query.run (query.aggregate &key &summary (query.from (make ()))))
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified curried summary");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let (slot, factory, closure) = image
+            .empty_query_callbacks
+            .iter()
+            .enumerate()
+            .find_map(|(slot, stage)| match stage.source {
+                EmptyQueryCallbackSource::ClosedUnary {
+                    operation: CoreOp::QueryAggregate,
+                    summary: Some(EmptyQueryMapper::User(factory)),
+                    summary_closure: Some(closure),
+                } => Some((slot, factory, closure)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            matches!(ir.program().node(factory).kind, ExprKind::Closure { body, .. } if body == closure)
+        );
+        for summary_closure in [None, Some(factory)] {
+            image.empty_query_callbacks[slot].source = EmptyQueryCallbackSource::ClosedUnary {
+                operation: CoreOp::QueryAggregate,
+                summary: Some(EmptyQueryMapper::User(factory)),
+                summary_closure,
+            };
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
+    }
+
+    #[test]
     fn closed_suffix_checks_each_authored_stage_and_mapper() {
         let syntax = crate::parser::parse(include_str!(
             "../../../../../tests/fixtures/consummatio/symbolic-query-closed-window-length-fault.flx"
@@ -246,6 +297,7 @@ mod tests {
                     matches!(stage.source, EmptyQueryCallbackSource::ClosedUnary {
                         operation: actual,
                         summary: None,
+                        summary_closure: None,
                     } if actual == operation)
                 })
                 .unwrap()
@@ -266,6 +318,7 @@ mod tests {
                 source: EmptyQueryCallbackSource::ClosedUnary {
                     operation: CoreOp::QuerySort,
                     summary: None,
+                    summary_closure: None,
                 },
                 ..window
             },
@@ -331,6 +384,7 @@ summary(group_key:z, group:#.{id:z}):.{key:z,members:n} :=
                     EmptyQueryCallbackSource::ClosedUnary {
                         operation: CoreOp::QueryAggregate,
                         summary: Some(_),
+                        summary_closure: None,
                     }
                 )
             })
@@ -340,6 +394,7 @@ summary(group_key:z, group:#.{id:z}):.{key:z,members:n} :=
             image.empty_query_callbacks[slot].source = EmptyQueryCallbackSource::ClosedUnary {
                 operation: CoreOp::QueryAggregate,
                 summary,
+                summary_closure: None,
             };
             assert!(verify::module_with_seeded_choices(ir, &image).is_err());
         }
