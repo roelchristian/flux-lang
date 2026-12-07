@@ -1,0 +1,33 @@
+<< df
+<< query
+vacant(unit:()):#.{id:z,hole:?~t,tag:s} :=
+    #[.{tag := "signed-three", hole := ?0, id := 3z}
+      .{id := 1z, tag := "signed-one", hole := ?0}
+      .{hole := ?0, id := 2z, tag := "signed-two"}]
+signed_row(row:.{id:z,hole:?~t,tag:s}):.{key:z,tag:s} :=
+    .{tag := .tag row, key := .id row}
+peer_row(row:.{note:s,position:z}):.{key:z,note:s} :=
+    .{note := .note row, key := .position row}
+positive(row:.{key:z,note:s}):b := > (.key row) 0z
+counter(row:.{key:z,note:s}):z := .key row
+ranked(table:#.{key:z,note:s}):[z] := .key table
+window_key(pair:(.{key:z,note:s},z)):z := .key (.1 pair)
+!^ =>
+    ! print "before"
+    plan := query.select &signed_row (query.from (vacant ()))
+    source := query.from #[.{note := "three-a", position := 3z}
+                              .{position := 1z, note := "one"}
+                              .{position := -1z, note := "dropped"}
+                              .{position := 3z, note := "three-b"}]
+    mapped := query.select &peer_row source
+    filtered := query.filter &positive mapped
+    ordered := query.sort &counter 1b filtered
+    windowed := query.window &ranked ordered
+    same := ordered
+    shared := query.semi &.key &.key ordered same
+    root_join := query.join &.key &.key plan shared
+    first := @ &query.profile root_join
+    ! print (.plan first, .rows first, .work first, .table first)
+    merged := query.left &window_key &.key windowed plan
+    ! print (@ &query.run merged)
+    ! print "after"

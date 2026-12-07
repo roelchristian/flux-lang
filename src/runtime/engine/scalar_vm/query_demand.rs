@@ -202,15 +202,7 @@ impl Machine<'_> {
                 {
                     return Err(invalid());
                 }
-                prepare_symbolic_query(
-                    eval,
-                    &self.image.code,
-                    site.operation,
-                    plan,
-                    &row,
-                    proof,
-                    span,
-                )?
+                self.prepare_symbolic_query(eval, site.operation, plan, &row, proof, span)?
             } else {
                 self.prepare_generic_query(eval, site.operation, plan, &row, span)?
             };
@@ -281,26 +273,37 @@ impl Machine<'_> {
         .ok_or_else(|| invariant(span, "verified query materialization lost its closed plan"))?;
         open_query_terminal(eval, operation, plan, ticket, span)
     }
-}
 
-pub(super) fn prepare_symbolic_query(
-    eval: &mut Eval<'_>,
-    image: &ExecutableModule,
-    operation: CoreOp,
-    plan: Rc<Query>,
-    row: &Type,
-    proof: EmptyQueryPlan,
-    span: Span,
-) -> R<NativeStep> {
-    let ticket = Ticket::prepare_verified_symbolic(&plan, row, proof, eval.p, image)?
+    pub(super) fn prepare_symbolic_query(
+        &self,
+        eval: &mut Eval<'_>,
+        operation: CoreOp,
+        plan: Rc<Query>,
+        row: &Type,
+        proof: EmptyQueryPlan,
+        span: Span,
+    ) -> R<NativeStep> {
+        let mut check = |callback: &V, signature: &Type, at| {
+            self.checked_native_callable(eval, callback, signature, at)
+                .is_ok()
+        };
+        let ticket = Ticket::prepare_verified_symbolic(
+            &plan,
+            row,
+            proof,
+            eval.p,
+            &self.image.code,
+            Some(&mut check),
+        )?
         .ok_or_else(|| invariant(span, "verified symbolic query lost its source plan"))?;
-    run_query_terminal(eval, operation, plan, span, |compact| {
-        if compact {
-            ticket.open_compact_owned(span)
-        } else {
-            ticket.open(span)
-        }
-    })
+        run_query_terminal(eval, operation, plan, span, |compact| {
+            if compact {
+                ticket.open_compact_owned(span)
+            } else {
+                ticket.open(span)
+            }
+        })
+    }
 }
 
 pub(super) fn check_symbolic_query_return(
@@ -323,7 +326,7 @@ pub(super) fn check_symbolic_query_return(
         .ok_or_else(invalid)?;
     let row = plan.row_type();
     if !signature_instance_in(Some(program), authored, row)
-        || Ticket::prepare_verified_symbolic(plan, row, proof.plan, program, image)?.is_none()
+        || Ticket::prepare_verified_symbolic(plan, row, proof.plan, program, image, None)?.is_none()
     {
         return Err(invalid());
     }

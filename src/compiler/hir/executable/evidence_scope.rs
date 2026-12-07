@@ -713,6 +713,10 @@ impl EvidenceScopes {
         self.empty_queries.join_links()
     }
 
+    pub(super) fn ordinary_query_links(&self) -> &[OrdinaryQueryLink] {
+        self.empty_queries.ordinary_query_links()
+    }
+
     pub(super) fn empty_query_application(
         &self,
         origin: ExprId,

@@ -613,6 +613,13 @@ impl<'a> Verify<'a> {
         if image.empty_query_joins != empty_query_joins {
             return Err(invalid("unproved symbolic query joins"));
         }
+        let ordinary_query_links = result.evidence_scopes.as_ref().map_or(
+            &[][..],
+            evidence_scope::EvidenceScopes::ordinary_query_links,
+        );
+        if image.ordinary_query_links != ordinary_query_links {
+            return Err(invalid("unproved ordinary query branches"));
+        }
         if image.generic_calls() {
             result.constructor_scopes = Some(
                 constructor_evidence::ConstructorScopes::derive(

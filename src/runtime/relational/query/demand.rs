@@ -217,9 +217,12 @@ impl Ticket {
         proof: EmptyQueryPlan,
         program: &crate::hir::HirProgram,
         image: &crate::hir::executable::ExecutableModule,
+        check: Option<&mut CallbackProof<'_>>,
     ) -> R<Option<SymbolicTicket>> {
         match proof.anchor {
-            QueryPlanAnchor::Join => graph::prepare_symbolic(input, row, proof, program, image),
+            QueryPlanAnchor::Join => {
+                graph::prepare_symbolic(input, row, proof, program, image, check)
+            }
             QueryPlanAnchor::Table(_) | QueryPlanAnchor::MaterializedTable(_) => {
                 let Some((authored_row, span)) = authored_symbolic_source(program, proof.source)
                 else {

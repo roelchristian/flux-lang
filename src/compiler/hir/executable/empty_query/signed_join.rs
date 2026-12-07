@@ -5,16 +5,20 @@ use crate::{
     types::Class,
 };
 
+mod ordinary;
+pub(super) use ordinary::OrdinaryQueries;
+pub(crate) use ordinary::{OrdinaryQueryCall, OrdinaryQueryLink, OrdinaryQueryPlan};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum QueryJoinInput {
-    OrdinarySource(ExprId),
+    Ordinary(OrdinaryQueryPlan),
     Signed(EmptyQueryPlan),
 }
 
 impl QueryJoinInput {
     fn depth(self) -> usize {
         match self {
-            Self::OrdinarySource(_) => 1,
+            Self::Ordinary(proof) => proof.depth,
             Self::Signed(proof) => proof.depth,
         }
     }
@@ -71,7 +75,7 @@ impl QueryJoinSite {
     }
 }
 
-pub(crate) fn closed_query_source(ir: ExecutionIr<'_>, origin: ExprId) -> bool {
+fn closed_query_source(ir: ExecutionIr<'_>, origin: ExprId) -> bool {
     let Some(call) = ir.kernel_call(origin) else {
         return false;
     };
@@ -97,7 +101,7 @@ pub(super) struct JoinStage {
     pub(super) right: ExprId,
     operation: CoreOp,
     mappers: [EmptyQueryMapper; 2],
-    ordinary: [Option<ExprId>; 2],
+    ordinary: [Option<OrdinaryQueryPlan>; 2],
 }
 
 impl JoinStage {
@@ -107,12 +111,12 @@ impl JoinStage {
         left: ExprId,
         values: &HashMap<ExprId, EmptyQueryPlan>,
     ) -> Option<EmptyQueryJoin> {
-        let input = |operand, ordinary: Option<ExprId>| match values.get(&operand) {
+        let input = |operand, ordinary: Option<OrdinaryQueryPlan>| match values.get(&operand) {
             Some(plan) if plan.output_class != QueryTableClass::AbsentOptionals => {
                 Some(QueryJoinInput::Signed(*plan))
             }
             Some(_) => None,
-            None => ordinary.map(QueryJoinInput::OrdinarySource),
+            None => ordinary.map(QueryJoinInput::Ordinary),
         };
         let inputs = [
             input(left, self.ordinary[0])?,
@@ -120,7 +124,7 @@ impl JoinStage {
         ];
         if inputs
             .iter()
-            .all(|input| matches!(input, QueryJoinInput::OrdinarySource(_)))
+            .all(|input| matches!(input, QueryJoinInput::Ordinary(_)))
         {
             return None;
         }
@@ -138,6 +142,7 @@ pub(super) fn stage(
     ir: ExecutionIr<'_>,
     bindings: &captura::CapturaBindings,
     origin: ExprId,
+    ordinary: &mut OrdinaryQueries,
 ) -> Option<QueryStage> {
     let site = QueryJoinSite::check(ir, origin)?;
     let source = ir.program();
@@ -152,11 +157,7 @@ pub(super) fn stage(
             right,
             operation: site.operation,
             mappers,
-            ordinary: site.inputs.map(|id| {
-                reaches(source, bindings, id, |id| {
-                    closed_query_source(ir, id).then_some(id)
-                })
-            }),
+            ordinary: site.inputs.map(|id| ordinary.prove(ir, bindings, id)),
         }),
     })
 }
@@ -190,7 +191,10 @@ mod tests {
         let (slot, independent) = join(CoreOp::QueryLeft);
         assert!(matches!(
             mixed.inputs,
-            [QueryJoinInput::Signed(_), QueryJoinInput::OrdinarySource(_)]
+            [
+                QueryJoinInput::Signed(_),
+                QueryJoinInput::Ordinary(OrdinaryQueryPlan { depth: 1, .. })
+            ]
         ));
         assert!(matches!(nested.inputs[0], QueryJoinInput::Signed(plan)
             if plan.source == inherited.origin && plan.anchor == QueryPlanAnchor::Join));

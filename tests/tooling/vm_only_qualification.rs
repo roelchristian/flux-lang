@@ -621,6 +621,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-materialized-sources.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-ordinary-branches.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-ordinary-branches.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.stdout"),
@@ -1542,6 +1547,24 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
     assert_vm_only_fault(
         "vm-only-unowned-opaque-query-materialization",
         include_str!("../fixtures/consummatio/unowned-opaque-query-materialization.flx"),
+        b"",
+        "VM backend cannot own",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-ordinary-window-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-ordinary-window-fault.flx"),
+        b"before\ndemand\n",
+        "query window length differs from input row count",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-ordinary-startup-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-ordinary-startup-fault.flx"),
+        b"",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-unowned-symbolic-query-nominal-peer",
+        include_str!("../fixtures/consummatio/unowned-symbolic-query-nominal-peer.flx"),
         b"",
         "VM backend cannot own",
     );

@@ -15,7 +15,10 @@ mod signed_join;
 mod staged_mapper;
 mod tuple_limit;
 pub(crate) use closed_suffix::checked_closed_query_suffix;
-pub(crate) use signed_join::{closed_query_source, EmptyQueryJoin, QueryJoinInput, QueryJoinSite};
+pub(crate) use signed_join::{
+    EmptyQueryJoin, OrdinaryQueryCall, OrdinaryQueryLink, OrdinaryQueryPlan, QueryJoinInput,
+    QueryJoinSite,
+};
 pub(crate) use staged_mapper::EmptyQueryMapperApplication;
 pub(crate) use tuple_limit::EmptyQueryTupleLimit;
 
@@ -212,6 +215,7 @@ pub(super) struct EmptyQueries {
     callback_uses: HashMap<ExprId, ExprId>,
     callback_links: Vec<EmptyQueryCallbackStage>,
     join_links: Vec<EmptyQueryJoin>,
+    ordinary_query_links: Vec<OrdinaryQueryLink>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     plan_returns: HashMap<ExprId, EmptyQueryReturn>,
@@ -251,6 +255,7 @@ impl EmptyQueries {
             return result;
         }
         let mut stages = HashMap::new();
+        let mut ordinary_queries = signed_join::OrdinaryQueries::default();
         let mut closed_table_bodies = None;
         for (index, node) in source.arena.iter().enumerate() {
             if !fixed_query(&node.ty) {
@@ -271,7 +276,7 @@ impl EmptyQueries {
                     })
                 })
                 .or_else(|| callback_stage(ir, bindings, origin))
-                .or_else(|| signed_join::stage(ir, bindings, origin))
+                .or_else(|| signed_join::stage(ir, bindings, origin, &mut ordinary_queries))
                 .or_else(|| {
                     closed_suffix::stage(ir, bindings, scopes, origin, &mut closed_table_bodies)
                 })
@@ -469,6 +474,7 @@ impl EmptyQueries {
                 }
             }
         }
+        result.ordinary_query_links = ordinary_queries.used_links(&result.join_links);
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
             let Some(site) = re_source::TerminalSite::at(ir, bindings, origin) else {
@@ -772,6 +778,10 @@ impl EmptyQueries {
 
     pub(super) fn join_links(&self) -> &[EmptyQueryJoin] {
         &self.join_links
+    }
+
+    pub(super) fn ordinary_query_links(&self) -> &[OrdinaryQueryLink] {
+        &self.ordinary_query_links
     }
 
     pub(super) fn retains_query(&self, origin: ExprId) -> bool {

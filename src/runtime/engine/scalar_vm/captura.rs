@@ -1521,15 +1521,8 @@ impl Machine<'_> {
                         .ok_or_else(invalid)?;
                     eval.record(Event::VmIndirectCall);
                     eval.begin_native_application(function, true, span)?;
-                    let step = super::query_demand::prepare_symbolic_query(
-                        eval,
-                        &self.image.code,
-                        operation,
-                        plan,
-                        row,
-                        proof,
-                        span,
-                    )?;
+                    let step =
+                        self.prepare_symbolic_query(eval, operation, plan, row, proof, span)?;
                     return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
                 }
                 EmptyQueryApplication::Limit { reference, prefix } => {
