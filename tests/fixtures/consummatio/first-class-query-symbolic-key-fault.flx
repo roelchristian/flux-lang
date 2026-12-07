@@ -1,0 +1,12 @@
+<< df
+<< query
+make(unit:()):#.{id:z,hole:?~t} := #[.{id := 1z, hole := ?0}]
+fail(row:.{id:z,hole:?~t}):z := // 1z (- (.id row) 1z)
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    sort := @ &query.sort &fail
+    planned := @@ sort (0b, source)
+    ! print (@ &query.explain planned)
+    ! print "demand"
+    ! print (query.run (query.limit 0n planned))

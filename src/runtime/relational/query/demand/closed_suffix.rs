@@ -57,7 +57,6 @@ pub(super) fn check<'a>(
     };
     if !live_operation
         || symbolic && stage.input_class == QueryTableClass::Closed
-        || symbolic && matches!(stage.source, EmptyQueryCallbackSource::RetainedUnary { .. })
         || stage.output_class != output_class
         || origin.span != node.span
         || !same(origin.ty.query_row()?, &node.row)

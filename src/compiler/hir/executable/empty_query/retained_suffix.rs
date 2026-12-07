@@ -1,15 +1,51 @@
 //! Recover the authored operands of a saturated first-class unary query stage.
 //! Each unary or literal tuple group retains its own application checkpoint.
 use super::*;
+use crate::hir::validate;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct EmptyQuerySuffixApplication {
+    pub(crate) reference: ExprId,
+    pub(crate) operation: CoreOp,
+    pub(crate) bound: u8,
+    pub(crate) width: u8,
+}
+
+impl EmptyQuerySuffixApplication {
+    pub(crate) fn saturated(self) -> bool {
+        suffix_arity(self.operation)
+            .is_some_and(|arity| self.bound.checked_add(self.width) == Some(arity))
+    }
+}
+
+fn suffix_arity(operation: CoreOp) -> Option<u8> {
+    match operation {
+        CoreOp::QueryDistinct => Some(1),
+        CoreOp::QuerySort => Some(3),
+        CoreOp::QuerySortAsc
+        | CoreOp::QuerySortDesc
+        | CoreOp::QueryWindow
+        | CoreOp::QueryReshape => Some(2),
+        _ => None,
+    }
+}
+
+struct ArgumentGroup<'a> {
+    origin: ExprId,
+    operands: &'a [ExprId],
+    bundle: Option<ExprId>,
+}
 
 pub(super) struct RetainedSuffix {
     pub(super) reference: ExprId,
     pub(super) operation: CoreOp,
     pub(super) input: ExprId,
     pub(super) callback: Option<ExprId>,
+    pub(super) callback_parent: ExprId,
     pub(super) operands: Vec<ExprId>,
     pub(super) callees: Vec<ExprId>,
     pub(super) bundles: Vec<ExprId>,
+    pub(super) applications: Vec<(ExprId, EmptyQuerySuffixApplication)>,
 }
 
 impl RetainedSuffix {
@@ -19,11 +55,11 @@ impl RetainedSuffix {
         origin: ExprId,
     ) -> Option<Self> {
         let output = &source.node(origin).ty;
-        if !fixed_query_in(source, output) || !closed(output) {
+        if !fixed_query_in(source, output) || !fixed_type(output) {
             return None;
         }
         application(source, origin)?;
-        let mut groups = Vec::new();
+        let mut groups = Vec::<ArgumentGroup<'_>>::new();
         let mut callees = Vec::new();
         let mut bundles = Vec::new();
         let mut arity = 0;
@@ -46,29 +82,49 @@ impl RetainedSuffix {
                     callees.push(value);
                 }
                 ExprKind::Reference(Target::Builtin(operation)) => {
-                    let expected = match operation {
-                        CoreOp::QueryDistinct => 1,
-                        CoreOp::QuerySort => 3,
-                        CoreOp::QuerySortAsc
-                        | CoreOp::QuerySortDesc
-                        | CoreOp::QueryWindow
-                        | CoreOp::QueryReshape => 2,
-                        _ => return None,
-                    };
-                    if arity != expected {
+                    if arity != usize::from(suffix_arity(operation)?) {
                         return None;
                     }
-                    let operands: Vec<_> = groups.into_iter().rev().flatten().copied().collect();
+                    groups.reverse();
+                    let first = groups.first()?;
+                    let callback_parent = first.bundle.unwrap_or(first.origin);
+                    let operands: Vec<_> = groups
+                        .iter()
+                        .flat_map(|group| group.operands)
+                        .copied()
+                        .collect();
                     let inputs: Vec<_> = operands.iter().map(|&id| &source.node(id).ty).collect();
                     let signature = method_signature(inputs.iter().copied(), output);
-                    if !signature_instance_in(Some(source), &node.ty, &signature)
-                        || NativeCallableContract::admit_reference(
-                            Some(source),
-                            operation,
-                            &signature,
-                            source.instance_schema(&signature).as_deref(),
-                            false,
-                        ) != Some(NativeCallableContract::DeferredConstructor)
+                    let symbolic = signature.find_map(Type::variable_id).is_some();
+                    if !signature_instance_in(Some(source), &node.ty, &signature) {
+                        return None;
+                    }
+                    let mut applications = Vec::new();
+                    if symbolic {
+                        if !validate::deferred_signature(Some(source), operation, &inputs, output) {
+                            return None;
+                        }
+                        let mut bound = 0;
+                        for group in groups {
+                            let width = u8::try_from(group.operands.len()).ok()?;
+                            applications.push((
+                                group.origin,
+                                EmptyQuerySuffixApplication {
+                                    reference: current,
+                                    operation,
+                                    bound,
+                                    width,
+                                },
+                            ));
+                            bound += width;
+                        }
+                    } else if NativeCallableContract::admit_reference(
+                        Some(source),
+                        operation,
+                        &signature,
+                        source.instance_schema(&signature).as_deref(),
+                        false,
+                    ) != Some(NativeCallableContract::DeferredConstructor)
                     {
                         return None;
                     }
@@ -77,9 +133,11 @@ impl RetainedSuffix {
                         operation,
                         input: *operands.last()?,
                         callback: (arity > 1).then_some(operands[0]),
+                        callback_parent,
                         operands,
                         callees,
                         bundles,
+                        applications,
                     });
                 }
                 _ => {
@@ -90,7 +148,7 @@ impl RetainedSuffix {
                             return None;
                         };
                         let actual = &source.node(operand).ty;
-                        if !closed(actual) || !equivalent_type(input, actual) {
+                        if !fixed_type(actual) || !equivalent_type(input, actual) {
                             return None;
                         }
                         signature = remaining;
@@ -102,7 +160,11 @@ impl RetainedSuffix {
                     if arity > 3 {
                         return None;
                     }
-                    groups.push(operands);
+                    groups.push(ArgumentGroup {
+                        origin: current,
+                        operands,
+                        bundle,
+                    });
                     bundles.extend(bundle);
                     current = callee;
                     callees.push(callee);
@@ -152,15 +214,40 @@ fn application(source: &HirProgram, origin: ExprId) -> Option<(ExprId, &[ExprId]
     }
 }
 
-fn closed(ty: &Type) -> bool {
-    !has_residual_row(ty)
-        && ty.find_map(Type::variable_id).is_none()
-        && ty.find_map(Type::constructor_variable_id).is_none()
+fn fixed_type(ty: &Type) -> bool {
+    !has_residual_row(ty) && ty.find_map(Type::constructor_variable_id).is_none()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbolic_query_application_requires_its_authored_prefix_width() {
+        let text = include_str!(
+            "../../../../../tests/fixtures/consummatio/first-class-query-symbolic-stages.flx"
+        );
+        let syntax = crate::parser::parse(text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified symbolic suffixes");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let partial = image
+            .sites
+            .iter_mut()
+            .find(|site| {
+                matches!(site.empty_query_application,
+            Some(EmptyQueryApplication::Suffix(proof)) if proof.operation == CoreOp::QuerySort
+                && proof.bound == 0 && proof.width == 2)
+            })
+            .expect("verified tuple prefix");
+        let Some(EmptyQueryApplication::Suffix(proof)) = &mut partial.empty_query_application
+        else {
+            unreachable!("selected the verified prefix");
+        };
+        proof.bound = 1;
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+    }
 
     #[test]
     fn retained_query_stage_requires_its_authored_callback() {

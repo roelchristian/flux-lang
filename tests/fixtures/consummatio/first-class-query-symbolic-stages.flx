@@ -1,0 +1,28 @@
+<< df
+<< query
+make(unit:()):#.{id:z,hole:?~t,tag:s} :=
+    #[.{tag := "third", hole := ?0, id := 3z}
+      .{id := 1z, tag := "first", hole := ?0}
+      .{hole := ?0, tag := "third", id := 3z}
+      .{tag := "second", id := 2z, hole := ?0}]
+key(row:.{id:z,hole:?~t,tag:s}):z := .id row
+score(rows:#.{id:z,hole:?~t,tag:s}):[z] := .id rows
+keep(rows:#.{id:z,hole:?~t,tag:s}):#.{id:z,hole:?~t,tag:s} :=
+    size := # rows
+    rows
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    order := @@ &query.sort (&key, 0b)
+    sorted := @ order source
+    distinct := @ &query.distinct sorted
+    reshape := @ &query.reshape &keep
+    reshaped := @ reshape distinct
+    ranked := @@ &query.window (&score, reshaped)
+    ! print (@ &query.explain ranked)
+    report := @ &query.profile ranked
+    ! print (.rows report, .work report, df.schema (.table report))
+    empty := query.limit 0n source
+    empty_ranked := @ (@ &query.window &score) (@ reshape empty)
+    ! print (df.schema (@ &query.run empty_ranked), # (@ &query.run empty_ranked))
+    ! print "after"

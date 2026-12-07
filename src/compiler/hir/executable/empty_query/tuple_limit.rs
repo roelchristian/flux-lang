@@ -14,6 +14,13 @@ impl EmptyQueryApplication {
             Self::TupleLimit(_) => {
                 matches!(callee, Callee::StagedTuple(plan) if plan.is_dynamic_pair())
             }
+            Self::Suffix(proof) => match callee {
+                Callee::Indirect => proof.width == 1,
+                Callee::StagedTuple(TuplePlan::Dynamic { width }) => {
+                    width == u16::from(proof.width) && (2..=3).contains(&width)
+                }
+                _ => false,
+            },
             _ => matches!(callee, Callee::Indirect),
         }
     }

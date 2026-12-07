@@ -574,10 +574,7 @@ fn checked_symbolic_reshape<'a>(
     let argument = match stage.source {
         EmptyQueryCallbackSource::RetainedUnary { callback, .. } => {
             let input = suffix_input(program, stage.origin)?;
-            if !closed_row(before)
-                || !closed_row(after)
-                || !same_row(program.node(input).ty.query_row()?, &child.row)
-            {
+            if !same_row(program.node(input).ty.query_row()?, &child.row) {
                 return None;
             }
             callback?

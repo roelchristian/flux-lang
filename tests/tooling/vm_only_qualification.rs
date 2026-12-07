@@ -641,6 +641,16 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/first-class-query-closed-stages.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/first-class-query-symbolic-stages.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-query-symbolic-stages.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-query-explain-cold.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-explain-cold.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.flx"),
                 0,
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.stdout"),
@@ -1662,6 +1672,12 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         include_str!("../fixtures/consummatio/unowned-symbolic-query-curried-summary.flx"),
         b"",
         "VM backend cannot own",
+    );
+    assert_vm_only_fault(
+        "vm-only-first-class-query-symbolic-key-fault",
+        include_str!("../fixtures/consummatio/first-class-query-symbolic-key-fault.flx"),
+        b"before\nSort asc <- Source\ndemand\n",
+        "division by zero",
     );
     assert_vm_only_fault(
         "vm-only-symbolic-query-nominal-key-fault",

@@ -49,7 +49,7 @@ impl ExecutableModule {
         caller: FunctionId,
         at: Pc,
         plan: TuplePlan,
-    ) -> Option<(ReturnSite, Option<EmptyQueryTupleLimit>)> {
+    ) -> Option<(ReturnSite, Option<EmptyQueryApplication>)> {
         let owner = self.functions.get(caller.0 as usize)?;
         let resume = Pc(at.0.checked_add(1)?);
         if at.0 < owner.start.0 || resume.0 >= owner.end.0 {
@@ -65,11 +65,10 @@ impl ExecutableModule {
             return None;
         };
         let descriptor = self.sites.get(site.0 as usize)?;
-        let limit = match descriptor.empty_query_application {
-            None => None,
-            Some(EmptyQueryApplication::TupleLimit(proof)) if plan.is_dynamic_pair() => Some(proof),
-            _ => return None,
-        };
+        let application = descriptor.empty_query_application;
+        if application.is_some_and(|proof| !proof.accepts_callee(Callee::StagedTuple(plan))) {
+            return None;
+        }
         let finish = self.code.get(resume.0 as usize)?;
         let transfer_matches = match plan {
             TuplePlan::StreamFold { .. } => transfer.is_none(),
@@ -87,7 +86,7 @@ impl ExecutableModule {
                 dest,
                 resume,
             },
-            limit,
+            application,
         ))
     }
 
