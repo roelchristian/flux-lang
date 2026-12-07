@@ -611,6 +611,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-live-unary.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-live-joins.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-live-joins.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-nominal-peers.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-nominal-peers.stdout"),
@@ -1523,6 +1528,18 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         include_str!("../fixtures/consummatio/symbolic-query-live-window-fault.flx"),
         b"before\nplanned\n",
         "query window length differs from input row count",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-live-join-key-fault",
+        include_str!("../fixtures/consummatio/symbolic-query-live-join-key-fault.flx"),
+        b"before\nplanned\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-unowned-symbolic-query-join-key-payload",
+        include_str!("../fixtures/consummatio/unowned-symbolic-query-join-key-payload.flx"),
+        b"",
+        "VM backend cannot own",
     );
     assert_vm_only_fault(
         "vm-only-first-class-symbolic-table-reader-fault",

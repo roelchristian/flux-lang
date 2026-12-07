@@ -7,16 +7,22 @@ pub(super) fn checked_live_mapper(
     operation: CoreOp,
     mapper: EmptyQueryMapper,
 ) -> bool {
-    let sort_key = matches!(
+    let relational_key = matches!(
         operation,
-        CoreOp::QuerySort | CoreOp::QuerySortAsc | CoreOp::QuerySortDesc
+        CoreOp::QuerySort
+            | CoreOp::QuerySortAsc
+            | CoreOp::QuerySortDesc
+            | CoreOp::QueryJoin
+            | CoreOp::QueryLeft
+            | CoreOp::QuerySemi
+            | CoreOp::QueryAnti
     );
     let body = match mapper {
         EmptyQueryMapper::User(body) => body,
         EmptyQueryMapper::Projection(reference) => {
             return matches!(&source.node(reference).ty, Type::Fun(_, output)
                     if operation == CoreOp::QuerySelect && closed_output_row(source, output)
-                        || sort_key && closed(output))
+                        || relational_key && closed(output))
                 && map_site::leaf_reference(source, reference, true, None, None);
         }
     };
@@ -30,7 +36,7 @@ pub(super) fn checked_live_mapper(
     let has_checked_result = match operation {
         CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
         CoreOp::QuerySelect => closed_output_row(source, output),
-        _ => sort_key && closed(output),
+        _ => relational_key && closed(output),
     };
     if !has_checked_result
         || !equivalent_type(&source.node(body).ty, output)
@@ -63,10 +69,10 @@ pub(super) fn checked_live_mapper(
         }
         match &node.kind {
             ExprKind::Literal(_) | ExprKind::Load(_) => {}
-            ExprKind::Tuple(items) if operation == CoreOp::QuerySelect || sort_key => {
+            ExprKind::Tuple(items) if operation == CoreOp::QuerySelect || relational_key => {
                 pending.extend(items)
             }
-            ExprKind::Record(fields) if operation == CoreOp::QuerySelect || sort_key => {
+            ExprKind::Record(fields) if operation == CoreOp::QuerySelect || relational_key => {
                 pending.extend(fields.iter().map(|(_, value)| *value));
             }
             ExprKind::Call(target, operands) => {

@@ -151,7 +151,7 @@ fn verify_frontiers(
                 let Some(proof) = image.empty_query_join(proof.source) else {
                     return Ok(None);
                 };
-                ((proof.depth, QueryTableClass::Closed), Some(proof))
+                ((proof.depth, proof.output_class), Some(proof))
             }
         };
         let Some((base, execution)) =
@@ -169,7 +169,9 @@ fn verify_frontiers(
             }
             cursor = cursor.kind.children()[0].expect("checked symbolic spine");
         }
-        if !mark_stage(&mut stages, base, None, input.span)? {
+        let execution =
+            join.map(|join| SymbolicStage::Join(join.inputs.map(QueryJoinInput::table_class)));
+        if !mark_stage(&mut stages, base, execution, input.span)? {
             return Ok(None);
         }
         if let Some(join) = join {
@@ -327,16 +329,21 @@ fn checked_signed_join<'a>(
     else {
         return None;
     };
+    let same = |left: &Type, right: &Type| {
+        signature_instance_in(Some(program), left, right)
+            && signature_instance_in(Some(program), right, left)
+    };
+    let classes = proof.inputs.map(QueryJoinInput::table_class);
     if eager_join(proof.operation)? != *op
         || site.operation != proof.operation
         || authored.span != node.span
         || usize::from(node.depth) != proof.depth
-        || !closed_row(&node.row)
-        || !closed_row(&left.row)
-        || !closed_row(&right.row)
-        || !equivalent_type(authored.ty.query_row()?, &node.row)
-        || !schema_matches_row(program, &node.row, node.schema())
-        || !checked_join(node)
+        || proof.output_class == QueryTableClass::Closed && !closed_row(&node.row)
+        || classes[0] == QueryTableClass::Closed && !closed_row(&left.row)
+        || classes[1] == QueryTableClass::Closed && !closed_row(&right.row)
+        || !same(authored.ty.query_row()?, &node.row)
+        || !schema_matches_row_in(program, &node.row, node.schema(), same)
+        || !checked_join_in(node, same, true)
         || !proof
             .inputs
             .iter()
@@ -345,19 +352,11 @@ fn checked_signed_join<'a>(
         return None;
     }
     let child_row = |index: usize| program.node(site.inputs[index]).ty.query_row();
-    if !checked_graph_mapper(
-        program,
-        left_key,
-        site.callbacks[0],
-        proof.mappers[0],
-        false,
-    ) || !checked_graph_mapper(
-        program,
-        right_key,
-        site.callbacks[1],
-        proof.mappers[1],
-        false,
-    ) {
+    let checked_key = |index: usize, mapper: &Mapper| {
+        same(&program.node(site.callbacks[index]).ty, &mapper.ty)
+            && matches_symbolic_mapper(program, proof.mappers[index], &mapper.callback, &mapper.ty)
+    };
+    if !checked_key(0, left_key) || !checked_key(1, right_key) {
         return None;
     }
     let [left_proof, right_proof] = proof.inputs;
@@ -368,6 +367,10 @@ fn checked_signed_join<'a>(
 }
 
 fn checked_join(node: &Query) -> bool {
+    checked_join_in(node, equivalent_type, false)
+}
+
+fn checked_join_in(node: &Query, same: impl Fn(&Type, &Type) -> bool, symbolic: bool) -> bool {
     let Plan::Join {
         op,
         left_key,
@@ -379,9 +382,9 @@ fn checked_join(node: &Query) -> bool {
         return false;
     };
     let fits = |mapper: &Mapper, row: &Type| {
-        matches!(&mapper.ty, Type::Fun(input, _) if equivalent_type(input, row))
+        matches!(&mapper.ty, Type::Fun(input, key) if same(input, row) && closed_row(key))
             && matches!(mapper.callback, V::Fun(_))
-            && mapper.ty.find_map(Type::variable_id).is_none()
+            && (symbolic || mapper.ty.find_map(Type::variable_id).is_none())
     };
     if !fits(left_key, &left.row) || !fits(right_key, &right.row) {
         return false;
@@ -389,7 +392,7 @@ fn checked_join(node: &Query) -> bool {
     let (Type::Fun(_, lk), Type::Fun(_, rk)) = (&left_key.ty, &right_key.ty) else {
         return false;
     };
-    if !equivalent_type(lk, rk) {
+    if !same(lk, rk) {
         return false;
     }
     match op {
@@ -400,15 +403,15 @@ fn checked_join(node: &Query) -> bool {
             let [a, b] = fields.as_slice() else {
                 return false;
             };
-            equivalent_type(a, &left.row)
+            same(a, &left.row)
                 && if *op == CoreOp::LeftJoin {
-                    matches!(b, Type::Optional(row) if equivalent_type(row, &right.row))
+                    matches!(b, Type::Optional(row) if same(row, &right.row))
                 } else {
-                    equivalent_type(b, &right.row)
+                    same(b, &right.row)
                 }
         }
         CoreOp::SemiJoin | CoreOp::AntiJoin => {
-            equivalent_type(&node.row, &left.row) && Rc::ptr_eq(node.schema(), left.schema())
+            same(&node.row, &left.row) && Rc::ptr_eq(node.schema(), left.schema())
         }
         _ => false,
     }
@@ -453,7 +456,9 @@ impl Ticket {
         symbolic: Option<&CertifiedStages>,
     ) -> R<GraphAdmission> {
         use GraphAdmission::{Invalid, Owned};
-        if !equivalent_type(&input.row, row) || input.depth > resources::limits().max_depth {
+        if symbolic.is_none() && !equivalent_type(&input.row, row)
+            || input.depth > resources::limits().max_depth
+        {
             return Ok(Invalid);
         }
         // An authored plan can share both children at every Join. Visit each
@@ -577,6 +582,7 @@ impl JoinStage {
         right_input: Option<V>,
         cursor: Cursor,
         eval: &mut Eval<'_>,
+        classes: [QueryTableClass; 2],
     ) -> R<Self> {
         let span = owner.span;
         let Plan::Join {
@@ -592,12 +598,23 @@ impl JoinStage {
         let Some(right_input) = right_input else {
             return Err(invariant(span, "query join lost its right table"));
         };
-        for (value, child) in [(&left_input, left), (&right_input, right)] {
-            if !matches!(value, V::Table(table) if schema_matches_row(eval.p, &child.row, table.schema().as_ref()))
-            {
+        for ((value, child), class) in [(&left_input, left), (&right_input, right)]
+            .into_iter()
+            .zip(classes)
+        {
+            let V::Table(table) = value else {
+                return Err(invariant(span, "query join lost its input table"));
+            };
+            let fits = if class == QueryTableClass::Closed || closed_row(&child.row) {
+                schema_matches_row(eval.p, &child.row, table.schema().as_ref())
+                    && (class != QueryTableClass::Empty || table.len() == 0)
+            } else {
+                matching_barrier_input(eval, table, &child.row, class)
+            };
+            if !fits {
                 return Err(invariant(
                     span,
-                    "query join received a foreign input schema",
+                    "query join received a foreign input schema or extent",
                 ));
             }
         }

@@ -1,7 +1,7 @@
-//! Query joins retain two independently proved, closed input plans.
+//! Query joins retain both independently proved input plans and their row guarantees.
 use super::*;
 use crate::{
-    hir::validate,
+    hir::{validate, NativeKernelSite},
     types::Class,
 };
 
@@ -19,6 +19,13 @@ pub(crate) enum QueryJoinInput {
 }
 
 impl QueryJoinInput {
+    pub(crate) fn table_class(self) -> QueryTableClass {
+        match self {
+            Self::Ordinary(_) => QueryTableClass::Closed,
+            Self::Signed(proof) => proof.output_class,
+        }
+    }
+
     fn depth(self) -> usize {
         match self {
             Self::Ordinary(proof) => proof.depth,
@@ -34,6 +41,7 @@ pub(crate) struct EmptyQueryJoin {
     pub(crate) inputs: [QueryJoinInput; 2],
     pub(crate) mappers: [EmptyQueryMapper; 2],
     pub(crate) depth: usize,
+    pub(crate) output_class: QueryTableClass,
 }
 
 pub(crate) struct QueryJoinSite {
@@ -62,7 +70,8 @@ impl QueryJoinSite {
         {
             return None;
         }
-        admit_closed_query_construction(ir, origin)?;
+        admit_closed_query_construction(ir, origin)
+            .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))?;
         let Type::Fun(_, key) = &source.node(*left_key).ty else {
             return None;
         };
@@ -83,6 +92,9 @@ pub(super) struct JoinStage {
     pub(super) right: ExprId,
     operation: CoreOp,
     mappers: [EmptyQueryMapper; 2],
+    pub(super) references: [Option<(ExprId, ExprId)>; 2],
+    accepts_absent: [bool; 2],
+    symbolic_output: bool,
     ordinary: [Option<OrdinaryQueryPlan>; 2],
 }
 
@@ -93,29 +105,43 @@ impl JoinStage {
         left: ExprId,
         values: &HashMap<ExprId, EmptyQueryPlan>,
     ) -> Option<EmptyQueryJoin> {
-        let input = |operand, ordinary: Option<OrdinaryQueryPlan>| match values.get(&operand) {
-            Some(plan) if plan.output_class != QueryTableClass::AbsentOptionals => {
+        let input = |index: usize, operand| match values.get(&operand) {
+            Some(plan)
+                if plan.output_class != QueryTableClass::AbsentOptionals
+                    || self.accepts_absent[index] =>
+            {
                 Some(QueryJoinInput::Signed(*plan))
             }
             Some(_) => None,
-            None => ordinary.map(QueryJoinInput::Ordinary),
+            None => self.ordinary[index].map(QueryJoinInput::Ordinary),
         };
-        let inputs = [
-            input(left, self.ordinary[0])?,
-            input(self.right, self.ordinary[1])?,
-        ];
+        let inputs = [input(0, left)?, input(1, self.right)?];
         if inputs
             .iter()
             .all(|input| matches!(input, QueryJoinInput::Ordinary(_)))
         {
             return None;
         }
+        // An empty result guarantee never suppresses either branch or key
+        // demand. The ordinary Join cursor still determines evaluation order.
+        let [left, right] = inputs.map(QueryJoinInput::table_class);
+        let output_class = if left == QueryTableClass::Empty
+            || right == QueryTableClass::Empty
+                && matches!(self.operation, CoreOp::QueryJoin | CoreOp::QuerySemi)
+        {
+            QueryTableClass::Empty
+        } else if self.symbolic_output {
+            QueryTableClass::AbsentOptionals
+        } else {
+            QueryTableClass::Closed
+        };
         Some(EmptyQueryJoin {
             origin,
             operation: self.operation,
             inputs,
             mappers: self.mappers,
             depth: inputs[0].depth().max(inputs[1].depth()).checked_add(1)?,
+            output_class,
         })
     }
 }
@@ -128,10 +154,26 @@ pub(super) fn stage(
 ) -> Option<QueryStage> {
     let site = QueryJoinSite::check(ir, origin)?;
     let source = ir.program();
-    let mappers = [
-        checked_mapper(source, bindings, site.callbacks[0])?.1,
-        checked_mapper(source, bindings, site.callbacks[1])?.1,
+    let [left_key, right_key] = site.callbacks;
+    let [(left_reference, left_mapper), (right_reference, right_mapper)] = [
+        checked_mapper(source, bindings, left_key)?,
+        checked_mapper(source, bindings, right_key)?,
     ];
+    let mappers = [left_mapper, right_mapper];
+    let references =
+        [(left_key, left_reference), (right_key, right_reference)].map(|(operand, reference)| {
+            source
+                .node(operand)
+                .ty
+                .find_map(Type::variable_id)
+                .is_some()
+                .then_some((operand, reference))
+        });
+    let accepts_absent = std::array::from_fn(|index| {
+        references[index].is_none()
+            || absent_filter::checked_live_mapper(source, site.operation, mappers[index])
+    });
+    let symbolic_output = source.node(origin).ty.find_map(Type::variable_id).is_some();
     let [left, right] = site.inputs;
     Some(QueryStage {
         input: left,
@@ -139,6 +181,9 @@ pub(super) fn stage(
             right,
             operation: site.operation,
             mappers,
+            references,
+            accepts_absent,
+            symbolic_output,
             ordinary: site.inputs.map(|id| ordinary.prove(ir, bindings, id)),
         }),
     })
@@ -208,6 +253,10 @@ mod tests {
             },
             EmptyQueryJoin {
                 depth: independent.depth + 1,
+                ..independent
+            },
+            EmptyQueryJoin {
+                output_class: QueryTableClass::AbsentOptionals,
                 ..independent
             },
         ] {

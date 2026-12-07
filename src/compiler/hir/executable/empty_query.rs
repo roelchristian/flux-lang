@@ -212,7 +212,7 @@ pub(super) struct EmptyQueries {
     limit_references: HashSet<ExprId>,
     limit_prefixes: HashMap<ExprId, NativePrefixSite>,
     callback_references: HashSet<ExprId>,
-    callback_uses: HashMap<ExprId, ExprId>,
+    callback_uses: HashMap<(ExprId, ExprId), ExprId>,
     callback_links: Vec<EmptyQueryCallbackStage>,
     join_links: Vec<EmptyQueryJoin>,
     ordinary_query_links: Vec<OrdinaryQueryLink>,
@@ -362,9 +362,17 @@ impl EmptyQueries {
             if let Some(plan) = result.values.get(&origin).copied() {
                 if let Some(stage) = stages.get(&origin) {
                     match stage.kind {
-                        QueryStageKind::Join(_) => {
+                        QueryStageKind::Join(join) => {
                             let proof = joins[&origin];
                             result.constructors.insert(origin, proof.operation);
+                            for (operand, reference) in join.references.into_iter().flatten() {
+                                result.record_callback_use(
+                                    source,
+                                    origin,
+                                    Some(operand),
+                                    reference,
+                                );
+                            }
                             result.join_links.push(proof);
                         }
                         QueryStageKind::Limit => {
@@ -394,8 +402,7 @@ impl EmptyQueries {
                             output,
                         } => {
                             result.constructors.insert(origin, CoreOp::QueryReshape);
-                            result.callback_references.insert(reference);
-                            result.callback_uses.insert(origin, reference);
+                            result.record_callback_use(source, origin, None, reference);
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
                                 Some(EmptyQueryMapper::User(body)),
@@ -440,8 +447,8 @@ impl EmptyQueries {
                                 result.constructors.insert(origin, operation);
                                 (origin, EmptyQueryCallbackSource::Direct)
                             };
-                            result.callback_references.insert(reference);
-                            result.callback_uses.insert(use_at, reference);
+                            let operand = application.map(|proof| proof.mapper_operand);
+                            result.record_callback_use(source, use_at, operand, reference);
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
                                 Some(mapper),
@@ -459,8 +466,7 @@ impl EmptyQueries {
                         } => {
                             result.constructors.insert(origin, operation);
                             if let Some(reference) = reference {
-                                result.callback_references.insert(reference);
-                                result.callback_uses.insert(origin, reference);
+                                result.record_callback_use(source, origin, None, reference);
                             }
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
@@ -618,6 +624,23 @@ impl EmptyQueries {
         }
     }
 
+    fn record_callback_use(
+        &mut self,
+        source: &HirProgram,
+        call: ExprId,
+        operand: Option<ExprId>,
+        reference: ExprId,
+    ) {
+        let operand = operand.or_else(|| match &source.node(call).kind {
+            ExprKind::Call(_, args) => args.first().copied(),
+            _ => None,
+        });
+        if let Some(operand) = operand {
+            self.callback_references.insert(reference);
+            self.callback_uses.insert((call, operand), reference);
+        }
+    }
+
     fn check_reference_uses(
         &mut self,
         source: &HirProgram,
@@ -669,14 +692,7 @@ impl EmptyQueries {
                         };
                         let parent = ExprId(parent);
                         if callback_reference {
-                            let mapper = match self.applications.get(&parent) {
-                                Some(EmptyQueryApplication::MapperPrefix(proof)) => {
-                                    Some(proof.mapper_operand)
-                                }
-                                _ => args.first().copied(),
-                            };
-                            return self.callback_uses.get(&parent) == Some(&reference)
-                                && mapper == Some(origin);
+                            return self.callback_uses.get(&(parent, origin)) == Some(&reference);
                         }
                         if args.first() != Some(&origin) {
                             return false;
@@ -910,7 +926,7 @@ impl PlanTrace<'_> {
                 anchor: QueryPlanAnchor::Join,
                 depth: proof.depth,
                 last_callback: None,
-                output_class: QueryTableClass::Closed,
+                output_class: proof.output_class,
                 zero_limit_depth: None,
             });
         }

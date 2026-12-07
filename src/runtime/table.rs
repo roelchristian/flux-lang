@@ -137,6 +137,9 @@ fn matches_absent_payloads(ty: &Type, value: &V) -> bool {
     }
     match (ty, value) {
         (Type::Optional(_), V::Optional(None)) => true,
+        (Type::Optional(item), V::Optional(Some(payload))) => {
+            matches_absent_payloads(item, payload)
+        }
         (Type::Tuple(types), V::Tuple(values)) => {
             types.len() == values.len()
                 && types

@@ -51,6 +51,7 @@ pub(in crate::hir_eval) struct Ticket {
 enum SymbolicStage {
     Limit,
     Rows(QueryTableClass),
+    Join([QueryTableClass; 2]),
     ClosedUnary(QueryTableClass),
     Reshape {
         input: QueryTableClass,
@@ -1194,8 +1195,19 @@ impl Cursor {
                         && self.protocol == Protocol::GenericGraph
                         && matches!(node.kind, Plan::Join { .. })
                     {
-                        return graph::JoinStage::prepare(node, left, right, self, eval)
-                            .map(Step::Join);
+                        let input_classes = match symbolic {
+                            Some(SymbolicStage::Join(classes)) => classes,
+                            _ => [QueryTableClass::Closed; 2],
+                        };
+                        return graph::JoinStage::prepare(
+                            node,
+                            left,
+                            right,
+                            self,
+                            eval,
+                            input_classes,
+                        )
+                        .map(Step::Join);
                     }
                     if self.owned
                         && self.protocol.generic()

@@ -1,0 +1,10 @@
+<< df
+<< query
+left(unit:()):#.{id:z,ghost:?~a} := #[.{ghost := ?0, id := 3z}]
+read_left(row:.{ghost:?~a,id:z}):b := ?+ (?1 (?! (.ghost row)))
+read_right(row:.{id:z}):b := = (.id row) 3z
+!^ =>
+    ! print "before"
+    l := query.from (left ())
+    r := query.from #[.{id := 3z}]
+    ! print (query.run (query.join &read_left &read_right l r))
