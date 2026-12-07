@@ -693,7 +693,7 @@ mod tests {
                     slot,
                     operand,
                     span,
-                }) if operand == producer_result && usize::from(slot) == binding.index => {
+                }) if operand == producer_result && slot as usize == binding.index => {
                     Some((pc, slot, span))
                 }
                 _ => None,
@@ -710,7 +710,7 @@ mod tests {
             (
                 store_pc,
                 Instruction::Construct(Construct::PublishBinding {
-                    slot: u16::try_from(slots.binding(spare).unwrap().index).unwrap(),
+                    slot: u32::try_from(slots.binding(spare).unwrap().index).unwrap(),
                     operand: producer_result,
                     span,
                 }),

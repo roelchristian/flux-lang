@@ -26,7 +26,7 @@ impl Lower<'_> {
                 self.construct(
                     owner,
                     Construct::OpenPipelineStage {
-                        stage: u16::try_from(index).ok()?,
+                        stage: u32::try_from(index).ok()?,
                         layout,
                         operand: previous?,
                     },
@@ -106,7 +106,7 @@ impl Lower<'_> {
                     self.construct(
                         owner,
                         Construct::InstallCallable {
-                            step: u16::try_from(step).ok()?,
+                            step: u32::try_from(step).ok()?,
                             slot,
                         },
                     )?;

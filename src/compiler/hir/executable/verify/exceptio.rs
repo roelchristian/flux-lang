@@ -65,10 +65,8 @@ impl<'a> Verify<'a> {
             joins.push(join);
         }
         for (index, body) in bodies.into_iter().enumerate() {
-            if !control_arm_matches(&self.source.node(body).ty, &node.ty, checked)
-                || index > u16::MAX as usize
-            {
-                return Err(invalid("branch body type or extent mismatch"));
+            if !control_arm_matches(&self.source.node(body).ty, &node.ty, checked) {
+                return Err(invalid("branch body type mismatch"));
             }
             let Instruction::Control(ControlEdge::Arm {
                 index: arm,
@@ -78,7 +76,7 @@ impl<'a> Verify<'a> {
             else {
                 return Err(invalid("missing ordered branch edge"));
             };
-            if usize::from(arm) != index || input != value {
+            if arm as usize != index || input != value {
                 return Err(invalid("foreign arm index or scrutinee register"));
             }
             let result = self.expression(body, frame, depth + 1, None)?;

@@ -1,0 +1,4 @@
+<< df
+grow(build:() -> #.{id:z, | ~r}):#.{id:z,x:n, | ~r} :=
+    df.extend .{x := []} (@ build ())
+empty:() -> #.{id:z} := \unit -> #[]

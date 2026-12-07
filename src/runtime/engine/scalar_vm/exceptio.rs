@@ -93,7 +93,7 @@ impl Machine<'_> {
                 let (env, recovery) = match &node.kind {
                     ExprKind::Match { arms, .. } => {
                         let arm = arms
-                            .get(usize::from(index))
+                            .get(index as usize)
                             .ok_or_else(|| invariant(span, "missing verified match arm"))?;
                         (
                             eval.select_match(arm, &input, self.active.env, span)?,
@@ -108,7 +108,7 @@ impl Machine<'_> {
                             ));
                         };
                         let arm = arms
-                            .get(usize::from(index))
+                            .get(index as usize)
                             .ok_or_else(|| invariant(span, "missing verified recovery arm"))?;
                         (
                             eval.select_recovery(arm, fault, self.active.env, span)?,

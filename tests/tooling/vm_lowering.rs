@@ -1,4 +1,5 @@
 use crate::support::{configure_execution, flux, script_output, TempDir};
+use std::fmt::Write as _;
 
 fn check_parity(source: &str, stdout: &str, limits: &[(&str, &str)], fault: Option<&str>) {
     let directory = TempDir::with_script("vm-lowering", "case.flx", source);
@@ -137,6 +138,44 @@ fn vm_only_qualification_lowering_large_eager_sequence() {
 }
 
 #[test]
+fn vm_only_qualification_lowering_wide_block_and_pipeline_indexes() {
+    let first_wide_index = usize::from(u16::MAX) + 1;
+    let mut block = String::from("!^ =>\n");
+    for slot in 0..first_wide_index {
+        writeln!(block, "    slot{slot} := 7n").unwrap();
+    }
+    writeln!(
+        block,
+        "    add(value:n):n := + value 1n\n    answer := add slot{}\n    ! print answer",
+        first_wide_index - 1,
+    )
+    .unwrap();
+    check_parity(&block, "8\n", &[], None);
+
+    let pipeline = format!(
+        "value := |(7n{})\n!^ =>\n    ! print value\n",
+        " ; $".repeat(first_wide_index)
+    );
+    check_parity(&pipeline, "7\n", &[], None);
+}
+
+#[test]
+fn vm_only_qualification_lowering_wide_recovery_arm_index() {
+    let first_wide_index = usize::from(u16::MAX) + 1;
+    let mut source = String::from("issue ::\n");
+    for tag in 0..=first_wide_index {
+        writeln!(source, "    | e{tag}").unwrap();
+    }
+    source.push_str("failed:n^issue := ^0 e0\nselected := ^= failed =>\n");
+    // The recovered constructor is in the last arm, beyond the old index limit.
+    for tag in (0..=first_wide_index).rev() {
+        writeln!(source, "    e{tag} : 7n").unwrap();
+    }
+    source.push_str("!^ =>\n    ! print selected\n");
+    check_parity(&source, "7\n", &[], None);
+}
+
+#[test]
 fn vm_only_qualification_lowering_computed_extension_columns() {
     let source = include_str!("../fixtures/consummatio/computed-extension-columns.flx");
     let opaque = source.replace("df.take 0n []", "df.take 0n (@ (\\values -> values) [])");
@@ -177,6 +216,37 @@ fn vm_only_qualification_lowering_nested_residual_table_returns() {
         "",
         &[],
         Some("R0001: extension column length does not match table height"),
+    );
+}
+
+#[test]
+fn vm_only_qualification_lowering_wrapped_residual_table_witnesses() {
+    let tuple = include_str!("../fixtures/consummatio/tuple-formal-table.flx");
+    let root = format!("{tuple}!^ =>\n    ! print (grow empty)\n");
+    check_parity(&root, "#[]\n", &[], None);
+    let eager = format!("{tuple}retained := grow empty\n!^ =>\n    ! print retained\n");
+    check_parity(&eager, "#[]\n", &[], None);
+
+    let wrapped = include_str!("../fixtures/consummatio/wrapped-residual-table-extension.flx");
+    check_parity(
+        wrapped,
+        concat!(
+            "before\n#[{note := kept; id := 4; x := 7}]\n",
+            "?1 #[{note := kept; id := 4; x := 8}]\n",
+            "err #[{note := kept; id := 4; x := 9}]\n",
+            "?1 #[{note := kept; id := 4; label := new}]\n",
+        ),
+        &[],
+        None,
+    );
+    check_parity(
+        &wrapped.replace(
+            "packet:?#.{note:s,id:z} := ?1 rows",
+            "packet:?#.{note:s,id:z} := ?0",
+        ),
+        "before\n",
+        &[],
+        Some("R0001: cannot unwrap ?0"),
     );
 }
 

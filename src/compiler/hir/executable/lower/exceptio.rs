@@ -62,7 +62,7 @@ impl<'a> Lower<'a> {
             if !control_arm_matches(&self.source.node(body).ty, &node.ty, checked) {
                 return None;
             }
-            let index = u16::try_from(index).ok()?;
+            let index = u32::try_from(index).ok()?;
             let branch = self.edge(
                 owner,
                 ControlEdge::Arm {
