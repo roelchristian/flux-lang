@@ -1,13 +1,16 @@
 //! Query joins retain two independently proved, closed input plans.
 use super::*;
 use crate::{
-    hir::{validate, NativeKernelSite},
+    hir::validate,
     types::Class,
 };
 
 mod ordinary;
 pub(super) use ordinary::OrdinaryQueries;
-pub(crate) use ordinary::{OrdinaryQueryCall, OrdinaryQueryLink, OrdinaryQueryPlan};
+pub(crate) use ordinary::{
+    admit_closed_query_construction, closed_query_row, OrdinaryQueryCall, OrdinaryQueryLink,
+    OrdinaryQueryPlan,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum QueryJoinInput {
@@ -53,13 +56,13 @@ impl QueryJoinSite {
             return None;
         };
         let source = ir.program();
-        if !fixed_query(&source.node(*left).ty)
-            || !fixed_query(&source.node(*right).ty)
-            || !fixed_query(call.result())
+        if !fixed_query_in(source, &source.node(*left).ty)
+            || !fixed_query_in(source, &source.node(*right).ty)
+            || !fixed_query_in(source, call.result())
         {
             return None;
         }
-        NativeKernelSite::admit_deferred_constructor(ir, origin)?;
+        admit_closed_query_construction(ir, origin)?;
         let Type::Fun(_, key) = &source.node(*left_key).ty else {
             return None;
         };
@@ -73,27 +76,6 @@ impl QueryJoinSite {
             callbacks: [*left_key, *right_key],
         })
     }
-}
-
-fn closed_query_source(ir: ExecutionIr<'_>, origin: ExprId) -> bool {
-    let Some(call) = ir.kernel_call(origin) else {
-        return false;
-    };
-    let [operand] = call.operands() else {
-        return false;
-    };
-    let source = ir.program();
-    let Type::Table(row) = &source.node(*operand).ty else {
-        return false;
-    };
-    call.operation() == CoreOp::QueryFrom
-        && fixed_query(call.result())
-        && call
-            .result()
-            .query_row()
-            .is_some_and(|actual| equivalent_type(row, actual))
-        && call.schema() == source.instance_schema(call.result()).as_ref()
-        && NativeKernelSite::admit_deferred_constructor(ir, origin).is_some()
 }
 
 #[derive(Clone, Copy)]

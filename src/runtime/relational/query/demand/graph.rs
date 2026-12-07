@@ -222,10 +222,8 @@ fn checked_ordinary_inputs<'a>(
         return None;
     }
     let mappers = match (&node.kind, call.operation) {
-        (Plan::Source(table), QueryFrom) if table.matches_schema_instance(program, &node.row) => {
-            [checked_unary(node)?, None]
-        }
-        (Plan::Project(..), QuerySelect)
+        (Plan::Source(_), QueryFrom)
+        | (Plan::Project(..), QuerySelect)
         | (Plan::Filter(..), QueryFilter)
         | (Plan::Limit(..), QueryLimit)
         | (Plan::Distinct(..), QueryDistinct)

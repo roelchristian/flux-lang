@@ -1,0 +1,45 @@
+<< df
+<< query
+reading ::
+    key : z
+    note : s
+observation[~a] ::
+    key : z
+    payload : ~a
+vacant(unit:()):#.{id:z,hole:?~t,tag:s} :=
+    #[.{id := 3z, hole := ?0, tag := "signed-three"}
+      .{tag := "signed-one", hole := ?0, id := 1z}]
+pick(row:.{id:z,hole:?~t,tag:s}):.{key:z,note:s} :=
+    .{note := .tag row, key := .id row}
+present(row:observation[s]):.{key:z,note:s} :=
+    .{key := .key row, note := .payload row}
+vacant_empty(unit:()):#.{id:z,hole:?~t,tag:s} := #[]
+read_as_plain(row:reading):.{key:z,note:s} := .{note := .note row, key := .key row}
+as_reading(row:.{key:z,note:s}):reading := reading {note := .note row, key := .key row}
+pick_reading(row:.{id:z,hole:?~t,tag:s}):reading :=
+    reading {note := .tag row, key := .id row}
+notes(rows:#reading):[s] := .note rows
+ordinary := query.from #[reading {note := "reading-three", key := 3z}
+                         reading {key := 4z, note := "reading-four"}]
+typed_peer := query.from #[observation {key := 3z, payload := "text-three"}]
+!^ =>
+    ! print "before"
+    left := query.select &pick (query.from (vacant ()))
+    right := ordinary
+    plan := query.left &.key &.key left right
+    summary := @ &query.profile plan
+    ! print (.plan summary, .rows summary, df.schema (.table summary), .table summary)
+    retained:#reading := @ &query.run (query.semi &.key &.key right left)
+    ! print (df.schema retained, notes retained)
+    projected := query.select &present typed_peer
+    ! print (query.run (query.join &.key &.key left projected))
+    projected_reading := query.select &read_as_plain right
+    ! print (query.run (query.join &.key &.key left projected_reading))
+    from_empty:#reading := query.run (query.select &pick_reading (query.from (vacant_empty ())))
+    cap_reading := @ &query.limit 1n
+    from_closed:#reading := @ &query.run (@ cap_reading (query.select &as_reading left))
+    from_live:#reading := query.run (query.select &pick_reading (query.from (vacant ())))
+    cap_plain := @ &query.limit 1n
+    clipped := query.run (@ cap_plain left)
+    ! print (df.schema from_empty, notes from_empty, notes from_closed, notes from_live, .note clipped)
+    ! print "after"

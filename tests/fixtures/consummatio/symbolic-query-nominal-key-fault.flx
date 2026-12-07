@@ -1,0 +1,38 @@
+<< df
+<< query
+reading ::
+    key : z
+    note : s
+station ::
+    key : z
+    note : s
+observation[~a] ::
+    key : z
+    payload : ~a
+reading_key(row:reading):z := .key row
+station_key(row:station):z := .key row
+reading_notes(rows:#reading):[s] := .note rows
+nominal_cast(row:.{key:z,note:s}):reading := reading {note := .note row, key := .key row}
+read_as_plain(row:reading):.{key:z,note:s} :=
+    .{note := .note row, key := .key row}
+read_as_station(row:reading):station := station {note := .note row, key := .key row}
+reject_record(row:.{key:z, note:s}):z := .key row
+vacant(unit:()):#.{id:z,hole:?~a,tag:s} :=
+    #[.{tag := "signed-three", hole := ?0, id := 3z}
+      .{id := 1z, tag := "signed-one", hole := ?0}
+      .{hole := ?0, id := 2z, tag := "signed-two"}]
+pick(row:.{id:z,hole:?~a,tag:s}):.{key:z,note:s} :=
+    .{note := .tag row, key := .id row}
+pick_reading(row:.{id:z,hole:?~a,tag:s}):reading :=
+    reading {note := .tag row, key := .id row}
+pick_station(row:.{id:z,hole:?~a,tag:s}):station :=
+    station {key := .id row, note := .tag row}
+hazard(row:reading):z := // 1z (- (.key row) 3z)
+!^ =>
+    ! print "before"
+    signed := query.select &pick (query.from (vacant ()))
+    left_source := query.from #[reading {note := "reading-three", key := 3z}
+                                  reading {key := 1z, note := "reading-one"}]
+    plan := query.limit 0n (query.join &.key &hazard signed left_source)
+    ! print (query.run plan)
+    ! print "after"

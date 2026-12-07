@@ -258,7 +258,7 @@ impl EmptyQueries {
         let mut ordinary_queries = signed_join::OrdinaryQueries::default();
         let mut closed_table_bodies = None;
         for (index, node) in source.arena.iter().enumerate() {
-            if !fixed_query(&node.ty) {
+            if !fixed_query_in(source, &node.ty) {
                 continue;
             }
             let origin = ExprId(index);
@@ -318,7 +318,7 @@ impl EmptyQueries {
                 traced: HashSet::new(),
             };
             for (index, node) in source.arena.iter().enumerate() {
-                if fixed_query(&node.ty) {
+                if fixed_query_in(source, &node.ty) {
                     trace.visit(ExprId(index), |id| {
                         calls
                             .value_edge(id)
@@ -356,7 +356,7 @@ impl EmptyQueries {
             if calls.supply(origin).is_some() {
                 result.plan_suppliers.insert(origin);
             }
-            if !fixed_query(&node.ty) {
+            if !fixed_query_in(source, &node.ty) {
                 continue;
             }
             if let Some(plan) = result.values.get(&origin).copied() {
@@ -817,6 +817,10 @@ fn symbolic_query(ty: &Type) -> bool {
     ty.query_row().is_some() && ty.find_map(Type::variable_id).is_some() && !has_residual_row(ty)
 }
 
+fn fixed_query_in(source: &HirProgram, ty: &Type) -> bool {
+    fixed_query(ty) || signed_join::closed_query_row(source, ty).is_some()
+}
+
 fn fixed_query(ty: &Type) -> bool {
     ty.query_row().is_some_and(|row| {
         table_row_type(row)
@@ -1077,7 +1081,7 @@ fn terminal_reference<'a>(
     origin: ExprId,
 ) -> Option<native_callable::UnaryCoreReference<'a>> {
     let checked = native_callable::checked_unary_core_reference(source, bindings, origin)?;
-    (fixed_query(checked.input)
+    (fixed_query_in(source, checked.input)
         && QuerySite::terminal_signature(checked.operation, checked.input, checked.output))
     .then_some(checked)
 }
@@ -1198,7 +1202,7 @@ fn callback_signature(ir: ExecutionIr<'_>, origin: ExprId) -> Option<(CoreOp, Ex
         return None;
     };
     if !fixed_query(input)
-        || !fixed_query(&node.ty)
+        || !fixed_query_in(source, &node.ty)
         || call.lift().is_some()
         || node.callee_type.is_some()
         || !call.source_operation_matches(ir)

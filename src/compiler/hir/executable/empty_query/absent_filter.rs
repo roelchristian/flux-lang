@@ -15,7 +15,7 @@ pub(super) fn checked_live_mapper(
         EmptyQueryMapper::User(body) => body,
         EmptyQueryMapper::Projection(reference) => {
             return matches!(&source.node(reference).ty, Type::Fun(_, output)
-                    if operation == CoreOp::QuerySelect && closed_output_row(output)
+                    if operation == CoreOp::QuerySelect && closed_output_row(source, output)
                         || sort_key && closed(output))
                 && map_site::leaf_reference(source, reference, true, None, None);
         }
@@ -29,7 +29,7 @@ pub(super) fn checked_live_mapper(
     };
     let has_checked_result = match operation {
         CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
-        CoreOp::QuerySelect => closed_output_row(output),
+        CoreOp::QuerySelect => closed_output_row(source, output),
         _ => sort_key && closed(output),
     };
     if !has_checked_result
@@ -111,8 +111,11 @@ pub(super) fn checked_live_mapper(
     true
 }
 
-fn closed_output_row(ty: &Type) -> bool {
-    matches!(ty, Type::Record(_) | Type::Tuple(_)) && table_row_type(ty) && closed(ty)
+fn closed_output_row(source: &HirProgram, ty: &Type) -> bool {
+    if ty.nominal_parts().is_some() {
+        return signed_join::closed_query_row(source, &Type::query(ty.clone())).is_some();
+    }
+    table_row_type(ty) && closed(ty)
 }
 
 fn closed(ty: &Type) -> bool {

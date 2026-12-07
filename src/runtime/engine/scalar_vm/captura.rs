@@ -123,6 +123,21 @@ fn pending_native_arity(operation: CoreOp, signature: &Type) -> Option<usize> {
     .then_some(arity)
 }
 
+fn closed_limit_reference(program: &HirProgram, template: &ExprNode) -> bool {
+    use crate::hir::executable::NativeCallableContract;
+
+    template.table_schema.is_some()
+        && template.ty.find_map(Type::constructor_variable_id).is_none()
+        && template.table_schema == program.instance_schema(&template.ty)
+        && NativeCallableContract::admit_reference(
+            Some(program),
+            CoreOp::QueryLimit,
+            &template.ty,
+            template.table_schema.as_deref(),
+            false,
+        ) == Some(NativeCallableContract::DeferredConstructor)
+}
+
 fn retained_native_types(bound: &BoundArgs, arity: usize) -> Option<&[Type]> {
     (!bound.types.is_empty()
         && bound.types.len() == bound.values.len()
@@ -1370,9 +1385,10 @@ impl Machine<'_> {
             CallableOrigin::NativeTemplate(origin)
                 if origin == site.template
                     && *declared == template.ty
-                    && *schema == template.table_schema
-                    && output.find_map(Type::variable_id).is_some()
-                    && fun.instance.as_ref().is_some_and(|ty| {
+                    && *schema == template.table_schema =>
+            {
+                let valid = if output.find_map(Type::variable_id).is_some() {
+                    fun.instance.as_ref().is_some_and(|ty| {
                         // A verified factory can return a pending arrow whose
                         // unresolved row has a different name at the next site.
                         equivalent_type(ty, &signature)
@@ -1380,7 +1396,24 @@ impl Machine<'_> {
                                 && fits(ty, &signature)
                                 && fits(&signature, ty)
                                 && fits(declared, &signature_with_prefix(retained, ty))
-                    }) => {}
+                    })
+                } else {
+                    // The precise bare Limit reference can already be closed
+                    // in HIR. Finishing the capture can record that signature.
+                    fun.bound.is_none()
+                        && fun
+                            .instance
+                            .as_ref()
+                            .is_none_or(|ty| equivalent_type(ty, &signature))
+                        && site.operation == CoreOp::QueryLimit
+                        && matches!(&inputs[..], [Type::Prim(Prim::N)])
+                        && equivalent_type(declared, &signature)
+                        && closed_limit_reference(eval.p, template)
+                };
+                if !valid {
+                    return Err(invalid());
+                }
+            }
             CallableOrigin::None
                 if checked_native_core_callable(Some(eval.p), &callable, &signature, span)? => {}
             _ => return Err(invalid()),
