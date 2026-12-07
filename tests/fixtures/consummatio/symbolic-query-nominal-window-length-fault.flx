@@ -1,0 +1,17 @@
+<< query
+reading ::
+    key : z
+    note : s
+make(unit:()):#.{id:z,hole:?~t,name:s} :=
+    #[.{name := "seven", id := 7z, hole := ?0}
+      .{id := 3z, hole := ?0, name := "three"}]
+pick(row:.{id:z,hole:?~t,name:s}):reading :=
+    reading {note := .name row, key := .id row}
+short(rows:#reading):[z] := [8z]
+selected := query.select &pick (query.from (make ()))
+plan := query.limit 0n (query.window &short (query.distinct selected))
+!^ =>
+    ! print "before"
+    ! print "demand"
+    ! print (@ &query.run plan)
+    ! print "unreachable"

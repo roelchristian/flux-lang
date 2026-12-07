@@ -11,14 +11,20 @@ pub(crate) struct EmptyQueryMapperApplication {
 }
 
 impl EmptyQueryMapperApplication {
-    pub(crate) fn admits_signature(self, mapper: &Type, input: &Type, output: &Type) -> bool {
+    pub(crate) fn admits_signature(
+        self,
+        program: &HirProgram,
+        mapper: &Type,
+        input: &Type,
+        output: &Type,
+    ) -> bool {
         let (Some(input_row), Some(output_row), Type::Fun(parameter, result)) =
             (input.query_row(), output.query_row(), mapper)
         else {
             return false;
         };
-        fixed_query(input)
-            && fixed_query(output)
+        fixed_query_in(program, input)
+            && fixed_query_in(program, output)
             && equivalent_type(parameter, input_row)
             && match self.operation {
                 CoreOp::QuerySelect => equivalent_type(result, output_row),
@@ -53,7 +59,7 @@ pub(super) fn admit(
         return None;
     };
     let node = source.node(origin);
-    if !fixed_query(&node.ty)
+    if !fixed_query_in(source, &node.ty)
         || !equivalent_type(plan, &source.node(input).ty)
         || !equivalent_type(output, &node.ty)
     {
@@ -79,7 +85,7 @@ pub(super) fn admit(
             mapper,
         };
         return application
-            .admits_signature(checked.input, plan, output)
+            .admits_signature(source, checked.input, plan, output)
             .then_some(StagedMapperCandidate {
                 input,
                 mapper_reference,

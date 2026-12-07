@@ -1,0 +1,5 @@
+before
+(Window <- Reshape <- Filter <- Distinct <- Sort desc <- Limit <- Project <- Source, 2, [(1, reading) (2, z)], #[({note := three; key := 3}, 3) ({note := two; key := 2}, 2)])
+([(key, z) (cell, s)], #[({cell := empty input; key := 0}, empty input)])
+#[({cell := three; key := 3}, three)]
+after

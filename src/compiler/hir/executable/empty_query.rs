@@ -1137,7 +1137,7 @@ fn limit_input(ir: ExecutionIr<'_>, origin: ExprId) -> Option<ExprId> {
         && call.lift().is_none()
         && node.callee_type.is_none()
         && call.source_operation_matches(ir)
-        && fixed_query(&node.ty)
+        && fixed_query_in(source, &node.ty)
         && source.node(*count).ty == Type::Prim(Prim::N)
         && equivalent_type(&source.node(*child).ty, call.result())
         && node.table_schema == source.instance_schema(&node.ty))
@@ -1217,7 +1217,7 @@ fn callback_signature(ir: ExecutionIr<'_>, origin: ExprId) -> Option<(CoreOp, Ex
     let Type::Fun(parameter, result) = &source.node(*callback).ty else {
         return None;
     };
-    if !fixed_query(input)
+    if !fixed_query_in(source, input)
         || !fixed_query_in(source, &node.ty)
         || call.lift().is_some()
         || node.callee_type.is_some()

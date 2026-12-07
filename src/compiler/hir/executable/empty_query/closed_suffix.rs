@@ -32,7 +32,7 @@ pub(crate) fn checked_closed_query_suffix(
     };
     let source = ir.program();
     let input_row = source.node(input).ty.query_row()?;
-    if !fixed_query(&source.node(input).ty) || !fixed_query(call.result()) {
+    if !fixed_query_in(source, &source.node(input).ty) || !fixed_query_in(source, call.result()) {
         return None;
     }
     let ordinary = NativeKernelSite::admit_deferred_constructor(ir, origin);
