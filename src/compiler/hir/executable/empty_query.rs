@@ -310,7 +310,12 @@ impl EmptyQueries {
             })
             .filter_map(|(index, _)| {
                 let origin = ExprId(index);
-                let suffix = retained_suffix::RetainedSuffix::admit(source, bindings, origin)?;
+                let suffix = retained_suffix::RetainedSuffix::admit(
+                    source,
+                    bindings,
+                    &scopes.parents,
+                    origin,
+                )?;
                 Some((origin, suffix))
             })
             .collect();

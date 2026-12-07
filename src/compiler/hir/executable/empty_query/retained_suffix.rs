@@ -80,6 +80,7 @@ impl RetainedSuffix {
     pub(super) fn admit(
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
+        parents: &[Option<usize>],
         origin: ExprId,
     ) -> Option<Self> {
         let output = &source.node(origin).ty;
@@ -114,9 +115,10 @@ impl RetainedSuffix {
                     if factory.is_some() || arity == 0 {
                         return None;
                     }
-                    let producer = factory::admit(source, bindings, current)?;
-                    current = producer.body;
-                    callees.push(current);
+                    let (producer, returned_path) =
+                        factory::admit(source, bindings, parents, current)?;
+                    current = *returned_path.last()?;
+                    callees.extend(returned_path);
                     factory = Some(producer);
                 }
                 ExprKind::Reference(Target::Builtin(operation)) => {
