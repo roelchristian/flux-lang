@@ -47,7 +47,7 @@ impl Word8 {
         let mut wide = None;
         let (code, flags, reg, operand) = match *op {
             Instruction::Enter => (ENTER, 0, 0, 0),
-            Instruction::Constant { dest, value } => (CONSTANT, 0, dest.0, value.0),
+            Instruction::Constant { dest } => (CONSTANT, 0, dest.0, 0),
             Instruction::Read { dest, binding } => match binding {
                 Binding::Formal(reg) => (READ_FORMAL, 0, dest.0, u32::from(reg.0)),
                 Binding::Global(slot) => (READ_GLOBAL, 0, dest.0, slot.0),
@@ -137,10 +137,7 @@ impl Word8 {
         }
         Some(match code {
             ENTER if reg == 0 && operand == 0 => Instruction::Enter,
-            CONSTANT => Instruction::Constant {
-                dest,
-                value: ConstId(operand),
-            },
+            CONSTANT if operand == 0 => Instruction::Constant { dest },
             READ_FORMAL => Instruction::Read {
                 dest,
                 binding: Binding::Formal(Reg(u16::try_from(operand).ok()?)),
@@ -411,10 +408,7 @@ fn impulsus_supported_opcode_and_full_operand_boundaries_roundtrip() {
     let reg = Reg(u16::MAX);
     let mut ops = vec![
         Instruction::Enter,
-        Instruction::Constant {
-            dest: reg,
-            value: ConstId(u32::MAX),
-        },
+        Instruction::Constant { dest: reg },
         Instruction::Read {
             dest: reg,
             binding: Binding::Formal(reg),

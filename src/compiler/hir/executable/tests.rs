@@ -212,13 +212,16 @@ fn rejects_forged_provenance_callee_arity_literal_and_evidence() {
             .contains("arity"));
         image.functions[id.0 as usize].arity -= 1;
 
-        let literal = image.constants[0].literal.clone();
-        image.constants[0].literal = Literal::Bool(false);
-        assert!(verify::module(ir, &image)
-            .unwrap_err()
-            .message
-            .contains("constant"));
-        image.constants[0].literal = literal;
+        let mut constants = image
+            .code
+            .iter()
+            .enumerate()
+            .filter(|(_, instruction)| matches!(instruction.op, Instruction::Constant { .. }));
+        let (index, constant) = constants.next().unwrap();
+        let source = constant.source;
+        image.code[index].source = constants.next().unwrap().1.source;
+        assert!(verify::module(ir, &image).is_err());
+        image.code[index].source = source;
         let site = image
             .sites
             .iter_mut()
@@ -255,13 +258,47 @@ fn retains_unparsed_wide_atoms_in_unentered_arms() {
     // neither compiling nor verifying decides the execution's bit policy.
     with_image(
         "x := ? =>\n    1b : 7z\n    _ : 12345678901234567890123456789012345678901234567890z\n",
-        |_, image| {
-            assert!(image.constants.iter().any(|x| matches!(
-                &x.literal,
-                Literal::Numeric(token) if token.len() > 40
-            )));
+        |ir, image| {
+            assert!(image.code.iter().any(|instruction| {
+                matches!(instruction.op, Instruction::Constant { .. })
+                    && matches!(
+                        &ir.program().node(instruction.source).kind,
+                        ExprKind::Literal(Literal::Numeric(token)) if token.len() > 40
+                    )
+            }));
         },
     );
+}
+
+#[test]
+fn verifies_deep_initializers_and_actions_on_a_small_native_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            // Prefix syntax admits this tree just below the parser's limit.
+            // Give source preparation its own headroom, then exercise both
+            // executable passes on the small embedding stack.
+            let sum = format!("{}1z", "+ 1z ".repeat(254));
+            let check_source = |source: &str| {
+                stacker::grow(32 * 1024 * 1024, || {
+                    let parsed = crate::parser::parse(source).unwrap();
+                    prepare(&parsed, Mode::Script).unwrap().hir().clone()
+                })
+            };
+
+            let eager = check_source(&format!("value := {sum}\n"));
+            let ir = ExecutionIr::admit(&eager).unwrap();
+            let image = lower::complete_startup(ir).expect("deep initializer");
+            verify::module(ir, &image).unwrap();
+
+            let entry = check_source(&format!("!^ =>\n    value := {sum}\n    ! print value\n"));
+            let ir = ExecutionIr::admit(&entry).unwrap();
+            let image = lower::actions_with_seeded_choices(ir).expect("deep action");
+            verify::module_with_seeded_choices(ir, &image).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]

@@ -1267,10 +1267,15 @@ impl NativeKernelSite {
         if operation == CoreOp::Count {
             Self::leaf_signature_domain(operation, inputs, output, false)
         } else if operation == CoreOp::Extend {
+            // The checked layout relates each column to its result field.
+            // Extension compares lengths and names and transports cell values.
             tabular_transport::table_extension_signature(inputs, output, false)
                 && std::iter::once(output)
                     .chain(inputs.iter().copied())
-                    .all(|ty| ty.find_map(Type::variable_id).is_none())
+                    .all(|ty| {
+                        ty.find_map(Type::variable_id).is_none()
+                            || super::executable::generic_value_template(ty)
+                    })
         } else if matches!(
             operation,
             CoreOp::Sum | CoreOp::Product | CoreOp::Min | CoreOp::Max | CoreOp::StdDev

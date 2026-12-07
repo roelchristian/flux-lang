@@ -627,18 +627,46 @@ kept := grow empty
         }
     }
 
+    fn assert_ordinary_extension(text: &str) {
+        use crate::hir::{KernelFamily, NativeKernelSite};
+
+        let syntax = crate::parser::parse(text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let origin = ir
+            .program()
+            .arena
+            .iter()
+            .position(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::Extend), _)
+                )
+            })
+            .map(ExprId)
+            .unwrap();
+        assert!(!scopes(ir.program()).empty_extension_origin(origin));
+        let mut image = lower::complete_startup(ir).expect("ordinary extension");
+        verify::module(ir, &image).unwrap();
+        let site = image
+            .sites
+            .iter_mut()
+            .find(|site| {
+                matches!(site.callee, Callee::Native(kernel)
+                if kernel.origin == origin && kernel.family == KernelFamily::CollectionTemplate)
+            })
+            .expect("verified ordinary extension site");
+        site.callee = Callee::Native(NativeKernelSite::admit_empty_extension(ir, origin).unwrap());
+        assert!(verify::module(ir, &image).is_err());
+    }
+
     #[test]
-    fn a_slice_of_an_opaque_sequence_is_not_a_proved_empty_producer() {
+    fn a_slice_of_an_opaque_sequence_uses_ordinary_extension() {
         let text = SOURCE.replace(
             "nil(unit:()):[~a] := []",
             "nil(unit:()):[~a] := df.take 0n (@ (\\values -> values) [])",
         );
-        let syntax = crate::parser::parse(&text).unwrap();
-        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        let source = prepared.hir();
-        let grow = source.groups.iter().flatten().nth(3).unwrap().body;
-        assert!(!scopes(source).empty_extension_origin(grow));
-        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        assert_ordinary_extension(&text);
     }
 
     #[test]
@@ -654,9 +682,7 @@ kept := grow empty
         verify::module(ir, &image).unwrap();
 
         let unknown = text.replace("_ : []", "_ : df.take 0n (@ (\\values -> values) [])");
-        let syntax = crate::parser::parse(&unknown).unwrap();
-        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        assert_ordinary_extension(&unknown);
     }
 
     #[test]
@@ -684,9 +710,7 @@ kept := grow empty
         assert!(verify::module(ir, &image).is_err());
 
         let unknown = text.replace("_ : []", "_ : df.take 0n (@ (\\values -> values) [])");
-        let syntax = crate::parser::parse(&unknown).unwrap();
-        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        assert_ordinary_extension(&unknown);
     }
 
     fn fallible_source(body: &str) -> String {
@@ -758,7 +782,7 @@ kept := grow empty
     }
 
     #[test]
-    fn fallible_operands_decline_opaque_successes() {
+    fn fallible_opaque_successes_use_ordinary_extension() {
         let propagated_opaque = fallible_source("^? (earlier flag)").replace(
             "result(flag:b)",
             "earlier(flag:b):[~a]^n := ? flag (^1 (df.take 0n (@ (\\values -> values) []))) (^0 2n)\nresult(flag:b)",
@@ -768,10 +792,7 @@ kept := grow empty
             fallible_source("df.take 0n (@ (\\values -> values) (? flag [] (^: 2n)))"),
             propagated_opaque,
         ] {
-            let syntax = crate::parser::parse(&text).unwrap();
-            let prepared =
-                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-            assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+            assert_ordinary_extension(&text);
         }
     }
 

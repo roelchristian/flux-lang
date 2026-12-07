@@ -177,13 +177,6 @@ mod tests {
     fn remove_last_owner(image: &mut ExecutableModule) {
         let owner = image.functions.pop().unwrap();
         image.code.truncate(owner.start.0 as usize);
-        image.constants.truncate(
-            image
-                .code
-                .iter()
-                .filter(|instruction| matches!(instruction.op, Instruction::Constant { .. }))
-                .count(),
-        );
         image.sites.truncate(
             image
                 .code

@@ -1,0 +1,11 @@
+<< df
+<< query
+grow(rows:#.{id:z, | ~r}):#.{id:z,column:~a, | ~r} :=
+    df.extend .{column := df.take 0n []} rows
+empty:#.{memo:s,id:z} := #[]
+kept := grow empty
+size := # kept
+!^ =>
+    ! print "before"
+    ! print (size, @ &df.schema kept, .column kept)
+    ! print (df.schema (query.run (query.from kept)))

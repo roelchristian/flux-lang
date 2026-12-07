@@ -250,6 +250,7 @@ pub(super) fn initializer_kernel(
                         .or_else(|| NativeKernelSite::admit_nominal_set(ir, id))
                         .or_else(|| NativeKernelSite::admit_dictionary_equality(ir, id))
                         .or_else(|| NativeKernelSite::admit_generic_value_transport(ir, id))
+                        .or_else(|| NativeKernelSite::admit_carrier_count(ir, id))
                         .or_else(|| {
                             NativeKernelSite::admit_typed_deferred(ir, id, Default::default())
                         })

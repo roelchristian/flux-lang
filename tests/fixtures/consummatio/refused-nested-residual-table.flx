@@ -1,0 +1,3 @@
+<< df
+grow(rows:#.{id:z, | ~r}):[#.{id:z,x:n, | ~r}] := [df.extend .{x := []} rows]
+empty:#.{id:z} := #[]
