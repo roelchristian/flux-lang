@@ -1,0 +1,27 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,cell:~t} := #[]
+data(unit:()):#.{id:z,ghost:?(?~t),tag:s} :=
+    #[.{ghost := ?0, tag := "third", id := 3z}
+      .{tag := "first", id := 1z, ghost := ?0}
+      .{id := 2z, ghost := ?0, tag := "second"}]
+drop_all(row:.{id:z,ghost:?(?~t),tag:s}):b := > (.id row) 99z
+source := &query.from
+finish := &query.run
+vacant := @ finish (@ source (empty ()))
+alias := vacant
+retained := query.run (query.limit 1n (query.from alias))
+!^ =>
+    ! print "before"
+    ! print (df.schema retained, # retained)
+    first := query.run (query.from (data ()))
+    copied := first
+    second := @ finish (query.limit 2n (@ source copied))
+    report := @ &query.profile (query.from second)
+    saved := report
+    third := query.run (query.from (.table saved))
+    ! print (df.schema third, third)
+    removed := query.run (query.filter &drop_all (query.from (data ())))
+    none := @ finish (@ source removed)
+    ! print (df.schema none, # none)
+    ! print "after"

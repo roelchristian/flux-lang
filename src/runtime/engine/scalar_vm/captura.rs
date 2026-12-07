@@ -10,7 +10,8 @@ use crate::hir::{
     executable::{
         equivalent_type, method_signature, AxisReductionSite, CollectionReference,
         EmptyQueryApplication, EmptyQueryMapper, EmptyQueryMapperApplication, EmptyTableObserver,
-        NativeCallableContract, NativePrefixSite, NominalStructureSite, QuerySite, TableValueKind,
+        NativeCallableContract, NativePrefixSite, NominalStructureSite, QueryPlanAnchor, QuerySite,
+        TableValueKind,
     },
     CoreOp, ExprNode,
 };
@@ -1468,7 +1469,7 @@ impl Machine<'_> {
                 .ok_or_else(|| invariant(span, "empty query lost its verified reference"))
             };
             match application {
-                EmptyQueryApplication::Source { table_kind, .. } => {
+                EmptyQueryApplication::Source { anchor, .. } => {
                     check_reference()?;
                     let (Type::Table(row), V::Table(table)) = (input.as_ref(), &argument) else {
                         return Err(invalid());
@@ -1476,11 +1477,13 @@ impl Machine<'_> {
                     let Type::Table(authored_row) = &eval.p.node(*operand).ty else {
                         return Err(invalid());
                     };
-                    let verified = match table_kind {
+                    let verified = match anchor.table_kind().ok_or_else(invalid)? {
                         TableValueKind::Empty => table.matches_empty_schema(eval.p, row),
                         TableValueKind::AbsentOptionals => {
                             table.matches_schema_instance(eval.p, row)
-                                && table.matches_absent_optionals(authored_row)
+                                && (matches!(anchor, QueryPlanAnchor::MaterializedTable(_))
+                                    && table.len() == 0
+                                    || table.matches_absent_optionals(authored_row))
                         }
                     };
                     if !verified
@@ -1518,15 +1521,8 @@ impl Machine<'_> {
                         .ok_or_else(invalid)?;
                     eval.record(Event::VmIndirectCall);
                     eval.begin_native_application(function, true, span)?;
-                    let step = super::query_demand::prepare_symbolic_query(
-                        eval,
-                        &self.image.code,
-                        operation,
-                        plan,
-                        row,
-                        proof,
-                        span,
-                    )?;
+                    let step =
+                        self.prepare_symbolic_query(eval, operation, plan, row, proof, span)?;
                     return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
                 }
                 EmptyQueryApplication::Limit { reference, prefix } => {

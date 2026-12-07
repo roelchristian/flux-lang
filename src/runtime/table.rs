@@ -131,6 +131,32 @@ fn fits_storage_order(row: &V, schema: &TableSchema) -> bool {
     }
 }
 
+fn matches_absent_payloads(ty: &Type, value: &V) -> bool {
+    if ty.find_map(Type::variable_id).is_none() {
+        return true;
+    }
+    match (ty, value) {
+        (Type::Optional(_), V::Optional(None)) => true,
+        (Type::Tuple(types), V::Tuple(values)) => {
+            types.len() == values.len()
+                && types
+                    .iter()
+                    .zip(values.iter())
+                    .all(|(ty, value)| matches_absent_payloads(ty, value))
+        }
+        (Type::Record(row), V::Record(fields)) if row.tail.is_none() => {
+            row.fields.len() == fields.len()
+                && row.fields.iter().all(|(label, ty)| {
+                    fields
+                        .iter()
+                        .find(|(name, _)| *name == label)
+                        .is_some_and(|(_, value)| matches_absent_payloads(ty, value))
+                })
+        }
+        _ => false,
+    }
+}
+
 impl Table {
     fn value(schema: Rc<TableSchema>, storage: Storage, height: usize) -> V {
         V::Table(Rc::new(Self {
@@ -328,9 +354,10 @@ impl Table {
         }
         let checked_column = |slot, ty: &Type| {
             ty.find_map(Type::variable_id).is_none()
-                || matches!(ty, Type::Optional(_))
-                    && (0..self.len())
-                        .all(|index| matches!(self.cell(index, slot), Some(V::Optional(None))))
+                || (0..self.len()).all(|index| {
+                    self.cell(index, slot)
+                        .is_some_and(|value| matches_absent_payloads(ty, &value))
+                })
         };
         match (authored_row, self.schema().as_ref()) {
             (Type::Record(row), TableSchema::Named(_)) if row.tail.is_none() => row

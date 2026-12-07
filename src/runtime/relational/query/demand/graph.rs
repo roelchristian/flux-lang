@@ -4,8 +4,8 @@ use super::*;
 use crate::{
     hir::{
         executable::{
-            closed_query_source, signature_instance_in, EmptyQueryJoin, ExecutableModule,
-            QueryJoinInput, QueryJoinSite,
+            signature_instance_in, EmptyQueryJoin, EmptyQueryMapper, ExecutableModule,
+            OrdinaryQueryCall, OrdinaryQueryPlan, QueryJoinInput, QueryJoinSite,
         },
         ExecutionIr, ExprId, HirProgram,
     },
@@ -68,13 +68,20 @@ pub(super) fn prepare_symbolic(
     proof: EmptyQueryPlan,
     program: &HirProgram,
     image: &ExecutableModule,
+    check: Option<&mut CallbackProof<'_>>,
 ) -> R<Option<SymbolicTicket>> {
     let Some(stages) = verify_frontiers(input, row, proof, program, image)? else {
         return Ok(None);
     };
-    let GraphAdmission::Owned(ticket) =
-        Ticket::prepare_graph_with(input, row, program, &mut |_, _, _| false, Some(&stages))?
-    else {
+    let admission = match check {
+        Some(check) => Ticket::prepare_graph_with(input, row, program, check, Some(&stages))?,
+        // A return transports the already checked callable identities. Only
+        // demand opens the ordinary VM callable/evidence lease.
+        None => {
+            Ticket::prepare_graph_with(input, row, program, &mut |_, _, _| true, Some(&stages))?
+        }
+    };
+    let GraphAdmission::Owned(ticket) = admission else {
         return Ok(None);
     };
     let memory =
@@ -96,6 +103,7 @@ fn verify_frontiers(
     image: &ExecutableModule,
 ) -> R<Option<CertifiedStages>> {
     let mut stages = CertifiedStages::default();
+    let mut ordinary = TrackedMap::<*const Query, OrdinaryQueryPlan>::default();
     let mut roots = TrackedMap::<*const Query, EmptyQueryPlan>::default();
     let mut joins = TrackedMap::<*const Query, EmptyQueryJoin>::default();
     let mut walk = TrackedVec::new();
@@ -109,9 +117,20 @@ fn verify_frontiers(
             return Ok(None);
         }
         let proof = match proof {
-            QueryJoinInput::OrdinarySource(origin) => {
-                if !ordinary_source(node, origin, program) {
+            QueryJoinInput::Ordinary(proof) => {
+                let address = Rc::as_ptr(node);
+                if let Some(previous) = ordinary.get(&address) {
+                    if *previous != proof {
+                        return Ok(None);
+                    }
+                    continue;
+                }
+                let Some(inputs) = checked_ordinary_inputs(node, proof, program, image) else {
                     return Ok(None);
+                };
+                ordinary.try_insert(address, proof).map_err(alloc)?;
+                for input in inputs.into_iter().rev().flatten() {
+                    walk.try_push(input).map_err(alloc)?;
                 }
                 continue;
             }
@@ -125,7 +144,9 @@ fn verify_frontiers(
         }
         roots.try_insert(Rc::as_ptr(node), proof).map_err(alloc)?;
         let (anchor, join) = match proof.anchor {
-            QueryPlanAnchor::Table(kind) => ((1, kind.into()), None),
+            QueryPlanAnchor::Table(kind) | QueryPlanAnchor::MaterializedTable(kind) => {
+                ((1, kind.into()), None)
+            }
             QueryPlanAnchor::Join => {
                 let Some(proof) = image.empty_query_join(proof.source) else {
                     return Ok(None);
@@ -166,13 +187,10 @@ fn verify_frontiers(
                 walk.try_push((child, row, proof)).map_err(alloc)?;
             }
         } else {
-            let QueryPlanAnchor::Table(kind) = proof.anchor else {
-                unreachable!("source anchor has table kind");
-            };
             let Some((authored_row, span)) = authored_symbolic_source(program, proof.source) else {
                 return Ok(None);
             };
-            if !checked_symbolic_source(base, authored_row, span, kind, program) {
+            if !checked_symbolic_source(base, authored_row, span, proof.anchor, program) {
                 return Ok(None);
             }
         }
@@ -180,24 +198,125 @@ fn verify_frontiers(
     Ok(Some(stages))
 }
 
-fn ordinary_source(node: &Query, origin: ExprId, program: &HirProgram) -> bool {
-    let Some(authored) = program.arena.get(origin.0) else {
-        return false;
+type InputWitness<'a> = (&'a Child, &'a Type, QueryJoinInput);
+
+fn checked_ordinary_inputs<'a>(
+    node: &'a Query,
+    proof: OrdinaryQueryPlan,
+    program: &'a HirProgram,
+    image: &ExecutableModule,
+) -> Option<[Option<InputWitness<'a>>; 2]> {
+    use CoreOp::*;
+
+    let link = image
+        .ordinary_query_link(proof.origin)
+        .filter(|link| link.plan == proof)?;
+    let call = OrdinaryQueryCall::check(ExecutionIr::from_prepared(program), proof.origin)?;
+    let authored = program.node(proof.origin);
+    if authored.span != node.span
+        || usize::from(node.depth) != proof.depth
+        || !closed_row(&node.row)
+        || !equivalent_type(authored.ty.query_row()?, &node.row)
+        || !schema_matches_row(program, &node.row, node.schema())
+    {
+        return None;
+    }
+    let mappers = match (&node.kind, call.operation) {
+        (Plan::Source(table), QueryFrom) if table.matches_schema_instance(program, &node.row) => {
+            [checked_unary(node)?, None]
+        }
+        (Plan::Project(..), QuerySelect)
+        | (Plan::Filter(..), QueryFilter)
+        | (Plan::Limit(..), QueryLimit)
+        | (Plan::Distinct(..), QueryDistinct)
+        | (Plan::Sort(..), QuerySort)
+        | (Plan::Sort(_, false, _), QuerySortAsc)
+        | (Plan::Sort(_, true, _), QuerySortDesc)
+        | (Plan::Window(..), QueryWindow)
+        | (Plan::Reshape(..), QueryReshape) => [checked_unary(node)?, None],
+        (Plan::Aggregate(key, summary, _), QueryAggregate) if checked_aggregate(node) => {
+            [Some(key), Some(summary)]
+        }
+        (
+            Plan::Join {
+                op,
+                left_key,
+                right_key,
+                ..
+            },
+            operation,
+        ) if eager_join(operation) == Some(*op) && checked_join(node) => {
+            [Some(left_key), Some(right_key)]
+        }
+        _ => return None,
     };
-    closed_query_source(ExecutionIr::from_prepared(program), origin)
-        && authored.span == node.span
-        && authored
-            .ty
-            .query_row()
-            .is_some_and(|row| equivalent_type(row, &node.row))
-        && matches!(&node.kind, Plan::Source(_))
+    for (index, actual) in mappers.into_iter().enumerate() {
+        match (actual, call.callbacks[index], link.mappers[index]) {
+            (None, None, None) => {}
+            (Some(actual), Some(authored), Some(mapper))
+                if checked_graph_mapper(
+                    program,
+                    actual,
+                    authored,
+                    mapper,
+                    call.operation == QueryAggregate && index == 1,
+                ) => {}
+            _ => return None,
+        }
+    }
+    let mut inputs = [None; 2];
+    for (index, child) in node.kind.children().into_iter().enumerate() {
+        match (child, call.inputs[index], link.inputs[index]) {
+            (None, None, None) => {}
+            (Some(child), Some(authored), Some(proof)) => {
+                let row = program.node(authored).ty.query_row()?;
+                inputs[index] = Some((child, row, QueryJoinInput::Ordinary(proof)));
+            }
+            _ => return None,
+        }
+    }
+    Some(inputs)
+}
+
+fn checked_graph_mapper(
+    program: &HirProgram,
+    actual: &Mapper,
+    authored: ExprId,
+    proof: EmptyQueryMapper,
+    group_summary: bool,
+) -> bool {
+    use crate::hir_eval::value::Function;
+
+    if !closed_row(&actual.ty) || !equivalent_type(&program.node(authored).ty, &actual.ty) {
+        return false;
+    }
+    if group_summary {
+        let (V::Fun(fun), EmptyQueryMapper::User(body)) = (&actual.callback, proof) else {
+            return false;
+        };
+        fun.bound.is_none()
+            && matches!(&fun.code, Function::User { descriptor, .. } if descriptor.body == body)
+            && checked_user_callback(program, fun, &actual.ty, 1..=2)
+    } else {
+        matches_symbolic_mapper(program, proof, &actual.callback, &actual.ty)
+    }
+}
+
+fn eager_join(operation: CoreOp) -> Option<CoreOp> {
+    Some(match operation {
+        CoreOp::QueryJoin => CoreOp::InnerJoin,
+        CoreOp::QueryLeft => CoreOp::LeftJoin,
+        CoreOp::QuerySemi => CoreOp::SemiJoin,
+        CoreOp::QueryAnti => CoreOp::AntiJoin,
+        _ => return None,
+    })
 }
 
 fn checked_signed_join<'a>(
     node: &'a Query,
     proof: EmptyQueryJoin,
     program: &'a HirProgram,
-) -> Option<[(&'a Child, &'a Type, QueryJoinInput); 2]> {
+) -> Option<[InputWitness<'a>; 2]> {
     let site = QueryJoinSite::check(ExecutionIr::from_prepared(program), proof.origin)?;
     let authored = program.node(proof.origin);
     let Plan::Join {
@@ -210,14 +329,7 @@ fn checked_signed_join<'a>(
     else {
         return None;
     };
-    let eager = match proof.operation {
-        CoreOp::QueryJoin => CoreOp::InnerJoin,
-        CoreOp::QueryLeft => CoreOp::LeftJoin,
-        CoreOp::QuerySemi => CoreOp::SemiJoin,
-        CoreOp::QueryAnti => CoreOp::AntiJoin,
-        _ => return None,
-    };
-    if eager != *op
+    if eager_join(proof.operation)? != *op
         || site.operation != proof.operation
         || authored.span != node.span
         || usize::from(node.depth) != proof.depth
@@ -234,14 +346,20 @@ fn checked_signed_join<'a>(
     {
         return None;
     }
-    let authorized = |index: usize, mapper: &Mapper| {
-        let ty = &program.node(site.callbacks[index]).ty;
-        closed_row(&mapper.ty)
-            && equivalent_type(ty, &mapper.ty)
-            && matches_symbolic_mapper(program, proof.mappers[index], &mapper.callback, &mapper.ty)
-    };
     let child_row = |index: usize| program.node(site.inputs[index]).ty.query_row();
-    if !authorized(0, left_key) || !authorized(1, right_key) {
+    if !checked_graph_mapper(
+        program,
+        left_key,
+        site.callbacks[0],
+        proof.mappers[0],
+        false,
+    ) || !checked_graph_mapper(
+        program,
+        right_key,
+        site.callbacks[1],
+        proof.mappers[1],
+        false,
+    ) {
         return None;
     }
     let [left_proof, right_proof] = proof.inputs;

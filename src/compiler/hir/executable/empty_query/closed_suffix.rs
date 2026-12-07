@@ -1,5 +1,5 @@
-//! Closed relational stages may consume a verified symbolic plan only once
-//! the input has a concrete row layout. Retain the exact authored callback.
+//! Exact relational suffixes retain the authored callback and the input's row
+//! guarantee. Symbolic payloads may remain absent when a stage cannot read them.
 use super::*;
 use crate::{
     hir::{validate, NativeKernelSite},
@@ -35,7 +35,13 @@ pub(crate) fn checked_closed_query_suffix(
     if !fixed_query(&source.node(input).ty) || !fixed_query(call.result()) {
         return None;
     }
-    NativeKernelSite::admit_deferred_constructor(ir, origin)?;
+    let ordinary = NativeKernelSite::admit_deferred_constructor(ir, origin);
+    if operation == CoreOp::QueryAggregate {
+        ordinary?;
+    } else {
+        ordinary
+            .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))?;
+    }
     let expected = source.instance_schema(call.result())?;
     let inputs: Vec<_> = call
         .operands()
@@ -48,7 +54,10 @@ pub(crate) fn checked_closed_query_suffix(
         return None;
     }
     match operation {
-        CoreOp::QueryDistinct if !validate::closed_capability(source, Class::Eq, input_row) => {
+        CoreOp::QueryDistinct
+            if input_row.find_map(Type::variable_id).is_none()
+                && !validate::closed_capability(source, Class::Eq, input_row) =>
+        {
             return None;
         }
         CoreOp::QuerySort
@@ -80,12 +89,25 @@ pub(crate) fn checked_closed_query_suffix(
 pub(super) fn stage(
     ir: ExecutionIr<'_>,
     bindings: &captura::CapturaBindings,
+    scopes: &evidence_scope::EvidenceScopes,
     origin: ExprId,
+    closed: &mut Option<Vec<bool>>,
 ) -> Option<QueryStage> {
     let site = checked_closed_query_suffix(ir, origin)?;
-    let mapper = match site.callback {
-        Some(callback) => Some(checked_mapper(ir.program(), bindings, callback)?.1),
-        None => None,
+    let source = ir.program();
+    let row = source.node(site.input).ty.query_row()?;
+    let (reference, mapper) = match site.callback {
+        Some(callback) => {
+            let (reference, mapper) = checked_mapper(source, bindings, callback)?;
+            let reference = source
+                .node(callback)
+                .ty
+                .find_map(Type::variable_id)
+                .is_some()
+                .then_some(reference);
+            (reference, Some(mapper))
+        }
+        None => (None, None),
     };
     let summary = match site.summary {
         Some(origin) => {
@@ -98,14 +120,64 @@ pub(super) fn stage(
         }
         None => None,
     };
+    let accepts_absent = match site.operation {
+        CoreOp::QueryDistinct => equality_with_absent_payloads(source, row),
+        CoreOp::QuerySort | CoreOp::QuerySortAsc | CoreOp::QuerySortDesc => {
+            row.find_map(Type::variable_id).is_none()
+                || absent_filter::checked_live_mapper(source, site.operation, mapper?)
+        }
+        CoreOp::QueryWindow if row.find_map(Type::variable_id).is_some() => {
+            let EmptyQueryMapper::User(body) = mapper? else {
+                return None;
+            };
+            // Window runs on empty tables as well. Only exact whole-table
+            // reads can observe this formal, and its score has a closed type.
+            if !closed.get_or_insert_with(|| scopes.closed_table_regions(source))[body.0] {
+                return None;
+            }
+            true
+        }
+        CoreOp::QueryWindow => true,
+        CoreOp::QueryAggregate => false,
+        _ => return None,
+    };
+    if site.operation == CoreOp::QueryWindow {
+        let Type::Fun(_, output) = &source.node(site.callback?).ty else {
+            return None;
+        };
+        if output.find_map(Type::variable_id).is_some()
+            || output.find_map(Type::constructor_variable_id).is_some()
+        {
+            return None;
+        }
+    }
     Some(QueryStage {
         input: site.input,
         kind: QueryStageKind::ClosedUnary {
             operation: site.operation,
             mapper,
+            reference,
+            accepts_absent,
             summary,
         },
     })
+}
+
+fn equality_with_absent_payloads(source: &HirProgram, ty: &Type) -> bool {
+    if ty.find_map(Type::variable_id).is_none() {
+        return validate::closed_capability(source, Class::Eq, ty);
+    }
+    match ty {
+        Type::Optional(_) => true,
+        Type::Tuple(fields) => fields
+            .iter()
+            .all(|ty| equality_with_absent_payloads(source, ty)),
+        Type::Record(row) if row.tail.is_none() => row
+            .fields
+            .iter()
+            .all(|(_, ty)| equality_with_absent_payloads(source, ty)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]

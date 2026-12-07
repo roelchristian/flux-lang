@@ -1,0 +1,34 @@
+<< df
+<< query
+vacant(unit:()):#.{id:z,hole:?~t,tag:s} :=
+    #[.{tag := "signed-three", hole := ?0, id := 3z}
+      .{id := 1z, tag := "signed-one", hole := ?0}
+      .{hole := ?0, id := 2z, tag := "signed-two"}]
+signed_row(row:.{id:z,hole:?~t,tag:s}):.{key:z,tag:s} :=
+    .{tag := .tag row, key := .id row}
+peer_row(row:.{note:s,position:z}):.{key:z,note:s} :=
+    .{note := .note row, key := .position row}
+positive(row:.{key:z,note:s}):b := > (.key row) 0z
+counter(row:.{key:z,note:s}):z := .key row
+ranked(table:#.{key:z,note:s}):[z] := .key table
+window_key(pair:(.{key:z,note:s},z)):z := .key (.1 pair)
+wrong(table:#.{key:z,note:s}):[z] := [8z]
+break_outer(row:.{key:z,tag:s}):z := // 1z (- (.key row) 3z)
+break_ordinary(row:.{key:z,note:s}):z := // 1z (- (.key row) 3z)
+break_signed(row:.{key:z,tag:s}):z := // 1z (- (.key row) 1z)
+plan := query.select &signed_row (query.from (vacant ()))
+source := query.from #[.{note := "three-a", position := 3z}
+                          .{position := 1z, note := "one"}
+                          .{position := -1z, note := "dropped"}
+                          .{position := 3z, note := "three-b"}]
+mapped := query.select &peer_row source
+filtered := query.filter &positive mapped
+ordered := query.sort &counter 1b filtered
+wrong_window := query.window &wrong ordered
+merged := query.limit 0n (query.join &break_outer &window_key plan wrong_window)
+!^ =>
+    ! print "before"
+    ! print "demand"
+    ! print (@ &query.run merged)
+    ! print "unreachable"
+    ! print "after"

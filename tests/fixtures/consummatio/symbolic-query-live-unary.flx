@@ -1,0 +1,29 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t,label:s} :=
+    #[.{value := ?0, id := 3z, label := "first"}
+      .{label := "second", id := 1z, value := ?0}
+      .{id := 3z, label := "third", value := ?0}
+      .{id := 3z, value := ?0, label := "first"}]
+key(row:.{value:?~t,id:z,label:s}):z := .id row
+scores(rows:#.{id:z,value:?~t,label:s}):[n] :=
+    size := # rows
+    [size (+ size 1n) (+ size 2n)]
+column(rows:#.{id:z,value:?~t,label:s}):[z] := .id rows
+keep(row:(.{id:z,value:?~t,label:s},n)):b := = (.2 row) 4n
+project(row:(.{id:z,value:?~t,label:s},n)):.{id:z,score:n} :=
+    .{id := .id (.1 row), score := .2 row}
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    sorted := query.sort &key 0b source
+    ! print (query.run sorted)
+    distinct := query.distinct sorted
+    ! print (query.run distinct)
+    windowed := query.window &scores distinct
+    ! print (query.run windowed)
+    ! print (query.run (query.distinct windowed))
+    ! print (query.run (query.select &project (query.filter &keep windowed)))
+    ! print (column (make ()))
+    ! print (query.run (query.window &column distinct))
+    ! print "after"

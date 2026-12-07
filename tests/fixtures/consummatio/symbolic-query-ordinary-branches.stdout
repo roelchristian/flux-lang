@@ -1,0 +1,4 @@
+before
+(Inner join(Project <- Source, Semi join(Sort desc <- Filter <- Project <- Source, Sort desc <- Filter <- Project <- Source)), 3, 171, #[({tag := signed-three; key := 3}, {note := three-a; key := 3}) ({tag := signed-three; key := 3}, {note := three-b; key := 3}) ({tag := signed-one; key := 1}, {note := one; key := 1})])
+#[(({note := three-a; key := 3}, 3), ?1 {tag := signed-three; key := 3}) (({note := three-b; key := 3}, 3), ?1 {tag := signed-three; key := 3}) (({note := one; key := 1}, 1), ?1 {tag := signed-one; key := 1})]
+after

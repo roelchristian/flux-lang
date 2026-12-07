@@ -1,0 +1,13 @@
+<< df
+<< query
+make(unit:()):#.{id:z,value:?~t} := #[.{value := ?0, id := 2z} .{id := 1z, value := ?0}]
+key(row:.{id:z,value:?~t}):z := // 1z (- (.id row) 1z)
+!^ =>
+    ! print "before"
+    source := query.from (make ())
+    nobody := query.run (query.sort &key 0b (query.limit 0n source))
+    ! print (# nobody)
+    sorted := query.sort &key 0b source
+    ! print "planned"
+    ! print (query.run (query.limit 0n sorted))
+    ! print "after"

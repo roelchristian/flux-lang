@@ -1,0 +1,13 @@
+<< df
+<< query
+data(unit:()):#.{id:z,ghost:?~t,tag:s} :=
+    #[.{id := 3z, ghost := ?0, tag := "third"}]
+opaque(rows:#.{id:z,ghost:?~t,tag:s}):#.{id:z,ghost:?~t,tag:s} := rows
+!^ =>
+    ! print "before"
+    first := query.run (query.from (data ()))
+    ! print (df.schema first)
+    hidden := opaque first
+    next := query.run (query.from hidden)
+    ! print (df.schema next, # next)
+    ! print "after"

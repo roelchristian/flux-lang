@@ -1,0 +1,5 @@
+before
+([(tag, s) (cell, ~t0)], 0)
+([(id, z) (ghost, ??~t1) (tag, s)], #[{id := 3; ghost := ?0; tag := third} {id := 1; ghost := ?0; tag := first}])
+([(id, z) (ghost, ??~t1) (tag, s)], 0)
+after

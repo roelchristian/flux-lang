@@ -1,0 +1,13 @@
+<< df
+<< query
+data(unit:()):#.{id:z,ghost:?~t,tag:s} :=
+    #[.{id := 3z, ghost := ?0, tag := "third"}]
+bad(row:.{id:z,ghost:?~t,tag:s}):b := > (// 1z 0z) 0z
+!^ =>
+    ! print "before"
+    pending := query.filter &bad (query.from (data ()))
+    ! print "first-run"
+    first := query.run pending
+    second := query.run (query.from first)
+    ! print second
+    ! print "after"

@@ -9,12 +9,16 @@ mod absent_filter;
 mod call_flow;
 mod closed_suffix;
 mod limit_extent;
+mod re_source;
 mod reshape;
 mod signed_join;
 mod staged_mapper;
 mod tuple_limit;
 pub(crate) use closed_suffix::checked_closed_query_suffix;
-pub(crate) use signed_join::{closed_query_source, EmptyQueryJoin, QueryJoinInput, QueryJoinSite};
+pub(crate) use signed_join::{
+    EmptyQueryJoin, OrdinaryQueryCall, OrdinaryQueryLink, OrdinaryQueryPlan, QueryJoinInput,
+    QueryJoinSite,
+};
 pub(crate) use staged_mapper::EmptyQueryMapperApplication;
 pub(crate) use tuple_limit::EmptyQueryTupleLimit;
 
@@ -32,7 +36,17 @@ pub(crate) struct EmptyQueryPlan {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum QueryPlanAnchor {
     Table(TableValueKind),
+    MaterializedTable(TableValueKind),
     Join,
+}
+
+impl QueryPlanAnchor {
+    pub(crate) fn table_kind(self) -> Option<TableValueKind> {
+        match self {
+            Self::Table(kind) | Self::MaterializedTable(kind) => Some(kind),
+            Self::Join => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,7 +140,7 @@ pub(crate) enum EmptyQueryMapper {
 pub(crate) enum EmptyQueryApplication {
     Source {
         reference: ExprId,
-        table_kind: TableValueKind,
+        anchor: QueryPlanAnchor,
     },
     Terminal {
         reference: ExprId,
@@ -178,6 +192,8 @@ enum QueryStageKind {
     ClosedUnary {
         operation: CoreOp,
         mapper: Option<EmptyQueryMapper>,
+        reference: Option<ExprId>,
+        accepts_absent: bool,
         summary: Option<EmptyQueryMapper>,
     },
     Reshape {
@@ -199,6 +215,7 @@ pub(super) struct EmptyQueries {
     callback_uses: HashMap<ExprId, ExprId>,
     callback_links: Vec<EmptyQueryCallbackStage>,
     join_links: Vec<EmptyQueryJoin>,
+    ordinary_query_links: Vec<OrdinaryQueryLink>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     plan_returns: HashMap<ExprId, EmptyQueryReturn>,
@@ -219,60 +236,27 @@ impl EmptyQueries {
     ) -> Self {
         let ir = ExecutionIr::from_prepared(source);
         let mut result = Self::default();
-        for (index, node) in source.arena.iter().enumerate() {
+        let mut re_sources = HashMap::new();
+        for index in 0..source.arena.len() {
             let origin = ExprId(index);
-            let (reference, source_kind) = match &node.kind {
-                ExprKind::Call(Target::Builtin(CoreOp::QueryFrom), args) => {
-                    let [table] = args.as_slice() else {
-                        continue;
-                    };
-                    let Some(kind) = verified_table(*table) else {
-                        continue;
-                    };
-                    if !admits_source(ir, origin, *table) {
-                        continue;
-                    }
-                    result.constructors.insert(origin, CoreOp::QueryFrom);
-                    (None, kind)
-                }
-                ExprKind::Call(Target::Builtin(CoreOp::Apply), _) => {
-                    let Some(checked) = source_reference(source, bindings, origin) else {
-                        continue;
-                    };
-                    let Some(kind) = verified_table(checked.operand) else {
-                        continue;
-                    };
-                    (Some(checked.reference), kind)
-                }
-                _ => continue,
+            let Some(site) = re_source::SourceSite::at(ir, bindings, origin) else {
+                continue;
             };
-            if let Some(reference) = reference {
-                result.references.insert(reference, CoreOp::QueryFrom);
-                result.applications.insert(
-                    origin,
-                    EmptyQueryApplication::Source {
-                        reference,
-                        table_kind: source_kind,
-                    },
-                );
+            if let Some(kind) = verified_table(site.operand) {
+                let anchor = QueryPlanAnchor::Table(kind);
+                let plan = re_source::table_plan(origin, anchor).expect("table source anchor");
+                result.values.insert(origin, plan);
+                result.record_source(origin, site, anchor);
+            } else if let Some(supplier) = site.supplier(ir, bindings) {
+                re_sources.insert(origin, (site, supplier));
             }
-            result.values.insert(
-                origin,
-                EmptyQueryPlan {
-                    source: origin,
-                    anchor: QueryPlanAnchor::Table(source_kind),
-                    depth: 1,
-                    last_callback: None,
-                    output_class: source_kind.into(),
-                    zero_limit_depth: None,
-                },
-            );
         }
         if result.values.is_empty() {
             return result;
         }
         let mut stages = HashMap::new();
-        let mut closed_reshape = None;
+        let mut ordinary_queries = signed_join::OrdinaryQueries::default();
+        let mut closed_table_bodies = None;
         for (index, node) in source.arena.iter().enumerate() {
             if !fixed_query(&node.ty) {
                 continue;
@@ -292,9 +276,11 @@ impl EmptyQueries {
                     })
                 })
                 .or_else(|| callback_stage(ir, bindings, origin))
-                .or_else(|| signed_join::stage(ir, bindings, origin))
-                .or_else(|| closed_suffix::stage(ir, bindings, origin))
-                .or_else(|| reshape::stage(ir, bindings, scopes, origin, &mut closed_reshape))
+                .or_else(|| signed_join::stage(ir, bindings, origin, &mut ordinary_queries))
+                .or_else(|| {
+                    closed_suffix::stage(ir, bindings, scopes, origin, &mut closed_table_bodies)
+                })
+                .or_else(|| reshape::stage(ir, bindings, scopes, origin, &mut closed_table_bodies))
                 .or_else(|| {
                     let candidate = staged_mapper::admit(ir, bindings, origin)?;
                     let proof = candidate.application;
@@ -326,6 +312,7 @@ impl EmptyQueries {
                 source,
                 values,
                 stages: &stages,
+                re_sources: &re_sources,
                 live_mappers: &mut live_mappers,
                 joins: &mut joins,
                 traced: HashSet::new(),
@@ -343,6 +330,11 @@ impl EmptyQueries {
         trace_plans(&calls, &mut result.values);
         if calls.admit_formals(source, &mut result.values) {
             trace_plans(&calls, &mut result.values);
+        }
+        for (&origin, &(site, _)) in &re_sources {
+            if let Some(plan) = result.values.get(&origin) {
+                result.record_source(origin, site, plan.anchor);
+            }
         }
         let mut returned_values = HashSet::new();
         for (&origin, &plan) in &result.values {
@@ -461,9 +453,15 @@ impl EmptyQueries {
                         QueryStageKind::ClosedUnary {
                             operation,
                             mapper,
+                            reference,
                             summary,
+                            ..
                         } => {
                             result.constructors.insert(origin, operation);
+                            if let Some(reference) = reference {
+                                result.callback_references.insert(reference);
+                                result.callback_uses.insert(origin, reference);
+                            }
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
                                 mapper,
@@ -476,52 +474,31 @@ impl EmptyQueries {
                 }
             }
         }
+        result.ordinary_query_links = ordinary_queries.used_links(&result.join_links);
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
-            let (operation, query) = if let ExprKind::Call(
-                Target::Builtin(operation @ (CoreOp::QueryMaterialize | CoreOp::QueryProfile)),
-                args,
-            ) = &node.kind
-            {
-                let [operand] = args.as_slice() else {
-                    continue;
-                };
-                let Some(query) = result.values.get(operand).copied() else {
-                    continue;
-                };
-                if QuerySite::admit_generic(source, origin).is_none()
-                    || !ir
-                        .kernel_call(origin)
-                        .is_some_and(|call| call.source_operation_matches(ir))
-                    || node.table_schema != source.instance_schema(&node.ty)
-                {
-                    continue;
-                }
-                result.terminals.insert(origin, query);
-                (*operation, query)
-            } else {
-                let Some(checked) = terminal_reference(source, bindings, origin) else {
-                    continue;
-                };
-                let Some(query) = result.values.get(&checked.operand).copied() else {
-                    continue;
-                };
-                result
-                    .references
-                    .insert(checked.reference, checked.operation);
+            let Some(site) = re_source::TerminalSite::at(ir, bindings, origin) else {
+                continue;
+            };
+            let Some(query) = result.values.get(&site.operand).copied() else {
+                continue;
+            };
+            if let Some(reference) = site.reference {
+                result.references.insert(reference, site.operation);
                 result.applications.insert(
                     origin,
                     EmptyQueryApplication::Terminal {
-                        reference: checked.reference,
-                        operation: checked.operation,
+                        reference,
+                        operation: site.operation,
                         plan: query,
                     },
                 );
-                (checked.operation, query)
-            };
+            } else {
+                result.terminals.insert(origin, query);
+            }
             if node.ty.find_map(Type::variable_id).is_some() {
                 if let Some(kind) = query.output_class.table_kind() {
-                    if operation == CoreOp::QueryProfile {
+                    if site.operation == CoreOp::QueryProfile {
                         result.profiles.insert(origin, kind);
                     } else {
                         result.tables.insert(origin, kind);
@@ -609,13 +586,14 @@ impl EmptyQueries {
         for (&origin, &kind) in &result.tables {
             if !stored.contains(&origin)
                 && scopes.parents[origin.0].is_some_and(|parent| {
-                    !table_layouts::passive_observation(
-                        source,
-                        bindings,
-                        ExprId(parent),
-                        origin,
-                        kind,
-                    )
+                    let parent = ExprId(parent);
+                    let re_sourced = re_sources.get(&parent).is_some_and(|(site, _)| {
+                        site.operand == origin && result.values.contains_key(&parent)
+                    });
+                    !re_sourced
+                        && !table_layouts::passive_observation(
+                            source, bindings, parent, origin, kind,
+                        )
                 })
             {
                 result.rejected_passive_uses.insert(origin);
@@ -623,6 +601,21 @@ impl EmptyQueries {
         }
         result.check_reference_uses(source, bindings, scopes, definitions, &stored);
         result
+    }
+
+    fn record_source(
+        &mut self,
+        origin: ExprId,
+        site: re_source::SourceSite,
+        anchor: QueryPlanAnchor,
+    ) {
+        if let Some(reference) = site.reference {
+            self.references.insert(reference, CoreOp::QueryFrom);
+            self.applications
+                .insert(origin, EmptyQueryApplication::Source { reference, anchor });
+        } else {
+            self.constructors.insert(origin, CoreOp::QueryFrom);
+        }
     }
 
     fn check_reference_uses(
@@ -787,6 +780,10 @@ impl EmptyQueries {
         &self.join_links
     }
 
+    pub(super) fn ordinary_query_links(&self) -> &[OrdinaryQueryLink] {
+        &self.ordinary_query_links
+    }
+
     pub(super) fn retains_query(&self, origin: ExprId) -> bool {
         self.values.contains_key(&origin)
     }
@@ -843,6 +840,7 @@ struct PlanTrace<'a> {
     source: &'a HirProgram,
     values: &'a mut HashMap<ExprId, EmptyQueryPlan>,
     stages: &'a HashMap<ExprId, QueryStage>,
+    re_sources: &'a HashMap<ExprId, (re_source::SourceSite, ExprId)>,
     live_mappers: &'a mut HashMap<(CoreOp, ExprId), bool>,
     joins: &'a mut HashMap<ExprId, EmptyQueryJoin>,
     traced: HashSet<ExprId>,
@@ -865,6 +863,7 @@ impl PlanTrace<'_> {
                     let stage = self.stages.get(&origin);
                     let Some(input) = stage
                         .map(|stage| stage.input)
+                        .or_else(|| self.re_sources.get(&origin).map(|&(_, supplier)| supplier))
                         .or_else(|| value_edge(origin))
                     else {
                         continue;
@@ -876,7 +875,20 @@ impl PlanTrace<'_> {
                     path.push(Visit::Inspect(input));
                 }
                 Visit::Compose { origin, input } => {
-                    if let Some(plan) = self.compose(origin, input) {
+                    let plan = if self.re_sources.contains_key(&origin) {
+                        self.values
+                            .get(&input)
+                            .and_then(|upstream| upstream.output_class.table_kind())
+                            .and_then(|kind| {
+                                re_source::table_plan(
+                                    origin,
+                                    QueryPlanAnchor::MaterializedTable(kind),
+                                )
+                            })
+                    } else {
+                        self.compose(origin, input)
+                    };
+                    if let Some(plan) = plan {
                         self.values.insert(origin, plan);
                     }
                 }
@@ -916,8 +928,8 @@ impl PlanTrace<'_> {
             QueryStageKind::Reshape { output, .. } => {
                 plan.output_class = output.output(plan.output_class);
             }
-            QueryStageKind::ClosedUnary { .. } => {
-                if plan.output_class == QueryTableClass::AbsentOptionals {
+            QueryStageKind::ClosedUnary { accepts_absent, .. } => {
+                if plan.output_class == QueryTableClass::AbsentOptionals && !accepts_absent {
                     return None;
                 }
             }
@@ -1523,7 +1535,7 @@ same(rows:#.{id:z}):#.{id:z} := rows
             .find_map(|(index, site)| match site.empty_query_application {
                 Some(EmptyQueryApplication::Source {
                     reference,
-                    table_kind: TableValueKind::AbsentOptionals,
+                    anchor: QueryPlanAnchor::Table(TableValueKind::AbsentOptionals),
                 }) => Some((index, reference)),
                 _ => None,
             })
@@ -1555,13 +1567,15 @@ same(rows:#.{id:z}):#.{id:z} := rows
         assert_eq!(reshape.output_class, QueryTableClass::Empty);
         assert_eq!(reshape.zero_limit_depth, NonZeroUsize::new(4));
 
-        let source_site = &mut image.sites[source_slot].empty_query_application;
-        let original = *source_site;
-        *source_site = Some(EmptyQueryApplication::Source {
-            reference,
-            table_kind: TableValueKind::Empty,
-        });
-        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        let original = image.sites[source_slot].empty_query_application;
+        for anchor in [
+            QueryPlanAnchor::Table(TableValueKind::Empty),
+            QueryPlanAnchor::MaterializedTable(TableValueKind::AbsentOptionals),
+        ] {
+            image.sites[source_slot].empty_query_application =
+                Some(EmptyQueryApplication::Source { reference, anchor });
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
         image.sites[source_slot].empty_query_application = original;
         let index = image
             .empty_query_callbacks
