@@ -1,4 +1,4 @@
-//! Exact named return edges and independently supplied unary query formals.
+//! Exact named query returns and their checked formal suppliers.
 use super::*;
 
 mod run;
@@ -15,17 +15,38 @@ struct Candidate<'a> {
     terminal: Option<run::Terminal>,
     returns_query: bool,
     calls: Vec<ExprId>,
+    plan_arguments: Vec<ExprId>,
+    returns_table: bool,
+}
+
+pub(super) struct FormalProof {
+    pub(super) plan: EmptyQueryPlan,
+    run: Option<RunProof>,
+}
+
+impl FormalProof {
+    pub(super) fn materialized_kind(&self) -> Option<TableValueKind> {
+        self.run.as_ref().map(|run| run.kind)
+    }
+}
+
+struct RunProof {
+    kind: TableValueKind,
+    suppliers: Vec<run::RunSupply>,
 }
 
 #[derive(Default)]
 pub(super) struct PlanCalls<'a> {
     candidates: HashMap<SymbolId, Candidate<'a>>,
+    call_owners: HashMap<ExprId, SymbolId>,
+    formal_owners: HashMap<SymbolId, (SymbolId, &'a Type)>,
     returns: HashMap<ExprId, ExprId>,
     tails: HashMap<ExprId, ExprId>,
     supplies: HashMap<ExprId, ExprId>,
     run_sites: HashMap<ExprId, re_source::TerminalSite>,
     run_uses: HashMap<(ExprId, ExprId), ExprId>,
     table_returns: HashMap<ExprId, ExprId>,
+    table_paths: HashMap<ExprId, (ExprId, TableValueKind)>,
 }
 
 impl<'a> PlanCalls<'a> {
@@ -40,6 +61,15 @@ impl<'a> PlanCalls<'a> {
         };
         let methods: HashSet<_> = source.contextual_methods.values().copied().collect();
         let root_bodies: HashSet<_> = source.groups.iter().flatten().map(|def| def.body).collect();
+        let mut uses = HashMap::<SymbolId, Vec<ExprId>>::new();
+        for (index, node) in source.arena.iter().enumerate() {
+            if let ExprKind::Load(symbol)
+            | ExprKind::Reference(Target::Symbol(symbol))
+            | ExprKind::Call(Target::Symbol(symbol), _) = node.kind
+            {
+                uses.entry(symbol).or_default().push(ExprId(index));
+            }
+        }
         let mut flow = Self::default();
         for &definition in definitions {
             let symbol = definition.symbol;
@@ -77,7 +107,7 @@ impl<'a> PlanCalls<'a> {
                     }
                     let terminal = root_bodies
                         .contains(&definition.body)
-                        .then(|| run::Terminal::at(source, bindings, definition, plan, None))
+                        .then(|| run::Terminal::at(source, bindings, &uses, definition, plan, None))
                         .flatten();
                     (
                         Some(PlanFormal {
@@ -93,10 +123,16 @@ impl<'a> PlanCalls<'a> {
                         && exact_slot(operator, 0)
                         && exact_slot(plan, 1) =>
                 {
-                    let terminal =
-                        run::Terminal::at(source, bindings, definition, plan, Some(operator));
+                    let terminal = run::Terminal::at(
+                        source,
+                        bindings,
+                        &uses,
+                        definition,
+                        plan,
+                        Some(operator),
+                    );
                     (
-                        terminal.map(|_| PlanFormal {
+                        terminal.as_ref().map(|_| PlanFormal {
                             symbol: plan,
                             slot: 1,
                         }),
@@ -123,6 +159,8 @@ impl<'a> PlanCalls<'a> {
                         terminal,
                         returns_query,
                         calls: Vec::new(),
+                        plan_arguments: Vec::new(),
+                        returns_table: false,
                     },
                 );
             }
@@ -162,6 +200,9 @@ impl<'a> PlanCalls<'a> {
                         );
                     if exact {
                         candidate.calls.push(origin);
+                        if let Some(formal) = candidate.formal {
+                            candidate.plan_arguments.push(args[formal.slot]);
+                        }
                     } else {
                         flow.candidates.remove(symbol);
                     }
@@ -169,8 +210,30 @@ impl<'a> PlanCalls<'a> {
                 _ => {}
             }
         }
-        for candidate in flow.candidates.values() {
-            if candidate.returns_query && candidate.formal.is_none() {
+        for (&symbol, candidate) in &mut flow.candidates {
+            if candidate.calls.is_empty() {
+                continue;
+            }
+            if let Some(formal) = candidate.formal {
+                let definition = candidate.definition;
+                let ty = formal_argument_types(&definition.scheme.ty, definition.formals.len())
+                    .nth(formal.slot)
+                    .expect("checked query formal");
+                flow.formal_owners.insert(formal.symbol, (symbol, ty));
+                flow.call_owners
+                    .extend(candidate.calls.iter().map(|&origin| (origin, symbol)));
+                candidate.returns_table = candidate
+                    .terminal
+                    .as_ref()
+                    .is_some_and(run::Terminal::returns_table)
+                    && candidate.calls.iter().all(|&call| {
+                        let node = source.node(call);
+                        matches!(node.ty, Type::Table(_))
+                            && node.ty.find_map(Type::variable_id).is_some()
+                            && node.table_schema == source.instance_schema(&node.ty)
+                    });
+            }
+            if candidate.returns_query {
                 Self::record_return(source, &mut flow.returns, &mut flow.tails, candidate);
             }
         }
@@ -203,100 +266,98 @@ impl<'a> PlanCalls<'a> {
         }
     }
 
-    pub(super) fn admit_formals(
-        &mut self,
+    pub(super) fn formal_load(&self, source: &HirProgram, origin: ExprId) -> Option<SymbolId> {
+        let node = source.node(origin);
+        let ExprKind::Load(symbol) = node.kind else {
+            return None;
+        };
+        let &(owner, expected) = self.formal_owners.get(&symbol)?;
+        equivalent_type(expected, &node.ty).then_some(owner)
+    }
+
+    pub(super) fn call_owner(&self, origin: ExprId) -> Option<SymbolId> {
+        self.call_owners.get(&origin).copied()
+    }
+
+    pub(super) fn named_table_supplier(&self, origin: ExprId) -> Option<SymbolId> {
+        let owner = self.call_owner(origin)?;
+        self.candidates[&owner].returns_table.then_some(owner)
+    }
+
+    pub(super) fn formal_arguments(&self, owner: SymbolId) -> &[ExprId] {
+        &self.candidates[&owner].plan_arguments
+    }
+
+    pub(super) fn prove_formal(
+        &self,
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
-        proved: &mut HashMap<ExprId, EmptyQueryPlan>,
-    ) -> bool {
-        let mut formals = HashMap::new();
-        for candidate in self.candidates.values() {
-            let Some(formal) = candidate.formal else {
+        owner: SymbolId,
+        proved: &HashMap<ExprId, EmptyQueryPlan>,
+    ) -> Option<FormalProof> {
+        let candidate = &self.candidates[&owner];
+        let (first, more) = candidate.plan_arguments.split_first()?;
+        let plan = *proved.get(first)?;
+        if more.iter().any(|origin| proved.get(origin) != Some(&plan)) {
+            return None;
+        }
+        let run = candidate.terminal.as_ref().and_then(|terminal| {
+            let kind = plan.output_class.table_kind()?;
+            terminal
+                .admits_output(source, bindings, kind)
+                .then_some(())?;
+            Some(RunProof {
+                kind,
+                suppliers: terminal.suppliers(source, bindings, &candidate.calls)?,
+            })
+        });
+        (candidate.formal?.slot == 0 || run.is_some()).then_some(FormalProof { plan, run })
+    }
+
+    pub(super) fn record_formals(&mut self, proved: HashMap<SymbolId, FormalProof>) {
+        for (owner, proof) in proved {
+            let candidate = &self.candidates[&owner];
+            self.supplies.extend(
+                candidate
+                    .calls
+                    .iter()
+                    .copied()
+                    .zip(candidate.plan_arguments.iter().copied()),
+            );
+            let (Some(terminal), Some(run)) = (&candidate.terminal, proof.run) else {
                 continue;
             };
-            let argument = |origin| match &source.node(origin).kind {
-                ExprKind::Call(Target::Symbol(_), args) => args[formal.slot],
-                _ => unreachable!("checked direct supply"),
-            };
-            let Some(plan) = candidate
-                .calls
-                .first()
-                .and_then(|&call| proved.get(&argument(call)))
-                .copied()
-            else {
-                continue;
-            };
-            if candidate
-                .calls
-                .iter()
-                .any(|&call| proved.get(&argument(call)) != Some(&plan))
-            {
-                continue;
+            if let Some(first) = run.suppliers.first() {
+                self.run_sites.insert(
+                    terminal.origin,
+                    re_source::TerminalSite {
+                        operation: CoreOp::QueryMaterialize,
+                        operand: terminal.operand,
+                        reference: Some(first.reference),
+                    },
+                );
             }
-            if let Some(terminal) = candidate.terminal {
-                let owner = candidate.definition.body;
-                let supplied = plan
-                    .output_class
-                    .table_kind()
-                    .filter(|&kind| terminal.admits_output(source, bindings, owner, kind))
-                    .and_then(|_| terminal.suppliers(source, bindings, &candidate.calls));
-                if let Some(supplied) = supplied {
-                    if let Some(first) = supplied.first() {
-                        self.run_sites.insert(
-                            terminal.origin,
-                            re_source::TerminalSite {
-                                operation: CoreOp::QueryMaterialize,
-                                operand: terminal.operand,
-                                reference: Some(first.reference),
-                            },
-                        );
-                    }
-                    self.run_uses.extend(
-                        supplied
-                            .into_iter()
-                            .map(|run| ((run.call, run.actual), run.reference)),
-                    );
-                    if terminal.origin == owner
-                        && candidate.calls.iter().all(|&call| {
-                            let node = source.node(call);
-                            matches!(node.ty, Type::Table(_))
-                                && node.ty.find_map(Type::variable_id).is_some()
-                                && node.table_schema == source.instance_schema(&node.ty)
-                        })
-                    {
-                        self.table_returns
-                            .extend(candidate.calls.iter().map(|&call| (call, owner)));
-                    }
-                } else if formal.slot != 0 {
-                    continue;
-                }
-            }
-            let input = formal_argument_types(
-                &candidate.definition.scheme.ty,
-                candidate.definition.formals.len(),
-            )
-            .nth(formal.slot)
-            .expect("checked query formal");
-            formals.insert(formal.symbol, (input, plan));
-            self.supplies
-                .extend(candidate.calls.iter().map(|&call| (call, argument(call))));
-            if candidate.returns_query {
-                Self::record_return(source, &mut self.returns, &mut self.tails, candidate);
+            self.run_uses.extend(
+                run.suppliers
+                    .into_iter()
+                    .map(|run| ((run.call, run.actual), run.reference)),
+            );
+            self.table_paths.extend(
+                terminal
+                    .table_path
+                    .iter()
+                    .copied()
+                    .map(|origin| (origin, (terminal.origin, run.kind))),
+            );
+            if candidate.returns_table {
+                self.table_returns.extend(
+                    candidate
+                        .calls
+                        .iter()
+                        .map(|&call| (call, candidate.definition.body)),
+                );
             }
         }
-        if formals.is_empty() {
-            return false;
-        }
-        for (index, node) in source.arena.iter().enumerate() {
-            if let ExprKind::Load(symbol) = node.kind {
-                if let Some(&(input, plan)) = formals.get(&symbol) {
-                    if equivalent_type(input, &node.ty) {
-                        proved.insert(ExprId(index), plan);
-                    }
-                }
-            }
-        }
-        true
     }
 
     pub(super) fn value_edge(&self, origin: ExprId) -> Option<ExprId> {
@@ -330,6 +391,24 @@ impl<'a> PlanCalls<'a> {
         self.run_uses.get(&(call, actual)) == Some(&reference)
     }
 
+    pub(super) fn owns_table_path(
+        &self,
+        origin: ExprId,
+        tables: &HashMap<ExprId, TableValueKind>,
+    ) -> bool {
+        self.table_paths
+            .get(&origin)
+            .is_some_and(|&(terminal, kind)| tables.get(&terminal) == Some(&kind))
+    }
+
+    pub(super) fn table_paths(
+        &self,
+    ) -> impl Iterator<Item = (ExprId, ExprId, TableValueKind)> + '_ {
+        self.table_paths
+            .iter()
+            .map(|(&origin, &(terminal, kind))| (origin, terminal, kind))
+    }
+
     pub(super) fn table_returns(&self) -> impl Iterator<Item = (ExprId, ExprId)> + '_ {
         self.table_returns.iter().map(|(&call, &body)| (call, body))
     }
@@ -343,6 +422,51 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/consummatio/symbolic-query-named-flow.flx"
     ));
+
+    #[test]
+    fn named_run_re_source_rechecks_the_materialized_anchor() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+<< query
+make(unit:()):#.{id:z,hole:?~a} := #[.{id := 1z, hole := ?0}]
+relay(run:query[.{id:z,hole:?~a}] -> #.{id:z,hole:?~a}, plan:query[.{id:z,hole:?~a}]):#.{id:z,hole:?~a} :=
+    input := plan
+    execute := run
+    result := @ execute input
+    result
+!^ =>
+    original := query.from (make ())
+    rows := relay &query.run original
+    renewed := @ &query.from rows
+    ! print (df.schema (query.run renewed))
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified named re-source");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let (slot, reference) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(slot, site)| match site.empty_query_application? {
+                EmptyQueryApplication::Source {
+                    reference,
+                    anchor: QueryPlanAnchor::MaterializedTable(TableValueKind::AbsentOptionals),
+                } => Some((slot, reference)),
+                _ => None,
+            })
+            .unwrap();
+        for anchor in [
+            QueryPlanAnchor::Table(TableValueKind::AbsentOptionals),
+            QueryPlanAnchor::MaterializedTable(TableValueKind::Empty),
+        ] {
+            image.sites[slot].empty_query_application =
+                Some(EmptyQueryApplication::Source { reference, anchor });
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
+    }
 
     #[test]
     fn named_run_return_rechecks_the_exact_terminal_and_table_class() {

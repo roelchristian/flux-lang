@@ -283,7 +283,7 @@ impl EmptyQueries {
     ) -> Self {
         let ir = ExecutionIr::from_prepared(source);
         let mut result = Self::default();
-        let mut re_sources = HashMap::new();
+        let mut possible_re_sources = Vec::new();
         for index in 0..source.arena.len() {
             let origin = ExprId(index);
             let Some(site) = re_source::SourceSite::at(ir, bindings, origin) else {
@@ -294,8 +294,8 @@ impl EmptyQueries {
                 let plan = re_source::table_plan(origin, anchor).expect("table source anchor");
                 result.values.insert(origin, plan);
                 result.record_source(origin, site, anchor);
-            } else if let Some(supplier) = site.supplier(ir, bindings) {
-                re_sources.insert(origin, (site, supplier));
+            } else {
+                possible_re_sources.push((origin, site));
             }
         }
         let retained_suffixes: HashMap<_, _> = source
@@ -310,7 +310,12 @@ impl EmptyQueries {
             })
             .filter_map(|(index, _)| {
                 let origin = ExprId(index);
-                let suffix = retained_suffix::RetainedSuffix::admit(source, bindings, origin)?;
+                let suffix = retained_suffix::RetainedSuffix::admit(
+                    source,
+                    bindings,
+                    &scopes.parents,
+                    origin,
+                )?;
                 Some((origin, suffix))
             })
             .collect();
@@ -404,32 +409,36 @@ impl EmptyQueries {
             }
         }
         let mut calls = call_flow::PlanCalls::derive(source, bindings, scopes, definitions);
+        let re_sources = possible_re_sources
+            .into_iter()
+            .filter_map(|(origin, site)| {
+                Some((origin, (site, site.supplier(ir, bindings, &calls)?)))
+            })
+            .collect();
         let mut live_mappers = HashMap::new();
         let mut joins = HashMap::new();
-        let mut trace_plans = |calls: &call_flow::PlanCalls<'_>, values: &mut HashMap<_, _>| {
+        let formals = {
             let mut trace = PlanTrace {
                 source,
-                values,
+                bindings,
+                calls: &calls,
+                values: &mut result.values,
                 stages: &stages,
                 re_sources: &re_sources,
                 live_mappers: &mut live_mappers,
                 joins: &mut joins,
                 traced: HashSet::new(),
+                traced_formals: HashSet::new(),
+                formals: HashMap::new(),
             };
             for (index, node) in source.arena.iter().enumerate() {
                 if fixed_query_in(source, &node.ty) {
-                    trace.visit(ExprId(index), |id| {
-                        calls
-                            .value_edge(id)
-                            .or_else(|| alias_input(source, bindings, id))
-                    });
+                    trace.visit(ExprId(index));
                 }
             }
+            trace.formals
         };
-        trace_plans(&calls, &mut result.values);
-        if calls.admit_formals(source, bindings, &mut result.values) {
-            trace_plans(&calls, &mut result.values);
-        }
+        calls.record_formals(formals);
         for (&origin, &(site, _)) in &re_sources {
             if let Some(plan) = result.values.get(&origin) {
                 result.record_source(origin, site, plan.anchor);
@@ -450,6 +459,18 @@ impl EmptyQueries {
             }
         }
 
+        // A factory with a certified query consumer changes the return guard
+        // for all its calls. Find those owners before considering their closed
+        // consumers, regardless of the authored order of the two calls.
+        result.sort_factories = retained_suffixes
+            .iter()
+            .filter_map(|(origin, suffix)| {
+                let factory = suffix.factory?;
+                (stages.contains_key(origin) && result.values.contains_key(origin))
+                    .then_some(factory.body)
+            })
+            .collect();
+
         let mut tuple_inputs = HashSet::new();
         let mut guarded_bundles = HashSet::new();
         let mut bundle_loads = HashSet::new();
@@ -463,8 +484,11 @@ impl EmptyQueries {
             }
             let retained = retained_suffixes.get(&origin).filter(|suffix| {
                 stages.contains_key(&origin)
-                    && (!suffix.symbolic && suffix.factory.is_none()
-                        || result.values.contains_key(&origin))
+                    && (result.values.contains_key(&origin)
+                        || !suffix.symbolic
+                            && suffix.factory.is_none_or(|factory| {
+                                result.sort_factories.contains(&factory.body)
+                            }))
             });
             if let Some(suffix) = retained {
                 result.retained_suffix_references.insert(suffix.reference);
@@ -472,7 +496,6 @@ impl EmptyQueries {
                     result
                         .sort_factory_calls
                         .insert(factory.call, suffix.reference);
-                    result.sort_factories.insert(factory.body);
                 }
                 if suffix.operation != CoreOp::QueryFilter
                     || !scopes.native_template(suffix.reference)
@@ -735,6 +758,11 @@ impl EmptyQueries {
                 }
             }
         }
+        for (origin, terminal, kind) in calls.table_paths() {
+            if result.tables.get(&terminal) == Some(&kind) {
+                result.tables.insert(origin, kind);
+            }
+        }
         for (call, body) in calls.table_returns() {
             if let Some(&kind) = result.tables.get(&body) {
                 result
@@ -856,6 +884,7 @@ impl EmptyQueries {
         }
         for (&origin, &kind) in &result.tables {
             if !stored.contains(&origin)
+                && !calls.owns_table_path(origin, &result.tables)
                 && scopes.parents[origin.0].is_some_and(|parent| {
                     let parent = ExprId(parent);
                     let re_sourced = re_sources.get(&parent).is_some_and(|(site, _)| {
@@ -1175,20 +1204,28 @@ fn fixed_query(ty: &Type) -> bool {
     })
 }
 
-struct PlanTrace<'a> {
-    source: &'a HirProgram,
+struct PlanTrace<'a, 'program> {
+    source: &'program HirProgram,
+    bindings: &'a captura::CapturaBindings,
+    calls: &'a call_flow::PlanCalls<'program>,
     values: &'a mut HashMap<ExprId, EmptyQueryPlan>,
     stages: &'a HashMap<ExprId, QueryStage>,
-    re_sources: &'a HashMap<ExprId, (re_source::SourceSite, ExprId)>,
+    re_sources: &'a HashMap<ExprId, (re_source::SourceSite, re_source::SourceSupplier)>,
     live_mappers: &'a mut HashMap<(CoreOp, ExprId), bool>,
     joins: &'a mut HashMap<ExprId, EmptyQueryJoin>,
     traced: HashSet<ExprId>,
+    traced_formals: HashSet<SymbolId>,
+    formals: HashMap<SymbolId, call_flow::FormalProof>,
 }
 
-impl PlanTrace<'_> {
-    fn visit(&mut self, origin: ExprId, value_edge: impl Fn(ExprId) -> Option<ExprId>) {
+impl PlanTrace<'_, '_> {
+    fn visit(&mut self, origin: ExprId) {
         enum Visit {
             Inspect(ExprId),
+            InspectFormal(SymbolId),
+            ComposeFormal(SymbolId),
+            FormalLoad(ExprId, SymbolId),
+            NamedRunSource(ExprId, SymbolId),
             Compose { origin: ExprId, input: ExprId },
         }
 
@@ -1199,11 +1236,30 @@ impl PlanTrace<'_> {
                     if self.values.contains_key(&origin) || !self.traced.insert(origin) {
                         continue;
                     }
+                    if let Some(owner) = self.calls.formal_load(self.source, origin) {
+                        path.extend([
+                            Visit::FormalLoad(origin, owner),
+                            Visit::InspectFormal(owner),
+                        ]);
+                        continue;
+                    }
+                    let supplier = self.re_sources.get(&origin).map(|&(_, supplier)| supplier);
+                    if let Some(re_source::SourceSupplier::NamedRun(owner)) = supplier {
+                        path.extend([
+                            Visit::NamedRunSource(origin, owner),
+                            Visit::InspectFormal(owner),
+                        ]);
+                        continue;
+                    }
                     let stage = self.stages.get(&origin);
                     let Some(input) = stage
                         .map(|stage| stage.input)
-                        .or_else(|| self.re_sources.get(&origin).map(|&(_, supplier)| supplier))
-                        .or_else(|| value_edge(origin))
+                        .or(match supplier {
+                            Some(re_source::SourceSupplier::Terminal(terminal)) => Some(terminal),
+                            _ => None,
+                        })
+                        .or_else(|| self.calls.value_edge(origin))
+                        .or_else(|| alias_input(self.source, self.bindings, origin))
                     else {
                         continue;
                     };
@@ -1212,8 +1268,57 @@ impl PlanTrace<'_> {
                         path.push(Visit::Inspect(join.right));
                     }
                     path.push(Visit::Inspect(input));
+                    if let Some(owner) = self.calls.call_owner(origin) {
+                        path.push(Visit::InspectFormal(owner));
+                    }
+                }
+                Visit::InspectFormal(owner) => {
+                    if self.traced_formals.insert(owner) {
+                        // A formal is a conjunctive dependency on every direct caller.
+                        // A cycle cannot create a Plan fact at either side of the edge.
+                        path.push(Visit::ComposeFormal(owner));
+                        path.extend(
+                            self.calls
+                                .formal_arguments(owner)
+                                .iter()
+                                .copied()
+                                .map(Visit::Inspect),
+                        );
+                    }
+                }
+                Visit::ComposeFormal(owner) => {
+                    if let Some(proof) =
+                        self.calls
+                            .prove_formal(self.source, self.bindings, owner, self.values)
+                    {
+                        self.formals.insert(owner, proof);
+                    }
+                }
+                Visit::FormalLoad(origin, owner) => {
+                    if let Some(proof) = self.formals.get(&owner) {
+                        self.values.insert(origin, proof.plan);
+                    }
+                }
+                Visit::NamedRunSource(origin, owner) => {
+                    if let Some(plan) = self
+                        .formals
+                        .get(&owner)
+                        .and_then(call_flow::FormalProof::materialized_kind)
+                        .and_then(|kind| {
+                            re_source::table_plan(origin, QueryPlanAnchor::MaterializedTable(kind))
+                        })
+                    {
+                        self.values.insert(origin, plan);
+                    }
                 }
                 Visit::Compose { origin, input } => {
+                    if self
+                        .calls
+                        .call_owner(origin)
+                        .is_some_and(|owner| !self.formals.contains_key(&owner))
+                    {
+                        continue;
+                    }
                     let plan = if self.re_sources.contains_key(&origin) {
                         self.values
                             .get(&input)

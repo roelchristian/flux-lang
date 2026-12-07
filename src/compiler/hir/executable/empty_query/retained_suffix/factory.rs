@@ -10,8 +10,9 @@ pub(in crate::compiler::hir::executable::empty_query) struct SortFactory {
 pub(super) fn admit(
     source: &HirProgram,
     bindings: &captura::CapturaBindings,
+    parents: &[Option<usize>],
     origin: ExprId,
-) -> Option<SortFactory> {
+) -> Option<(SortFactory, Vec<ExprId>)> {
     let node = source.node(origin);
     let ExprKind::Call(Target::Symbol(symbol), args) = &node.kind else {
         return None;
@@ -19,16 +20,7 @@ pub(super) fn admit(
     let body = bindings.callable_body(*symbol)?;
     let descriptor = source.callable_descriptor(body)?;
     let returned = source.node(body);
-    let ExprKind::Call(Target::Builtin(CoreOp::Apply), operands) = &returned.kind else {
-        return None;
-    };
-    let [reference, _] = operands.as_slice() else {
-        return None;
-    };
-    (matches!(
-        source.node(*reference).kind,
-        ExprKind::Reference(Target::Builtin(CoreOp::QuerySort))
-    ) && !descriptor.formals.is_empty()
+    (!descriptor.formals.is_empty()
         && descriptor.formals.len() == args.len()
         && descriptor.shape_contract.is_none()
         && matches!(returned.ty, Type::Fun(..))
@@ -41,7 +33,58 @@ pub(super) fn admit(
             args,
             |_, operand| source.node(operand).ty.frame_free(),
         ))
-    .then_some(SortFactory { call: origin, body })
+    .then_some(())?;
+    let path = returned_prefix(source, bindings, parents, body)?;
+    Some((SortFactory { call: origin, body }, path))
+}
+
+fn returned_prefix(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    parents: &[Option<usize>],
+    mut origin: ExprId,
+) -> Option<Vec<ExprId>> {
+    let mut path = Vec::new();
+    for _ in 0..32 {
+        let node = source.node(origin);
+        if node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || node.table_schema != source.instance_schema(&node.ty)
+        {
+            return None;
+        }
+        path.push(origin);
+        let next = match &node.kind {
+            ExprKind::Block {
+                tail: Some(tail),
+                suspended: false,
+                ..
+            } => *tail,
+            ExprKind::Load(symbol) => {
+                let value = bindings.immutable_value(*symbol)?;
+                let owner = parents.get(value.0).copied().flatten()?;
+                // The binding must be declared in a Block on this return path.
+                path.iter().any(|id| id.0 == owner).then_some(value)?
+            }
+            ExprKind::Call(Target::Builtin(CoreOp::Apply), operands) => {
+                let [reference, _] = operands.as_slice() else {
+                    return None;
+                };
+                return matches!(
+                    source.node(*reference).kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::QuerySort))
+                )
+                .then_some(path);
+            }
+            _ => return None,
+        };
+        let value = source.node(next);
+        if !equivalent_type(&node.ty, &value.ty) || node.table_schema != value.table_schema {
+            return None;
+        }
+        origin = next;
+    }
+    None
 }
 
 pub(super) fn checked_key(source: &HirProgram, authored: &Type, input: &Type) -> Option<Type> {
@@ -49,9 +92,9 @@ pub(super) fn checked_key(source: &HirProgram, authored: &Type, input: &Type) ->
         return None;
     };
     let input = input.query_row()?;
-    (input.find_map(Type::variable_id).is_some()
-        && signature_instance_in(Some(source), row, input)
-        && signature_instance_in(Some(source), input, row))
+    (signature_instance_in(Some(source), row, input)
+        && (input.find_map(Type::variable_id).is_none()
+            || signature_instance_in(Some(source), input, row)))
     .then(|| Type::Fun(Box::new(input.clone()), key.clone()))
 }
 
@@ -65,7 +108,9 @@ mod tests {
 << query
 make(unit:()):#.{id:z,hole:?~a} := #[.{id := 1z, hole := ?0}]
 key(row:.{id:z,hole:?~a}):z := .id row
-first(unit:()):b -> query[.{id:z,hole:?~a}] -> query[.{id:z,hole:?~a}] := @ &query.sort &key
+first(unit:()):b -> query[.{id:z,hole:?~a}] -> query[.{id:z,hole:?~a}] :=
+    kept := @ &query.sort &key
+    kept
 second(unit:()):b -> query[.{id:z,hole:?~a}] -> query[.{id:z,hole:?~a}] := @ &query.sort &key
 !^ =>
     plan := query.from (make ())

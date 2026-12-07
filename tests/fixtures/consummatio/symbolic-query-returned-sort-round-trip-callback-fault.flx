@@ -1,0 +1,32 @@
+<< df
+<< query
+produce(unit:()):#.{tag:s,hole:?~a,id:z,active:b} :=
+    #[.{hole := ?0, id := 3z, tag := "last", active := 1b}
+      .{tag := "first", hole := ?0, id := 1z, active := 0b}
+      .{id := 2z, tag := "second", active := 1b, hole := ?0}]
+order(row:.{id:z,hole:?~a,tag:s,active:b}):z := // 1z (- (.id row) 3z)
+prepare(unit:()):b -> query[.{id:z,hole:?~a,tag:s,active:b}] -> query[.{id:z,hole:?~a,tag:s,active:b}] :=
+    key := &order
+    prefix := @ &query.sort key
+    alias := prefix
+    alias
+forward(execute:query[.{id:z,hole:?~a,tag:s,active:b}] -> #.{id:z,hole:?~a,tag:s,active:b}, input:query[.{id:z,hole:?~a,tag:s,active:b}]):#.{id:z,hole:?~a,tag:s,active:b} :=
+    plan := input
+    run := execute
+    published := @ run plan
+    alias := published
+    alias
+receive(execute:query[.{id:z,hole:?~a,tag:s,active:b}] -> #.{id:z,hole:?~a,tag:s,active:b}, plan:query[.{id:z,hole:?~a,tag:s,active:b}]):#.{id:z,hole:?~a,tag:s,active:b} := @ execute plan
+!^ =>
+    ! print "before"
+    raw := query.from (produce ())
+    live := @@ &query.filter (&.active, raw)
+    ordered := @@ (prepare ()) (1b, live)
+    ! print "planned"
+    rows := forward &query.run ordered
+    rebuilt := query.from rows
+    recovered := receive &query.run rebuilt
+    source := @ &query.from recovered
+    final := query.run source
+    ! print (df.schema final, .id final, .tag final, # final)
+    ! print "after"

@@ -1,0 +1,13 @@
+<< df
+<< query
+make(unit:()):#.{tag:s,hole:?~a,id:z} :=
+    #[.{hole := ?0, id := 3z, tag := "latest"}]
+relay(run:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s}, plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} :=
+    execute := \ supplied -> @ run supplied
+    table := @ execute plan
+    table
+!^ =>
+    ! print "before"
+    raw := query.from (make ())
+    out := query.run (query.from (relay &query.run raw))
+    ! print (df.schema out)

@@ -1,0 +1,26 @@
+<< df
+<< query
+make(unit:()):#.{id:z,hole:?~a} :=
+    #[.{id := 3z, hole := ?0} .{hole := ?0, id := 1z} .{id := 2z, hole := ?0}]
+key(row:.{id:z,hole:?~a}):z := .id row
+prepare(unit:()):b -> query[.{id:z,hole:?~a}] -> query[.{id:z,hole:?~a}] :=
+    @ &query.sort &key
+concrete:#.{id:z,hole:?n} := make ()
+text:#.{hole:?s,id:z} := #[.{hole := ?1 "two", id := 2z} .{id := 1z, hole := ?0}]
+!^ =>
+    ! print "before"
+    source := query.from concrete
+    ordinary := @@ (prepare ()) (0b, source)
+    numbers := query.run ordinary
+    ! print (df.schema numbers, .id numbers)
+    plan := query.from (make ())
+    prefix := prepare ()
+    alias := prefix
+    descending := @@ alias (1b, plan)
+    ascending := @ (@ prefix 0b) plan
+    ! print (.id (query.run descending), .id (query.run ascending))
+    text_source := query.from text
+    text_sorted := @ (@ (prepare ()) 0b) text_source
+    words := query.run text_sorted
+    ! print (df.schema words, .id words, .hole words)
+    ! print "after"

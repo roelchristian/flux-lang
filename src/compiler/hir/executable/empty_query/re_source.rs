@@ -2,6 +2,12 @@
 use super::*;
 
 #[derive(Clone, Copy)]
+pub(super) enum SourceSupplier {
+    Terminal(ExprId),
+    NamedRun(SymbolId),
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct SourceSite {
     pub(super) operand: ExprId,
     pub(super) reference: Option<ExprId>,
@@ -39,11 +45,16 @@ impl SourceSite {
         self,
         ir: ExecutionIr<'_>,
         bindings: &captura::CapturaBindings,
-    ) -> Option<ExprId> {
+        calls: &call_flow::PlanCalls<'_>,
+    ) -> Option<SourceSupplier> {
         let source = ir.program();
         reaches(source, bindings, self.operand, |value| {
             if let Some(site) = TerminalSite::at(ir, bindings, value) {
-                return (site.operation == CoreOp::QueryMaterialize).then_some(site.operand);
+                return (site.operation == CoreOp::QueryMaterialize)
+                    .then_some(SourceSupplier::Terminal(site.operand));
+            }
+            if let Some(owner) = calls.named_table_supplier(value) {
+                return Some(SourceSupplier::NamedRun(owner));
             }
             let node = source.node(value);
             let ExprKind::Call(Target::Projection(field), args) = &node.kind else {
@@ -60,7 +71,8 @@ impl SourceSite {
             }
             reaches(source, bindings, *profile, |value| {
                 let site = TerminalSite::at(ir, bindings, value)?;
-                (site.operation == CoreOp::QueryProfile).then_some(site.operand)
+                (site.operation == CoreOp::QueryProfile)
+                    .then_some(SourceSupplier::Terminal(site.operand))
             })
         })
     }

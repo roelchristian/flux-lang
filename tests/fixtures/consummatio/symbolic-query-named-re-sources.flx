@@ -1,0 +1,28 @@
+<< df
+<< query
+make(unit:()):#.{tag:s,hole:?~a,id:z} :=
+    #[.{hole := ?0, id := 3z, tag := "latest"}
+      .{tag := "first", hole := ?0, id := 1z}]
+relay(run:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s}, plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} :=
+    source := plan
+    execute := run
+    table := @ execute source
+    saved := table
+    saved
+known(plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} :=
+    source := plan
+    query.run source
+none(row:.{id:z,hole:?~a,tag:s}):b := 0b
+first := query.from (make ())
+original := relay &query.run first
+next := @ &query.from original
+!^ =>
+    ! print "before"
+    ! print (df.schema original, .id original)
+    live := query.run (query.limit 1n next)
+    ! print (df.schema live, .id live)
+    empty := known (query.filter &none next)
+    held := empty
+    renewed := @ &query.run (query.from held)
+    ! print (df.schema renewed, # renewed)
+    ! print "after"
