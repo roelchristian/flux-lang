@@ -1,0 +1,28 @@
+<< df
+<< query
+reading ::
+    key : z
+    note : s
+live(unit: ()):#.{ id: z, hole: ?~t, tag: s } :=
+    #[.{ tag := "two", hole := ?0, id := 2z } .{ id := 1z, tag := "one", hole := ?0 }]
+empty(unit: ()):#.{ id: z, hole: ?~t, tag: s } := #[]
+project(row: .{ id: z, hole: ?~t, tag: s }): reading :=
+    reading { note := .tag row, key := .id row }
+bad_key(row: reading): z := // 1z (- (.key row) 2z)
+bad_window(rows:#reading): [z] :=
+    discarded := // 1z (: z (# rows))
+    []
+bad_reshape(rows:#reading):#reading :=
+    discarded := // 1z (: z (# rows))
+    rows
+!^ =>
+    ! print "before"
+    source := query.from (live ())
+    inspect := &query.explain
+    retained := inspect
+    ! print (df.explain source, @ retained source)
+    sorted := query.sort &bad_key 1b (query.select &project source)
+    ! print (@ retained sorted)
+    blank := query.select &project (query.from (empty ()))
+    ! print (query.explain (query.window &bad_window blank), @ inspect (query.reshape &bad_reshape blank))
+    ! print "after"

@@ -9,9 +9,9 @@ use crate::core::operation::{ContextForm, ContextMethod};
 use crate::hir::{
     executable::{
         equivalent_type, method_signature, AxisReductionSite, CollectionReference,
-        EmptyQueryApplication, EmptyQueryMapper, EmptyQueryMapperApplication, EmptyTableObserver,
-        NativeCallableContract, NativePrefixSite, NominalStructureSite, QueryPlanAnchor, QuerySite,
-        TableValueKind,
+        EmptyQueryApplication, EmptyQueryMapper, EmptyQueryMapperApplication,
+        EmptyQuerySuffixApplication, EmptyTableObserver, NativeCallableContract, NativePrefixSite,
+        NominalStructureSite, QueryPlanAnchor, QuerySite, TableValueKind,
     },
     CoreOp, ExprNode,
 };
@@ -474,6 +474,120 @@ fn check_empty_query_limit(
         }
         _ => Err(invalid()),
     }
+}
+
+pub(super) fn checked_query_suffix_application(
+    program: &HirProgram,
+    proof: EmptyQuerySuffixApplication,
+    callable: &V,
+    signature: &Type,
+    (arguments, inputs): (&[V], &[Type]),
+    result: &Type,
+) -> bool {
+    use crate::hir::executable::signature_instance_in;
+
+    let operation = proof.operation;
+    if !matches!(
+        operation,
+        CoreOp::QueryDistinct
+            | CoreOp::QuerySort
+            | CoreOp::QuerySortAsc
+            | CoreOp::QuerySortDesc
+            | CoreOp::QueryWindow
+            | CoreOp::QueryReshape
+    ) {
+        return false;
+    }
+    let Some(spec) = crate::builtins::for_operation(operation) else {
+        return false;
+    };
+    let (bound, width) = (usize::from(proof.bound), usize::from(proof.width));
+    if width == 0
+        || bound + width > spec.arity
+        || proof.saturated() != (bound + width == spec.arity)
+        || arguments.len() != width
+        || inputs.len() != width
+    {
+        return false;
+    }
+
+    let Some(reference) = native_template_source(program, proof.reference, operation) else {
+        return false;
+    };
+    let V::Fun(fun) = callable else {
+        return false;
+    };
+    let Function::Core(live_operation, declared, schema) = &fun.code else {
+        return false;
+    };
+    let (retained, retained_types) = match fun.bound.as_deref() {
+        None if bound == 0 => (&[][..], &[][..]),
+        Some(retained)
+            if bound != 0 && retained.values.len() == bound && retained.types.len() == bound =>
+        {
+            (retained.values.as_slice(), retained.types.as_slice())
+        }
+        _ => return false,
+    };
+    let fits =
+        |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    let same = |first: &Type, second: &Type| {
+        equivalent_type(first, second) || fits(first, second) && fits(second, first)
+    };
+    let admits = |signature: &Type, layout: Option<&crate::hir::TableSchema>| {
+        NativeCallableContract::admit_reference(Some(program), operation, signature, layout, true)
+            == Some(NativeCallableContract::DeferredConstructor)
+    };
+    let whole;
+    let checked = if retained_types.is_empty() {
+        signature
+    } else {
+        whole = signature_with_prefix(retained_types, signature);
+        &whole
+    };
+    if *live_operation != operation
+        || !matches!(fun.origin, CallableOrigin::None)
+        || reference.table_schema != program.instance_schema(&reference.ty)
+        || *schema != program.instance_schema(declared)
+        || !admits(&reference.ty, reference.table_schema.as_deref())
+        || !admits(checked, None)
+        || !fits(&reference.ty, declared)
+        || !fits(declared, checked)
+        || !fun
+            .instance
+            .as_ref()
+            .map_or(bound == 0, |live| same(live, signature))
+    {
+        return false;
+    }
+
+    let mut residual = signature;
+    for actual in inputs {
+        let Type::Fun(expected, remaining) = residual else {
+            return false;
+        };
+        if !equivalent_type(expected, actual) {
+            return false;
+        }
+        residual = remaining;
+    }
+    equivalent_type(residual, result)
+        && retained
+            .iter()
+            .zip(retained_types)
+            .chain(arguments.iter().zip(inputs))
+            .enumerate()
+            .all(|(index, (value, ty))| {
+                if index + 1 == spec.arity {
+                    matches!((value, ty.query_row()), (V::Query(plan), Some(row))
+                        if same(row, plan.row_type()))
+                } else if index == 0 {
+                    matches!((value, ty), (V::Fun(_), Type::Fun(..)))
+                } else {
+                    operation == CoreOp::QuerySort
+                        && matches!((value, ty), (V::Bool(_), Type::Prim(Prim::B)))
+                }
+            })
 }
 
 fn matches_empty_query_mapper(
@@ -1489,10 +1603,11 @@ impl Machine<'_> {
         let call_site = &self.image.code.sites[site.0 as usize];
         let observer = call_site.empty_table_observer;
         let query_application = call_site.empty_query_application;
-        let mapper_prefix = matches!(
-            query_application,
-            Some(EmptyQueryApplication::MapperPrefix(_))
-        );
+        let checked_prefix = match query_application {
+            Some(EmptyQueryApplication::MapperPrefix(_)) => true,
+            Some(EmptyQueryApplication::Suffix(proof)) => !proof.saturated(),
+            _ => false,
+        };
         if let Some(application) = query_application {
             if !equivalent_type(
                 input,
@@ -1565,6 +1680,41 @@ impl Machine<'_> {
                     let step =
                         self.prepare_symbolic_query(eval, operation, plan, row, proof, span)?;
                     return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
+                }
+                EmptyQueryApplication::Explain { .. } => {
+                    use crate::hir::executable::signature_instance_in;
+
+                    check_reference()?;
+                    let (Some(row), Type::Prim(Prim::S), V::Query(plan)) =
+                        (input.query_row(), output.as_ref(), &argument)
+                    else {
+                        return Err(invalid());
+                    };
+                    let actual = plan.row_type();
+                    let matches_row = plan.matches_row(row)
+                        || signature_instance_in(Some(eval.p), row, actual)
+                            && signature_instance_in(Some(eval.p), actual, row);
+                    if !matches_row {
+                        return Err(invalid());
+                    }
+                }
+                EmptyQueryApplication::Suffix(proof) => {
+                    let actual_output = eval.type_at(&eval.p.node(source).ty, self.active.env);
+                    if proof.width != 1
+                        || !checked_query_suffix_application(
+                            eval.p,
+                            proof,
+                            &callable,
+                            &signature,
+                            (
+                                std::slice::from_ref(&argument),
+                                std::slice::from_ref(input.as_ref()),
+                            ),
+                            &actual_output,
+                        )
+                    {
+                        return Err(invariant(span, "invalid verified symbolic query suffix"));
+                    }
                 }
                 EmptyQueryApplication::Limit { reference, prefix } => {
                     if !matches!(&argument, V::Query(_))
@@ -1701,7 +1851,7 @@ impl Machine<'_> {
             | Function::Constructor(..)
             | Function::LinearSolver(_) => {
                 let partial = if checked_native {
-                    mapper_prefix
+                    checked_prefix
                 } else if matches!(fun.code, Function::Core(..)) {
                     checked_native_core_callable(Some(eval.p), &callable, &signature, span)?
                 } else {
@@ -1714,6 +1864,7 @@ impl Machine<'_> {
                         Some(
                             EmptyQueryApplication::MapperPrefix(_)
                                 | EmptyQueryApplication::Mapper(_)
+                                | EmptyQueryApplication::Suffix(_)
                         )
                     ) {
                     // Use the authored argument and result layout.
@@ -1760,7 +1911,10 @@ impl Machine<'_> {
                 let Evaluation::Value(value) = pending else {
                     return Err(invalid());
                 };
-                if mapper_prefix && !matches!(value, V::Fun(_)) {
+                if checked_prefix && !matches!(value, V::Fun(_))
+                    || matches!(query_application, Some(EmptyQueryApplication::Suffix(proof)) if proof.saturated())
+                        && !matches!(value, V::Query(_))
+                {
                     return Err(invalid());
                 }
                 if empty_materializer.is_some()

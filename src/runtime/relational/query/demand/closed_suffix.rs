@@ -13,7 +13,19 @@ pub(super) fn check<'a>(
     summary: Option<EmptyQueryMapper>,
     program: &HirProgram,
 ) -> Option<&'a Child> {
-    let site = checked_closed_query_suffix(ExecutionIr::from_prepared(program), stage.origin)?;
+    let (input, callback, summary_operand) = match stage.source {
+        EmptyQueryCallbackSource::RetainedUnary {
+            input, callback, ..
+        } => (input, callback, None),
+        _ => {
+            let site =
+                checked_closed_query_suffix(ExecutionIr::from_prepared(program), stage.origin)?;
+            if site.operation != operation {
+                return None;
+            }
+            (site.input, site.callback, site.summary)
+        }
+    };
     let origin = program.node(stage.origin);
     let [Some(child), None] = node.kind.children() else {
         return None;
@@ -42,12 +54,11 @@ pub(super) fn check<'a>(
         stage.input_class
     };
     if !live_operation
-        || operation != site.operation
         || symbolic && stage.input_class == QueryTableClass::Closed
         || stage.output_class != output_class
         || origin.span != node.span
         || !same(origin.ty.query_row()?, &node.row)
-        || !same(program.node(site.input).ty.query_row()?, &child.row)
+        || !same(program.node(input).ty.query_row()?, &child.row)
         || !schema_matches_row_in(program, &node.row, node.schema(), same)
         || !schema_matches_row_in(program, &child.row, child.schema(), same)
     {
@@ -61,7 +72,7 @@ pub(super) fn check<'a>(
         use crate::hir_eval::value::Function;
 
         let (Some(key_expr), Some(summary_expr), Some(key_proof)) =
-            (site.callback, site.summary, stage.mapper)
+            (callback, summary_operand, stage.mapper)
         else {
             return None;
         };
@@ -86,12 +97,12 @@ pub(super) fn check<'a>(
         }
         return Some(child);
     }
-    if summary.is_some() || site.summary.is_some() {
+    if summary.is_some() || summary_operand.is_some() {
         return None;
     }
     match (
         checked_unary_in(node, same, symbolic)?,
-        site.callback,
+        callback,
         stage.mapper,
     ) {
         (None, None, None) => Some(child),

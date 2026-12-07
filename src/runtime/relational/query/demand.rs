@@ -340,6 +340,38 @@ fn checked_symbolic_spine<'a>(
                     closed_suffix::check(node, stage, operation, summary, program)?,
                     SymbolicStage::ClosedUnary(stage.input_class),
                 ),
+                EmptyQueryCallbackSource::RetainedUnary {
+                    reference,
+                    preserves_input,
+                    ..
+                } => {
+                    let crate::hir::ExprKind::Reference(crate::hir::Target::Builtin(operation)) =
+                        program.node(reference).kind
+                    else {
+                        return None;
+                    };
+                    if operation == CoreOp::QueryReshape {
+                        (
+                            checked_symbolic_reshape(
+                                node,
+                                stage,
+                                program,
+                                same_row,
+                                preserves_input,
+                            )?,
+                            SymbolicStage::Reshape {
+                                input: stage.input_class,
+                                output: stage.output_class,
+                                preserves_input,
+                            },
+                        )
+                    } else {
+                        (
+                            closed_suffix::check(node, stage, operation, None, program)?,
+                            SymbolicStage::ClosedUnary(stage.input_class),
+                        )
+                    }
+                }
                 _ => (
                     checked_symbolic_mapper(node, stage, program, same_row)?,
                     SymbolicStage::Rows(stage.input_class),
@@ -519,11 +551,6 @@ fn checked_symbolic_reshape<'a>(
     use crate::hir::{executable::signature_instance_in, ExecutionIr};
     use crate::hir_eval::value::Function;
 
-    let ir = ExecutionIr::from_prepared(program);
-    let call = ir.kernel_call(stage.origin)?;
-    let [argument, _] = call.operands() else {
-        return None;
-    };
     let Plan::Reshape(mapper, child) = &node.kind else {
         return None;
     };
@@ -541,19 +568,39 @@ fn checked_symbolic_reshape<'a>(
         return None;
     };
     let origin = program.node(stage.origin);
-    (call.operation() == CoreOp::QueryReshape
-        && call.span() == node.span
-        && call.lift().is_none()
-        && origin.callee_type.is_none()
-        && matches!(&origin.evidence,
-            Some(crate::core::operation::Operation::Builtin(name)) if name == "query.reshape")
-        && same_row(call.result().query_row()?, &node.row)
+    let argument = match stage.source {
+        EmptyQueryCallbackSource::RetainedUnary {
+            input, callback, ..
+        } => {
+            if !same_row(program.node(input).ty.query_row()?, &child.row) {
+                return None;
+            }
+            callback?
+        }
+        _ => {
+            let call = ExecutionIr::from_prepared(program).kernel_call(stage.origin)?;
+            let [argument, _] = call.operands() else {
+                return None;
+            };
+            if call.operation() != CoreOp::QueryReshape
+                || call.lift().is_some()
+                || origin.callee_type.is_some()
+                || !matches!(&origin.evidence,
+                    Some(crate::core::operation::Operation::Builtin(name)) if name == "query.reshape")
+            {
+                return None;
+            }
+            *argument
+        }
+    };
+    (origin.span == node.span
+        && same_row(origin.ty.query_row()?, &node.row)
         && same_row(before, &child.row)
         && same_row(after, &node.row)
         && (!preserves_input || stage.input_class == stage.output_class && same_row(before, after))
         && schema_matches_row(program, &node.row, node.schema())
         && (stage.output_class != QueryTableClass::Closed || closed_row(after))
-        && signature_instance_in(Some(program), &program.node(*argument).ty, &mapper.ty)
+        && signature_instance_in(Some(program), &program.node(argument).ty, &mapper.ty)
         && function.bound.is_none()
         && descriptor.body == body
         && checked_user_predicate(program, function, &mapper.ty))
@@ -596,7 +643,9 @@ fn checked_symbolic_mapper<'a>(
             };
             (operation, *callback)
         }
-        EmptyQueryCallbackSource::Reshape { .. } | EmptyQueryCallbackSource::ClosedUnary { .. } => {
+        EmptyQueryCallbackSource::Reshape { .. }
+        | EmptyQueryCallbackSource::ClosedUnary { .. }
+        | EmptyQueryCallbackSource::RetainedUnary { .. } => {
             return None;
         }
     };

@@ -6,7 +6,10 @@ use super::{
     *,
 };
 use crate::{
-    hir::executable::{equivalent_type, signature_instance_in, EmptyQueryTupleLimit, TuplePlan},
+    hir::executable::{
+        equivalent_type, signature_instance_in, EmptyQueryApplication, EmptyQuerySuffixApplication,
+        EmptyQueryTupleLimit, TuplePlan,
+    },
     hir_eval::{resources, value::CallableOrigin},
 };
 
@@ -135,7 +138,7 @@ impl Machine<'_> {
         args: CallArgs<V>,
         span: Span,
     ) -> R<()> {
-        let (owner, limit) = self
+        let (owner, query_application) = self
             .image
             .code
             .tuple_stage_site(self.active.function, at, plan)
@@ -162,8 +165,16 @@ impl Machine<'_> {
             source: self.image.code.code[at.0 as usize].source,
             span,
         };
-        if let Some(limit) = limit {
-            return self.apply_query_limit_tuple(eval, site, limit, values, callable);
+        if let Some(application) = query_application {
+            return match application {
+                EmptyQueryApplication::TupleLimit(proof) => {
+                    self.apply_query_limit_tuple(eval, site, proof, values, callable)
+                }
+                EmptyQueryApplication::Suffix(proof) => {
+                    self.apply_query_suffix_tuple(eval, site, proof, values, callable)
+                }
+                _ => Err(invariant(span, "invalid verified query tuple application")),
+            };
         }
         if let TuplePlan::StreamFold {
             operation, prefix, ..
@@ -176,6 +187,105 @@ impl Machine<'_> {
             return self.advance_native(eval, owner, NativeFamily::Tuple, step, None, span);
         }
         self.advance_tuple_application(eval, site, Bundle { values, next: 0 }, callable, None)
+    }
+
+    fn apply_query_suffix_tuple(
+        &mut self,
+        eval: &mut Eval<'_>,
+        site: Site,
+        proof: EmptyQuerySuffixApplication,
+        values: resources::SharedValues<V>,
+        mut callable: V,
+    ) -> R<()> {
+        let span = site.span;
+        let invalid = || invariant(span, "invalid verified symbolic query suffix tuple");
+        let source = eval.p.node(site.source);
+        let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &source.kind else {
+            return Err(invalid());
+        };
+        let [callee, bundle] = operands.as_slice() else {
+            return Err(invalid());
+        };
+        let tuple = eval.p.node(*bundle);
+        let literal = eval.p.node(proof.bundle.ok_or_else(invalid)?);
+        let (ExprKind::Tuple(items), Type::Tuple(authored_types)) = (&literal.kind, &literal.ty)
+        else {
+            return Err(invalid());
+        };
+        let env = self.active.env;
+        let Type::Tuple(types) = eval.type_at(&tuple.ty, env) else {
+            return Err(invalid());
+        };
+        let signature = eval.type_at(&eval.p.node(*callee).ty, env);
+        let output = eval.type_at(&source.ty, env);
+        let width = values.len();
+        if items.len() != width
+            || !crate::hir::executable::bundle_instance(eval.p, &literal.ty, &tuple.ty)
+            || !super::captura::checked_query_suffix_application(
+                eval.p,
+                proof,
+                &callable,
+                &signature,
+                (&values, &types),
+                &output,
+            )
+        {
+            return Err(invalid());
+        }
+
+        let mut mark = self.scopes.last().ok_or_else(invalid)?.mark;
+        let mut residual = &signature;
+        for (index, (value, actual)) in values.iter().zip(types).enumerate() {
+            let Type::Fun(_, remaining) = residual else {
+                return Err(invalid());
+            };
+            let last = index + 1 == width;
+            let value =
+                if proof.bundle != Some(*bundle)
+                    && index == 0
+                    && proof.bound == 0
+                    && matches!(actual, Type::Fun(..))
+                    && !equivalent_type(&eval.type_at(&authored_types[index], env), &actual)
+                {
+                    let V::Fun(fun) = value else {
+                        return Err(invalid());
+                    };
+                    if fun.instance.as_ref().is_some_and(|earlier| {
+                        !signature_instance_in(Some(eval.p), earlier, &actual)
+                    }) {
+                        return Err(invalid());
+                    }
+                    Eval::specialize_result(value.clone(), actual.clone())
+                } else {
+                    value.clone()
+                };
+            eval.record(Event::VmIndirectCall);
+            let args = if last {
+                CallArgs::unary(value)
+            } else {
+                eval.record(Event::UnaryValueBuffer);
+                CallArgs::Owned(vec![value])
+            };
+            let result = if last { &output } else { remaining };
+            let next = eval.prepare_apply(
+                callable,
+                args,
+                Some(CallArgs::unary(actual)),
+                Some(result.clone()),
+                span,
+                last.then_some(&mut mark),
+            )?;
+            callable = match (last && proof.saturated(), next) {
+                (false, Evaluation::Value(value @ V::Fun(_))) => {
+                    eval.record(Event::VmPartialCall);
+                    value
+                }
+                (true, Evaluation::Value(value @ V::Query(_))) => value,
+                _ => return Err(invalid()),
+            };
+            residual = remaining;
+        }
+        self.put(site.owner.dest, callable, span)
     }
 
     fn apply_query_limit_tuple(

@@ -1,0 +1,5 @@
+before
+Window <- Reshape <- Distinct <- Sort asc <- Source
+(3, 37, [(1, .{id:z; hole:?~t33; tag:s;}) (2, z)])
+([(1, .{id:z; hole:?~t33; tag:s;}) (2, z)], 0)
+after

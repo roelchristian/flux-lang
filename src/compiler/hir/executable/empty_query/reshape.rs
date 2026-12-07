@@ -27,6 +27,17 @@ pub(super) fn stage(
     closed: &mut Option<Vec<bool>>,
 ) -> Option<QueryStage> {
     let (callback, input) = signature(ir, origin)?;
+    stage_for_operands(ir, bindings, scopes, closed, callback, input)
+}
+
+pub(super) fn stage_for_operands(
+    ir: ExecutionIr<'_>,
+    bindings: &captura::CapturaBindings,
+    scopes: &evidence_scope::EvidenceScopes,
+    closed: &mut Option<Vec<bool>>,
+    callback: ExprId,
+    input: ExprId,
+) -> Option<QueryStage> {
     let source = ir.program();
     let (reference, EmptyQueryMapper::User(body)) = checked_mapper(source, bindings, callback)?
     else {

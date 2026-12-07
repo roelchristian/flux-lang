@@ -636,6 +636,26 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-live-aggregate.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/first-class-query-closed-stages.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-query-closed-stages.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/first-class-query-symbolic-stages.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-query-symbolic-stages.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/first-class-query-stored-bundles.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-query-stored-bundles.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-query-explain-cold.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-explain-cold.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.flx"),
                 0,
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.stdout"),
@@ -1659,6 +1679,18 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "VM backend cannot own",
     );
     assert_vm_only_fault(
+        "vm-only-first-class-query-symbolic-key-fault",
+        include_str!("../fixtures/consummatio/first-class-query-symbolic-key-fault.flx"),
+        b"before\nSort asc <- Source\ndemand\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-unowned-first-class-query-bundle-escape",
+        include_str!("../fixtures/consummatio/unowned-first-class-query-bundle-escape.flx"),
+        b"",
+        "VM backend cannot own",
+    );
+    assert_vm_only_fault(
         "vm-only-symbolic-query-nominal-key-fault",
         include_str!("../fixtures/consummatio/symbolic-query-nominal-key-fault.flx"),
         b"before\n",
@@ -1858,6 +1890,42 @@ pending := read ()
                 assert_eq!(metrics.vm_host_leaf_returned, forces);
                 assert_eq!(metrics.vm_native_host_constructor_calls, constructors);
             }
+        }
+    }
+}
+
+#[test]
+fn vm_only_qualification_explain_keeps_query_demand_cold() {
+    let source = include_str!("../fixtures/consummatio/symbolic-query-explain-cold.flx");
+    let expected = include_str!("../fixtures/consummatio/symbolic-query-explain-cold.stdout");
+    let syntax = flux_lang::parser::parse(source).unwrap();
+    let prepared =
+        flux_lang::semantic::prepare(&syntax, flux_lang::semantic::Mode::Script).unwrap();
+    for optimize in [false, true] {
+        for backend in [ExecutionBackend::Default, ExecutionBackend::Vm] {
+            let mut stdout = Vec::new();
+            let (result, metrics, _) = backend
+                .during(|| {
+                    prepared.run_with_host_execution_metrics(
+                        &mut flux_lang::FsInput,
+                        &mut std::io::empty(),
+                        &[],
+                        &mut stdout,
+                        RuntimeOptions {
+                            optimize,
+                            ..RuntimeOptions::default()
+                        },
+                        false,
+                    )
+                })
+                .unwrap();
+            assert_eq!(result.status, 0);
+            assert_eq!(stdout, expected.as_bytes());
+            assert_eq!(metrics.vm_owned_query_materialize, 0);
+            assert_eq!(metrics.vm_query_callback_entries, 0);
+            assert_eq!(metrics.vm_query_publications, 0);
+            assert_eq!(metrics.hir_dispatches, 0);
+            assert_eq!(metrics.hir_fallback_dispatches, 0);
         }
     }
 }
