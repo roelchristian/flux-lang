@@ -549,19 +549,15 @@ materialize(plan:query[.{id:z,hole:?~a}]):#.{id:z,hole:?~a} := @ &query.run plan
     }
 
     #[test]
-    fn direct_query_formals_require_agreeing_suppliers_and_no_callable_escape() {
+    fn ordinary_query_formals_support_multiple_suppliers_and_callable_values() {
         for replacement in [
             "alternate := query.limit 2n (query.filter &keep (query.from (make ())))\n    ! print (work prepared, work alternate)",
             "saved := &work\n    ! print (@ saved prepared, work forwarded)",
         ] {
             let source = SOURCE.replace("! print (work prepared, work forwarded)", replacement);
-            let syntax = crate::parser::parse(&source).unwrap();
-            let prepared =
-                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-            assert!(
-                ExecutableModule::admit_strict_actions(prepared.execution_ir())
-                    .unwrap()
-                    .is_none()
+            super::super::super::generic_tests::compare_instances(
+                &source,
+                b"before\n(15, 15)\n([(tag, s) (id, z) (value, ?~t0)], [3], 1)\nafter\n",
             );
         }
     }

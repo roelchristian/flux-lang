@@ -704,10 +704,10 @@ impl NativeKernelSite {
             return None;
         }
         let valid = match (operation, call.operands(), result) {
-            (CoreOp::Take | CoreOp::Drop, [count, input], Type::Table(_)) => {
+            (CoreOp::Take | CoreOp::Drop, [count, input], Type::Table(_) | Type::Seq(_)) => {
                 window_signature(operation, &[ty(*count), ty(*input)], result)
             }
-            (CoreOp::Slice, [start, count, input], Type::Table(_)) => {
+            (CoreOp::Slice, [start, count, input], Type::Table(_) | Type::Seq(_)) => {
                 window_signature(operation, &[ty(*start), ty(*count), ty(*input)], result)
             }
             (CoreOp::Reverse, [input], _) => {

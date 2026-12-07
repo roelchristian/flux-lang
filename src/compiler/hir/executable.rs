@@ -992,7 +992,7 @@ fn collect_variables(ty: &Type, rows: bool) -> Vec<u32> {
 
 /// Ordinary value variables use the same structural evidence fitter as HIR.
 /// Constructor-head variables and open rows keep their separate witness proofs.
-fn generic_value_template(ty: &Type) -> bool {
+pub(crate) fn generic_value_template(ty: &Type) -> bool {
     if !crate::types::admissible_owned_type(ty)
         || ty
             .find_map(|part| {
@@ -1031,6 +1031,16 @@ fn generic_value_template(ty: &Type) -> bool {
         .collect();
     Type::instantiate_templates(std::slice::from_ref(ty), &variables, &arguments)
         .is_some_and(|closed| vm_whole_type(&closed[0], true))
+}
+
+/// Two checked value types may name an unresolved ordinary parameter
+/// differently. Preserve both the concrete parts and the sharing of parameters.
+pub(crate) fn equivalent_value_template(source: &HirProgram, a: &Type, b: &Type) -> bool {
+    equivalent_type(a, b)
+        || generic_value_template(a)
+            && generic_value_template(b)
+            && signature_instance_in(Some(source), a, b)
+            && signature_instance_in(Some(source), b, a)
 }
 
 /// Prove one checked signature is an instantiation, including repeated
@@ -2381,6 +2391,12 @@ impl ExecutableModule {
             .or_else(|| super::NativeKernelSite::admit(ir, source))
             .or_else(|| complete_scopes?.table_layout_count(ir, source))
             .or_else(|| {
+                complete_scopes?;
+                super::NativeKernelSite::admit_layout_count(ir, source, |operand| {
+                    value_transport_type(&ir.program().node(operand).ty)
+                })
+            })
+            .or_else(|| {
                 (strict
                     || self.complete_callables
                     || self.general_actions() && matches!(owner, Origin::ActionBody { .. }))
@@ -2478,17 +2494,20 @@ impl ExecutableModule {
             .or_else(|| super::NativeKernelSite::admit_lifted_math(ir, source))
             .or_else(|| super::NativeKernelSite::admit_value_transport(ir, source))
             .or_else(|| {
-                if strict || self.complete_callables {
-                    super::NativeKernelSite::admit_residual_value_transport(
-                        ir,
-                        source,
-                        residual_rows,
-                    )
-                } else {
-                    self.generic_calls()
-                        .then(|| super::NativeKernelSite::admit_generic_value_transport(ir, source))
-                        .flatten()
-                }
+                (strict || self.complete_callables)
+                    .then(|| {
+                        super::NativeKernelSite::admit_residual_value_transport(
+                            ir,
+                            source,
+                            residual_rows,
+                        )
+                    })
+                    .flatten()
+            })
+            .or_else(|| {
+                self.generic_calls()
+                    .then(|| super::NativeKernelSite::admit_generic_value_transport(ir, source))
+                    .flatten()
             })
             .or_else(|| {
                 super::NativeKernelSite::admit_host_constructor(ir, source).filter(|site| {

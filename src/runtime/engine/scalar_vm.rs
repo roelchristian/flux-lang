@@ -1561,20 +1561,21 @@ impl<'a> Machine<'a> {
             // A checked producer may return an abstract variable under
             // another name. Both directions preserve its known structure
             // and repeated variables across the return boundary.
-            let same_type = crate::hir::executable::equivalent_type(&expected, &returned)
-                || symbolic
-                    && checked_producer()
-                    && crate::hir::executable::signature_instance_in(
-                        Some(eval.p),
-                        &expected,
-                        &returned,
-                    )
-                    && crate::hir::executable::signature_instance_in(
-                        Some(eval.p),
-                        &returned,
-                        &expected,
-                    );
-            if !same_type || symbolic && !self.image.code.permits_symbolic_return(at, function) {
+            let same_type =
+                crate::hir::executable::equivalent_value_template(eval.p, &expected, &returned)
+                    || symbolic
+                        && checked_producer()
+                        && crate::hir::executable::signature_instance_in(
+                            Some(eval.p),
+                            &expected,
+                            &returned,
+                        )
+                        && crate::hir::executable::signature_instance_in(
+                            Some(eval.p),
+                            &returned,
+                            &expected,
+                        );
+            if !same_type {
                 return Err(invalid());
             }
             Ok(site)
@@ -1616,6 +1617,7 @@ impl<'a> Machine<'a> {
         let authored = eval.type_at(&eval.p.node(source).ty, self.active.env);
         if !crate::hir::executable::equivalent_type(&expected, &authored)
             || expected.find_map(Type::variable_id).is_some()
+                && !crate::hir::executable::generic_value_template(&expected)
                 && !self.image.code.permits_symbolic_return(at, function)
         {
             return Err(invalid());
@@ -1701,10 +1703,15 @@ impl<'a> Machine<'a> {
                 let frame = eval.frames.get(index).ok_or_else(invalid)?;
                 if frame.layout == layout {
                     let template = match capture.kind {
-                        TypeEvidenceKind::Type
-                            if frame.evidence.owns_type(capture.owner, capture.variable) =>
-                        {
-                            Some(Type::Var(capture.variable))
+                        TypeEvidenceKind::Type => {
+                            let ty = Type::Var(capture.variable);
+                            // A checked application may leave an ordinary type
+                            // parameter abstract. Its exact lexical owner must
+                            // still be present, and another frame cannot supply
+                            // a different instance for that capture.
+                            (frame.evidence.owns_type(capture.owner, capture.variable)
+                                || eval.type_at(&ty, index) == ty)
+                                .then_some(ty)
                         }
                         TypeEvidenceKind::Row if frame.evidence.owns_row(capture.variable) => {
                             Some(Type::Record(crate::types::Row {

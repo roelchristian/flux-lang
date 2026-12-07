@@ -623,7 +623,7 @@ impl VerifiedStartup {
                                 )
                             })
                             .as_ref()
-                            .is_some_and(|scopes| scopes.local_value(def.body))
+                            .is_some_and(|scopes| scopes.register_template(program, def.body))
                 };
                 scalar(&def.scheme.ty) == Some(function.result)
                     || matches!(function.result, Ty::Whole(index)

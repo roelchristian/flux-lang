@@ -145,7 +145,6 @@ impl EvidenceScopes {
                     },
                     scheme.map(|scheme| scheme.vars.clone()),
                     future_formals,
-                    scheme.is_none() && returned_extension.is_some(),
                 ));
                 Some(())
             };
@@ -358,44 +357,44 @@ impl EvidenceScopes {
             let parent = parents[index].and_then(|parent| active[parent]);
             let enclosing =
                 || std::iter::successors(parent, |&i| scopes[i].parent).map(|i| &scopes[i]);
-            let binder = binders[index].take().and_then(
-                |(mut scope, quantified, future_formals, returned_extension)| {
-                    // A declaration can fix a future row's exclusions without
-                    // proving its layout before an actual argument supplies it.
-                    let mut witnessed_future_formal = false;
-                    for (variable, fields) in future_formals {
-                        if enclosing()
-                            .find_map(|parent| parent.rows.get(&variable))
-                            .is_some_and(|row| {
-                                !row.witnessed && row.excludes.as_ref() == Some(&fields)
-                            })
-                        {
-                            witnessed_future_formal = true;
-                            scope.rows.insert(
-                                variable,
-                                RowEvidence {
-                                    excludes: Some(fields),
-                                    witnessed: true,
-                                },
-                            );
+            let binder =
+                binders[index]
+                    .take()
+                    .and_then(|(mut scope, quantified, future_formals)| {
+                        // A declaration can fix a future row's exclusions without
+                        // proving its layout before an actual argument supplies it.
+                        for (variable, fields) in future_formals {
+                            if enclosing()
+                                .find_map(|parent| parent.rows.get(&variable))
+                                .is_some_and(|row| {
+                                    !row.witnessed && row.excludes.as_ref() == Some(&fields)
+                                })
+                            {
+                                scope.rows.insert(
+                                    variable,
+                                    RowEvidence {
+                                        excludes: Some(fields),
+                                        witnessed: true,
+                                    },
+                                );
+                            }
                         }
-                    }
-                    scope.variables.retain(|variable| {
-                        enclosing()
-                            .find(|parent| parent.variables.contains(variable))
-                            .is_none_or(|parent| {
-                                quantified
+                        scope.variables.retain(|variable| {
+                            enclosing()
+                                .find(|parent| parent.variables.contains(variable))
+                                .is_none_or(|parent| {
+                                    quantified
                                     .as_ref()
                                     .is_some_and(|own| own.contains(variable))
-                                    || ((witnessed_future_formal || returned_extension)
-                                        && scope.formal_types.contains(variable)
-                                        && !parent.formal_types.contains(variable))
-                            })
+                                    // A type parameter in the factory's result can
+                                    // acquire its first formal witness in the returned closure.
+                                    || scope.formal_types.contains(variable)
+                                        && !parent.formal_types.contains(variable)
+                                })
+                        });
+                        scope.parent = parent;
+                        (!scope.variables.is_empty() || !scope.rows.is_empty()).then_some(scope)
                     });
-                    scope.parent = parent;
-                    (!scope.variables.is_empty() || !scope.rows.is_empty()).then_some(scope)
-                },
-            );
             active[index] = match binder {
                 Some(scope) => {
                     let id = scopes.len();
@@ -657,6 +656,30 @@ impl EvidenceScopes {
         }
     }
 
+    pub(super) fn register_template(&self, source: &HirProgram, origin: ExprId) -> bool {
+        self.local_value(origin) || Self::ordinary_template(source.node(origin))
+    }
+
+    fn ordinary_template(node: &crate::hir::ExprNode) -> bool {
+        // A bare native reference still needs a declaration or lexical
+        // evidence unless its contract merely inspects a carrier or stores
+        // a checked query and its callbacks.
+        if let ExprKind::Reference(Target::Builtin(op)) = node.kind {
+            if !op.deferred_query()
+                && !matches!(op, CoreOp::QueryMaterialize | CoreOp::QueryProfile)
+                && node
+                    .ty
+                    .find_map(|ty| matches!(ty, Type::Table(_)).then_some(()))
+                    .is_none()
+                && !matches!((&node.ty, op), (Type::Fun(input, _), CoreOp::Count)
+                    if matches!(input.as_ref(), Type::Seq(_)))
+            {
+                return false;
+            }
+        }
+        generic_value_template(&node.ty)
+    }
+
     pub(super) fn local_value(&self, origin: ExprId) -> bool {
         self.local_values.contains_key(&origin)
             || self.native_prefixes.retains(origin)
@@ -769,6 +792,13 @@ impl EvidenceScopes {
                 || self.read_only_tables.reads(operand)
                 || self.table_operands.counts_sequence(origin)
         })
+    }
+
+    // The layout certificates select specialized kernels and return checks.
+    // Ordinary instructions can instead use a fixed-layout value template.
+    // Their operations still need their own exact source and type contracts.
+    pub(super) fn requires_table_layout_proof(&self, source: &HirProgram, origin: ExprId) -> bool {
+        self.rejects_table_layout_use(origin) && !Self::ordinary_template(source.node(origin))
     }
 
     pub(super) fn rejects_table_layout_use(&self, origin: ExprId) -> bool {

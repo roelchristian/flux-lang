@@ -5,8 +5,8 @@ pub(in crate::hir_eval) use super::barriers::Demand;
 use super::*;
 use crate::{
     hir::executable::{
-        equivalent_type, EmptyQueryCallbackSource, EmptyQueryCallbackStage, EmptyQueryPlan,
-        QueryPlanAnchor, QueryTableClass, TableValueKind,
+        equivalent_type, equivalent_value_template, EmptyQueryCallbackSource,
+        EmptyQueryCallbackStage, EmptyQueryPlan, QueryPlanAnchor, QueryTableClass, TableValueKind,
     },
     types::Prim,
 };
@@ -176,7 +176,7 @@ impl Ticket {
         program: &crate::hir::HirProgram,
         check: &mut CallbackProof<'_>,
     ) -> Option<Self> {
-        if !equivalent_type(&input.row, row) {
+        if !equivalent_value_template(program, &input.row, row) {
             return None;
         }
         let extent = admit_generic(input, program, check)?;
@@ -795,12 +795,11 @@ fn admit_generic(
         extent += 1;
         if remaining == 0
             || usize::from(node.depth) != remaining
-            || node.row.find_map(Type::variable_id).is_some()
-            || !schema_matches_row(program, &node.row, node.schema.as_ref())
+            || !checked_plan_schema(program, &node.row, node.schema())
         {
             return None;
         }
-        let mapper = checked_unary(node)?;
+        let mapper = checked_unary_in(node, |a, b| equivalent_value_template(program, a, b), true)?;
         let [Some(child), None] = node.kind.children() else {
             if remaining != 1 {
                 return None;
@@ -821,6 +820,32 @@ fn admit_generic(
         .all(|(mapper, span)| check(&mapper.callback, &mapper.ty, *span))
         .then(|| NonZeroUsize::new(extent))
         .flatten()
+}
+
+pub(super) fn checked_plan_schema(
+    program: &crate::hir::HirProgram,
+    row: &Type,
+    schema: &TableSchema,
+) -> bool {
+    // Compare the entire row so that repeated symbolic fields agree.
+    if row.find_map(Type::variable_id).is_none() {
+        return schema_matches_row(program, row, schema);
+    }
+    let Some(expected) = program.instance_schema(&Type::Table(Box::new(row.clone()))) else {
+        return false;
+    };
+    let schema_type = |schema: &TableSchema| match schema {
+        TableSchema::Named(fields) => Type::Record(crate::types::Row {
+            fields: fields.clone(),
+            tail: None,
+        }),
+        TableSchema::Positional(items) => Type::Tuple(items.clone()),
+    };
+    equivalent_value_template(
+        program,
+        &schema_type(expected.as_ref()),
+        &schema_type(schema),
+    )
 }
 
 fn checked_unary(node: &Query) -> Option<Option<&Mapper>> {
@@ -857,7 +882,8 @@ fn checked_unary_in(
             }
             let valid = match &node.kind {
                 Plan::Sort(..) => {
-                    same(input, &child.row)
+                    closed_row(output)
+                        && same(input, &child.row)
                         && same(&node.row, &child.row)
                         && Rc::ptr_eq(node.schema(), child.schema())
                 }
@@ -1345,7 +1371,7 @@ impl Cursor {
                                 matching_symbolic_input(eval, table, &child.row, input)
                             }
                             Some(SymbolicStage::ClosedUnary { .. }) => true,
-                            _ => schema_matches_row(eval.p, &child.row, table.schema().as_ref()),
+                            _ => checked_plan_schema(eval.p, &child.row, table.schema().as_ref()),
                         };
                         if !matching_input {
                             return Err(invariant(
@@ -1403,7 +1429,12 @@ impl Cursor {
                                 left,
                                 eval,
                             )?,
-                            _ => Demand::prepare(node, left, eval)?,
+                            _ => Demand::prepare(
+                                node,
+                                left,
+                                eval,
+                                self.owned && self.protocol.generic(),
+                            )?,
                         };
                         return Ok(Step::Call(
                             call,

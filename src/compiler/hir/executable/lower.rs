@@ -416,8 +416,11 @@ impl<'a> Lower<'a> {
                 return None;
             }
             if let Type::Var(id) = ty {
-                return available_signature_evidence(ty, variables, &self.active_inherited)
-                    .then_some(Ty::Variable(*id));
+                if available_signature_evidence(ty, variables, &self.active_inherited) {
+                    return Some(Ty::Variable(*id));
+                }
+                // An unwitnessed value can still occupy a whole register.
+                // A variable register would require lexical type evidence.
             }
             let initializer = matches!(self.active_owner, Some((Origin::Initializer { .. }, _, _)));
             return self.intern_whole(ty, initializer);
@@ -638,7 +641,7 @@ impl<'a> Lower<'a> {
             && self
                 .evidence_scopes
                 .as_ref()
-                .is_some_and(|scopes| scopes.local_value(id))
+                .is_some_and(|scopes| scopes.register_template(self.source, id))
     }
 
     fn expr(
@@ -662,7 +665,7 @@ impl<'a> Lower<'a> {
             && self
                 .evidence_scopes
                 .as_ref()
-                .is_some_and(|scopes| scopes.rejects_table_layout_use(id))
+                .is_some_and(|scopes| scopes.requires_table_layout_proof(self.source, id))
         {
             return None;
         }

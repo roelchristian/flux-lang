@@ -77,6 +77,8 @@ fn checked_user_callable_at(
         }
         || fun.instance.as_ref().is_some_and(|actual| {
             !(equivalent_type(actual, signature)
+                || image.code.generic_calls()
+                    && crate::hir::executable::equivalent_value_template(program, actual, signature)
                 // A factory and its immediate caller can give the same
                 // unfilled column type different names.
                 || at.is_some_and(|at| {
@@ -885,16 +887,40 @@ fn checked_core_callable(
             || *operation == CoreOp::ActionMap
                 && fun.context_origin().is_none()
                 && crate::hir::executable::action_map_reference(declared));
+    let symbolic = declared.find_map(Type::variable_id).is_some();
+    let query_terminal = matches!(operation, CoreOp::QueryMaterialize | CoreOp::QueryProfile);
     let verified_collection = (partial || demand_continuation)
-        && declared.find_map(Type::variable_id).is_none()
+        && (!symbolic || query_terminal)
         && program.is_some_and(|program| {
             CollectionReference::admit(program, *operation, declared, schema.as_deref(), None)
                 .is_some()
         });
+    // Counting only inspects the carrier, and query constructors only
+    // retain their callbacks. Query terminals use the separate demand lane.
+    let symbolic_reference = symbolic
+        && (operation.deferred_query()
+            || *operation == CoreOp::Count
+                && matches!(declared, Type::Fun(input, _) if matches!(input.as_ref(), Type::Seq(_) | Type::Table(_))))
+        && NativeCallableContract::admit_reference(
+            program,
+            *operation,
+            declared,
+            schema.as_deref(),
+            true,
+        )
+        .is_some();
+    let same = |a: &Type, b: &Type| {
+        equivalent_type(a, b)
+            || (symbolic_reference || verified_collection && query_terminal)
+                && program.is_some_and(|program| {
+                    crate::hir::executable::equivalent_value_template(program, a, b)
+                })
+    };
     if count >= spec.arity
         || !verified_fold
             && !verified_map
             && !verified_collection
+            && !symbolic_reference
             && !NativeCallableContract::admit_reference(
                 program,
                 *operation,
@@ -913,11 +939,11 @@ fn checked_core_callable(
                             .is_some()
                         })
             })
-        || !crate::hir::executable::equivalent_type(result_type(declared, count), signature)
+        || !same(result_type(declared, count), signature)
         || fun
             .instance
             .as_ref()
-            .is_some_and(|actual| !crate::hir::executable::equivalent_type(actual, signature))
+            .is_some_and(|actual| !same(actual, signature))
         || prefix.is_some_and(|bound| {
             bound.types.len() != count
                 || bound.types.iter().enumerate().any(|(index, actual)| {

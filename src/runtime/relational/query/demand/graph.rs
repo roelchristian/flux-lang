@@ -465,7 +465,7 @@ impl Ticket {
         symbolic: Option<&CertifiedStages>,
     ) -> R<GraphAdmission> {
         use GraphAdmission::{Invalid, Owned};
-        if symbolic.is_none() && !equivalent_type(&input.row, row)
+        if symbolic.is_none() && !equivalent_value_template(program, &input.row, row)
             || input.depth > resources::limits().max_depth
         {
             return Ok(Invalid);
@@ -491,18 +491,17 @@ impl Ticket {
                     let signed = symbolic
                         .is_some_and(|stages| stages.get(&(node as *const Query)).is_some());
                     if usize::from(node.depth) != depth
-                        || !signed
-                            && (node.row.find_map(Type::variable_id).is_some()
-                                || !schema_matches_row(program, &node.row, node.schema.as_ref()))
+                        || !signed && !checked_plan_schema(program, &node.row, node.schema())
                     {
                         return Ok(Invalid);
                     }
                     // Signed callbacks were already checked against their exact
                     // authored origins and live lexical callable descriptors.
+                    let same = |a: &Type, b: &Type| equivalent_value_template(program, a, b);
                     let mappers = match &node.kind {
                         _ if signed => [None, None],
                         Plan::Aggregate(key, summarize, _) => {
-                            if !checked_aggregate(node) {
+                            if !checked_aggregate_in(node, same, true) {
                                 return Ok(Invalid);
                             }
                             [Some(key), Some(summarize)]
@@ -512,13 +511,13 @@ impl Ticket {
                             right_key,
                             ..
                         } => {
-                            if !checked_join(node) {
+                            if !checked_join_in(node, same, true) {
                                 return Ok(Invalid);
                             }
                             [Some(left_key), Some(right_key)]
                         }
                         _ => {
-                            let Some(mapper) = checked_unary(node) else {
+                            let Some(mapper) = checked_unary_in(node, same, true) else {
                                 return Ok(Invalid);
                             };
                             [mapper, None]
@@ -615,7 +614,7 @@ impl JoinStage {
                 return Err(invariant(span, "query join lost its input table"));
             };
             let fits = if class == QueryTableClass::Closed || closed_row(&child.row) {
-                schema_matches_row(eval.p, &child.row, table.schema().as_ref())
+                checked_plan_schema(eval.p, &child.row, table.schema().as_ref())
                     && (class != QueryTableClass::Empty || table.len() == 0)
             } else {
                 matching_barrier_input(eval, table, &child.row, class)
