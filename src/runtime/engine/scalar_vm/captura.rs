@@ -751,6 +751,19 @@ pub(super) fn checked_native_prefix_result(
         if !crate::hir::executable::signature_instance_in(Some(program), &source.ty, declared) {
             return Err(invalid());
         }
+        if signature.find_map(Type::variable_id).is_none() {
+            // This invocation resolved the row before constructing the key.
+            // Its one retained argument must satisfy the ordinary contract.
+            if !fun
+                .bound
+                .as_deref()
+                .is_some_and(|bound| matches!(bound.values.as_slice(), [V::Fun(_)]))
+                || !checked_native_core_callable(Some(program), &value, &signature, span)?
+            {
+                return Err(invalid());
+            }
+            return Ok(value);
+        }
         let V::Fun(mut prefix) = value else {
             unreachable!("checked Sort prefix")
         };

@@ -92,9 +92,9 @@ pub(super) fn checked_key(source: &HirProgram, authored: &Type, input: &Type) ->
         return None;
     };
     let input = input.query_row()?;
-    (input.find_map(Type::variable_id).is_some()
-        && signature_instance_in(Some(source), row, input)
-        && signature_instance_in(Some(source), input, row))
+    (signature_instance_in(Some(source), row, input)
+        && (input.find_map(Type::variable_id).is_none()
+            || signature_instance_in(Some(source), input, row)))
     .then(|| Type::Fun(Box::new(input.clone()), key.clone()))
 }
 

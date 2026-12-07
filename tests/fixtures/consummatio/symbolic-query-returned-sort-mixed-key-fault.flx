@@ -1,0 +1,24 @@
+<< df
+<< query
+make(unit:()):#.{id:z,hole:?~a} :=
+    #[.{id := 3z, hole := ?0} .{hole := ?0, id := 1z} .{id := 2z, hole := ?0}]
+key(row:.{id:z,hole:?~a}):z := // 1z (- (.id row) 2z)
+prepare(unit:()):b -> query[.{id:z,hole:?~a}] -> query[.{id:z,hole:?~a}] :=
+    @ &query.sort &key
+concrete:#.{id:z,hole:?n} := make ()
+text:#.{id:z,hole:?s} := make ()
+!^ =>
+    ! print "before"
+    source := query.from concrete
+    ordinary := @@ (prepare ()) (0b, source)
+    ! print (.id (query.run ordinary))
+    plan := query.from (make ())
+    prefix := prepare ()
+    alias := prefix
+    descending := @@ alias (1b, plan)
+    ascending := @ (@ prefix 0b) plan
+    ! print (.id (query.run descending), .id (query.run ascending))
+    text_source := query.from text
+    text_sorted := @ (@ (prepare ()) 0b) text_source
+    ! print (.id (query.run text_sorted))
+    ! print "after"

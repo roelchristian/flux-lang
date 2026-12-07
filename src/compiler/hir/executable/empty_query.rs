@@ -459,6 +459,18 @@ impl EmptyQueries {
             }
         }
 
+        // A factory with a certified query consumer changes the return guard
+        // for all its calls. Find those owners before considering their closed
+        // consumers, regardless of the authored order of the two calls.
+        result.sort_factories = retained_suffixes
+            .iter()
+            .filter_map(|(origin, suffix)| {
+                let factory = suffix.factory?;
+                (stages.contains_key(origin) && result.values.contains_key(origin))
+                    .then_some(factory.body)
+            })
+            .collect();
+
         let mut tuple_inputs = HashSet::new();
         let mut guarded_bundles = HashSet::new();
         let mut bundle_loads = HashSet::new();
@@ -472,8 +484,11 @@ impl EmptyQueries {
             }
             let retained = retained_suffixes.get(&origin).filter(|suffix| {
                 stages.contains_key(&origin)
-                    && (!suffix.symbolic && suffix.factory.is_none()
-                        || result.values.contains_key(&origin))
+                    && (result.values.contains_key(&origin)
+                        || !suffix.symbolic
+                            && suffix.factory.is_none_or(|factory| {
+                                result.sort_factories.contains(&factory.body)
+                            }))
             });
             if let Some(suffix) = retained {
                 result.retained_suffix_references.insert(suffix.reference);
@@ -481,7 +496,6 @@ impl EmptyQueries {
                     result
                         .sort_factory_calls
                         .insert(factory.call, suffix.reference);
-                    result.sort_factories.insert(factory.body);
                 }
                 if suffix.operation != CoreOp::QueryFilter
                     || !scopes.native_template(suffix.reference)
