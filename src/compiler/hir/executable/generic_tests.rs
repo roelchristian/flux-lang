@@ -2930,7 +2930,7 @@ fn contextual_injection_rejects_a_foreign_constructor_slot() {
     assert!(verify::module(ir, &image).is_err());
 }
 
-fn compare_instances(source: &str, expected: &[u8]) {
+pub(super) fn compare_instances(source: &str, expected: &[u8]) {
     let parsed = parser::parse(source).unwrap();
     let prepared = prepare(&parsed, Mode::Script).unwrap();
     for optimize in [false, true] {

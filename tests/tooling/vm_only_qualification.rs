@@ -7,8 +7,10 @@ use flux_lang::{run_source_with_options, ExecutionBackend, RuntimeOptions};
 const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
-const UNOWNED: &str =
-    include_str!("../fixtures/consummatio/unowned-nested-result-column-entry.flx");
+const UNOWNED: &str = concat!(
+    include_str!("../fixtures/consummatio/refused-open-sequence-column.flx"),
+    "!^ =>\n    ! print \"before\"\n    ! print (df.schema (grow empty))\n",
+);
 
 #[test]
 fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution() {
@@ -1500,12 +1502,6 @@ fn vm_only_qualification_preserves_selected_producer_faults_and_scope() {
         b"before\nsource\nselected\n",
         "division by zero",
     );
-    assert_vm_only_fault(
-        "vm-only-unowned-returned-extension-projection",
-        include_str!("../fixtures/consummatio/unowned-returned-extension-projection.flx"),
-        b"",
-        "VM backend cannot own",
-    );
 }
 
 #[test]
@@ -1571,34 +1567,16 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-projected-symbolic-cell",
-        include_str!("../fixtures/consummatio/unowned-projected-symbolic-cell.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
         "vm-only-read-only-symbolic-table-formal-fault",
         include_str!("../fixtures/consummatio/read-only-symbolic-table-formal-fault.flx"),
         b"before\nplanned\n",
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-symbolic-formal-cell",
-        include_str!("../fixtures/consummatio/unowned-symbolic-formal-cell.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
         "vm-only-live-symbolic-query-reshape-input-fault",
         include_str!("../fixtures/consummatio/live-symbolic-query-reshape-input-fault.flx"),
         b"before\nselected\n",
         "division by zero",
-    );
-    assert_vm_only_fault(
-        "vm-only-opaque-live-symbolic-reshape",
-        include_str!("../fixtures/consummatio/unowned-opaque-live-symbolic-reshape.flx"),
-        b"",
-        "VM backend cannot own",
     );
     assert_vm_only_fault(
         "vm-only-symbolic-query-closed-window-length",
@@ -1613,12 +1591,6 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-window-column",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-window-column.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
         "vm-only-symbolic-query-live-window-fault",
         include_str!("../fixtures/consummatio/symbolic-query-live-window-fault.flx"),
         b"before\nplanned\n",
@@ -1631,22 +1603,10 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-join-key-payload",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-join-key-payload.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
         "vm-only-first-class-symbolic-table-reader-fault",
         include_str!("../fixtures/consummatio/first-class-symbolic-table-reader-fault.flx"),
         b"before\nplanned\n",
         "division by zero",
-    );
-    assert_vm_only_fault(
-        "vm-only-unowned-first-class-symbolic-table-escape",
-        include_str!("../fixtures/consummatio/unowned-first-class-symbolic-table-escape.flx"),
-        b"",
-        "VM backend cannot own",
     );
     assert_vm_only_fault(
         "vm-only-symbolic-query-live-sort-fault",
@@ -1679,12 +1639,6 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-unowned-opaque-query-materialization",
-        include_str!("../fixtures/consummatio/unowned-opaque-query-materialization.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
         "vm-only-symbolic-query-ordinary-window-fault",
         include_str!("../fixtures/consummatio/symbolic-query-ordinary-window-fault.flx"),
         b"before\ndemand\n",
@@ -1714,12 +1668,6 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         b"before\nargument\n",
         "division by zero",
     );
-    assert_vm_only_fault(
-        "vm-only-unowned-symbolic-table-reader-argument",
-        include_str!("../fixtures/consummatio/unowned-symbolic-table-reader-argument.flx"),
-        b"",
-        "VM backend cannot own",
-    );
     for (name, source) in [
         (
             "vm-only-symbolic-query-live-aggregate-key-fault",
@@ -1732,12 +1680,6 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
     ] {
         assert_vm_only_fault(name, source, b"before\n0\nplanned\n", "division by zero");
     }
-    assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-curried-summary",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-curried-summary.flx"),
-        b"",
-        "VM backend cannot own",
-    );
     for (name, source) in [
         (
             "vm-only-symbolic-query-curried-key-fault",
@@ -1755,12 +1697,6 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         include_str!("../fixtures/consummatio/first-class-query-symbolic-key-fault.flx"),
         b"before\nSort asc <- Source\ndemand\n",
         "division by zero",
-    );
-    assert_vm_only_fault(
-        "vm-only-unowned-first-class-query-bundle-escape",
-        include_str!("../fixtures/consummatio/unowned-first-class-query-bundle-escape.flx"),
-        b"",
-        "VM backend cannot own",
     );
     assert_vm_only_fault(
         "vm-only-symbolic-query-returned-sort-prefix-key-fault",
@@ -1787,64 +1723,16 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-returned-sort-prefix",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-returned-sort-prefix.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-returned-sort-block-escape",
-        include_str!(
-            "../fixtures/consummatio/unowned-symbolic-query-returned-sort-block-escape.flx"
-        ),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-returned-sort-mixed-escape",
-        include_str!(
-            "../fixtures/consummatio/unowned-symbolic-query-returned-sort-mixed-escape.flx"
-        ),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
         "vm-only-first-class-query-tuple-summary-fault",
         include_str!("../fixtures/consummatio/first-class-query-tuple-summary-fault.flx"),
         b"before\nplanned\n",
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-unowned-first-class-query-tuple-escape",
-        include_str!("../fixtures/consummatio/unowned-first-class-query-tuple-escape.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-filter-projection-provider",
-        include_str!(
-            "../fixtures/consummatio/unowned-symbolic-query-filter-projection-provider.flx"
-        ),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
         "vm-only-symbolic-query-nominal-key-fault",
         include_str!("../fixtures/consummatio/symbolic-query-nominal-key-fault.flx"),
         b"before\n",
         "division by zero",
-    );
-    assert_vm_only_fault(
-        "vm-only-unowned-symbolic-query-nominal-payload-reader",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-nominal-payload-reader.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
-        "vm-only-opaque-symbolic-reshape",
-        include_str!("../fixtures/consummatio/unowned-opaque-symbolic-reshape.flx"),
-        b"",
-        "VM backend cannot own",
     );
 }
 
@@ -1864,42 +1752,12 @@ fn vm_only_qualification_preserves_run_formal_table_ownership() {
         b"before\nplanned\n",
         "division by zero",
     );
-    for (name, source) in [
-        (
-            "vm-only-unowned-symbolic-query-local-run-provider",
-            include_str!("../fixtures/consummatio/unowned-symbolic-query-local-run-provider.flx"),
-        ),
-        (
-            "vm-only-unowned-symbolic-query-named-re-source-cycle",
-            include_str!(
-                "../fixtures/consummatio/unowned-symbolic-query-named-re-source-cycle.flx"
-            ),
-        ),
-    ] {
-        assert_vm_only_fault(name, source, b"", "VM backend cannot own");
-    }
     assert_vm_only_fault(
         "vm-only-symbolic-query-run-formal-key-fault",
         include_str!("../fixtures/consummatio/symbolic-query-run-formal-key-fault.flx"),
         b"before\nplanned\n",
         "division by zero",
     );
-    for (name, source) in [
-        (
-            "vm-only-unowned-symbolic-query-run-plan-suppliers",
-            include_str!("../fixtures/consummatio/unowned-symbolic-query-run-plan-suppliers.flx"),
-        ),
-        (
-            "vm-only-unowned-symbolic-query-run-formal-provider",
-            include_str!("../fixtures/consummatio/unowned-symbolic-query-run-formal-provider.flx"),
-        ),
-        (
-            "vm-only-unowned-symbolic-query-run-table-escape",
-            include_str!("../fixtures/consummatio/unowned-symbolic-query-run-table-escape.flx"),
-        ),
-    ] {
-        assert_vm_only_fault(name, source, b"", "VM backend cannot own");
-    }
 }
 
 #[test]
@@ -1921,18 +1779,6 @@ fn vm_only_qualification_preserves_absent_table_fault_order() {
         include_str!("../fixtures/consummatio/live-symbolic-query-profile-fault.flx"),
         b"before\n([(id, z) (value, ?~t0)], 3)\ndemand\n",
         "division by zero",
-    );
-    assert_vm_only_fault(
-        "vm-only-live-symbolic-select-payload",
-        include_str!("../fixtures/consummatio/unowned-live-symbolic-select-payload.flx"),
-        b"",
-        "VM backend cannot own",
-    );
-    assert_vm_only_fault(
-        "vm-only-absent-table-operand",
-        include_str!("../fixtures/consummatio/unowned-absent-table-operand.flx"),
-        b"",
-        "VM backend cannot own",
     );
 }
 
@@ -1981,26 +1827,6 @@ fn vm_only_qualification_keeps_symbolic_reader_application_boundaries() {
         ),
     ] {
         assert_vm_only_fault(name, source, b"before\nleft\nright\n", "division by zero");
-    }
-    for (name, source) in [
-        (
-            "vm-only-unowned-retained-symbolic-table-reader-prefix",
-            include_str!(
-                "../fixtures/consummatio/unowned-retained-symbolic-table-reader-prefix.flx"
-            ),
-        ),
-        (
-            "vm-only-unowned-symbolic-table-reader-bundle",
-            include_str!("../fixtures/consummatio/unowned-symbolic-table-reader-bundle.flx"),
-        ),
-        (
-            "vm-only-unowned-symbolic-table-reader-closure-result",
-            include_str!(
-                "../fixtures/consummatio/unowned-symbolic-table-reader-closure-result.flx"
-            ),
-        ),
-    ] {
-        assert_vm_only_fault(name, source, b"", "VM backend cannot own");
     }
 }
 

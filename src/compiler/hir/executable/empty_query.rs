@@ -1956,12 +1956,9 @@ same(rows:#.{tag:s,value:~t}):#.{tag:s,value:~t} := rows
         assert!(verify::module_with_seeded_choices(ir, &image).is_err());
 
         let projected = source.replace("df.schema (.table summary)", ".value (.table summary)");
-        let syntax = crate::parser::parse(&projected).unwrap();
-        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        assert!(
-            ExecutableModule::admit_strict_actions(checked.execution_ir())
-                .unwrap()
-                .is_none()
+        super::super::generic_tests::compare_instances(
+            &projected,
+            b"([(tag, s) (value, ~t4)], 14, [?0])\n",
         );
     }
 
@@ -2221,7 +2218,7 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
     }
 
     #[test]
-    fn empty_query_profile_rechecks_distinct_links_and_limits_symbolic_record_uses() {
+    fn empty_query_profile_rechecks_links_and_supports_symbolic_columns() {
         let source = r#"<< df
 << query
 empty(unit:()):#.{id:z,cell:~a} := #[]
@@ -2270,13 +2267,7 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
                 .unwrap()
                 .is_some()
         );
-        let opaque = source.replace(printed, "(.cell (.table alias))");
-        let syntax = crate::parser::parse(&opaque).unwrap();
-        let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        assert!(
-            ExecutableModule::admit_strict_actions(checked.execution_ir())
-                .unwrap()
-                .is_none()
-        );
+        let cells = source.replace(printed, "(.cell (.table alias))");
+        super::super::generic_tests::compare_instances(&cells, b"[]\n");
     }
 }

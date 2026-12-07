@@ -800,37 +800,37 @@ direct := #: (nil ())
     }
 
     #[test]
-    fn new_empty_materializer_proofs_restrict_symbolic_operand_and_result_uses() {
-        let alternatives = [
-            FIRST_CLASS_EMPTY_MATERIALIZERS.replace(
-                "made := @ converter rows",
-                "unrelated := @ & # rows\nmade := @ converter rows",
-            ),
-            FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "query.from made,"),
-            FIRST_CLASS_EMPTY_MATERIALIZERS
-                .replace(
-                    "!^ =>",
-                    "reshape(rows:#.{label:s,cell:~t}):#.{label:s,cell:~t} := df.take 0n rows\n!^ =>",
-                )
-                .replace(
-                    "df.schema made,",
-                    "df.schema (query.run (query.reshape &reshape (query.from made))),",
+    fn empty_materializers_compose_with_first_class_values_and_queries() {
+        for (source, expected) in [
+            (
+                FIRST_CLASS_EMPTY_MATERIALIZERS.replace(
+                    "made := @ converter rows",
+                    "unrelated := @ & # rows\nmade := @ converter rows",
                 ),
-            FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "converter,"),
-        ];
-        for text in alternatives {
-            let syntax = crate::parser::parse(&text).unwrap();
-            let prepared =
-                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-            let ir = prepared.execution_ir();
-            if let Some(startup) = ExecutableModule::admit_complete_startup_plan(ir).unwrap() {
-                let (_, selection) = startup.select(ir, None).unwrap();
-                assert!(
-                    ExecutableModule::admit_composed_actions(ir, selection.plan().unwrap())
-                        .unwrap()
-                        .is_none()
-                );
-            }
+                "([(label, s) (cell, ~t19)], 0, [(label, s) (cell, ~t26)])\n",
+            ),
+            (
+                FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "query.from made,"),
+                "(<query>, 0, [(label, s) (cell, ~t22)])\n",
+            ),
+            (
+                FIRST_CLASS_EMPTY_MATERIALIZERS
+                    .replace(
+                        "!^ =>",
+                        "reshape(rows:#.{label:s,cell:~t}):#.{label:s,cell:~t} := df.take 0n rows\n!^ =>",
+                    )
+                    .replace(
+                        "df.schema made,",
+                        "df.schema (query.run (query.reshape &reshape (query.from made))),",
+                    ),
+                "([(label, s) (cell, ~t15)], 0, [(label, s) (cell, ~t22)])\n",
+            ),
+            (
+                FIRST_CLASS_EMPTY_MATERIALIZERS.replace("df.schema made,", "converter,"),
+                "(<function>, 0, [(label, s) (cell, ~t22)])\n",
+            ),
+        ] {
+            super::super::generic_tests::compare_instances(&source, expected.as_bytes());
         }
     }
 
@@ -931,8 +931,10 @@ direct := #: (nil ())
     }
 
     #[test]
-    fn unresolved_empty_extension_proof_does_not_authorize_an_indirect_call() {
-        let text = SOURCE.replace("kept := grow empty", "kept := @ &grow empty");
+    fn indirect_empty_extension_uses_the_ordinary_call_contract() {
+        let text = SOURCE
+            .replace("kept := grow empty", "kept := @ &grow empty")
+            .replace("total := # alias\n", "");
         let syntax = crate::parser::parse(&text).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
@@ -943,7 +945,13 @@ direct := #: (nil ())
             .map(ExprId)
             .unwrap();
         assert!(scopes(source).rejects_table_layout_use(reference));
-        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("ordinary indirect call");
+        verify::module(ir, &image).unwrap();
+        assert!(image
+            .sites
+            .iter()
+            .all(|site| site.empty_extension_return.is_none()));
     }
 
     #[test]
@@ -1019,8 +1027,13 @@ direct := #: (nil ())
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let source = prepared.hir();
         let rows = source.groups.iter().flatten().nth(3).unwrap().body;
-        assert!(scopes(source).table_materializer_kind(rows).is_none());
-        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        assert_eq!(
+            scopes(source).table_materializer_kind(rows),
+            Some(TableValueKind::Empty)
+        );
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("checked slice of an empty sequence");
+        verify::module(ir, &image).unwrap();
     }
 
     #[test]
@@ -1092,7 +1105,7 @@ retained := build witness
     }
 
     #[test]
-    fn sibling_operand_reads_require_a_witness_or_exact_count() {
+    fn sibling_operand_reads_allow_direct_and_first_class_counts() {
         const SOURCE: &str = r#"<< df
 rows(unit:()):[.{tag:s,cell:?~t}] := [.{tag := "row", cell := ?0}]
 make(unit:()):#.{tag:s,cell:?~t} :=
@@ -1122,7 +1135,9 @@ retained := make ()
         let source = prepared.hir();
         let retained = source.groups.iter().flatten().last().unwrap().body;
         assert!(scopes(source).rejects_table_layout_use(retained));
-        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("ordinary first-class count");
+        verify::module(ir, &image).unwrap();
 
         let text = SOURCE.replace("retained :=", "retained:#.{tag:s,cell:?n} :=");
         let syntax = crate::parser::parse(&text).unwrap();
@@ -1133,7 +1148,7 @@ retained := make ()
     }
 
     #[test]
-    fn a_present_optional_with_an_unresolved_payload_has_no_layout_proof() {
+    fn present_optional_payloads_use_ordinary_materialization() {
         let syntax = crate::parser::parse(
             r#"<< df
 make(unit:()):#.{id:z,reason:?[~t]} := #[.{id := 1z, reason := ?1 []}]
@@ -1145,6 +1160,8 @@ retained := make ()
         let source = prepared.hir();
         let producer = source.groups.iter().flatten().next().unwrap().body;
         assert!(scopes(source).table_materializer_kind(producer).is_none());
-        assert!(lower::complete_startup(prepared.execution_ir()).is_none());
+        let ir = prepared.execution_ir();
+        let image = lower::complete_startup(ir).expect("ordinary optional row materialization");
+        verify::module(ir, &image).unwrap();
     }
 }

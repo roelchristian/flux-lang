@@ -13,6 +13,7 @@ use crate::hir_eval::{
 use std::borrow::Cow;
 
 enum SymbolicCallbackResult {
+    QueryValue,
     Reshape(ExprId),
     AggregatePrefix(ExprId),
 }
@@ -914,11 +915,13 @@ impl Machine<'_> {
             return Err(invalid());
         };
         let signature = Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
-        if fun
-            .instance
-            .as_ref()
-            .is_some_and(|actual| !crate::hir::executable::equivalent_type(actual, &signature))
-        {
+        if fun.instance.as_ref().is_some_and(|actual| {
+            !(crate::hir::executable::equivalent_type(actual, &signature)
+                || matches!(&fun.code, Function::Projection(..))
+                    && crate::hir::executable::equivalent_value_template(
+                        program, actual, &signature,
+                    ))
+        }) {
             return Err(invalid());
         }
         match &fun.code {
@@ -1264,20 +1267,27 @@ impl Machine<'_> {
                                 continue;
                             }
                             let symbolic_result = match &token {
-                                NativePending::Query(pending) => pending
-                                    .symbolic_reshape_body()
-                                    .map(SymbolicCallbackResult::Reshape),
-                                NativePending::QueryRows(pending) => pending
-                                    .curried_summary_factory(eval.p)?
-                                    .map(SymbolicCallbackResult::AggregatePrefix),
+                                NativePending::Query(pending) => {
+                                    Some(pending.symbolic_reshape_body().map_or(
+                                        SymbolicCallbackResult::QueryValue,
+                                        SymbolicCallbackResult::Reshape,
+                                    ))
+                                }
+                                NativePending::QueryRows(pending) => {
+                                    Some(pending.curried_summary_factory(eval.p)?.map_or(
+                                        SymbolicCallbackResult::QueryValue,
+                                        SymbolicCallbackResult::AggregatePrefix,
+                                    ))
+                                }
                                 NativePending::QueryProfile(pending) => {
-                                    if let Some(body) = pending.symbolic_reshape_body() {
-                                        Some(SymbolicCallbackResult::Reshape(body))
+                                    Some(if let Some(body) = pending.symbolic_reshape_body() {
+                                        SymbolicCallbackResult::Reshape(body)
                                     } else {
-                                        pending
-                                            .curried_summary_factory(eval.p)?
-                                            .map(SymbolicCallbackResult::AggregatePrefix)
-                                    }
+                                        pending.curried_summary_factory(eval.p)?.map_or(
+                                            SymbolicCallbackResult::QueryValue,
+                                            SymbolicCallbackResult::AggregatePrefix,
+                                        )
+                                    })
                                 }
                                 _ => None,
                             };
@@ -1529,7 +1539,7 @@ impl Machine<'_> {
                 };
                 expected == body && summary_arrow(&actual_output) && summary_arrow(expected_output)
             }
-            None => false,
+            Some(SymbolicCallbackResult::QueryValue) | None => false,
         };
         let verified_symbolic_result = verified_shape
             && crate::hir::executable::signature_instance_in(
@@ -1542,7 +1552,15 @@ impl Machine<'_> {
                 &actual_output,
                 expected_output,
             );
-        if !resolved && !verified_symbolic_result {
+        if !(resolved
+            || verified_symbolic_result
+            || matches!(symbolic_result, Some(SymbolicCallbackResult::QueryValue))
+                && crate::hir::executable::equivalent_value_template(
+                    eval.p,
+                    &actual_output,
+                    expected_output,
+                ))
+        {
             return Err(invariant(
                 span,
                 "native callback return changed its checked type instance",

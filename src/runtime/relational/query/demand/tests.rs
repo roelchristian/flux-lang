@@ -720,3 +720,28 @@ fn aggregate_preflight_rejects_a_foreign_summary_table_before_any_callback() {
         GraphAdmission::Invalid
     ));
 }
+
+#[test]
+fn generic_query_schema_preserves_shared_symbolic_cell_types() {
+    let syntax = crate::parser::parse("unit := ()").unwrap();
+    let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+    let field = |name: &str, ty| (String::from(name), Type::Optional(Box::new(ty)));
+    let row = Type::Record(crate::types::Row {
+        fields: vec![field("left", Type::Var(0)), field("right", Type::Var(0))],
+        tail: None,
+    });
+    let layout =
+        |right| TableSchema::Named(vec![field("right", right), field("left", Type::Var(1))]);
+    assert!(checked_plan_schema(
+        prepared.hir(),
+        &row,
+        &layout(Type::Var(1))
+    ));
+    for incompatible in [Type::Var(2), Type::Prim(Prim::N)] {
+        assert!(!checked_plan_schema(
+            prepared.hir(),
+            &row,
+            &layout(incompatible)
+        ));
+    }
+}

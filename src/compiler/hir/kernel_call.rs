@@ -839,7 +839,7 @@ impl NativeKernelSite {
                 | CoreOp::Flatten
                 | CoreOp::Transpose
         ) || matches!(operation, CoreOp::Take | CoreOp::Drop | CoreOp::Slice)
-            && matches!(call.result(), Type::Table(_))
+            && matches!(call.result(), Type::Table(_) | Type::Seq(_))
         {
             return Self::admit_collection_transport(ir, origin, call);
         }

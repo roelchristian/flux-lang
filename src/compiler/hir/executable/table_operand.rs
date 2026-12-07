@@ -205,6 +205,19 @@ impl<'a> TableOperandProof<'a> {
                 )?;
                 Vec::new()
             }
+            ExprKind::Call(Target::Builtin(CoreOp::Take | CoreOp::Drop | CoreOp::Slice), args)
+                if !absent && matches!(node.ty, Type::Seq(_)) =>
+            {
+                let input = *args.last()?;
+                super::super::NativeKernelSite::admit_leaf(
+                    ExecutionIr::from_prepared(source),
+                    origin,
+                )?;
+                if !self.prove(input, kind, fuel) {
+                    return None;
+                }
+                vec![input]
+            }
             ExprKind::Call(Target::Builtin(CoreOp::Concat | CoreOp::Reverse), args)
                 if !absent && matches!(node.ty, Type::Seq(_)) =>
             {
@@ -615,10 +628,10 @@ kept := grow empty
     }
 
     #[test]
-    fn a_known_empty_at_runtime_operation_is_not_a_literal_producer() {
+    fn a_slice_of_an_opaque_sequence_is_not_a_proved_empty_producer() {
         let text = SOURCE.replace(
             "nil(unit:()):[~a] := []",
-            "nil(unit:()):[~a] := df.take 0n []",
+            "nil(unit:()):[~a] := df.take 0n (@ (\\values -> values) [])",
         );
         let syntax = crate::parser::parse(&text).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
@@ -640,7 +653,7 @@ kept := grow empty
         let image = lower::complete_startup(ir).expect("empty producers on both paths");
         verify::module(ir, &image).unwrap();
 
-        let unknown = text.replace("_ : []", "_ : df.take 0n []");
+        let unknown = text.replace("_ : []", "_ : df.take 0n (@ (\\values -> values) [])");
         let syntax = crate::parser::parse(&unknown).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         assert!(lower::complete_startup(prepared.execution_ir()).is_none());
@@ -670,7 +683,7 @@ kept := grow empty
         returned.kind = TableValueKind::AbsentOptionals;
         assert!(verify::module(ir, &image).is_err());
 
-        let unknown = text.replace("_ : []", "_ : df.take 0n []");
+        let unknown = text.replace("_ : []", "_ : df.take 0n (@ (\\values -> values) [])");
         let syntax = crate::parser::parse(&unknown).unwrap();
         let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         assert!(lower::complete_startup(prepared.execution_ir()).is_none());
@@ -748,11 +761,11 @@ kept := grow empty
     fn fallible_operands_decline_opaque_successes() {
         let propagated_opaque = fallible_source("^? (earlier flag)").replace(
             "result(flag:b)",
-            "earlier(flag:b):[~a]^n := ? flag (^1 (df.take 0n [])) (^0 2n)\nresult(flag:b)",
+            "earlier(flag:b):[~a]^n := ? flag (^1 (df.take 0n (@ (\\values -> values) []))) (^0 2n)\nresult(flag:b)",
         );
         for text in [
-            fallible_source("df.take 0n []"),
-            fallible_source("df.take 0n (? flag [] (^: 2n))"),
+            fallible_source("df.take 0n (@ (\\values -> values) [])"),
+            fallible_source("df.take 0n (@ (\\values -> values) (? flag [] (^: 2n)))"),
             propagated_opaque,
         ] {
             let syntax = crate::parser::parse(&text).unwrap();

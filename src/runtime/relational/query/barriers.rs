@@ -17,6 +17,7 @@ pub(in crate::hir_eval) struct Demand {
 #[must_use = "the matching barrier result must be consumed or abandoned"]
 pub(super) enum Returned {
     Reshape(Span),
+    CheckedReshape(Child),
     VerifiedReshape {
         proof: VerifiedReshape,
         preserved: Option<Rc<Table>>,
@@ -34,10 +35,27 @@ const _: () = assert!(
 );
 
 impl Demand {
-    pub(super) fn prepare(owner: Child, input: V, eval: &mut Eval<'_>) -> R<(Self, Returned)> {
+    pub(super) fn prepare(
+        owner: Child,
+        input: V,
+        eval: &mut Eval<'_>,
+        checked: bool,
+    ) -> R<(Self, Returned)> {
         let span = owner.span;
+        if checked {
+            let child = owner.kind.children()[0].expect("checked barrier input");
+            if !matches!(&input, V::Table(table)
+                if super::demand::checked_plan_schema(eval.p, &child.row, table.schema()))
+            {
+                return Err(invariant(
+                    span,
+                    "query barrier received a foreign input schema",
+                ));
+            }
+        }
         eval.tick(span)?;
         let returned = match &owner.kind {
+            Plan::Reshape(..) if checked => Returned::CheckedReshape(owner.clone()),
             Plan::Reshape(..) => Returned::Reshape(span),
             Plan::Window(..) => {
                 let V::Table(table) = &input else {
@@ -157,7 +175,18 @@ impl Returned {
                 if !matches!(output, V::Table(_)) {
                     return Err(invariant(span, "query reshape callback returned no table"));
                 }
-                // Actual ordered layout, as in the equivalent eager transform.
+                return Ok(output);
+            }
+            Self::CheckedReshape(owner) => {
+                if !matches!(&output, V::Table(table)
+                    if super::demand::checked_plan_schema(eval.p, &owner.row, table.schema()))
+                {
+                    return Err(invariant(
+                        owner.span,
+                        "query reshape returned a foreign schema",
+                    ));
+                }
+                // Preserve the callback's physical column order.
                 return Ok(output);
             }
             Self::VerifiedReshape { proof, preserved } => {
