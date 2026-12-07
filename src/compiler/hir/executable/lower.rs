@@ -2471,10 +2471,20 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
 
 impl<'a> Lower<'a> {
     fn add_initializer(&mut self, origin: Origin, def: &'a Definition) -> Option<()> {
-        if self.decls.len() >= MAX_NODES
-            || !startup::initializer_signature(self.source, def, self.image.complete_callables)
-        {
+        if self.decls.len() >= MAX_NODES {
             return None;
+        }
+        let complete_callables = self.image.complete_callables;
+        if !startup::initializer_signature(self.source, def, complete_callables, || false) {
+            complete_callables.then_some(())?;
+            self.ensure_evidence_scopes()?;
+            if !startup::initializer_signature(self.source, def, complete_callables, || {
+                self.evidence_scopes
+                    .as_ref()
+                    .is_some_and(|scopes| scopes.retained_query_bundle(def.body))
+            }) {
+                return None;
+            }
         }
         if !self.local_template(def.body)
             && !startup::may_evaluate(

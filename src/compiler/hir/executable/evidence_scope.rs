@@ -470,6 +470,11 @@ impl EvidenceScopes {
                 summary: Some(EmptyQueryMapper::User(factory)),
                 summary_closure: Some(body),
                 ..
+            }
+            | EmptyQueryCallbackSource::RetainedUnary {
+                summary: Some((_, EmptyQueryMapper::User(factory))),
+                summary_closure: Some(body),
+                ..
             } = stage.source
             {
                 result.read_only_tables.activate_curried(factory, body);
@@ -748,6 +753,10 @@ impl EvidenceScopes {
 
     pub(super) fn empty_query_reference(&self, origin: ExprId) -> bool {
         self.empty_queries.reference(origin)
+    }
+
+    pub(super) fn retained_query_bundle(&self, origin: ExprId) -> bool {
+        self.empty_queries.retains_bundle(origin)
     }
 
     pub(super) fn table_layout_count(

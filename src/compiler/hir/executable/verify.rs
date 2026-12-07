@@ -849,6 +849,11 @@ impl<'a> Verify<'a> {
                         self.source,
                         def,
                         self.image.complete_callables,
+                        || {
+                            self.evidence_scopes
+                                .as_ref()
+                                .is_some_and(|scopes| scopes.retained_query_bundle(def.body))
+                        },
                     )
                     || !startup::initializer_value(
                         ExecutionIr::from_prepared(self.source),

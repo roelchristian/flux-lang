@@ -127,6 +127,8 @@ pub(crate) enum EmptyQueryCallbackSource {
         input: ExprId,
         callback: Option<ExprId>,
         preserves_input: bool,
+        summary: Option<(ExprId, EmptyQueryMapper)>,
+        summary_closure: Option<ExprId>,
     },
 }
 
@@ -260,6 +262,7 @@ pub(super) struct EmptyQueries {
     retained_suffix_references: HashSet<ExprId>,
     sort_factory_calls: HashMap<ExprId, ExprId>,
     sort_factories: HashSet<ExprId>,
+    retained_suffix_bundles: HashSet<ExprId>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     query_returns: HashMap<ExprId, EmptyQueryReturn>,
@@ -362,30 +365,38 @@ impl EmptyQueries {
                 })
                 .or_else(|| {
                     let suffix = retained_suffixes.get(&origin)?;
-                    if suffix.operation == CoreOp::QueryReshape {
-                        reshape::stage_for_operands(
+                    match suffix.operation {
+                        CoreOp::QuerySelect | CoreOp::QueryFilter => callback_stage_for_operands(
+                            source,
+                            bindings,
+                            suffix.operation,
+                            suffix.callback?,
+                            suffix.input,
+                        ),
+                        CoreOp::QueryReshape => reshape::stage_for_operands(
                             ir,
                             bindings,
                             scopes,
                             &mut closed_table_bodies,
                             suffix.callback?,
                             suffix.input,
-                        )
-                    } else {
-                        let site = closed_suffix::checked_operands(
-                            source,
-                            origin,
-                            suffix.operation,
-                            &suffix.operands,
-                        )?;
-                        closed_suffix::stage_for_site(
-                            ir,
-                            bindings,
-                            scopes,
-                            origin,
-                            &mut closed_table_bodies,
-                            site,
-                        )
+                        ),
+                        _ => {
+                            let site = closed_suffix::checked_operands(
+                                source,
+                                origin,
+                                suffix.operation,
+                                &suffix.operands,
+                            )?;
+                            closed_suffix::stage_for_site(
+                                ir,
+                                bindings,
+                                scopes,
+                                origin,
+                                &mut closed_table_bodies,
+                                site,
+                            )
+                        }
                     }
                 });
             if let Some(stage) = stage {
@@ -463,6 +474,11 @@ impl EmptyQueries {
                         .insert(factory.call, suffix.reference);
                     result.sort_factories.insert(factory.body);
                 }
+                if suffix.operation != CoreOp::QueryFilter
+                    || !scopes.native_template(suffix.reference)
+                {
+                    result.references.insert(suffix.reference, suffix.operation);
+                }
                 result
                     .reference_values
                     .extend(suffix.callees.iter().copied());
@@ -479,6 +495,10 @@ impl EmptyQueries {
                             || signed && suffix.input_bundle == Some(bundle.literal))
                     {
                         guarded_bundles.insert(bundle.literal);
+                        result.retained_suffix_bundles.insert(bundle.literal);
+                        result
+                            .retained_suffix_bundles
+                            .extend(bundle.loads.iter().copied());
                     }
                 }
                 for &(application, proof) in &suffix.applications {
@@ -544,6 +564,8 @@ impl EmptyQueries {
                                     input: suffix.input,
                                     callback: suffix.callback,
                                     preserves_input,
+                                    summary: None,
+                                    summary_closure: None,
                                 }
                             } else {
                                 result.constructors.insert(origin, CoreOp::QueryReshape);
@@ -564,32 +586,46 @@ impl EmptyQueries {
                             mapper,
                             application,
                         } => {
-                            let (use_at, callback_source) = if let Some(proof) = application {
-                                // A generalized Filter may also supply the
-                                // ordinary retained-prefix path. Keep its
-                                // existing template identity across both uses.
-                                if !scopes.native_template(proof.reference) {
-                                    result.references.insert(proof.reference, proof.operation);
-                                }
-                                result.applications.insert(
-                                    proof.prefix,
-                                    EmptyQueryApplication::MapperPrefix(proof),
-                                );
-                                result
-                                    .applications
-                                    .insert(origin, EmptyQueryApplication::Mapper(proof));
-                                (
-                                    proof.prefix,
-                                    EmptyQueryCallbackSource::Staged {
-                                        prefix: proof.prefix,
-                                        reference: proof.reference,
-                                    },
-                                )
-                            } else {
-                                result.constructors.insert(origin, operation);
-                                (origin, EmptyQueryCallbackSource::Direct)
-                            };
-                            let operand = application.map(|proof| proof.mapper_operand);
+                            let (use_at, operand, callback_source) =
+                                if let Some(proof) = application {
+                                    // A generalized Filter may also supply the
+                                    // ordinary retained-prefix path. Keep its
+                                    // existing template identity across both uses.
+                                    if !scopes.native_template(proof.reference) {
+                                        result.references.insert(proof.reference, proof.operation);
+                                    }
+                                    result.applications.insert(
+                                        proof.prefix,
+                                        EmptyQueryApplication::MapperPrefix(proof),
+                                    );
+                                    result
+                                        .applications
+                                        .insert(origin, EmptyQueryApplication::Mapper(proof));
+                                    (
+                                        proof.prefix,
+                                        Some(proof.mapper_operand),
+                                        EmptyQueryCallbackSource::Staged {
+                                            prefix: proof.prefix,
+                                            reference: proof.reference,
+                                        },
+                                    )
+                                } else if let Some(suffix) = retained {
+                                    (
+                                        suffix.callback_parent,
+                                        suffix.callback,
+                                        EmptyQueryCallbackSource::RetainedUnary {
+                                            reference: suffix.reference,
+                                            input: suffix.input,
+                                            callback: suffix.callback,
+                                            preserves_input: false,
+                                            summary: None,
+                                            summary_closure: None,
+                                        },
+                                    )
+                                } else {
+                                    result.constructors.insert(origin, operation);
+                                    (origin, None, EmptyQueryCallbackSource::Direct)
+                                };
                             result.record_callback_use(source, use_at, operand, reference);
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
@@ -609,9 +645,13 @@ impl EmptyQueries {
                         } => {
                             let callback_source = if let Some(suffix) = retained {
                                 for (operand, reference) in references.into_iter().flatten() {
+                                    let parent = suffix
+                                        .summary
+                                        .filter(|(summary, _)| *summary == operand)
+                                        .map_or(suffix.callback_parent, |(_, parent)| parent);
                                     result.record_callback_use(
                                         source,
-                                        suffix.callback_parent,
+                                        parent,
                                         Some(operand),
                                         reference,
                                     );
@@ -621,6 +661,11 @@ impl EmptyQueries {
                                     input: suffix.input,
                                     callback: suffix.callback,
                                     preserves_input: false,
+                                    summary: suffix
+                                        .summary
+                                        .zip(summary)
+                                        .map(|((operand, _), mapper)| (operand, mapper)),
+                                    summary_closure,
                                 }
                             } else {
                                 result.constructors.insert(origin, operation);
@@ -893,16 +938,35 @@ impl EmptyQueries {
             let origin = ExprId(index);
             let mut reference = origin;
             for _ in 0..32 {
-                let suffix = self.retained_suffix_references.contains(&reference)
+                let suffix_reference = self.retained_suffix_references.contains(&reference);
+                let suffix = suffix_reference
                     || self.sort_factory_calls.contains_key(&reference)
                     || matches!(self.applications.get(&reference), Some(EmptyQueryApplication::Suffix(proof)) if !proof.saturated());
+                let shared_operation = match (suffix_reference, &source.node(reference).kind) {
+                    (
+                        true,
+                        ExprKind::Reference(Target::Builtin(
+                            operation @ (CoreOp::QuerySelect
+                            | CoreOp::QueryFilter
+                            | CoreOp::QueryAggregate),
+                        )),
+                    ) => Some(*operation),
+                    _ => None,
+                };
                 if suffix {
-                    if !self.reference_values.contains(&origin) {
-                        self.rejected.insert(origin);
+                    if self.reference_values.contains(&origin) {
+                        break;
                     }
-                    break;
+                    if shared_operation.is_none() {
+                        self.rejected.insert(origin);
+                        break;
+                    }
                 }
-                let unary_reference = self.references.get(&reference).copied();
+                let unary_reference = self
+                    .references
+                    .get(&reference)
+                    .copied()
+                    .or(shared_operation);
                 let limit_reference = self.limit_references.contains(&reference);
                 let limit_prefix = self.limit_prefixes.contains_key(&reference);
                 let callback_reference = self.callback_references.contains(&reference);
@@ -945,6 +1009,13 @@ impl EmptyQueries {
                                     Some(EmptyQueryApplication::TupleLimit(proof))
                                         if proof.reference == reference);
                         }
+                        if shared_operation == Some(CoreOp::QueryFilter)
+                            && scopes.native_prefix_site(parent).is_some_and(|site| {
+                                site.operation == CoreOp::QueryFilter && site.template == reference
+                            })
+                        {
+                            return true;
+                        }
                         let Some(application) = self.applications.get(&parent) else {
                             return false;
                         };
@@ -965,6 +1036,7 @@ impl EmptyQueries {
                     // A bare operator may also serve an independently
                     // witnessed use of its generic signature.
                     let witnessed_reference = callback_reference
+                        || shared_operation.is_some()
                         || unary_reference.is_some_and(|operation| {
                             matches!(
                                 operation,
@@ -1000,7 +1072,11 @@ impl EmptyQueries {
     }
 
     pub(super) fn reference(&self, origin: ExprId) -> bool {
-        self.references.contains_key(&origin) || self.retained_suffix_references.contains(&origin)
+        self.references.contains_key(&origin)
+    }
+
+    pub(super) fn retains_bundle(&self, origin: ExprId) -> bool {
+        self.retained_suffix_bundles.contains(&origin)
     }
 
     pub(super) fn sort_factory_call(&self, origin: ExprId) -> Option<ExprId> {
@@ -1494,7 +1570,17 @@ fn callback_stage(
     origin: ExprId,
 ) -> Option<QueryStage> {
     let (operation, operand, input) = callback_signature(ir, origin)?;
-    let (reference, mapper) = checked_mapper(ir.program(), bindings, operand)?;
+    callback_stage_for_operands(ir.program(), bindings, operation, operand, input)
+}
+
+fn callback_stage_for_operands(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    operation: CoreOp,
+    operand: ExprId,
+    input: ExprId,
+) -> Option<QueryStage> {
+    let (reference, mapper) = checked_mapper(source, bindings, operand)?;
     Some(QueryStage {
         input,
         kind: QueryStageKind::Callback {

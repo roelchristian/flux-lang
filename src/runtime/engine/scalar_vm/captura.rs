@@ -500,6 +500,9 @@ pub(super) fn checked_query_suffix_application(
             | CoreOp::QuerySort
             | CoreOp::QuerySortAsc
             | CoreOp::QuerySortDesc
+            | CoreOp::QuerySelect
+            | CoreOp::QueryFilter
+            | CoreOp::QueryAggregate
             | CoreOp::QueryWindow
             | CoreOp::QueryReshape
     ) {
@@ -562,8 +565,21 @@ pub(super) fn checked_query_suffix_application(
         whole = signature_with_prefix(retained_types, signature);
         &whole
     };
+    let origin_matches = match fun.origin {
+        CallableOrigin::None => true,
+        CallableOrigin::NativeTemplate(origin) => {
+            origin == proof.reference
+                && (retained_key.is_some()
+                    || operation == CoreOp::QueryFilter
+                        && bound == 0
+                        && width == 2
+                        && *declared == reference.ty
+                        && *schema == reference.table_schema)
+        }
+        _ => false,
+    };
     if *live_operation != operation
-        || !matches!(fun.origin, CallableOrigin::None) && retained_key.is_none()
+        || !origin_matches
         || reference.table_schema != program.instance_schema(&reference.ty)
         || *schema != program.instance_schema(declared)
         || !admits(&reference.ty, reference.table_schema.as_deref())
@@ -598,7 +614,7 @@ pub(super) fn checked_query_suffix_application(
                 if index + 1 == spec.arity {
                     matches!((value, ty.query_row()), (V::Query(plan), Some(row))
                         if same(row, plan.row_type()))
-                } else if index == 0 {
+                } else if index == 0 || operation == CoreOp::QueryAggregate {
                     matches!((value, ty), (V::Fun(_), Type::Fun(..)))
                 } else {
                     operation == CoreOp::QuerySort

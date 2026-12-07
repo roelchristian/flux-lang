@@ -16,8 +16,11 @@ pub(super) fn check<'a>(
 ) -> Option<&'a Child> {
     let (input, callback, summary_operand) = match stage.source {
         EmptyQueryCallbackSource::RetainedUnary {
-            input, callback, ..
-        } => (input, callback, None),
+            input,
+            callback,
+            summary,
+            ..
+        } => (input, callback, summary.map(|(operand, _)| operand)),
         _ => {
             let site =
                 checked_closed_query_suffix(ExecutionIr::from_prepared(program), stage.origin)?;

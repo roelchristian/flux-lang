@@ -24,9 +24,11 @@ impl EmptyQuerySuffixApplication {
 fn suffix_arity(operation: CoreOp) -> Option<u8> {
     match operation {
         CoreOp::QueryDistinct => Some(1),
-        CoreOp::QuerySort => Some(3),
+        CoreOp::QuerySort | CoreOp::QueryAggregate => Some(3),
         CoreOp::QuerySortAsc
         | CoreOp::QuerySortDesc
+        | CoreOp::QuerySelect
+        | CoreOp::QueryFilter
         | CoreOp::QueryWindow
         | CoreOp::QueryReshape => Some(2),
         _ => None,
@@ -65,6 +67,7 @@ pub(super) struct RetainedSuffix {
     pub(super) input_bundle: Option<ExprId>,
     pub(super) callback: Option<ExprId>,
     pub(super) callback_parent: ExprId,
+    pub(super) summary: Option<(ExprId, ExprId)>,
     pub(super) operands: Vec<ExprId>,
     pub(super) callees: Vec<ExprId>,
     pub(super) bundles: Vec<ArgumentBundle>,
@@ -121,12 +124,33 @@ impl RetainedSuffix {
                         return None;
                     }
                     groups.reverse();
+                    let input_bundle = groups.last()?.bundle.as_ref().map(|bundle| bundle.literal);
+                    if matches!(
+                        operation,
+                        CoreOp::QuerySelect | CoreOp::QueryFilter | CoreOp::QueryAggregate
+                    ) && input_bundle.is_none()
+                    {
+                        return None;
+                    }
                     let first = groups.first()?;
                     let callback_parent = first
                         .bundle
                         .as_ref()
                         .map_or(first.origin, |bundle| bundle.literal);
-                    let input_bundle = groups.last()?.bundle.as_ref().map(|bundle| bundle.literal);
+                    let summary = if operation == CoreOp::QueryAggregate {
+                        let (group, index) = if first.operands.len() == 1 {
+                            (groups.get(1)?, 0)
+                        } else {
+                            (first, 1)
+                        };
+                        let parent = group
+                            .bundle
+                            .as_ref()
+                            .map_or(group.origin, |bundle| bundle.literal);
+                        Some((*group.operands.get(index)?, parent))
+                    } else {
+                        None
+                    };
                     let operands: Vec<_> = groups
                         .iter()
                         .flat_map(|group| group.operands)
@@ -187,6 +211,7 @@ impl RetainedSuffix {
                         input_bundle,
                         callback: (arity > 1).then_some(operands[0]),
                         callback_parent,
+                        summary,
                         operands,
                         callees,
                         bundles: groups
