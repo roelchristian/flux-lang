@@ -207,7 +207,9 @@ impl Machine<'_> {
             return Err(invalid());
         };
         let tuple = eval.p.node(*bundle);
-        let ExprKind::Tuple(items) = &tuple.kind else {
+        let literal = eval.p.node(proof.bundle.ok_or_else(invalid)?);
+        let (ExprKind::Tuple(items), Type::Tuple(authored_types)) = (&literal.kind, &literal.ty)
+        else {
             return Err(invalid());
         };
         let env = self.active.env;
@@ -218,6 +220,7 @@ impl Machine<'_> {
         let output = eval.type_at(&source.ty, env);
         let width = values.len();
         if items.len() != width
+            || !crate::hir::executable::bundle_instance(eval.p, &literal.ty, &tuple.ty)
             || !super::captura::checked_query_suffix_application(
                 eval.p,
                 proof,
@@ -237,12 +240,31 @@ impl Machine<'_> {
                 return Err(invalid());
             };
             let last = index + 1 == width;
+            let value =
+                if proof.bundle != Some(*bundle)
+                    && index == 0
+                    && proof.bound == 0
+                    && matches!(actual, Type::Fun(..))
+                    && !equivalent_type(&eval.type_at(&authored_types[index], env), &actual)
+                {
+                    let V::Fun(fun) = value else {
+                        return Err(invalid());
+                    };
+                    if fun.instance.as_ref().is_some_and(|earlier| {
+                        !signature_instance_in(Some(eval.p), earlier, &actual)
+                    }) {
+                        return Err(invalid());
+                    }
+                    Eval::specialize_result(value.clone(), actual.clone())
+                } else {
+                    value.clone()
+                };
             eval.record(Event::VmIndirectCall);
             let args = if last {
-                CallArgs::unary(value.clone())
+                CallArgs::unary(value)
             } else {
                 eval.record(Event::UnaryValueBuffer);
-                CallArgs::Owned(vec![value.clone()])
+                CallArgs::Owned(vec![value])
             };
             let result = if last { &output } else { remaining };
             let next = eval.prepare_apply(

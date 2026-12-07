@@ -17,7 +17,7 @@ mod signed_join;
 mod staged_mapper;
 mod tuple_limit;
 pub(crate) use closed_suffix::checked_closed_query_suffix;
-pub(crate) use retained_suffix::{suffix_input, EmptyQuerySuffixApplication};
+pub(crate) use retained_suffix::{bundle_instance, EmptyQuerySuffixApplication};
 pub(crate) use signed_join::{
     EmptyQueryJoin, OrdinaryQueryCall, OrdinaryQueryLink, OrdinaryQueryPlan, QueryJoinInput,
     QueryJoinSite,
@@ -107,6 +107,7 @@ pub(crate) enum EmptyQueryCallbackSource {
     },
     RetainedUnary {
         reference: ExprId,
+        input: ExprId,
         callback: Option<ExprId>,
         preserves_input: bool,
     },
@@ -418,6 +419,9 @@ impl EmptyQueries {
             }
         }
 
+        let mut tuple_inputs = HashSet::new();
+        let mut guarded_bundles = HashSet::new();
+        let mut bundle_loads = HashSet::new();
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
             if calls.supply(origin).is_some() {
@@ -428,16 +432,28 @@ impl EmptyQueries {
             }
             let retained = retained_suffixes.get(&origin).filter(|suffix| {
                 stages.contains_key(&origin)
-                    && (suffix.applications.is_empty() || result.values.contains_key(&origin))
+                    && (!suffix.symbolic || result.values.contains_key(&origin))
             });
             if let Some(suffix) = retained {
                 result.retained_suffix_references.insert(suffix.reference);
                 result
                     .reference_values
                     .extend(suffix.callees.iter().copied());
-                result
-                    .reference_values
-                    .extend(suffix.bundles.iter().copied());
+                let signed = result.values.contains_key(&origin);
+                if let Some(bundle) = suffix.input_bundle.filter(|_| signed) {
+                    tuple_inputs.insert((bundle, suffix.input));
+                }
+                for bundle in &suffix.bundles {
+                    result.reference_values.insert(bundle.literal);
+                    result.reference_values.extend(bundle.loads.iter().copied());
+                    bundle_loads.extend(bundle.loads.iter().copied());
+                    if !bundle.loads.is_empty()
+                        && (!suffix.applications.is_empty()
+                            || signed && suffix.input_bundle == Some(bundle.literal))
+                    {
+                        guarded_bundles.insert(bundle.literal);
+                    }
+                }
                 for &(application, proof) in &suffix.applications {
                     result
                         .applications
@@ -498,6 +514,7 @@ impl EmptyQueries {
                                 }
                                 EmptyQueryCallbackSource::RetainedUnary {
                                     reference: suffix.reference,
+                                    input: suffix.input,
                                     callback: suffix.callback,
                                     preserves_input,
                                 }
@@ -573,6 +590,7 @@ impl EmptyQueries {
                                 }
                                 EmptyQueryCallbackSource::RetainedUnary {
                                     reference: suffix.reference,
+                                    input: suffix.input,
                                     callback: suffix.callback,
                                     preserves_input: false,
                                 }
@@ -665,6 +683,19 @@ impl EmptyQueries {
                 }
             }
         }
+        if !guarded_bundles.is_empty() {
+            for (index, node) in source.arena.iter().enumerate() {
+                let origin = ExprId(index);
+                if matches!(node.kind, ExprKind::Load(_))
+                    && matches!(node.ty, Type::Tuple(_))
+                    && !bundle_loads.contains(&origin)
+                    && retained_suffix::argument_bundle(source, bindings, origin)
+                        .is_some_and(|bundle| guarded_bundles.contains(&bundle.literal))
+                {
+                    result.rejected.insert(origin);
+                }
+            }
+        }
         let stored = table_layouts::monomorphic_bindings(source, definitions);
         for &origin in result.values.keys() {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
@@ -684,18 +715,12 @@ impl EmptyQueries {
                 })
             });
             let exact_tuple = scopes.parents[origin.0].is_some_and(|bundle| {
-                scopes.parents[bundle].is_some_and(|parent| {
-                    matches!(result.applications.get(&ExprId(parent)),
+                tuple_inputs.contains(&(ExprId(bundle), origin))
+                    || scopes.parents[bundle].is_some_and(|parent| {
+                        matches!(result.applications.get(&ExprId(parent)),
                         Some(EmptyQueryApplication::TupleLimit(proof))
                             if proof.bundle == ExprId(bundle) && proof.input == origin)
-                        || result.values.contains_key(&ExprId(parent))
-                            && retained_suffixes
-                                .get(&ExprId(parent))
-                                .is_some_and(|suffix| {
-                                    suffix.input == origin
-                                        && suffix.bundles.contains(&ExprId(bundle))
-                                })
-                })
+                    })
             });
             let exact_supply = scopes.parents[origin.0]
                 .is_some_and(|parent| calls.supply(ExprId(parent)) == Some(origin));

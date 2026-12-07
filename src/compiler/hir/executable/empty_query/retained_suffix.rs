@@ -1,5 +1,5 @@
 //! Recover the authored operands of a saturated first-class unary query stage.
-//! Each unary or literal tuple group retains its own application checkpoint.
+//! Each unary or tuple group retains its own application checkpoint.
 use super::*;
 use crate::hir::validate;
 
@@ -9,6 +9,7 @@ pub(crate) struct EmptyQuerySuffixApplication {
     pub(crate) operation: CoreOp,
     pub(crate) bound: u8,
     pub(crate) width: u8,
+    pub(crate) bundle: Option<ExprId>,
 }
 
 impl EmptyQuerySuffixApplication {
@@ -32,20 +33,41 @@ fn suffix_arity(operation: CoreOp) -> Option<u8> {
 
 struct ArgumentGroup<'a> {
     origin: ExprId,
+    callee: ExprId,
     operands: &'a [ExprId],
-    bundle: Option<ExprId>,
+    types: Option<&'a [Type]>,
+    bundle: Option<ArgumentBundle>,
+}
+
+impl<'a> ArgumentGroup<'a> {
+    fn inputs(&self, source: &'a HirProgram) -> impl Iterator<Item = &'a Type> + '_ {
+        self.operands
+            .iter()
+            .enumerate()
+            .map(move |(index, &operand)| {
+                self.types
+                    .map_or(&source.node(operand).ty, |types| &types[index])
+            })
+    }
+}
+
+pub(super) struct ArgumentBundle {
+    pub(super) literal: ExprId,
+    pub(super) loads: Vec<ExprId>,
 }
 
 pub(super) struct RetainedSuffix {
     pub(super) reference: ExprId,
     pub(super) operation: CoreOp,
     pub(super) input: ExprId,
+    pub(super) input_bundle: Option<ExprId>,
     pub(super) callback: Option<ExprId>,
     pub(super) callback_parent: ExprId,
     pub(super) operands: Vec<ExprId>,
     pub(super) callees: Vec<ExprId>,
-    pub(super) bundles: Vec<ExprId>,
+    pub(super) bundles: Vec<ArgumentBundle>,
     pub(super) applications: Vec<(ExprId, EmptyQuerySuffixApplication)>,
+    pub(super) symbolic: bool,
 }
 
 impl RetainedSuffix {
@@ -58,10 +80,9 @@ impl RetainedSuffix {
         if !fixed_query_in(source, output) || !fixed_type(output) {
             return None;
         }
-        application(source, origin)?;
+        application(source, bindings, origin)?;
         let mut groups = Vec::<ArgumentGroup<'_>>::new();
         let mut callees = Vec::new();
-        let mut bundles = Vec::new();
         let mut arity = 0;
         let mut current = origin;
         for _ in 0..32 {
@@ -87,25 +108,36 @@ impl RetainedSuffix {
                     }
                     groups.reverse();
                     let first = groups.first()?;
-                    let callback_parent = first.bundle.unwrap_or(first.origin);
+                    let callback_parent = first
+                        .bundle
+                        .as_ref()
+                        .map_or(first.origin, |bundle| bundle.literal);
+                    let input_bundle = groups.last()?.bundle.as_ref().map(|bundle| bundle.literal);
                     let operands: Vec<_> = groups
                         .iter()
                         .flat_map(|group| group.operands)
                         .copied()
                         .collect();
-                    let inputs: Vec<_> = operands.iter().map(|&id| &source.node(id).ty).collect();
+                    let inputs: Vec<_> = groups
+                        .iter()
+                        .flat_map(|group| group.inputs(source))
+                        .collect();
                     let signature = method_signature(inputs.iter().copied(), output);
                     let symbolic = signature.find_map(Type::variable_id).is_some();
                     if !signature_instance_in(Some(source), &node.ty, &signature) {
                         return None;
                     }
                     let mut applications = Vec::new();
-                    if symbolic {
+                    let specialized_bundle = operands
+                        .iter()
+                        .zip(&inputs)
+                        .any(|(&id, ty)| !equivalent_type(&source.node(id).ty, ty));
+                    if symbolic || specialized_bundle {
                         if !validate::deferred_signature(Some(source), operation, &inputs, output) {
                             return None;
                         }
                         let mut bound = 0;
-                        for group in groups {
+                        for group in &groups {
                             let width = u8::try_from(group.operands.len()).ok()?;
                             applications.push((
                                 group.origin,
@@ -114,6 +146,7 @@ impl RetainedSuffix {
                                     operation,
                                     bound,
                                     width,
+                                    bundle: group.bundle.as_ref().map(|bundle| bundle.literal),
                                 },
                             ));
                             bound += width;
@@ -132,22 +165,26 @@ impl RetainedSuffix {
                         reference: current,
                         operation,
                         input: *operands.last()?,
+                        input_bundle,
                         callback: (arity > 1).then_some(operands[0]),
                         callback_parent,
                         operands,
                         callees,
-                        bundles,
+                        bundles: groups
+                            .into_iter()
+                            .filter_map(|group| group.bundle)
+                            .collect(),
                         applications,
+                        symbolic,
                     });
                 }
                 _ => {
-                    let (callee, operands, bundle) = application(source, current)?;
-                    let mut signature = &source.node(callee).ty;
-                    for &operand in operands {
+                    let group = application(source, bindings, current)?;
+                    let mut signature = &source.node(group.callee).ty;
+                    for actual in group.inputs(source) {
                         let Type::Fun(input, remaining) = signature else {
                             return None;
                         };
-                        let actual = &source.node(operand).ty;
                         if !fixed_type(actual) || !equivalent_type(input, actual) {
                             return None;
                         }
@@ -156,18 +193,13 @@ impl RetainedSuffix {
                     if !equivalent_type(signature, &node.ty) {
                         return None;
                     }
-                    arity += operands.len();
+                    arity += group.operands.len();
                     if arity > 3 {
                         return None;
                     }
-                    groups.push(ArgumentGroup {
-                        origin: current,
-                        operands,
-                        bundle,
-                    });
-                    bundles.extend(bundle);
-                    current = callee;
-                    callees.push(callee);
+                    current = group.callee;
+                    callees.push(current);
+                    groups.push(group);
                 }
             }
         }
@@ -175,11 +207,11 @@ impl RetainedSuffix {
     }
 }
 
-pub(crate) fn suffix_input(program: &HirProgram, origin: ExprId) -> Option<ExprId> {
-    application(program, origin)?.1.last().copied()
-}
-
-fn application(source: &HirProgram, origin: ExprId) -> Option<(ExprId, &[ExprId], Option<ExprId>)> {
+fn application<'a>(
+    source: &'a HirProgram,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+) -> Option<ArgumentGroup<'a>> {
     let node = source.arena.get(origin.0)?;
     let ExprKind::Call(Target::Builtin(operation), args) = &node.kind else {
         return None;
@@ -190,28 +222,86 @@ fn application(source: &HirProgram, origin: ExprId) -> Option<(ExprId, &[ExprId]
     if node.lift_mode.is_some() || node.callee_type.is_some() {
         return None;
     }
-    match (operation, &node.evidence) {
-        (CoreOp::Apply, Some(Operation::Builtin(name))) if name == "@" => {
-            Some((*callee, &args[1..], None))
-        }
+    let (operands, types, bundle) = match (operation, &node.evidence) {
+        (CoreOp::Apply, Some(Operation::Builtin(name))) if name == "@" => (&args[1..], None, None),
         (CoreOp::ApplyTuple, Some(Operation::Builtin(name))) if name == "@@" => {
-            let bundle = source.node(*supplied);
-            let (ExprKind::Tuple(items), Type::Tuple(types)) = (&bundle.kind, &bundle.ty) else {
+            let bundle = argument_bundle(source, bindings, *supplied)?;
+            let literal = source.node(bundle.literal);
+            let (ExprKind::Tuple(items), Type::Tuple(types)) = (&literal.kind, &literal.ty) else {
                 return None;
             };
-            (bundle.lift_mode.is_none()
-                && bundle.callee_type.is_none()
-                && bundle.table_schema.is_none()
-                && (2..=3).contains(&items.len())
-                && items.len() == types.len()
-                && items
+            let Type::Tuple(actual) = &source.node(*supplied).ty else {
+                return None;
+            };
+            if literal.lift_mode.is_some()
+                || literal.callee_type.is_some()
+                || literal.table_schema.is_some()
+                || !(2..=3).contains(&items.len())
+                || items.len() != types.len()
+                || !items
                     .iter()
                     .zip(types)
-                    .all(|(&id, ty)| equivalent_type(&source.node(id).ty, ty)))
-            .then_some((*callee, items, Some(*supplied)))
+                    .all(|(&id, ty)| equivalent_type(&source.node(id).ty, ty))
+                || !bundle.loads.iter().all(|&id| {
+                    let load = source.node(id);
+                    load.lift_mode.is_none()
+                        && load.callee_type.is_none()
+                        && load.table_schema.is_none()
+                        && bundle_instance(source, &literal.ty, &load.ty)
+                })
+            {
+                return None;
+            }
+            (items.as_slice(), Some(actual.as_slice()), Some(bundle))
         }
-        _ => None,
+        _ => return None,
+    };
+    Some(ArgumentGroup {
+        origin,
+        callee: *callee,
+        operands,
+        types,
+        bundle,
+    })
+}
+
+pub(crate) fn bundle_instance(source: &HirProgram, literal: &Type, actual: &Type) -> bool {
+    let (Type::Tuple(literal_types), Type::Tuple(actual_types)) = (literal, actual) else {
+        return false;
+    };
+    literal_types.len() == actual_types.len()
+        && signature_instance_in(Some(source), literal, actual)
+        && literal_types
+            .iter()
+            .zip(actual_types)
+            .all(|(authored, supplied)| {
+                matches!((authored, supplied), (Type::Fun(..), Type::Fun(..)))
+                    || equivalent_type(authored, supplied)
+            })
+}
+
+pub(super) fn argument_bundle(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    mut origin: ExprId,
+) -> Option<ArgumentBundle> {
+    let mut loads = Vec::new();
+    for _ in 0..32 {
+        match source.node(origin).kind {
+            ExprKind::Tuple(_) => {
+                return Some(ArgumentBundle {
+                    literal: origin,
+                    loads,
+                })
+            }
+            ExprKind::Load(symbol) => {
+                loads.push(origin);
+                origin = bindings.immutable_value(symbol)?;
+            }
+            _ => return None,
+        }
     }
+    None
 }
 
 fn fixed_type(ty: &Type) -> bool {

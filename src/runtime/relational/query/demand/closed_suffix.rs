@@ -2,9 +2,7 @@
 //! ordinary cursor owns the callback and result consumer.
 use super::*;
 use crate::hir::{
-    executable::{
-        checked_closed_query_suffix, signature_instance_in, suffix_input, EmptyQueryMapper,
-    },
+    executable::{checked_closed_query_suffix, signature_instance_in, EmptyQueryMapper},
     ExecutionIr, HirProgram,
 };
 
@@ -16,9 +14,9 @@ pub(super) fn check<'a>(
     program: &HirProgram,
 ) -> Option<&'a Child> {
     let (input, callback, summary_operand) = match stage.source {
-        EmptyQueryCallbackSource::RetainedUnary { callback, .. } => {
-            (suffix_input(program, stage.origin)?, callback, None)
-        }
+        EmptyQueryCallbackSource::RetainedUnary {
+            input, callback, ..
+        } => (input, callback, None),
         _ => {
             let site =
                 checked_closed_query_suffix(ExecutionIr::from_prepared(program), stage.origin)?;

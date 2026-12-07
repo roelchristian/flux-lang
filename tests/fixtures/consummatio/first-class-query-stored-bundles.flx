@@ -1,0 +1,17 @@
+<< df
+<< query
+make(unit:()):#.{id:z,hole:?~a} :=
+    #[.{hole := ?0, id := 3z} .{id := 1z, hole := ?0} .{id := 2z, hole := ?0}]
+key(row:.{id:z,hole:?~a}):z := .id row
+keep(rows:#.{id:z,hole:?~a}):#.{id:z,hole:?~a} := rows
+!^ =>
+    ! print "before"
+    plan := query.from (make ())
+    input := (&key, 1b, plan)
+    alias := input
+    sorted := @@ &query.sort alias
+    sort_again := @@ &query.sort input
+    bundle := (&keep, sorted)
+    reshaped := @@ &query.reshape bundle
+    ! print (.id (query.run reshaped), .id (query.run sort_again))
+    ! print "after"

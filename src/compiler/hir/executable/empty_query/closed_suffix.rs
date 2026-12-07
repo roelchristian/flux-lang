@@ -21,7 +21,13 @@ pub(crate) fn checked_closed_query_suffix(
     let checked = checked_operands(ir.program(), origin, call.operation(), call.operands())?;
     NativeKernelSite::admit_deferred_constructor(ir, origin)
         .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))?;
-    Some(checked)
+    let inputs: Vec<_> = call
+        .operands()
+        .iter()
+        .map(|arg| &ir.program().node(*arg).ty)
+        .collect();
+    validate::deferred_signature(Some(ir.program()), call.operation(), &inputs, call.result())
+        .then_some(checked)
 }
 
 pub(super) fn checked_operands(
@@ -47,10 +53,7 @@ pub(super) fn checked_operands(
         return None;
     }
     let expected = source.instance_schema(&node.ty)?;
-    let inputs: Vec<_> = operands.iter().map(|arg| &source.node(*arg).ty).collect();
-    if node.table_schema.as_ref() != Some(&expected)
-        || !validate::deferred_signature(Some(source), operation, &inputs, &node.ty)
-    {
+    if node.table_schema.as_ref() != Some(&expected) {
         return None;
     }
     match operation {

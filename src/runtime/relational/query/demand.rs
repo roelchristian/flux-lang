@@ -548,10 +548,7 @@ fn checked_symbolic_reshape<'a>(
     same_row: impl Fn(&Type, &Type) -> bool,
     preserves_input: bool,
 ) -> Option<&'a Child> {
-    use crate::hir::{
-        executable::{signature_instance_in, suffix_input},
-        ExecutionIr,
-    };
+    use crate::hir::{executable::signature_instance_in, ExecutionIr};
     use crate::hir_eval::value::Function;
 
     let Plan::Reshape(mapper, child) = &node.kind else {
@@ -572,8 +569,9 @@ fn checked_symbolic_reshape<'a>(
     };
     let origin = program.node(stage.origin);
     let argument = match stage.source {
-        EmptyQueryCallbackSource::RetainedUnary { callback, .. } => {
-            let input = suffix_input(program, stage.origin)?;
+        EmptyQueryCallbackSource::RetainedUnary {
+            input, callback, ..
+        } => {
             if !same_row(program.node(input).ty.query_row()?, &child.row) {
                 return None;
             }
