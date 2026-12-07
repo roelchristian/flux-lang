@@ -696,6 +696,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-named-re-sources.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-returned-sort-round-trip.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-returned-sort-round-trip.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-composed-applications.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-composed-applications.stdout"),
@@ -1829,6 +1834,14 @@ fn vm_only_qualification_preserves_run_formal_table_ownership() {
     assert_vm_only_fault(
         "vm-only-symbolic-query-named-re-source-fault",
         include_str!("../fixtures/consummatio/symbolic-query-named-re-source-fault.flx"),
+        b"before\nplanned\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-returned-sort-round-trip-callback-fault",
+        include_str!(
+            "../fixtures/consummatio/symbolic-query-returned-sort-round-trip-callback-fault.flx"
+        ),
         b"before\nplanned\n",
         "division by zero",
     );
