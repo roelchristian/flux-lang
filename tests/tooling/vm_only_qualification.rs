@@ -606,6 +606,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-aggregate.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-curried-summaries.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-curried-summaries.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-live-unary.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-live-unary.stdout"),
@@ -634,6 +639,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-table-reader-applications.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-table-reader-applications.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/symbolic-table-reader-returned-closure.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-table-reader-returned-closure.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/symbolic-query-live-aggregate.flx"),
@@ -1683,6 +1693,18 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         b"",
         "VM backend cannot own",
     );
+    for (name, source) in [
+        (
+            "vm-only-symbolic-query-curried-key-fault",
+            include_str!("../fixtures/consummatio/symbolic-query-curried-key-fault.flx"),
+        ),
+        (
+            "vm-only-symbolic-query-curried-summary-fault",
+            include_str!("../fixtures/consummatio/symbolic-query-curried-summary-fault.flx"),
+        ),
+    ] {
+        assert_vm_only_fault(name, source, b"before\nplanned\n", "division by zero");
+    }
     assert_vm_only_fault(
         "vm-only-first-class-query-symbolic-key-fault",
         include_str!("../fixtures/consummatio/first-class-query-symbolic-key-fault.flx"),

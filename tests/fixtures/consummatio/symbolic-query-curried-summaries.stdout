@@ -1,0 +1,5 @@
+before
+#[{id := 3; count := 2; labels := [first third]; shape := [(label, s) (ghost, ?~t0) (id, z)]} {id := 1; count := 1; labels := [second]; shape := [(label, s) (ghost, ?~t0) (id, z)]}]
+(2, #[{id := 3; count := 0} {id := 1; count := 0}])
+([(id, z) (count, n) (labels, [s]) (shape, [(s,s)])], 0)
+after
