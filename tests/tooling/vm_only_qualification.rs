@@ -636,6 +636,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-live-aggregate.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/first-class-query-closed-stages.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-query-closed-stages.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.flx"),
                 0,
                 include_str!("../fixtures/consummatio/first-class-symbolic-table-readers.stdout"),

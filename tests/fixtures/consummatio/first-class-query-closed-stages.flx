@@ -1,0 +1,32 @@
+<< df
+<< query
+reading ::
+    key : z
+    label : s
+make(unit:()):#.{id:z,hole:?~t,tag:s} :=
+    #[.{tag := "third", hole := ?0, id := 3z}
+      .{id := 1z, tag := "first", hole := ?0}
+      .{hole := ?0, tag := "third", id := 3z}
+      .{tag := "second", id := 2z, hole := ?0}]
+project(row:.{id:z,hole:?~t,tag:s}):reading :=
+    reading {label := .tag row, key := .id row}
+key(row:reading):z := .key row
+score(rows:#reading):[z] := .key rows
+copy(rows:#reading):#reading := rows
+!^ =>
+    ! print "before"
+    selected := query.select &project (query.from (make ()))
+    order := &query.sort
+    once := @ order &key
+    ascending := @ (@ once 0b) selected
+    descending := @@ order (&key, 1b, selected)
+    prefix := @@ order (&key, 0b)
+    split_head := @ prefix selected
+    split_tail := @@ once (1b, selected)
+    dedup := &query.distinct
+    ranked := @@ &query.window (&score, @ dedup split_head)
+    reshaped := @ (@ &query.reshape &copy) ascending
+    ! print (.key (query.run descending), .key (query.run split_tail))
+    ! print (query.run ranked)
+    ! print (query.run reshaped)
+    ! print "after"

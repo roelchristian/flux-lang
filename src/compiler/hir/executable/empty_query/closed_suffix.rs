@@ -18,8 +18,19 @@ pub(crate) fn checked_closed_query_suffix(
     origin: ExprId,
 ) -> Option<ClosedQuerySuffixSite> {
     let call = ir.kernel_call(origin)?;
-    let operation = call.operation();
-    let (input, callback, summary) = match (operation, call.operands()) {
+    let checked = checked_operands(ir.program(), origin, call.operation(), call.operands())?;
+    NativeKernelSite::admit_deferred_constructor(ir, origin)
+        .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))?;
+    Some(checked)
+}
+
+pub(super) fn checked_operands(
+    source: &HirProgram,
+    origin: ExprId,
+    operation: CoreOp,
+    operands: &[ExprId],
+) -> Option<ClosedQuerySuffixSite> {
+    let (input, callback, summary) = match (operation, operands) {
         (CoreOp::QueryDistinct, [input]) => (*input, None, None),
         (CoreOp::QueryAggregate, [callback, summary, input]) => {
             (*input, Some(*callback), Some(*summary))
@@ -30,21 +41,15 @@ pub(crate) fn checked_closed_query_suffix(
         }
         _ => return None,
     };
-    let source = ir.program();
     let input_row = source.node(input).ty.query_row()?;
-    if !fixed_query_in(source, &source.node(input).ty) || !fixed_query_in(source, call.result()) {
+    let node = source.node(origin);
+    if !fixed_query_in(source, &source.node(input).ty) || !fixed_query_in(source, &node.ty) {
         return None;
     }
-    NativeKernelSite::admit_deferred_constructor(ir, origin)
-        .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))?;
-    let expected = source.instance_schema(call.result())?;
-    let inputs: Vec<_> = call
-        .operands()
-        .iter()
-        .map(|arg| &source.node(*arg).ty)
-        .collect();
-    if call.schema() != Some(&expected)
-        || !validate::deferred_signature(Some(source), operation, &inputs, call.result())
+    let expected = source.instance_schema(&node.ty)?;
+    let inputs: Vec<_> = operands.iter().map(|arg| &source.node(*arg).ty).collect();
+    if node.table_schema.as_ref() != Some(&expected)
+        || !validate::deferred_signature(Some(source), operation, &inputs, &node.ty)
     {
         return None;
     }
@@ -89,6 +94,17 @@ pub(super) fn stage(
     closed: &mut Option<Vec<bool>>,
 ) -> Option<QueryStage> {
     let site = checked_closed_query_suffix(ir, origin)?;
+    stage_for_site(ir, bindings, scopes, origin, closed, site)
+}
+
+pub(super) fn stage_for_site(
+    ir: ExecutionIr<'_>,
+    bindings: &captura::CapturaBindings,
+    scopes: &evidence_scope::EvidenceScopes,
+    origin: ExprId,
+    closed: &mut Option<Vec<bool>>,
+    site: ClosedQuerySuffixSite,
+) -> Option<QueryStage> {
     let source = ir.program();
     let row = source.node(site.input).ty.query_row()?;
     let capture = |operand: ExprId, reference| {

@@ -11,10 +11,12 @@ mod closed_suffix;
 mod limit_extent;
 mod re_source;
 mod reshape;
+mod retained_suffix;
 mod signed_join;
 mod staged_mapper;
 mod tuple_limit;
 pub(crate) use closed_suffix::checked_closed_query_suffix;
+pub(crate) use retained_suffix::suffix_input;
 pub(crate) use signed_join::{
     EmptyQueryJoin, OrdinaryQueryCall, OrdinaryQueryLink, OrdinaryQueryPlan, QueryJoinInput,
     QueryJoinSite,
@@ -101,6 +103,11 @@ pub(crate) enum EmptyQueryCallbackSource {
     ClosedUnary {
         operation: CoreOp,
         summary: Option<EmptyQueryMapper>,
+    },
+    RetainedUnary {
+        reference: ExprId,
+        callback: Option<ExprId>,
+        preserves_input: bool,
     },
 }
 
@@ -223,6 +230,7 @@ pub(super) struct EmptyQueries {
     callback_links: Vec<EmptyQueryCallbackStage>,
     join_links: Vec<EmptyQueryJoin>,
     ordinary_query_links: Vec<OrdinaryQueryLink>,
+    retained_suffix_references: HashSet<ExprId>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
     plan_returns: HashMap<ExprId, EmptyQueryReturn>,
@@ -258,7 +266,23 @@ impl EmptyQueries {
                 re_sources.insert(origin, (site, supplier));
             }
         }
-        if result.values.is_empty() {
+        let retained_suffixes: HashMap<_, _> = source
+            .arena
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| {
+                matches!(
+                    node.kind,
+                    ExprKind::Call(Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple), _)
+                )
+            })
+            .filter_map(|(index, _)| {
+                let origin = ExprId(index);
+                let suffix = retained_suffix::RetainedSuffix::admit(source, bindings, origin)?;
+                Some((origin, suffix))
+            })
+            .collect();
+        if result.values.is_empty() && retained_suffixes.is_empty() {
             return result;
         }
         let mut stages = HashMap::new();
@@ -306,6 +330,34 @@ impl EmptyQueries {
                             application: Some(proof),
                         },
                     })
+                })
+                .or_else(|| {
+                    let suffix = retained_suffixes.get(&origin)?;
+                    if suffix.operation == CoreOp::QueryReshape {
+                        reshape::stage_for_operands(
+                            ir,
+                            bindings,
+                            scopes,
+                            &mut closed_table_bodies,
+                            suffix.callback?,
+                            suffix.input,
+                        )
+                    } else {
+                        let site = closed_suffix::checked_operands(
+                            source,
+                            origin,
+                            suffix.operation,
+                            &suffix.operands,
+                        )?;
+                        closed_suffix::stage_for_site(
+                            ir,
+                            bindings,
+                            scopes,
+                            origin,
+                            &mut closed_table_bodies,
+                            site,
+                        )
+                    }
                 });
             if let Some(stage) = stage {
                 stages.insert(origin, stage);
@@ -366,6 +418,18 @@ impl EmptyQueries {
             if !fixed_query_in(source, &node.ty) {
                 continue;
             }
+            let retained = retained_suffixes
+                .get(&origin)
+                .filter(|_| stages.contains_key(&origin));
+            if let Some(suffix) = retained {
+                result.retained_suffix_references.insert(suffix.reference);
+                result
+                    .reference_values
+                    .extend(suffix.callees.iter().copied());
+                result
+                    .reference_values
+                    .extend(suffix.bundles.iter().copied());
+            }
             if let Some(plan) = result.values.get(&origin).copied() {
                 if let Some(stage) = stages.get(&origin) {
                     match stage.kind {
@@ -408,17 +472,22 @@ impl EmptyQueries {
                             reference,
                             output,
                         } => {
-                            result.constructors.insert(origin, CoreOp::QueryReshape);
-                            result.record_callback_use(source, origin, None, reference);
+                            let preserves_input = matches!(output, reshape::ReshapeResult::Input);
+                            let callback_source = if let Some(suffix) = retained {
+                                EmptyQueryCallbackSource::RetainedUnary {
+                                    reference: suffix.reference,
+                                    callback: suffix.callback,
+                                    preserves_input,
+                                }
+                            } else {
+                                result.constructors.insert(origin, CoreOp::QueryReshape);
+                                result.record_callback_use(source, origin, None, reference);
+                                EmptyQueryCallbackSource::Reshape { preserves_input }
+                            };
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
                                 Some(EmptyQueryMapper::User(body)),
-                                EmptyQueryCallbackSource::Reshape {
-                                    preserves_input: matches!(
-                                        output,
-                                        reshape::ReshapeResult::Input
-                                    ),
-                                },
+                                callback_source,
                                 result.values[&stage.input],
                                 plan,
                             ));
@@ -471,19 +540,28 @@ impl EmptyQueries {
                             summary,
                             ..
                         } => {
-                            result.constructors.insert(origin, operation);
-                            for (operand, reference) in references.into_iter().flatten() {
-                                result.record_callback_use(
-                                    source,
-                                    origin,
-                                    Some(operand),
-                                    reference,
-                                );
-                            }
+                            let callback_source = if let Some(suffix) = retained {
+                                EmptyQueryCallbackSource::RetainedUnary {
+                                    reference: suffix.reference,
+                                    callback: suffix.callback,
+                                    preserves_input: false,
+                                }
+                            } else {
+                                result.constructors.insert(origin, operation);
+                                for (operand, reference) in references.into_iter().flatten() {
+                                    result.record_callback_use(
+                                        source,
+                                        origin,
+                                        Some(operand),
+                                        reference,
+                                    );
+                                }
+                                EmptyQueryCallbackSource::ClosedUnary { operation, summary }
+                            };
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
                                 mapper,
-                                EmptyQueryCallbackSource::ClosedUnary { operation, summary },
+                                callback_source,
                                 result.values[&stage.input],
                                 plan,
                             ));
@@ -576,6 +654,13 @@ impl EmptyQueries {
                     matches!(result.applications.get(&ExprId(parent)),
                         Some(EmptyQueryApplication::TupleLimit(proof))
                             if proof.bundle == ExprId(bundle) && proof.input == origin)
+                        || result.values.contains_key(&ExprId(parent))
+                            && retained_suffixes
+                                .get(&ExprId(parent))
+                                .is_some_and(|suffix| {
+                                    suffix.input == origin
+                                        && suffix.bundles.contains(&ExprId(bundle))
+                                })
                 })
             });
             let exact_supply = scopes.parents[origin.0]
@@ -777,7 +862,7 @@ impl EmptyQueries {
     }
 
     pub(super) fn reference(&self, origin: ExprId) -> bool {
-        self.references.contains_key(&origin)
+        self.references.contains_key(&origin) || self.retained_suffix_references.contains(&origin)
     }
 
     pub(super) fn limit_reference(&self, origin: ExprId) -> bool {

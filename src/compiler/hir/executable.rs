@@ -6,7 +6,7 @@ mod constructor_evidence;
 mod empty_query;
 mod passive_print;
 pub(crate) use empty_query::{
-    checked_closed_query_suffix, EmptyQueryApplication, EmptyQueryCallbackSource,
+    checked_closed_query_suffix, suffix_input, EmptyQueryApplication, EmptyQueryCallbackSource,
     EmptyQueryCallbackStage, EmptyQueryJoin, EmptyQueryMapper, EmptyQueryMapperApplication,
     EmptyQueryPlan, EmptyQueryReturn, EmptyQueryTupleLimit, OrdinaryQueryCall, OrdinaryQueryLink,
     OrdinaryQueryPlan, QueryJoinInput, QueryJoinSite, QueryPlanAnchor, QueryTableClass,
