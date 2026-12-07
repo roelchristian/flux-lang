@@ -1,0 +1,7 @@
+before
+(Left join(Project <- Source, Source), 2, [(1, .{key:z; note:s;}) (2, ?reading)], #[({note := signed-three; key := 3}, ?1 {note := reading-three; key := 3}) ({note := signed-one; key := 1}, ?0)])
+([(key, z) (note, s)], [reading-three])
+#[({note := signed-three; key := 3}, {key := 3; note := text-three})]
+#[({note := signed-three; key := 3}, {note := reading-three; key := 3})]
+([(key, z) (note, s)], [], [signed-three], [signed-three signed-one], [signed-three])
+after

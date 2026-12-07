@@ -1,0 +1,12 @@
+<< df
+<< query
+data(unit:()):#.{tag:s,id:z,ghost:?~t} := #[.{ghost := ?0, id := 3z, tag := "third"}]
+fault(rows:#.{tag:s,id:z,ghost:?~t}):#.{measure:n} := =>
+    seen := @ & # rows
+    #[.{measure := // 1n (- seen seen)}]
+!^ =>
+    ! print "before"
+    pending := query.reshape &fault (query.from (data ()))
+    ! print "planned"
+    ! print (query.run pending)
+    ! print "after"

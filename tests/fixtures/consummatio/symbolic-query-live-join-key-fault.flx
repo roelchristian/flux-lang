@@ -1,0 +1,19 @@
+<< df
+<< query
+left(unit:()):#.{id:z,ghost:?~a} :=
+    #[.{ghost := ?0, id := 3z} .{id := 1z, ghost := ?0} .{ghost := ?0, id := 3z}]
+right(unit:()):#.{score:z,hole:?~b} :=
+    #[.{hole := ?0, score := 3z} .{score := 1z, hole := ?0} .{score := 3z, hole := ?0}]
+read_left(row:.{ghost:?~a,id:z}):z := .id row
+read_right(row:.{score:z,hole:?~b}):z := .score row
+ord_left(row:.{id:z}):z := .id row
+ord_right(row:.{score:z}):z := .score row
+key_fault(row:.{hole:?~b,score:z}):z := // 1z (- (.score row) 1z)
+!^ =>
+    ! print "before"
+    left_plan := query.limit 0n (query.from (left ()))
+    right_plan := query.from (right ())
+    joined := query.join &read_left &key_fault left_plan right_plan
+    ! print "planned"
+    ! print (query.run (query.limit 0n joined))
+    ! print "after"

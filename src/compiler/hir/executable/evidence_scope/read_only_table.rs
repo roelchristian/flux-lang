@@ -5,13 +5,18 @@ use super::*;
 #[derive(Default)]
 pub(super) struct ReadOnlyTables {
     reads: HashSet<ExprId>,
+    native_reads: HashSet<ExprId>,
+    observer_callees: HashSet<ExprId>,
     direct_bodies: HashSet<ExprId>,
+    forwarding_bodies: HashSet<ExprId>,
     arguments: HashSet<ExprId>,
+    reader_callees: HashSet<ExprId>,
 }
 
 impl ReadOnlyTables {
     pub(super) fn derive(
         source: &HirProgram,
+        bindings: &captura::CapturaBindings,
         scopes: &EvidenceScopes,
         definitions: &[&Definition],
     ) -> Self {
@@ -29,6 +34,7 @@ impl ReadOnlyTables {
         }
 
         let mut proof = Self::default();
+        let mut forwarders: HashMap<ExprId, Vec<(ExprId, ExprId)>> = HashMap::new();
         for def in definitions {
             let ([formal], Type::Fun(input, output)) = (def.formals.as_slice(), &def.scheme.ty)
             else {
@@ -43,34 +49,42 @@ impl ReadOnlyTables {
             let Some(reads) = loads.get(formal) else {
                 continue;
             };
+            if let Some((callee, read)) =
+                exact_forwarder(source, bindings, def.body, input, output, reads)
+            {
+                forwarders.entry(callee).or_default().push((def.body, read));
+                continue;
+            }
             let tail = plain_tail(source, def.body);
             let passthrough = equivalent_type(input, output)
                 && matches!(source.node(tail).kind, ExprKind::Load(symbol) if symbol == *formal);
             let mut observed = Vec::new();
             let proved = reads.iter().copied().all(|read| {
-                let node = source.node(read);
-                if !equivalent_type(&node.ty, input)
-                    || node.table_schema != source.instance_schema(&node.ty)
-                    || node.lift_mode.is_some()
-                    || node.callee_type.is_some()
-                    || node.evidence.is_some()
-                {
+                if !checked_load(source, read, input) {
                     return false;
                 }
                 if passthrough && read == tail {
                     return true;
                 }
-                if !owned_by(source, scopes, &body_owners, read, def.body)
-                    || !scopes.parents[read.0]
-                        .is_some_and(|parent| exact_observer(ir, ExprId(parent), read))
-                {
+                if !owned_by(source, scopes, &body_owners, read, def.body) {
                     return false;
                 }
-                observed.push(read);
+                let Some(callee) = scopes.parents[read.0]
+                    .and_then(|parent| exact_observer(ir, bindings, ExprId(parent), read))
+                else {
+                    return false;
+                };
+                observed.push((read, callee));
                 true
             });
             if proved && !observed.is_empty() {
-                proof.reads.extend(observed);
+                for (read, callee) in observed {
+                    proof.reads.insert(read);
+                    if let Some(callee) = callee {
+                        proof.native_reads.insert(read);
+                        proof.observer_callees.insert(callee);
+                    }
+                }
                 if !passthrough && output.find_map(Type::variable_id).is_none() {
                     proof.direct_bodies.insert(def.body);
                 }
@@ -79,6 +93,18 @@ impl ReadOnlyTables {
         if !proof.direct_bodies.is_empty() {
             let closed = proof.closed_regions(source, &scopes.parents);
             proof.direct_bodies.retain(|body| closed[body.0]);
+        }
+        let mut available: Vec<_> = proof.direct_bodies.iter().copied().collect();
+        while let Some(body) = available.pop() {
+            if let Some(calls) = forwarders.remove(&body) {
+                for (forwarder, read) in calls {
+                    if proof.direct_bodies.insert(forwarder) {
+                        proof.forwarding_bodies.insert(forwarder);
+                        proof.reads.insert(read);
+                        available.push(forwarder);
+                    }
+                }
+            }
         }
         proof
     }
@@ -105,10 +131,12 @@ impl ReadOnlyTables {
                 }
                 _ => true,
             };
-            let read = self.reads(ExprId(index));
+            let origin = ExprId(index);
+            let read = self.reads(origin) || self.observer_callees.contains(&origin);
             if !closed[index]
                 || !read && (!closed_type(&node.ty) || !layout_closed)
-                || !node.callee_type.as_ref().is_none_or(closed_type)
+                || !self.forwarding_bodies.contains(&origin)
+                    && !node.callee_type.as_ref().is_none_or(closed_type)
                 || !steps_closed
             {
                 closed[index] = false;
@@ -120,19 +148,32 @@ impl ReadOnlyTables {
         closed
     }
 
-    pub(super) fn record_arguments(&mut self, arguments: HashSet<ExprId>) {
+    pub(super) fn record_arguments(
+        &mut self,
+        arguments: HashSet<ExprId>,
+        reader_callees: HashSet<ExprId>,
+    ) {
         self.arguments = arguments;
+        self.reader_callees = reader_callees;
     }
 
     pub(super) fn reads(&self, origin: ExprId) -> bool {
         self.reads.contains(&origin)
     }
 
+    pub(super) fn native_reads(&self, origin: ExprId) -> bool {
+        self.native_reads.contains(&origin)
+    }
+
     pub(super) fn retains_argument(&self, origin: ExprId) -> bool {
         self.arguments.contains(&origin)
     }
 
-    pub(super) fn is_direct_argument(
+    pub(super) fn retains_callee(&self, origin: ExprId) -> bool {
+        self.reader_callees.contains(&origin)
+    }
+
+    pub(super) fn is_argument(
         &self,
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
@@ -140,30 +181,123 @@ impl ReadOnlyTables {
         operand: ExprId,
     ) -> bool {
         let node = source.node(call);
-        let ExprKind::Call(Target::Symbol(symbol), args) = &node.kind else {
-            return false;
-        };
-        if args.as_slice() != [operand]
-            || node.table_schema != source.instance_schema(&node.ty)
+        if node.table_schema != source.instance_schema(&node.ty)
+            || node.lift_mode.is_some()
             || !fixed_symbolic_table(&source.node(operand).ty)
         {
             return false;
         }
-        bindings
-            .callable_body(*symbol)
-            .filter(|body| self.direct_bodies.contains(body))
+        let ExprKind::Call(target, args) = &node.kind else {
+            return false;
+        };
+        let (body, signature) = match (target, args.as_slice()) {
+            (Target::Symbol(symbol), [argument]) if *argument == operand => {
+                (bindings.callable_body(*symbol), None)
+            }
+            (Target::Builtin(CoreOp::Apply), [callee, argument])
+                if *argument == operand && node.callee_type.is_none() =>
+            {
+                (
+                    named_reader(source, bindings, *callee),
+                    Some(&source.node(*callee).ty),
+                )
+            }
+            _ => return false,
+        };
+        body.filter(|body| self.direct_bodies.contains(body))
             .and_then(|body| source.callable_descriptor(body))
             .is_some_and(|descriptor| {
                 descriptor.formals.len() == 1
-                    && table_operand::checked_arguments_with(
-                        source,
-                        call,
-                        &descriptor.declared,
-                        args,
-                        |_, _| true,
-                    )
+                    && match signature {
+                        Some(signature @ Type::Fun(input, output)) => {
+                            equivalent_type(input, &source.node(operand).ty)
+                                && equivalent_type(output, &node.ty)
+                                && signature_instance_in(
+                                    Some(source),
+                                    &descriptor.declared,
+                                    signature,
+                                )
+                        }
+                        None => table_operand::checked_arguments_with(
+                            source,
+                            call,
+                            &descriptor.declared,
+                            args,
+                            |_, _| true,
+                        ),
+                        _ => false,
+                    }
             })
     }
+}
+
+fn checked_load(source: &HirProgram, origin: ExprId, input: &Type) -> bool {
+    let node = source.node(origin);
+    equivalent_type(&node.ty, input)
+        && node.table_schema == source.instance_schema(&node.ty)
+        && node.lift_mode.is_none()
+        && node.callee_type.is_none()
+        && node.evidence.is_none()
+}
+
+fn exact_forwarder(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    body: ExprId,
+    input: &Type,
+    output: &Type,
+    reads: &[ExprId],
+) -> Option<(ExprId, ExprId)> {
+    let [read] = reads else {
+        return None;
+    };
+    let node = source.node(body);
+    let ExprKind::Call(Target::Symbol(symbol), args) = &node.kind else {
+        return None;
+    };
+    if args.as_slice() != [*read]
+        || !closed_type(output)
+        || !equivalent_type(output, &node.ty)
+        || node.table_schema != source.instance_schema(&node.ty)
+        || !checked_load(source, *read, input)
+    {
+        return None;
+    }
+    let callee = bindings.callable_body(*symbol)?;
+    let descriptor = source.callable_descriptor(callee)?;
+    (descriptor.formals.len() == 1
+        && table_operand::checked_arguments_with(
+            source,
+            body,
+            &descriptor.declared,
+            args,
+            |_, _| true,
+        ))
+    .then_some((callee, *read))
+}
+
+fn named_reader(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    mut origin: ExprId,
+) -> Option<ExprId> {
+    let actual = &source.node(origin).ty;
+    for _ in 0..32 {
+        let node = source.node(origin);
+        if node.lift_mode.is_some()
+            || node.callee_type.is_some()
+            || node.table_schema != source.instance_schema(&node.ty)
+            || !signature_instance_in(Some(source), &node.ty, actual)
+        {
+            return None;
+        }
+        match node.kind {
+            ExprKind::Reference(Target::Symbol(symbol)) => return bindings.callable_body(symbol),
+            ExprKind::Load(symbol) => origin = bindings.immutable_value(symbol)?,
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn fixed_symbolic_table(ty: &Type) -> bool {
@@ -214,12 +348,25 @@ fn owned_by(
     }
 }
 
-fn exact_observer(ir: ExecutionIr<'_>, origin: ExprId, operand: ExprId) -> bool {
-    let ExprKind::Call(Target::Builtin(operation), args) = &ir.program().node(origin).kind else {
-        return table_layouts::passive_column_projection(ir.program(), origin, operand);
+fn exact_observer(
+    ir: ExecutionIr<'_>,
+    bindings: &captura::CapturaBindings,
+    origin: ExprId,
+    operand: ExprId,
+) -> Option<Option<ExprId>> {
+    let source = ir.program();
+    let ExprKind::Call(Target::Builtin(operation), args) = &source.node(origin).kind else {
+        return table_layouts::passive_column_projection(source, origin, operand).then_some(None);
     };
+    if *operation == CoreOp::Apply {
+        let [callee, _] = args.as_slice() else {
+            return None;
+        };
+        empty_table_observer::admit_for_formal(source, bindings, origin, operand)?;
+        return Some(Some(*callee));
+    }
     if args.as_slice() != [operand] {
-        return false;
+        return None;
     }
     let site = match operation {
         CoreOp::Count => {
@@ -231,6 +378,7 @@ fn exact_observer(ir: ExecutionIr<'_>, origin: ExprId, operand: ExprId) -> bool 
         _ => None,
     };
     site.is_some_and(|site| site.operation == *operation)
+        .then_some(None)
 }
 
 fn closed_type(ty: &Type) -> bool {

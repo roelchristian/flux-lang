@@ -616,7 +616,7 @@ fn absent_filter_source_requires_missing_cells_in_the_authored_symbolic_columns(
 
     let score = Type::Prim(Prim::Z);
     let nested = Type::Tuple(vec![authored_row.clone(), score.clone()]);
-    let nested_layout = Rc::new(TableSchema::Positional(vec![authored_row, score]));
+    let nested_layout = Rc::new(TableSchema::Positional(vec![authored_row.clone(), score]));
     for (cell, matches) in [(V::Optional(None), true), (present.clone(), false)] {
         let windowed = V::Tuple(SharedValues::from([
             row(cell),
@@ -628,6 +628,23 @@ fn absent_filter_source_requires_missing_cells_in_the_authored_symbolic_columns(
             unreachable!()
         };
         assert_eq!(table.matches_absent_optionals(&nested), matches);
+    }
+
+    let nullable = Type::Optional(Box::new(authored_row));
+    let joined = Type::Tuple(vec![nullable.clone()]);
+    let joined_layout = Rc::new(TableSchema::Positional(vec![nullable]));
+    for (value, matches) in [
+        (V::Optional(None), true),
+        (V::Optional(Some(Rc::new(row(V::Optional(None))))), true),
+        (V::Optional(Some(Rc::new(row(present.clone())))), false),
+    ] {
+        let wrapped = V::Tuple(SharedValues::from([value]));
+        let V::Table(table) =
+            Table::from_rows(SharedValues::from([wrapped]), joined_layout.clone())
+        else {
+            unreachable!()
+        };
+        assert_eq!(table.matches_absent_optionals(&joined), matches);
     }
 }
 

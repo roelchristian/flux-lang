@@ -168,7 +168,16 @@ fn equality_with_absent_payloads(source: &HirProgram, ty: &Type) -> bool {
         return validate::closed_capability(source, Class::Eq, ty);
     }
     match ty {
-        Type::Optional(_) => true,
+        // The physical absence check excludes any reached unresolved value.
+        Type::Var(_) => true,
+        Type::Optional(item) => match item.as_ref() {
+            Type::Optional(_) | Type::Tuple(_) | Type::Record(_) => {
+                equality_with_absent_payloads(source, item)
+            }
+            // An opaque unresolved leaf can only be carried by an absent
+            // Optional. A present payload needs a checked structural shape.
+            _ => true,
+        },
         Type::Tuple(fields) => fields
             .iter()
             .all(|ty| equality_with_absent_payloads(source, ty)),

@@ -1,0 +1,7 @@
+before
+#[({ghost := ?0; id := 3}, {hole := ?0; score := 3}) ({ghost := ?0; id := 3}, {score := 3; hole := ?0}) ({id := 1; ghost := ?0}, {score := 1; hole := ?0}) ({id := 3; ghost := ?0}, {hole := ?0; score := 3}) ({id := 3; ghost := ?0}, {score := 3; hole := ?0})]
+#[({ghost := ?0; id := 3}, ?1 {hole := ?0; score := 3}) ({id := 1; ghost := ?0}, ?1 {score := 1; hole := ?0}) ({ghost := ?0; id := 6}, ?0)]
+#[{id := 3; ghost := ?0} {id := 1; ghost := ?0} {id := 3; ghost := ?0}]
+#[{id := 6; ghost := ?0}]
+([(1, .{id:z; ghost:?~t16;}) (2, .{score:z; hole:?~t20;})], 0)
+after

@@ -1,6 +1,72 @@
 //! Exact ordinary construction edges used by a mixed query join. Ordinary
 //! plans elsewhere still use their existing admission.
 use super::*;
+use crate::hir::{NativeKernelSite, TableSchema};
+
+fn concrete_type(ty: &Type) -> bool {
+    ty.find_map(Type::variable_id).is_none()
+        && ty.find_map(Type::constructor_variable_id).is_none()
+        && !has_residual_row(ty)
+}
+
+/// Admit a concrete row without replacing a nominal type by its fields.
+/// The declaration supplies layout evidence for the same nominal instance.
+pub(crate) fn closed_query_row<'a>(source: &HirProgram, query: &'a Type) -> Option<&'a Type> {
+    let row = query.query_row()?;
+    if !concrete_type(row) || !value_transport_type(row) {
+        return None;
+    }
+    let layout = source.instance_schema(query)?;
+    let concrete_layout = match layout.as_ref() {
+        TableSchema::Named(fields) => {
+            let mut labels = HashSet::new();
+            fields.iter().all(|(label, ty)| {
+                labels.insert(label) && concrete_type(ty) && value_transport_type(ty)
+            })
+        }
+        TableSchema::Positional(_) => true,
+    };
+    concrete_layout.then_some(row)
+}
+
+pub(crate) fn admit_closed_query_construction(
+    ir: ExecutionIr<'_>,
+    origin: ExprId,
+) -> Option<NativeKernelSite> {
+    let call = ir.kernel_call(origin)?;
+    let source = ir.program();
+    closed_query_row(source, call.result())?;
+    if !call.operation().deferred_query()
+        || call.schema() != Some(&source.instance_schema(call.result())?)
+        || !call
+            .operands()
+            .iter()
+            .all(|id| concrete_type(&source.node(*id).ty))
+    {
+        return None;
+    }
+    NativeKernelSite::admit_deferred_constructor(ir, origin)
+        .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))
+}
+
+fn closed_query_source(ir: ExecutionIr<'_>, origin: ExprId) -> bool {
+    let Some(call) = ir.kernel_call(origin) else {
+        return false;
+    };
+    let [operand] = call.operands() else {
+        return false;
+    };
+    let source = ir.program();
+    let Type::Table(row) = &source.node(*operand).ty else {
+        return false;
+    };
+    call.operation() == CoreOp::QueryFrom
+        && call
+            .result()
+            .query_row()
+            .is_some_and(|actual| equivalent_type(row, actual))
+        && admit_closed_query_construction(ir, origin).is_some()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct OrdinaryQueryPlan {
@@ -55,18 +121,14 @@ impl OrdinaryQueryCall {
         };
         let source = ir.program();
         let input_ty = &source.node(input).ty;
-        if !fixed_query(input_ty) || !fixed_query(call.result()) {
-            return None;
-        }
-        NativeKernelSite::admit_deferred_constructor(ir, origin)?;
+        let input_row = closed_query_row(source, input_ty)?;
+        admit_closed_query_construction(ir, origin)?;
         let inputs: Vec<_> = call
             .operands()
             .iter()
             .map(|id| &source.node(*id).ty)
             .collect();
-        if call.schema() != Some(&source.instance_schema(call.result())?)
-            || !validate::deferred_signature(Some(source), operation, &inputs, call.result())
-        {
+        if !validate::deferred_signature(Some(source), operation, &inputs, call.result()) {
             return None;
         }
         let key_class = match operation {
@@ -82,8 +144,7 @@ impl OrdinaryQueryCall {
                 return None;
             }
         }
-        if operation == QueryDistinct
-            && !validate::closed_capability(source, Class::Eq, input_ty.query_row()?)
+        if operation == QueryDistinct && !validate::closed_capability(source, Class::Eq, input_row)
         {
             return None;
         }
@@ -213,6 +274,59 @@ impl OrdinaryQueries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nominal_query_sources_keep_the_declared_instance_across_identical_layouts() {
+        for (declarations, entries, sites) in [
+            (
+                "reading ::\n    key : z\n    note : s\nstation ::\n    key : z\n    note : s",
+                "reading",
+                "station",
+            ),
+            (
+                "tagged[~a] ::\n    key : z\n    note : s",
+                "tagged[s]",
+                "tagged[z]",
+            ),
+        ] {
+            let syntax = crate::parser::parse(&format!(
+                r#"<< query
+{declarations}
+entries:#{entries} := #[]
+sites:#{sites} := #[]
+left := query.from entries
+right := query.from sites
+!^ =>
+    ! print (query.run left, query.run right)
+"#
+            ))
+            .unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let ir = prepared.execution_ir();
+            let source = ir.program();
+            let calls: Vec<_> = (0..source.arena.len())
+                .map(ExprId)
+                .filter(|id| {
+                    ir.kernel_call(*id)
+                        .is_some_and(|call| call.operation() == CoreOp::QueryFrom)
+                })
+                .collect();
+            let &[left, right] = calls.as_slice() else {
+                panic!("two nominal Source calls");
+            };
+            for id in [left, right] {
+                assert!(OrdinaryQueryCall::check(ir, id).is_some());
+            }
+            let left_node = source.node(left);
+            let right_node = source.node(right);
+            assert_ne!(left_node.ty, right_node.ty);
+            assert_eq!(left_node.table_schema, right_node.table_schema);
+            let mut forged = source.clone();
+            forged.arena[left.0].ty = right_node.ty.clone();
+            assert!(OrdinaryQueryCall::check(ExecutionIr::from_prepared(&forged), left).is_none());
+        }
+    }
 
     #[test]
     fn ordinary_composed_peers_authenticate_each_stage_and_mapper() {

@@ -1,0 +1,12 @@
+<< df
+<< query
+reading ::
+    key : z
+make(unit:()):#.{id:z,hole:?~a} := #[.{id := 3z, hole := ?0}]
+pick(row:.{hole:?~a,id:z}):reading := reading {key := .id row}
+selected := query.select &pick (query.from (make ()))
+cap := @ &query.limit (// 1n 0n)
+plan := @ cap selected
+!^ =>
+    ! print "before"
+    ! print (query.run plan)

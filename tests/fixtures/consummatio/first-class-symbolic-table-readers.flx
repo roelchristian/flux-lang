@@ -1,0 +1,27 @@
+<< df
+<< query
+data(unit:()):#.{id:z,ghost:?(?~t),tag:s} :=
+    #[.{ghost := ?0, tag := "third", id := 3z}
+      .{tag := "first", id := 1z, ghost := ?0}]
+empty(unit:()):#.{id:z,ghost:?(?~t),tag:s} := #[]
+schema:#.{id:z,ghost:?(?~t),tag:s} -> [(s,s)] := &df.schema
+count:#.{id:z,ghost:?(?~t),tag:s} -> n := & #
+describe := &df.describe
+inspect(rows:#.{id:z,ghost:?(?~t),tag:s}):([(s,s)],[n],n) :=
+    (@ schema rows, .missing (@ describe rows), @ count rows)
+size(rows:#.{id:z,ghost:?(?~t),tag:s}):n := @ & # rows
+handoff(rows:#.{id:z,ghost:?(?~t),tag:s}):n := size rows
+summarize(rows:#.{id:z,ghost:?(?~t),tag:s}):#.{height:n} :=
+    #[.{height := @ & # rows}]
+reader := &handoff
+alias := reader
+saved := @ alias (data ())
+reporter := &inspect
+known:#.{id:z,ghost:?(?n),tag:s} := #[.{id := 2z, ghost := ?1 (?1 8n), tag := "known"}]
+!^ =>
+    ! print "before"
+    ! print (saved, @ alias (empty ()))
+    ! print (@ reporter (data ()))
+    ! print (@ reporter known)
+    ! print (query.run (query.reshape &summarize (query.from (data ()))))
+    ! print "after"

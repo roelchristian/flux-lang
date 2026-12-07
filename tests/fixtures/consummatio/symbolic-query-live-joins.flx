@@ -1,0 +1,21 @@
+<< df
+<< query
+left(unit:()):#.{id:z,ghost:?~a} :=
+    #[.{ghost := ?0, id := 3z} .{id := 1z, ghost := ?0}
+      .{id := 3z, ghost := ?0} .{ghost := ?0, id := 6z}]
+right(unit:()):#.{score:z,hole:?~b} :=
+    #[.{hole := ?0, score := 3z} .{score := 1z, hole := ?0} .{score := 3z, hole := ?0}]
+left_key(row:.{ghost:?~a,id:z}):z := .id row
+right_key(row:.{score:z,hole:?~b}):z := .score row
+!^ =>
+    ! print "before"
+    l := query.from (left ())
+    r := query.from (right ())
+    ! print (query.run (query.join &left_key &right_key l r))
+    paired := query.left &left_key &right_key l r
+    ! print (query.run (query.distinct paired))
+    ! print (query.run (query.semi &left_key &right_key l r))
+    ! print (query.run (query.anti &left_key &right_key l r))
+    withheld := query.run (query.join &left_key &right_key l (query.limit 0n r))
+    ! print (df.schema withheld, # withheld)
+    ! print "after"
