@@ -916,8 +916,8 @@ impl Machine<'_> {
         };
         let signature = Type::Fun(Box::new(input.clone()), Box::new(output.clone()));
         if fun.instance.as_ref().is_some_and(|actual| {
-            !crate::hir::executable::equivalent_type(actual, &signature)
-                && !(matches!(&fun.code, Function::Projection(..))
+            !(crate::hir::executable::equivalent_type(actual, &signature)
+                || matches!(&fun.code, Function::Projection(..))
                     && crate::hir::executable::equivalent_value_template(
                         program, actual, &signature,
                     ))
@@ -1552,9 +1552,9 @@ impl Machine<'_> {
                 &actual_output,
                 expected_output,
             );
-        if !resolved
-            && !verified_symbolic_result
-            && !(matches!(symbolic_result, Some(SymbolicCallbackResult::QueryValue))
+        if !(resolved
+            || verified_symbolic_result
+            || matches!(symbolic_result, Some(SymbolicCallbackResult::QueryValue))
                 && crate::hir::executable::equivalent_value_template(
                     eval.p,
                     &actual_output,
