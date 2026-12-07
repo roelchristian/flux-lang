@@ -8,6 +8,7 @@ use std::{
 mod absent_filter;
 mod call_flow;
 mod closed_suffix;
+mod explain;
 mod limit_extent;
 mod re_source;
 mod reshape;
@@ -161,6 +162,9 @@ pub(crate) enum EmptyQueryApplication {
         operation: CoreOp,
         plan: EmptyQueryPlan,
     },
+    Explain {
+        reference: ExprId,
+    },
     Limit {
         reference: ExprId,
         prefix: ExprId,
@@ -179,6 +183,7 @@ impl EmptyQueryApplication {
                 operation,
                 ..
             } => (reference, operation),
+            Self::Explain { reference } => (reference, CoreOp::QueryExplain),
             Self::Limit { reference, .. } => (reference, CoreOp::QueryLimit),
             Self::TupleLimit(proof) => (proof.reference, CoreOp::QueryLimit),
             Self::MapperPrefix(proof) | Self::Mapper(proof) => (proof.reference, proof.operation),
@@ -221,6 +226,7 @@ enum QueryStageKind {
 pub(super) struct EmptyQueries {
     constructors: HashMap<ExprId, CoreOp>,
     terminals: HashMap<ExprId, EmptyQueryPlan>,
+    explanations: HashMap<ExprId, ExprId>,
     applications: HashMap<ExprId, EmptyQueryApplication>,
     references: HashMap<ExprId, CoreOp>,
     limit_references: HashSet<ExprId>,
@@ -573,6 +579,7 @@ impl EmptyQueries {
         result.ordinary_query_links = ordinary_queries.used_links(&result.join_links);
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
+            result.record_explanation(ir, bindings, origin);
             let Some(site) = re_source::TerminalSite::at(ir, bindings, origin) else {
                 continue;
             };
@@ -637,6 +644,9 @@ impl EmptyQueries {
         let stored = table_layouts::monomorphic_bindings(source, definitions);
         for &origin in result.values.keys() {
             let exact_terminal = scopes.parents[origin.0].is_some_and(|parent| {
+                if result.explanations.get(&ExprId(parent)) == Some(&origin) {
+                    return true;
+                }
                 let direct = result.terminals.contains_key(&ExprId(parent));
                 let reference = matches!(result.applications.get(&ExprId(parent)), Some(EmptyQueryApplication::Terminal { .. }));
                 (direct || reference)
@@ -834,6 +844,7 @@ impl EmptyQueries {
                                 CoreOp::QueryFrom
                                     | CoreOp::QueryMaterialize
                                     | CoreOp::QueryProfile
+                                    | CoreOp::QueryExplain
                                     | CoreOp::QuerySelect
                                     | CoreOp::QueryFilter
                             )

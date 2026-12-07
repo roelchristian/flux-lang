@@ -1566,6 +1566,23 @@ impl Machine<'_> {
                         self.prepare_symbolic_query(eval, operation, plan, row, proof, span)?;
                     return self.advance_native(eval, owner, NativeFamily::Query, step, None, span);
                 }
+                EmptyQueryApplication::Explain { .. } => {
+                    use crate::hir::executable::signature_instance_in;
+
+                    check_reference()?;
+                    let (Some(row), Type::Prim(Prim::S), V::Query(plan)) =
+                        (input.query_row(), output.as_ref(), &argument)
+                    else {
+                        return Err(invalid());
+                    };
+                    let actual = plan.row_type();
+                    if !plan.matches_row(row)
+                        && !(signature_instance_in(Some(eval.p), row, actual)
+                            && signature_instance_in(Some(eval.p), actual, row))
+                    {
+                        return Err(invalid());
+                    }
+                }
                 EmptyQueryApplication::Limit { reference, prefix } => {
                     if !matches!(&argument, V::Query(_))
                         || input.query_row().is_none()
