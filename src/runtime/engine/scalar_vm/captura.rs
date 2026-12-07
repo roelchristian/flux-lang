@@ -325,6 +325,11 @@ fn check_empty_table_observer(
         .ok_or_else(invalid)?;
     let fits =
         |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    let verified_table = match observer.table_kind() {
+        Some(kind) => empty_extension::matches_observed(program, kind, actual_input, argument),
+        None => matches!((actual_input, argument), (Type::Table(row), V::Table(table))
+            if table.matches_schema_instance(program, row)),
+    };
     if *operation != observer.operation
         || !matches!(fun.origin, CallableOrigin::None)
         || fun.bound.is_some()
@@ -338,7 +343,7 @@ fn check_empty_table_observer(
             .as_ref()
             .is_some_and(|earlier| !fits(earlier, signature))
         || !equivalent_type(input, actual_input)
-        || !empty_extension::matches_observed(program, observer.kind, actual_input, argument)
+        || !verified_table
     {
         return Err(invalid());
     }

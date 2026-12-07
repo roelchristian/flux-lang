@@ -454,7 +454,7 @@ impl EvidenceScopes {
         result.table_operands = table_operands.finish();
         result.table_layouts = table_layouts;
         result.read_only_tables =
-            read_only_table::ReadOnlyTables::derive(source, &result, &definitions);
+            read_only_table::ReadOnlyTables::derive(source, bindings, &result, &definitions);
         result.record_value_templates(source, bindings, closures, absences, aliases);
         // Query sources may use a projected table from an authored package
         // of independently checked materializers.
@@ -472,34 +472,45 @@ impl EvidenceScopes {
         result.passive_tables =
             passive_print::Packages::derive(source, bindings, &result, &definitions)
                 .authorize(source, bindings, &result);
+        let mut reader_callees = HashSet::new();
         let read_only_arguments = source
             .arena
             .iter()
             .enumerate()
             .filter_map(|(index, node)| {
-                let ExprKind::Call(Target::Symbol(_), args) = &node.kind else {
+                let ExprKind::Call(target, args) = &node.kind else {
                     return None;
                 };
-                let [argument] = args.as_slice() else {
-                    return None;
+                let (callee, argument) = match (target, args.as_slice()) {
+                    (Target::Symbol(_), [argument]) => (None, *argument),
+                    (Target::Builtin(CoreOp::Apply), [callee, argument]) => {
+                        (Some(*callee), *argument)
+                    }
+                    _ => return None,
                 };
-                (result.verified_table_layout(*argument).is_some()
-                    && result.is_read_only_table_argument(
+                if result.verified_table_layout(argument).is_none()
+                    || !result.is_read_only_table_argument(
                         source,
                         bindings,
                         ExprId(index),
-                        *argument,
-                    ))
-                .then_some(*argument)
+                        argument,
+                    )
+                {
+                    return None;
+                }
+                reader_callees.extend(callee);
+                Some(argument)
             })
             .collect();
         result
             .read_only_tables
-            .record_arguments(read_only_arguments);
-        result.empty_table_observers =
-            empty_table_observer::EmptyTableObservers::derive(source, bindings, |id| {
-                result.verified_table_layout(id)
-            });
+            .record_arguments(read_only_arguments, reader_callees);
+        result.empty_table_observers = empty_table_observer::EmptyTableObservers::derive(
+            source,
+            bindings,
+            |id| result.verified_table_layout(id),
+            |id| result.read_only_tables.native_reads(id),
+        );
         Some(result)
     }
 
@@ -652,6 +663,7 @@ impl EvidenceScopes {
             || self.empty_queries.retains_profile(origin)
             || self.empty_queries.retains_reference(origin)
             || self.passive_tables.retains(origin)
+            || self.read_only_tables.retains_callee(origin)
     }
 
     pub(super) fn empty_extension_origin(&self, origin: ExprId) -> bool {
@@ -766,7 +778,7 @@ impl EvidenceScopes {
         operand: ExprId,
     ) -> bool {
         self.read_only_tables
-            .is_direct_argument(source, bindings, call, operand)
+            .is_argument(source, bindings, call, operand)
     }
 
     pub(super) fn closed_table_regions(&self, source: &HirProgram) -> Vec<bool> {

@@ -1,0 +1,6 @@
+before
+(2, 0)
+([(id, z) (ghost, ??~t0) (tag, s)], [0 2 0], 2)
+([(id, z) (ghost, ??n) (tag, s)], [0 0 0], 1)
+#[{height := 2}]
+after

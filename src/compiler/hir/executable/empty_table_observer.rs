@@ -1,5 +1,5 @@
-//! A first-class passive reader may use the layout of an independently
-//! verified table whose unresolved columns have no payloads.
+//! First-class passive readers can use an independently verified table or
+//! an exact read of a verified read-only formal.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -7,10 +7,23 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct EmptyTableObserver {
     pub(crate) reference: ExprId,
     pub(crate) operation: CoreOp,
-    pub(crate) kind: TableValueKind,
+    input: ObserverInput,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ObserverInput {
+    Certified(TableValueKind),
+    Formal,
 }
 
 impl EmptyTableObserver {
+    pub(crate) fn table_kind(self) -> Option<TableValueKind> {
+        match self.input {
+            ObserverInput::Certified(kind) => Some(kind),
+            ObserverInput::Formal => None,
+        }
+    }
+
     pub(crate) fn admits_signature(self, input: &Type, output: &Type) -> bool {
         match self.operation {
             CoreOp::Count => matches!(input, Type::Table(_)) && *output == Type::Prim(Prim::N),
@@ -38,6 +51,7 @@ impl EmptyTableObservers {
         source: &HirProgram,
         bindings: &captura::CapturaBindings,
         verified_layout: impl Fn(ExprId) -> Option<TableValueKind>,
+        reads_formal: impl Fn(ExprId) -> bool,
     ) -> Self {
         let mut result = Self::default();
         for (index, node) in source.arena.iter().enumerate() {
@@ -47,11 +61,15 @@ impl EmptyTableObservers {
             let &[mut callee, operand] = args.as_slice() else {
                 continue;
             };
-            let Some(kind) = verified_layout(operand) else {
-                continue;
-            };
             let origin = ExprId(index);
-            let Some(site) = admit_for_operand(source, bindings, origin, operand, kind) else {
+            let Some(site) = verified_layout(operand)
+                .and_then(|kind| admit_for_operand(source, bindings, origin, operand, kind))
+                .or_else(|| {
+                    reads_formal(operand)
+                        .then(|| admit_for_formal(source, bindings, origin, operand))
+                        .flatten()
+                })
+            else {
                 continue;
             };
             result.calls.insert(origin, site);
@@ -90,11 +108,36 @@ pub(super) fn admit_for_operand(
     operand: ExprId,
     kind: TableValueKind,
 ) -> Option<EmptyTableObserver> {
+    admit(
+        source,
+        bindings,
+        call,
+        operand,
+        ObserverInput::Certified(kind),
+    )
+}
+
+pub(super) fn admit_for_formal(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    call: ExprId,
+    operand: ExprId,
+) -> Option<EmptyTableObserver> {
+    admit(source, bindings, call, operand, ObserverInput::Formal)
+}
+
+fn admit(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    call: ExprId,
+    operand: ExprId,
+    input: ObserverInput,
+) -> Option<EmptyTableObserver> {
     let checked = native_callable::checked_unary_core_reference(source, bindings, call)?;
     let site = EmptyTableObserver {
         reference: checked.reference,
         operation: checked.operation,
-        kind,
+        input,
     };
     (checked.operand == operand
         && checked.input.find_map(Type::variable_id).is_some()
@@ -135,7 +178,12 @@ empty(unit:()):#.{id:z,value:~a} := #[]
         });
         assert!(verify::module(ir, &image).is_err());
         image.sites[index].empty_table_observer = Some(EmptyTableObserver {
-            kind: TableValueKind::AbsentOptionals,
+            input: ObserverInput::Certified(TableValueKind::AbsentOptionals),
+            ..site
+        });
+        assert!(verify::module(ir, &image).is_err());
+        image.sites[index].empty_table_observer = Some(EmptyTableObserver {
+            input: ObserverInput::Formal,
             ..site
         });
         assert!(verify::module(ir, &image).is_err());

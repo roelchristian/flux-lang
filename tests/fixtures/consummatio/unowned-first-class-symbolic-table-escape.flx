@@ -1,0 +1,9 @@
+<< df
+data(unit:()):#.{id:z,ghost:?(?~t),tag:s} := #[.{ghost := ?0, tag := "third", id := 3z}]
+hide(rows:#.{id:z,ghost:?(?~t),tag:s}):#.{id:z,ghost:?(?~t),tag:s} := rows
+reader := &hide
+!^ =>
+    ! print "before"
+    table := @ reader (data ())
+    ! print (df.schema table, # table)
+    ! print "after"
