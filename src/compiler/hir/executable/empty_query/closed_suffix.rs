@@ -35,13 +35,8 @@ pub(crate) fn checked_closed_query_suffix(
     if !fixed_query_in(source, &source.node(input).ty) || !fixed_query_in(source, call.result()) {
         return None;
     }
-    let ordinary = NativeKernelSite::admit_deferred_constructor(ir, origin);
-    if operation == CoreOp::QueryAggregate {
-        ordinary?;
-    } else {
-        ordinary
-            .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))?;
-    }
+    NativeKernelSite::admit_deferred_constructor(ir, origin)
+        .or_else(|| NativeKernelSite::admit_typed_deferred(ir, origin, Default::default()))?;
     let expected = source.instance_schema(call.result())?;
     let inputs: Vec<_> = call
         .operands()
@@ -68,7 +63,7 @@ pub(crate) fn checked_closed_query_suffix(
                 return None;
             };
             let class = if operation == CoreOp::QueryAggregate {
-                Class::Eq
+                Class::Hash
             } else {
                 Class::Ord
             };
@@ -96,29 +91,31 @@ pub(super) fn stage(
     let site = checked_closed_query_suffix(ir, origin)?;
     let source = ir.program();
     let row = source.node(site.input).ty.query_row()?;
+    let capture = |operand: ExprId, reference| {
+        source
+            .node(operand)
+            .ty
+            .find_map(Type::variable_id)
+            .is_some()
+            .then_some((operand, reference))
+    };
     let (reference, mapper) = match site.callback {
-        Some(callback) => {
-            let (reference, mapper) = checked_mapper(source, bindings, callback)?;
-            let reference = source
-                .node(callback)
-                .ty
-                .find_map(Type::variable_id)
-                .is_some()
-                .then_some(reference);
-            (reference, Some(mapper))
+        Some(operand) => {
+            let (reference, mapper) = checked_mapper(source, bindings, operand)?;
+            (capture(operand, reference), Some(mapper))
         }
         None => (None, None),
     };
-    let summary = match site.summary {
-        Some(origin) => {
-            let (_, mapper @ EmptyQueryMapper::User(_)) =
-                checked_mapper_arity(ir.program(), bindings, origin, 2)?
+    let (summary_reference, summary) = match site.summary {
+        Some(operand) => {
+            let (reference, mapper @ EmptyQueryMapper::User(_)) =
+                checked_mapper_arity(source, bindings, operand, 2)?
             else {
                 return None;
             };
-            Some(mapper)
+            (capture(operand, reference), Some(mapper))
         }
-        None => None,
+        None => (None, None),
     };
     let accepts_absent = match site.operation {
         CoreOp::QueryDistinct => equality_with_absent_payloads(source, row),
@@ -138,25 +135,42 @@ pub(super) fn stage(
             true
         }
         CoreOp::QueryWindow => true,
-        CoreOp::QueryAggregate => false,
+        CoreOp::QueryAggregate if row.find_map(Type::variable_id).is_some() => {
+            let EmptyQueryMapper::User(body) = summary? else {
+                return None;
+            };
+            let closed = closed.get_or_insert_with(|| scopes.closed_table_regions(source));
+            absent_filter::checked_live_mapper(source, site.operation, mapper?)
+                && source.callable_descriptor(body)?.formals.len() == 2
+                && closed[body.0]
+        }
+        CoreOp::QueryAggregate => true,
         _ => return None,
     };
-    if site.operation == CoreOp::QueryWindow {
-        let Type::Fun(_, output) = &source.node(site.callback?).ty else {
-            return None;
-        };
-        if output.find_map(Type::variable_id).is_some()
-            || output.find_map(Type::constructor_variable_id).is_some()
-        {
-            return None;
+    let checked_result: &Type = match site.operation {
+        CoreOp::QueryWindow => {
+            let Type::Fun(_, output) = &source.node(site.callback?).ty else {
+                return None;
+            };
+            output
         }
+        CoreOp::QueryAggregate => source.node(origin).ty.query_row()?,
+        _ => row,
+    };
+    if matches!(site.operation, CoreOp::QueryAggregate | CoreOp::QueryWindow)
+        && (checked_result.find_map(Type::variable_id).is_some()
+            || checked_result
+                .find_map(Type::constructor_variable_id)
+                .is_some())
+    {
+        return None;
     }
     Some(QueryStage {
         input: site.input,
         kind: QueryStageKind::ClosedUnary {
             operation: site.operation,
             mapper,
-            reference,
+            references: [reference, summary_reference],
             accepts_absent,
             summary,
         },

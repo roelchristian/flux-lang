@@ -16,6 +16,7 @@ pub(super) fn checked_live_mapper(
             | CoreOp::QueryLeft
             | CoreOp::QuerySemi
             | CoreOp::QueryAnti
+            | CoreOp::QueryAggregate
     );
     let body = match mapper {
         EmptyQueryMapper::User(body) => body,

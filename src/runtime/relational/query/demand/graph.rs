@@ -418,6 +418,14 @@ fn checked_join_in(node: &Query, same: impl Fn(&Type, &Type) -> bool, symbolic: 
 }
 
 pub(super) fn checked_aggregate(node: &Query) -> bool {
+    checked_aggregate_in(node, equivalent_type, false)
+}
+
+pub(super) fn checked_aggregate_in(
+    node: &Query,
+    same: impl Fn(&Type, &Type) -> bool,
+    symbolic: bool,
+) -> bool {
     let Plan::Aggregate(key, summarize, child) = &node.kind else {
         return false;
     };
@@ -430,12 +438,13 @@ pub(super) fn checked_aggregate(node: &Query) -> bool {
     };
     matches!(key.callback, V::Fun(_))
         && matches!(summarize.callback, V::Fun(_))
-        && key.ty.find_map(Type::variable_id).is_none()
-        && summarize.ty.find_map(Type::variable_id).is_none()
-        && equivalent_type(row, &child.row)
-        && equivalent_type(key_type, summary_key)
-        && matches!(table.as_ref(), Type::Table(input) if equivalent_type(input, &child.row))
-        && equivalent_type(output, &node.row)
+        && closed_row(key_type)
+        && closed_row(output)
+        && (symbolic || closed_row(&key.ty) && closed_row(&summarize.ty))
+        && same(row, &child.row)
+        && same(key_type, summary_key)
+        && matches!(table.as_ref(), Type::Table(input) if same(input, &child.row))
+        && same(output, &node.row)
 }
 
 impl Ticket {
