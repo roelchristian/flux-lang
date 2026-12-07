@@ -34,7 +34,7 @@ impl Verify<'_> {
                     owner,
                     frame,
                     Construct::OpenPipelineStage {
-                        stage: u16::try_from(index)
+                        stage: u32::try_from(index)
                             .map_err(|_| invalid("pipeline stage index overflow"))?,
                         layout,
                         operand: previous
@@ -129,7 +129,7 @@ impl Verify<'_> {
                         owner,
                         frame,
                         Construct::InstallCallable {
-                            step: u16::try_from(index)
+                            step: u32::try_from(index)
                                 .map_err(|_| invalid("block step index overflow"))?,
                             slot: slot(def.symbol)?,
                         },

@@ -108,16 +108,12 @@ impl EvidenceScopes {
                     .collect();
                 let mut future_formals = Vec::new();
                 if scheme.is_none() && declared.find_map(Type::constructor_variable_id).is_none() {
+                    future_formals.extend(
+                        witnessed
+                            .into_iter()
+                            .map(|(id, excludes)| (id, excludes.clone())),
+                    );
                     for input in formal_argument_types(declared, arity) {
-                        if let Some((id, excludes)) = returned_extension.and_then(|checked| {
-                            let id = formal_table_row(input)?.tail?;
-                            if !checked.extended_table_tails.contains(&id) {
-                                return None;
-                            }
-                            Some((id, *witnessed.get(&id)?))
-                        }) {
-                            future_formals.push((id, excludes.clone()));
-                        }
                         input.visit(|part| {
                             if let Type::Record(row) = part {
                                 if let Some(id) = row.tail {
@@ -1309,29 +1305,38 @@ build(left:#.{x:z, | ~r}):#.{y:s, | ~s} -> n -> n :=
 
     #[test]
     fn a_future_extension_row_stays_unwitnessed_until_its_table_formal() {
-        let source = r#"<< df
+        for source in [
+            r#"<< df
 build(labels:[s]):#.{id:z, | ~r} -> #.{id:z, label:s, | ~r} :=
     \rows -> df.extend .{label := labels} (df.take 1n rows)
-"#;
-        let syntax = crate::parser::parse(source).unwrap();
-        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        let program = prepared.hir();
-        let definition = &program.groups[0][0];
-        let ExprKind::Closure { body, .. } = program.node(definition.body).kind else {
-            unreachable!()
-        };
-        let (&tail, excludes) = definition.scheme.row_lacks.iter().next().unwrap();
-        let scopes = |program| {
-            EvidenceScopes::derive(program, &captura::CapturaBindings::new(program, true)).unwrap()
-        };
-        let evidence = scopes(program);
-        assert!(evidence.row_exclusions(definition.body, tail).is_none());
-        assert_eq!(evidence.row_exclusions(body, tail), Some(excludes));
+"#,
+            r#"<< df
+build(labels:[s]):(?#.{id:z, | ~r}, ()) -> ?#.{id:z, label:s, | ~r} :=
+    \bundle -> ?1 (df.extend .{label := labels} (?! (.1 bundle)))
+"#,
+        ] {
+            let syntax = crate::parser::parse(source).unwrap();
+            let prepared =
+                crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+            let program = prepared.hir();
+            let definition = &program.groups[0][0];
+            let ExprKind::Closure { body, .. } = program.node(definition.body).kind else {
+                unreachable!()
+            };
+            let (&tail, excludes) = definition.scheme.row_lacks.iter().next().unwrap();
+            let scopes = |program| {
+                EvidenceScopes::derive(program, &captura::CapturaBindings::new(program, true))
+                    .unwrap()
+            };
+            let evidence = scopes(program);
+            assert!(evidence.row_exclusions(definition.body, tail).is_none());
+            assert_eq!(evidence.row_exclusions(body, tail), Some(excludes));
 
-        let mut forged = program.clone();
-        let labels = forged.groups[0][0].scheme.row_lacks.get_mut(&tail).unwrap();
-        assert!(labels.remove("label"));
-        labels.insert("different".into());
-        assert!(scopes(&forged).row_exclusions(body, tail).is_none());
+            let mut forged = program.clone();
+            let labels = forged.groups[0][0].scheme.row_lacks.get_mut(&tail).unwrap();
+            assert!(labels.remove("label"));
+            labels.insert("different".into());
+            assert!(scopes(&forged).row_exclusions(body, tail).is_none());
+        }
     }
 }

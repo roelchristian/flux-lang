@@ -180,7 +180,7 @@ impl Machine<'_> {
                 let ExprKind::Pipeline(stages) = &eval.p.node(owner).kind else {
                     return Err(invalid());
                 };
-                let stage = stages.get(usize::from(stage)).ok_or_else(invalid)?;
+                let stage = stages.get(stage as usize).ok_or_else(invalid)?;
                 let input = stage.input.ok_or_else(invalid)?;
                 if eval.entry_layout(stage.expr, span)? != layout {
                     return Err(invariant(span, "verified pipeline stage layout differs"));
@@ -196,20 +196,20 @@ impl Machine<'_> {
                     ExprKind::Block { steps, .. } | ExprKind::Fallible { steps, .. } => steps,
                     _ => return Err(invariant(span, "verified shell lacks a lexical block")),
                 };
-                let Some(Step::Define(def)) = steps.get(usize::from(step)) else {
+                let Some(Step::Define(def)) = steps.get(step as usize) else {
                     return Err(invariant(
                         span,
                         "verified shell lacks an authored declaration",
                     ));
                 };
-                if eval.binding_index(self.active.env, def.symbol, def.span)? != usize::from(slot) {
+                if eval.binding_index(self.active.env, def.symbol, def.span)? != slot as usize {
                     return Err(invariant(def.span, "verified shell binding slot differs"));
                 }
                 eval.define_fun(def, self.active.env)?;
             }
             Construct::PrepareBinding { slot, span: at } => {
                 self.staged_block(owner, span)?;
-                eval.prepare_slot(self.active.env, usize::from(slot), at)?;
+                eval.prepare_slot(self.active.env, slot as usize, at)?;
             }
             Construct::PublishBinding {
                 slot,
@@ -218,7 +218,7 @@ impl Machine<'_> {
             } => {
                 self.staged_block(owner, span)?;
                 let value = self.take(operand, at)?;
-                eval.put_slot(self.active.env, usize::from(slot), value, at)?;
+                eval.put_slot(self.active.env, slot as usize, value, at)?;
                 eval.record(Event::VmOrdinaryBinding);
             }
             Construct::Discard(source) => {

@@ -499,20 +499,20 @@ fn aggregate_stages(
 pub(crate) enum Construct {
     OpenBlock(LayoutId),
     OpenPipelineStage {
-        stage: u16,
+        stage: u32,
         layout: LayoutId,
         operand: Reg,
     },
     InstallCallable {
-        step: u16,
-        slot: u16,
+        step: u32,
+        slot: u32,
     },
     PrepareBinding {
-        slot: u16,
+        slot: u32,
         span: Span,
     },
     PublishBinding {
-        slot: u16,
+        slot: u32,
         operand: Reg,
         span: Span,
     },
@@ -597,7 +597,7 @@ pub(crate) enum Capture {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ControlEdge {
     Arm {
-        index: u16,
+        index: u32,
         value: Reg,
         next: Pc,
     },
@@ -1281,14 +1281,38 @@ fn row_matches_exclusions(
             .eq(exclusions)
 }
 
-fn formal_table_row(mut ty: &Type) -> Option<&crate::types::Row> {
-    while let Type::Action(value) | Type::Result(value, _) = ty {
-        ty = value;
-    }
-    super::kernel_call::tabular_transport::structural_table_row(ty)
+/// Follow table types in structural value carriers. A callable formal's
+/// signature alone supplies no table operand. On the result side, a
+/// returned callable can describe a table in its eventual return type.
+fn table_value_rows(ty: &Type, follow_returns: bool) -> impl Iterator<Item = &crate::types::Row> {
+    use super::kernel_call::tabular_transport::structural_table_row;
+
+    let mut pending = vec![ty];
+    std::iter::from_fn(move || {
+        while let Some(ty) = pending.pop() {
+            match ty {
+                Type::Action(value) | Type::Optional(value) | Type::Seq(value) => {
+                    pending.push(value)
+                }
+                Type::Dict(first, second) | Type::Result(first, second) => {
+                    pending.extend([first.as_ref(), second.as_ref()]);
+                }
+                Type::Tuple(items) => pending.extend(items),
+                Type::Record(row) => pending.extend(row.fields.iter().map(|(_, field)| field)),
+                Type::Fun(_, result) if follow_returns => pending.push(result),
+                Type::Table(_) => {
+                    if let Some(row) = structural_table_row(ty) {
+                        return Some(row);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    })
 }
 
-/// Every exposed label must be excluded from the shared tail. A direct
+/// Every exposed label must be excluded from the shared tail. A checked
 /// formal can exhibit the complete set. For table extension the checked
 /// result can expose extra labels on that same tail, while an actual table
 /// formal still supplies the row instance.
@@ -1296,63 +1320,44 @@ fn checked_structural_row_signature(
     scheme: &crate::types::Scheme,
     arity: usize,
 ) -> Option<CheckedRowSignature<'_>> {
-    use super::kernel_call::tabular_transport::{structural_table_row, table_extension_prefix};
+    use super::kernel_call::tabular_transport::table_extension_prefix;
 
     let mut fully_witnessed = std::collections::BTreeSet::new();
     let mut table_prefixes = Vec::new();
     let mut result = &scheme.ty;
+    let excludes = |row, id| {
+        scheme
+            .row_lacks
+            .get(&id)
+            .is_some_and(|excluded| row_matches_exclusions(row, excluded))
+    };
     for _ in 0..arity {
         let Type::Fun(input, output) = result else {
             return None;
         };
         result = output;
-        let table = formal_table_row(input);
-        let row = match input.as_ref() {
-            Type::Record(row) => row,
-            _ => match table {
-                Some(row) => row,
-                None => continue,
-            },
-        };
-        let Some(id) = row.tail else {
-            continue;
-        };
-        if scheme
-            .row_lacks
-            .get(&id)
-            .is_some_and(|excluded| row_matches_exclusions(row, excluded))
-        {
-            fully_witnessed.insert(id);
-        } else if table.is_some() {
-            table_prefixes.push(row);
+        if let Type::Record(row) = input.as_ref() {
+            fully_witnessed.extend(row.tail.filter(|&id| excludes(row, id)));
+        }
+        for row in table_value_rows(input, false) {
+            if let Some(id) = row.tail {
+                if excludes(row, id) {
+                    fully_witnessed.insert(id);
+                } else {
+                    table_prefixes.push(row);
+                }
+            }
         }
     }
     let mut extended_table_tails = std::collections::BTreeSet::new();
     if !table_prefixes.is_empty() {
-        let mut pending = vec![result];
-        while let Some(result) = pending.pop() {
-            match result {
-                Type::Action(value)
-                | Type::Result(value, _)
-                | Type::Fun(_, value)
-                | Type::Seq(value) => pending.push(value),
-                Type::Tuple(items) => pending.extend(items),
-                _ => {
-                    let Some((row, id)) =
-                        structural_table_row(result).and_then(|row| Some((row, row.tail?)))
-                    else {
-                        continue;
-                    };
-                    if scheme
-                        .row_lacks
-                        .get(&id)
-                        .is_some_and(|excludes| row_matches_exclusions(row, excludes))
-                        && table_prefixes
-                            .iter()
-                            .any(|prefix| table_extension_prefix(prefix, row))
-                    {
-                        extended_table_tails.insert(id);
-                    }
+        for row in table_value_rows(result, true) {
+            if let Some(id) = row.tail.filter(|&id| excludes(row, id)) {
+                if table_prefixes
+                    .iter()
+                    .any(|prefix| table_extension_prefix(prefix, row))
+                {
+                    extended_table_tails.insert(id);
                 }
             }
         }
@@ -1613,14 +1618,12 @@ fn formal_type_evidence<'a>(
             }
             _ => {}
         });
-        if let Some((id, checked)) = checked.and_then(|checked| {
-            let id = formal_table_row(input)?.tail?;
-            checked
-                .extended_table_tails
-                .contains(&id)
-                .then_some((id, checked))
-        }) {
-            rows.insert(id, &checked.scheme.row_lacks[&id]);
+        if let Some(checked) = checked {
+            for id in table_value_rows(input, false).filter_map(|row| row.tail) {
+                if checked.extended_table_tails.contains(&id) {
+                    rows.insert(id, &checked.scheme.row_lacks[&id]);
+                }
+            }
         }
     }
     (types, rows)
@@ -1704,10 +1707,10 @@ fn vm_whole_type(ty: &Type, actions: bool) -> bool {
         || query_site::reshape_signature(ty)
 }
 
-fn block_slot(source: &HirProgram, layout: LayoutId, symbol: SymbolId) -> Option<u16> {
+fn block_slot(source: &HirProgram, layout: LayoutId, symbol: SymbolId) -> Option<u32> {
     let slot = source.lexical_slots()?.binding(symbol)?;
     (slot.layout == layout)
-        .then(|| u16::try_from(slot.index).ok())
+        .then(|| u32::try_from(slot.index).ok())
         .flatten()
 }
 
@@ -1780,7 +1783,7 @@ fn structural_projection(
     }
     let structural = structural_type(input)
         || open_rows
-            && matches!(input, Type::Record(_))
+            && matches!(input, Type::Record(_) | Type::Tuple(_))
             && structural_value_type_in(input, true, true);
     if let Type::Tuple(items) = input {
         let slot = field.parse::<usize>().ok()?.checked_sub(1)?;

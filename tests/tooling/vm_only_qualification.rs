@@ -8,7 +8,7 @@ const CLOSED: &str = include_str!("../../benchmarks/transitus/closed-root.flx");
 const SUSPENSION: &str =
     include_str!("../../benchmarks/qualification/transitus/ordinary-suspension.flx");
 const UNOWNED: &str = concat!(
-    include_str!("../fixtures/consummatio/refused-tuple-formal-table.flx"),
+    include_str!("../fixtures/consummatio/refused-callback-table-source.flx"),
     "!^ =>\n    ! print \"before\"\n    ! print (grow empty)\n",
 );
 

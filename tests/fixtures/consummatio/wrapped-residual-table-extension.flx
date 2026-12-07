@@ -1,0 +1,18 @@
+<< df
+from_optional(value:?#.{id:z, | ~r}):#.{id:z,x:n, | ~r} :=
+    df.extend .{x := [7n]} (?! value)
+to_optional(rows:#.{id:z, | ~r}):?#.{id:z,x:n, | ~r} :=
+    ?1 (df.extend .{x := [8n]} rows)
+to_error(rows:#.{id:z, | ~r}):()^#.{id:z,x:n, | ~r} :=
+    ^0 (df.extend .{x := [9n]} rows)
+build(labels:[s]):(?#.{id:z, | ~r}, ()) -> ?#.{id:z,label:s, | ~r} :=
+    \bundle -> ?1 (df.extend .{label := labels} (?! (.1 bundle)))
+rows := #[.{note := "kept", id := 4z}]
+built := to_error rows
+!^ =>
+    ! print "before"
+    packet:?#.{note:s,id:z} := ?1 rows
+    ! print (from_optional packet)
+    ! print (to_optional rows)
+    ! print built
+    ! print (@ (build ["new"]) (packet, ()))
