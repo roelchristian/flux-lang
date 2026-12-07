@@ -686,6 +686,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-filter-projections.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-composed-applications.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-composed-applications.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-explain-cold.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-explain-cold.stdout"),

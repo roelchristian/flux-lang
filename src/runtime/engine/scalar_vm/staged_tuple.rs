@@ -233,7 +233,9 @@ impl Machine<'_> {
             return Err(invalid());
         }
         if let V::Fun(function) = &mut callable {
-            if matches!(function.origin, CallableOrigin::NativeTemplate(_)) {
+            if proof.operation == CoreOp::QueryFilter
+                && matches!(function.origin, CallableOrigin::NativeTemplate(_))
+            {
                 // This tuple owns the exact row witness. Keep other reads of
                 // the original Filter reference stamped for their own sites.
                 Rc::make_mut(function).origin = CallableOrigin::None;

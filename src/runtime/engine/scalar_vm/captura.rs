@@ -1791,6 +1791,15 @@ impl Machine<'_> {
                             "empty query lost its verified mapper argument",
                         ));
                     }
+                    if let (EmptyQueryMapper::Projection(_), V::Fun(fun)) =
+                        (proof.mapper, &mut callable)
+                    {
+                        if matches!(fun.origin, CallableOrigin::NativeTemplate(_)) {
+                            // The verified projection supplies this prefix's row.
+                            // Other uses keep the unbound reference witness.
+                            Rc::make_mut(fun).origin = CallableOrigin::None;
+                        }
+                    }
                 }
                 EmptyQueryApplication::Mapper(proof) => {
                     let retained_filter = checked_empty_query_mapper_saturation(
