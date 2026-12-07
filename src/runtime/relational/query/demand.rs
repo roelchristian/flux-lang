@@ -195,13 +195,11 @@ impl Ticket {
         program: &crate::hir::HirProgram,
         link: impl Fn(crate::hir::ExprId) -> Option<EmptyQueryCallbackStage>,
     ) -> Option<SymbolicTicket> {
-        let QueryPlanAnchor::Table(kind) = proof.anchor else {
-            return None;
-        };
+        let kind = proof.anchor.table_kind()?;
         let (source, stages) =
             checked_symbolic_spine(input, row, proof, (1, kind.into()), program, &link)?;
-        checked_symbolic_source(source, authored_row, source_span, kind, program).then(|| {
-            SymbolicTicket {
+        checked_symbolic_source(source, authored_row, source_span, proof.anchor, program).then(
+            || SymbolicTicket {
                 ticket: Self {
                     input: input.clone(),
                     owned_extent: NonZeroUsize::new(proof.depth),
@@ -209,8 +207,8 @@ impl Ticket {
                     protocol: Protocol::SymbolicUnary,
                 },
                 entries: SymbolicEntries::Unary(stages),
-            }
-        })
+            },
+        )
     }
 
     pub(in crate::hir_eval) fn prepare_verified_symbolic(
@@ -222,7 +220,7 @@ impl Ticket {
     ) -> R<Option<SymbolicTicket>> {
         match proof.anchor {
             QueryPlanAnchor::Join => graph::prepare_symbolic(input, row, proof, program, image),
-            QueryPlanAnchor::Table(_) => {
+            QueryPlanAnchor::Table(_) | QueryPlanAnchor::MaterializedTable(_) => {
                 let Some((authored_row, span)) = authored_symbolic_source(program, proof.source)
                 else {
                     return Ok(None);
@@ -418,7 +416,7 @@ fn checked_symbolic_source(
     node: &Query,
     authored_row: &Type,
     source_span: Span,
-    kind: TableValueKind,
+    anchor: QueryPlanAnchor,
     program: &crate::hir::HirProgram,
 ) -> bool {
     use crate::hir::executable::signature_instance_in;
@@ -430,9 +428,16 @@ fn checked_symbolic_source(
         && Rc::ptr_eq(table.schema(), node.schema())
         && signature_instance_in(Some(program), authored_row, &node.row)
         && table.matches_schema_instance(program, &node.row)
-        && match kind {
-            TableValueKind::Empty => table.len() == 0,
-            TableValueKind::AbsentOptionals => table.matches_absent_optionals(authored_row),
+        && match anchor {
+            QueryPlanAnchor::Table(TableValueKind::Empty)
+            | QueryPlanAnchor::MaterializedTable(TableValueKind::Empty) => table.len() == 0,
+            QueryPlanAnchor::Table(TableValueKind::AbsentOptionals) => {
+                table.matches_absent_optionals(authored_row)
+            }
+            QueryPlanAnchor::MaterializedTable(TableValueKind::AbsentOptionals) => {
+                table.len() == 0 || table.matches_absent_optionals(authored_row)
+            }
+            QueryPlanAnchor::Join => false,
         }
 }
 

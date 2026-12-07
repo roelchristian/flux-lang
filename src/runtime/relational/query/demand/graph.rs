@@ -125,7 +125,9 @@ fn verify_frontiers(
         }
         roots.try_insert(Rc::as_ptr(node), proof).map_err(alloc)?;
         let (anchor, join) = match proof.anchor {
-            QueryPlanAnchor::Table(kind) => ((1, kind.into()), None),
+            QueryPlanAnchor::Table(kind) | QueryPlanAnchor::MaterializedTable(kind) => {
+                ((1, kind.into()), None)
+            }
             QueryPlanAnchor::Join => {
                 let Some(proof) = image.empty_query_join(proof.source) else {
                     return Ok(None);
@@ -166,13 +168,10 @@ fn verify_frontiers(
                 walk.try_push((child, row, proof)).map_err(alloc)?;
             }
         } else {
-            let QueryPlanAnchor::Table(kind) = proof.anchor else {
-                unreachable!("source anchor has table kind");
-            };
             let Some((authored_row, span)) = authored_symbolic_source(program, proof.source) else {
                 return Ok(None);
             };
-            if !checked_symbolic_source(base, authored_row, span, kind, program) {
+            if !checked_symbolic_source(base, authored_row, span, proof.anchor, program) {
                 return Ok(None);
             }
         }
