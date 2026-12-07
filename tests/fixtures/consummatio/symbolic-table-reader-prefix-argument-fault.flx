@@ -1,0 +1,11 @@
+<< df
+empty(number:n):#.{tag:s,cell:~a} := #[]
+live(number:n):#.{id:z,ghost:?(?~b)} := #[.{ghost := ?0, id := 3z}]
+read(left:#.{tag:s,cell:~a},right:#.{id:z,ghost:?(?~b)}):(n,n) := (# left, # right)
+mark(label:s):!(n^ioerr) := !^ =>
+    ! print label
+    0n
+!^ =>
+    ! print "before"
+    ! print (@ (@ &read (empty (^? ! (mark "left")))) (live (// 1n (^? ! (mark "right")))))
+    ! print "after"

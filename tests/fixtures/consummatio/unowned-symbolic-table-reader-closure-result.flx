@@ -1,0 +1,11 @@
+<< df
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+live(unit:()):#.{id:z,ghost:?(?~b)} := #[.{ghost := ?0, id := 3z}]
+read(left:#.{tag:s,cell:~a},right:#.{id:z,ghost:?(?~b)}):n->n := =>
+    count := + (# left) (# right)
+    \extra -> + extra count
+!^ =>
+    ! print "before"
+    pack := .{zero := empty (), data := live ()}
+    ! print (@ (@@ &read (.zero pack, .data pack)) 6n)
+    ! print "after"

@@ -1,0 +1,17 @@
+<< df
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+live(unit:()):#.{ghost:?(?~b),id:z} :=
+    #[.{ghost := ?0, id := 3z} .{id := 1z, ghost := ?0}]
+read(left:#.{tag:s,cell:~a},label:s,right:#.{id:z,ghost:?(?~b)}):(s,[(s,s)],n,[(s,s)],[z]) := =>
+    empty_rows := left
+    live_rows := right
+    (label, @ &df.schema empty_rows, # empty_rows, df.schema live_rows, .id live_rows)
+eager := @@ &read (empty (), "tuple", live ())
+known:#.{id:z,ghost:?(?n)} := #[.{id := 4z, ghost := ?1 (?1 8n)}]
+!^ =>
+    ! print "before"
+    ! print eager
+    pair := .{zero := empty (), rows := live ()}
+    ! print (@ (@ (@ &read (.zero pair)) "staged") (.rows pair))
+    ! print (@@ (@ &read (empty ())) ("hybrid", known))
+    ! print "after"

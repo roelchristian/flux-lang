@@ -2035,6 +2035,52 @@ empty:#.{x:z} := #[]
 
 #[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
 #[test]
+fn symbolic_table_reader_application_keeps_the_authored_stage_before_a_late_argument_fault() {
+    for (source, partial_calls) in [
+        (
+            include_str!("../fixtures/consummatio/symbolic-table-reader-tuple-argument-fault.flx"),
+            0,
+        ),
+        (
+            include_str!("../fixtures/consummatio/symbolic-table-reader-prefix-argument-fault.flx"),
+            1,
+        ),
+    ] {
+        let dir = TempDir::with_script(
+            "symbolic-table-reader-application-audit",
+            "main.flx",
+            source,
+        );
+        for optimize in ["0", "1"] {
+            let run = |backend: &str, mode: &str| {
+                let proof = dir.join(format!("{backend}-{optimize}.jsonl"));
+                let result = flux()
+                    .current_dir(dir.path())
+                    .args(["--backend", backend, "main.flx"])
+                    .env("FLUX_OPTIMIZE", optimize)
+                    .env("FLUX_BACKEND_AUDIT", &proof)
+                    .env("FLUX_BACKEND_AUDIT_REFERENCE", mode)
+                    .output()
+                    .unwrap();
+                assert_eq!(result.status.code(), Some(1));
+                assert_eq!(result.stdout, b"before\nleft\nright\n");
+                assert!(String::from_utf8_lossy(&result.stderr).contains("division by zero"));
+                let mut rows = read(&proof);
+                assert_eq!(rows.len(), 1);
+                (result.stderr, rows.pop().unwrap())
+            };
+            let (hir, reference) = run("hir", "observe");
+            let (vm, verified) = run("vm", "strict");
+            assert_eq!(hir, vm);
+            assert_eq!(reference["logical_charges"], verified["logical_charges"]);
+            assert_eq!(verified["paths"]["partial_call"], partial_calls);
+            positive_vm(&verified, "cli");
+        }
+    }
+}
+
+#[cfg(all(feature = "backend-audit", not(feature = "vm-only-qualification")))]
+#[test]
 fn strict_optional_sequence_leaves_preserve_authored_operand_fault_order() {
     let source = r#"
 << df

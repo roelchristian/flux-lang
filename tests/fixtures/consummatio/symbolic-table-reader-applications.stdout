@@ -1,0 +1,5 @@
+before
+(tuple, [(tag, s) (cell, ~t0)], 0, [(ghost, ??~t1) (id, z)], [3 1])
+(staged, [(tag, s) (cell, ~t0)], 0, [(ghost, ??~t1) (id, z)], [3 1])
+(hybrid, [(tag, s) (cell, ~t0)], 0, [(id, z) (ghost, ??n)], [4])
+after

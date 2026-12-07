@@ -631,6 +631,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-table-reader-arguments.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-table-reader-applications.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-table-reader-applications.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-live-aggregate.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-live-aggregate.stdout"),
@@ -1774,6 +1779,42 @@ fn vm_only_qualification_retains_producer_operand_and_demand_order() {
         b"before\nprefix argument\n<function>\n[(note, s) (id, z)]\ndemand\n",
         "division by zero",
     );
+}
+
+#[test]
+fn vm_only_qualification_keeps_symbolic_reader_application_boundaries() {
+    for (name, source) in [
+        (
+            "vm-only-symbolic-table-reader-tuple-fault",
+            include_str!("../fixtures/consummatio/symbolic-table-reader-tuple-argument-fault.flx"),
+        ),
+        (
+            "vm-only-symbolic-table-reader-prefix-fault",
+            include_str!("../fixtures/consummatio/symbolic-table-reader-prefix-argument-fault.flx"),
+        ),
+    ] {
+        assert_vm_only_fault(name, source, b"before\nleft\nright\n", "division by zero");
+    }
+    for (name, source) in [
+        (
+            "vm-only-unowned-retained-symbolic-table-reader-prefix",
+            include_str!(
+                "../fixtures/consummatio/unowned-retained-symbolic-table-reader-prefix.flx"
+            ),
+        ),
+        (
+            "vm-only-unowned-symbolic-table-reader-bundle",
+            include_str!("../fixtures/consummatio/unowned-symbolic-table-reader-bundle.flx"),
+        ),
+        (
+            "vm-only-unowned-symbolic-table-reader-closure-result",
+            include_str!(
+                "../fixtures/consummatio/unowned-symbolic-table-reader-closure-result.flx"
+            ),
+        ),
+    ] {
+        assert_vm_only_fault(name, source, b"", "VM backend cannot own");
+    }
 }
 
 #[test]

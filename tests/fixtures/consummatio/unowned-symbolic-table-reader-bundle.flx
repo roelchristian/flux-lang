@@ -1,0 +1,8 @@
+<< df
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+live(unit:()):#.{id:z,ghost:?(?~b)} := #[.{ghost := ?1 ?0, id := 3z}]
+read(left:#.{tag:s,cell:~a},right:#.{id:z,ghost:?(?~b)}):(n,n) := (# left, # right)
+!^ =>
+    ! print "before"
+    ! print (@@ &read (empty (), live ()))
+    ! print "after"
