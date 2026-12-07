@@ -738,8 +738,8 @@ impl EvidenceScopes {
         self.empty_queries.application(origin)
     }
 
-    pub(super) fn symbolic_plan_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
-        self.empty_queries.plan_return(origin)
+    pub(super) fn symbolic_query_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
+        self.empty_queries.query_return(origin)
     }
 
     pub(super) fn symbolic_plan_supplier(&self, origin: ExprId) -> bool {

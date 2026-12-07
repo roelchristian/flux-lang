@@ -514,7 +514,7 @@ impl Image {
                             .map(ReturnProducer::TableOperand)
                     })
                     .or_else(|| {
-                        code.symbolic_plan_return(at, target)
+                        code.symbolic_query_return(at, target)
                             .map(ReturnProducer::SymbolicQuery)
                     })?;
                 Some((target, producer))
@@ -1518,16 +1518,8 @@ impl<'a> Machine<'a> {
                 code.native_prefix_return(at, function).is_some()
                     || code.predicate_return(at, function).is_some()
                     || code
-                        .symbolic_plan_return(at, function)
-                        .is_some_and(|proof| {
-                            let declared = &eval.p.node(proof.body).ty;
-                            returned.query_row().is_some()
-                                && crate::hir::executable::signature_instance_in(
-                                    Some(eval.p),
-                                    declared,
-                                    &returned,
-                                )
-                        })
+                        .symbolic_query_return(at, function)
+                        .is_some_and(|proof| proof.accepts_type(eval.p, &returned))
                     || code
                         .table_operand_return(at, function)
                         .is_some_and(|proof| {
@@ -3169,7 +3161,7 @@ impl<'a> Machine<'a> {
                             value
                         }
                         Some(&ReturnProducer::SymbolicQuery(proof)) => {
-                            if instruction.source != proof.body {
+                            if instruction.source != proof.body() {
                                 return Err(invariant(
                                     span,
                                     "symbolic query returned from a foreign body",

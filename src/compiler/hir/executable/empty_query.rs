@@ -53,9 +53,25 @@ impl QueryPlanAnchor {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct EmptyQueryReturn {
-    pub(crate) body: ExprId,
-    pub(crate) plan: EmptyQueryPlan,
+pub(crate) enum EmptyQueryReturn {
+    Plan { body: ExprId, plan: EmptyQueryPlan },
+    Table { body: ExprId, kind: TableValueKind },
+}
+
+impl EmptyQueryReturn {
+    pub(crate) const fn body(self) -> ExprId {
+        match self {
+            Self::Plan { body, .. } | Self::Table { body, .. } => body,
+        }
+    }
+
+    pub(crate) fn accepts_type(self, source: &HirProgram, ty: &Type) -> bool {
+        let same_carrier = match self {
+            Self::Plan { .. } => ty.query_row().is_some(),
+            Self::Table { .. } => matches!(ty, Type::Table(_)),
+        };
+        same_carrier && signature_instance_in(Some(source), &source.node(self.body()).ty, ty)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -244,7 +260,7 @@ pub(super) struct EmptyQueries {
     retained_suffix_references: HashSet<ExprId>,
     reference_values: HashSet<ExprId>,
     values: HashMap<ExprId, EmptyQueryPlan>,
-    plan_returns: HashMap<ExprId, EmptyQueryReturn>,
+    query_returns: HashMap<ExprId, EmptyQueryReturn>,
     plan_suppliers: HashSet<ExprId>,
     tables: HashMap<ExprId, TableValueKind>,
     profiles: HashMap<ExprId, TableValueKind>,
@@ -398,7 +414,7 @@ impl EmptyQueries {
             }
         };
         trace_plans(&calls, &mut result.values);
-        if calls.admit_formals(source, &mut result.values) {
+        if calls.admit_formals(source, bindings, &mut result.values) {
             trace_plans(&calls, &mut result.values);
         }
         for (&origin, &(site, _)) in &re_sources {
@@ -412,8 +428,8 @@ impl EmptyQueries {
                 continue;
             };
             result
-                .plan_returns
-                .insert(origin, EmptyQueryReturn { body, plan });
+                .query_returns
+                .insert(origin, EmptyQueryReturn::Plan { body, plan });
             for value in std::iter::successors(Some(body), |&id| calls.tail_value(id)) {
                 if !returned_values.insert(value) {
                     break;
@@ -626,10 +642,17 @@ impl EmptyQueries {
             }
         }
         result.ordinary_query_links = ordinary_queries.used_links(&result.join_links);
+        result.references.extend(
+            calls
+                .run_references()
+                .map(|reference| (reference, CoreOp::QueryMaterialize)),
+        );
         for (index, node) in source.arena.iter().enumerate() {
             let origin = ExprId(index);
             result.record_explanation(ir, bindings, origin);
-            let Some(site) = re_source::TerminalSite::at(ir, bindings, origin) else {
+            let Some(site) = re_source::TerminalSite::at(ir, bindings, origin)
+                .or_else(|| calls.run_site(origin))
+            else {
                 continue;
             };
             let Some(query) = result.values.get(&site.operand).copied() else {
@@ -656,6 +679,14 @@ impl EmptyQueries {
                         result.tables.insert(origin, kind);
                     }
                 }
+            }
+        }
+        for (call, body) in calls.table_returns() {
+            if let Some(&kind) = result.tables.get(&body) {
+                result
+                    .query_returns
+                    .insert(call, EmptyQueryReturn::Table { body, kind });
+                result.tables.insert(call, kind);
             }
         }
         for (index, node) in source.arena.iter().enumerate() {
@@ -768,7 +799,7 @@ impl EmptyQueries {
                 result.rejected_passive_uses.insert(origin);
             }
         }
-        result.check_reference_uses(source, bindings, scopes, definitions, &stored);
+        result.check_reference_uses(source, bindings, scopes, definitions, &stored, &calls);
         result
     }
 
@@ -811,6 +842,7 @@ impl EmptyQueries {
         scopes: &evidence_scope::EvidenceScopes,
         definitions: &[&Definition],
         monomorphic: &HashSet<ExprId>,
+        calls: &call_flow::PlanCalls<'_>,
     ) {
         if self.references.is_empty()
             && self.limit_references.is_empty()
@@ -859,14 +891,16 @@ impl EmptyQueries {
                 {
                     self.reference_values.insert(origin);
                     let applied = scopes.parents[index].is_some_and(|parent| {
-                        if callback_reference {
-                            return self.callback_uses.get(&(ExprId(parent), origin))
-                                == Some(&reference);
+                        let parent = ExprId(parent);
+                        if calls.exact_run_use(parent, origin, reference) {
+                            return true;
                         }
-                        let ExprKind::Call(_, args) = &source.arena[parent].kind else {
+                        if callback_reference {
+                            return self.callback_uses.get(&(parent, origin)) == Some(&reference);
+                        }
+                        let ExprKind::Call(_, args) = &source.node(parent).kind else {
                             return false;
                         };
-                        let parent = ExprId(parent);
                         if args.first() != Some(&origin) {
                             return false;
                         }
@@ -978,8 +1012,8 @@ impl EmptyQueries {
         self.values.contains_key(&origin)
     }
 
-    pub(super) fn plan_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
-        self.plan_returns.get(&origin).copied()
+    pub(super) fn query_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
+        self.query_returns.get(&origin).copied()
     }
 
     pub(super) fn plan_supplier(&self, origin: ExprId) -> bool {

@@ -373,18 +373,31 @@ pub(super) fn check_symbolic_query_return(
 ) -> R<()> {
     use crate::hir::executable::signature_instance_in;
 
+    let (body, ticket) = match proof {
+        EmptyQueryReturn::Plan { body, plan } => (body, plan),
+        EmptyQueryReturn::Table { body, kind } => {
+            return super::empty_extension::matches_observed(
+                program,
+                kind,
+                &program.node(body).ty,
+                value,
+            )
+            .then_some(())
+            .ok_or_else(|| invariant(span, "query return lost its materialized table layout"));
+        }
+    };
     let invalid = || invariant(span, "symbolic query return lost its checked source plan");
     let V::Query(plan) = value else {
         return Err(invalid());
     };
     let authored = program
         .arena
-        .get(proof.body.0)
+        .get(body.0)
         .and_then(|body| body.ty.query_row())
         .ok_or_else(invalid)?;
     let row = plan.row_type();
     if !signature_instance_in(Some(program), authored, row)
-        || Ticket::prepare_verified_symbolic(plan, row, proof.plan, program, image, None)?.is_none()
+        || Ticket::prepare_verified_symbolic(plan, row, ticket, program, image, None)?.is_none()
     {
         return Err(invalid());
     }
