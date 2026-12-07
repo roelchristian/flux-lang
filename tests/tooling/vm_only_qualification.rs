@@ -681,6 +681,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/first-class-query-tuple-constructors.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-filter-projections.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-filter-projections.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-explain-cold.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-explain-cold.stdout"),
@@ -1759,6 +1764,14 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
     assert_vm_only_fault(
         "vm-only-unowned-first-class-query-tuple-escape",
         include_str!("../fixtures/consummatio/unowned-first-class-query-tuple-escape.flx"),
+        b"",
+        "VM backend cannot own",
+    );
+    assert_vm_only_fault(
+        "vm-only-unowned-symbolic-query-filter-projection-provider",
+        include_str!(
+            "../fixtures/consummatio/unowned-symbolic-query-filter-projection-provider.flx"
+        ),
         b"",
         "VM backend cannot own",
     );

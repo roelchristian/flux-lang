@@ -1,0 +1,18 @@
+<< df
+<< query
+make(unit:()):#.{id:z,active:b,ghost:?~a} :=
+    #[.{id := 2z, active := 1b, ghost := ?0}
+      .{id := 1z, active := 0b, ghost := ?0}]
+positions(unit:()):#(z,b,?~a) := #[(2z, 1b, ?0) (1z, 0b, ?0)]
+named_predicate:.{id:z,active:b,ghost:?~a} -> b := &.active
+positional_predicate:(z,b,?~a) -> b := &.2
+!^ =>
+    plan := query.from (make ())
+    direct := query.filter &.active plan
+    tuple := @@ &query.filter (&.active, plan)
+    operands := (named_predicate, plan)
+    stored := @@ &query.filter operands
+    positional := @@ &query.filter (positional_predicate, query.from (positions ()))
+    result := query.run direct
+    ! print (df.schema result, .id result, .active result, # result)
+    ! print (.id (query.run tuple), .id (query.run stored), .1 (query.run positional))

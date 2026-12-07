@@ -18,12 +18,16 @@ pub(super) fn checked_live_mapper(
             | CoreOp::QueryAnti
             | CoreOp::QueryAggregate
     );
+    let has_checked_result = |output: &Type| match operation {
+        CoreOp::QueryFilter => *output == Type::Prim(Prim::B),
+        CoreOp::QuerySelect => closed_output_row(source, output),
+        _ => relational_key && closed(output),
+    };
     let body = match mapper {
         EmptyQueryMapper::User(body) => body,
         EmptyQueryMapper::Projection(reference) => {
             return matches!(&source.node(reference).ty, Type::Fun(_, output)
-                    if operation == CoreOp::QuerySelect && closed_output_row(source, output)
-                        || relational_key && closed(output))
+                    if has_checked_result(output))
                 && map_site::leaf_reference(source, reference, true, None, None);
         }
     };
@@ -34,12 +38,7 @@ pub(super) fn checked_live_mapper(
     else {
         return false;
     };
-    let has_checked_result = match operation {
-        CoreOp::QueryFilter => **output == Type::Prim(Prim::B),
-        CoreOp::QuerySelect => closed_output_row(source, output),
-        _ => relational_key && closed(output),
-    };
-    if !has_checked_result
+    if !has_checked_result(output)
         || !equivalent_type(&source.node(body).ty, output)
         || descriptor.open_rows
         || descriptor.shape_contract.is_some()
