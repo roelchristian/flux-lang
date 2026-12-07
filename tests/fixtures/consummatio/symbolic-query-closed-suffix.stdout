@@ -1,0 +1,6 @@
+before
+(Window <- Distinct <- Sort desc <- Project <- Source, 3, 55)
+#[({label := third; key := 3}, 3) ({label := second; key := 2}, 2) ({label := first; key := 1}, 1)]
+#[{key := 1; label := first} {key := 2; label := second} {key := 3; label := third}]
+#[]
+after

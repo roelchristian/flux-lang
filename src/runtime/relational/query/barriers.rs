@@ -17,7 +17,10 @@ pub(in crate::hir_eval) struct Demand {
 #[must_use = "the matching barrier result must be consumed or abandoned"]
 pub(super) enum Returned {
     Reshape(Span),
-    VerifiedReshape(VerifiedReshape),
+    VerifiedReshape {
+        proof: VerifiedReshape,
+        preserved: Option<Rc<Table>>,
+    },
     Window {
         table: Rc<Table>,
         schema: Rc<TableSchema>,
@@ -26,7 +29,7 @@ pub(super) enum Returned {
 }
 
 const _: () = assert!(
-    std::mem::size_of::<VerifiedReshape>()
+    std::mem::size_of::<(VerifiedReshape, Option<Rc<Table>>)>()
         <= std::mem::size_of::<(Rc<Table>, Rc<TableSchema>, Span)>()
 );
 
@@ -62,13 +65,20 @@ impl Demand {
         let Plan::Reshape(_, child) = &owner.kind else {
             return Err(invariant(span, "verified query reshape lost its barrier"));
         };
-        if !matches!(&input, V::Table(table) if table.matches_empty_schema(eval.p, &child.row)) {
+        let V::Table(table) = &input else {
             return Err(invariant(
                 span,
-                "verified query reshape lost its empty input",
+                "verified query reshape lost its input table",
+            ));
+        };
+        if !proof.accepts_input(eval, table, &child.row) {
+            return Err(invariant(
+                span,
+                "verified query reshape received a foreign input schema or extent",
             ));
         }
-        Self::with_return(owner, input, Returned::VerifiedReshape(proof))
+        let preserved = proof.preserves_input().then(|| table.clone());
+        Self::with_return(owner, input, Returned::VerifiedReshape { proof, preserved })
     }
 
     fn with_return(owner: Child, input: V, returned: Returned) -> R<(Self, Returned)> {
@@ -130,7 +140,7 @@ fn reshape_descriptor(owner: &Query) -> Option<&CallableDescriptor> {
 
 impl Returned {
     pub(super) fn symbolic_reshape_body(&self) -> Option<ExprId> {
-        let Self::VerifiedReshape(proof) = self else {
+        let Self::VerifiedReshape { proof, .. } = self else {
             return None;
         };
         match proof.output() {
@@ -150,7 +160,7 @@ impl Returned {
                 // Actual ordered layout, as in the equivalent eager transform.
                 return Ok(output);
             }
-            Self::VerifiedReshape(proof) => {
+            Self::VerifiedReshape { proof, preserved } => {
                 let owner = proof.owner();
                 let span = owner.span;
                 let V::Table(table) = &output else {
@@ -159,20 +169,22 @@ impl Returned {
                         "verified query reshape callback returned no table",
                     ));
                 };
-                let matches = match proof.output() {
-                    QueryTableClass::Empty => table.matches_empty_schema(eval.p, &owner.row),
-                    QueryTableClass::AbsentOptionals => {
-                        table.matches_schema_instance(eval.p, &owner.row)
-                            && reshape_descriptor(owner).is_some_and(|descriptor| {
-                                let Type::Fun(_, output) = &descriptor.declared else {
-                                    return false;
-                                };
-                                matches!(output.as_ref(), Type::Table(row)
-                                    if table.matches_absent_optionals(row))
-                            })
-                    }
-                    QueryTableClass::Closed => table.matches_schema_instance(eval.p, &owner.row),
-                };
+                let matches = table.matches_schema_instance(eval.p, &owner.row)
+                    && match preserved {
+                        Some(input) => Rc::ptr_eq(&input, table),
+                        None => match proof.output() {
+                            QueryTableClass::Empty => table.len() == 0,
+                            QueryTableClass::AbsentOptionals => reshape_descriptor(owner)
+                                .is_some_and(|descriptor| {
+                                    let Type::Fun(_, output) = &descriptor.declared else {
+                                        return false;
+                                    };
+                                    matches!(output.as_ref(), Type::Table(row)
+                                        if table.matches_absent_optionals(row))
+                                }),
+                            QueryTableClass::Closed => true,
+                        },
+                    };
                 if !matches {
                     return Err(invariant(
                         span,

@@ -1,0 +1,12 @@
+<< query
+make(unit:()):#.{id:z,value:?~t} :=
+    #[.{id := 3z, value := ?0} .{value := ?0, id := 1z}]
+pick(row:.{id:z,value:?~t}):.{key:z} := .{key := .id row}
+short(rows:#.{key:z}):[z] := [8z]
+!^ =>
+    ! print "before"
+    closed := query.select &pick (query.from (make ()))
+    windowed := query.window &short (query.distinct (query.sort &.key 0b closed))
+    report := @ &query.profile (query.limit 0n windowed)
+    ! print (.rows report, .work report)
+    ! print "unreachable"

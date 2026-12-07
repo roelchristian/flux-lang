@@ -7,10 +7,12 @@ use std::{
 
 mod absent_filter;
 mod call_flow;
+mod closed_suffix;
 mod limit_extent;
 mod reshape;
 mod staged_mapper;
 mod tuple_limit;
+pub(crate) use closed_suffix::checked_closed_query_suffix;
 pub(crate) use staged_mapper::EmptyQueryMapperApplication;
 pub(crate) use tuple_limit::EmptyQueryTupleLimit;
 
@@ -21,7 +23,7 @@ pub(crate) struct EmptyQueryPlan {
     pub(crate) depth: usize,
     pub(crate) last_callback: Option<ExprId>,
     pub(crate) output_class: QueryTableClass,
-    /// The first class-changing zero Limit after the last callback.
+    /// The first class-changing zero Limit after the last linked stage.
     pub(crate) zero_limit_depth: Option<NonZeroUsize>,
 }
 
@@ -35,7 +37,7 @@ pub(crate) struct EmptyQueryReturn {
 pub(crate) struct EmptyQueryCallbackStage {
     pub(crate) origin: ExprId,
     pub(crate) depth: usize,
-    pub(crate) mapper: EmptyQueryMapper,
+    pub(crate) mapper: Option<EmptyQueryMapper>,
     pub(crate) source: EmptyQueryCallbackSource,
     pub(crate) previous: Option<ExprId>,
     pub(crate) input_class: QueryTableClass,
@@ -46,7 +48,7 @@ pub(crate) struct EmptyQueryCallbackStage {
 impl EmptyQueryCallbackStage {
     fn new(
         origin: ExprId,
-        mapper: EmptyQueryMapper,
+        mapper: Option<EmptyQueryMapper>,
         source: EmptyQueryCallbackSource,
         input: EmptyQueryPlan,
         output: EmptyQueryPlan,
@@ -68,7 +70,8 @@ impl EmptyQueryCallbackStage {
 pub(crate) enum EmptyQueryCallbackSource {
     Direct,
     Staged { prefix: ExprId, reference: ExprId },
-    Reshape,
+    Reshape { preserves_input: bool },
+    ClosedUnary(CoreOp),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -155,10 +158,14 @@ enum QueryStageKind {
         reference: ExprId,
         application: Option<EmptyQueryMapperApplication>,
     },
+    ClosedUnary {
+        operation: CoreOp,
+        mapper: Option<EmptyQueryMapper>,
+    },
     Reshape {
         body: ExprId,
         reference: ExprId,
-        output: QueryTableClass,
+        output: reshape::ReshapeResult,
     },
 }
 
@@ -266,6 +273,7 @@ impl EmptyQueries {
                     })
                 })
                 .or_else(|| callback_stage(ir, bindings, origin))
+                .or_else(|| closed_suffix::stage(ir, bindings, origin))
                 .or_else(|| reshape::stage(ir, bindings, scopes, origin, &mut closed_reshape))
                 .or_else(|| {
                     let candidate = staged_mapper::admit(ir, bindings, origin)?;
@@ -364,15 +372,22 @@ impl EmptyQueries {
                                 .insert(origin, EmptyQueryApplication::TupleLimit(proof));
                         }
                         QueryStageKind::Reshape {
-                            body, reference, ..
+                            body,
+                            reference,
+                            output,
                         } => {
                             result.constructors.insert(origin, CoreOp::QueryReshape);
                             result.callback_references.insert(reference);
                             result.callback_uses.insert(origin, reference);
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
-                                EmptyQueryMapper::User(body),
-                                EmptyQueryCallbackSource::Reshape,
+                                Some(EmptyQueryMapper::User(body)),
+                                EmptyQueryCallbackSource::Reshape {
+                                    preserves_input: matches!(
+                                        output,
+                                        reshape::ReshapeResult::Input
+                                    ),
+                                },
                                 result.values[&stage.input],
                                 plan,
                             ));
@@ -412,8 +427,18 @@ impl EmptyQueries {
                             result.callback_uses.insert(use_at, reference);
                             result.callback_links.push(EmptyQueryCallbackStage::new(
                                 origin,
-                                mapper,
+                                Some(mapper),
                                 callback_source,
+                                result.values[&stage.input],
+                                plan,
+                            ));
+                        }
+                        QueryStageKind::ClosedUnary { operation, mapper } => {
+                            result.constructors.insert(origin, operation);
+                            result.callback_links.push(EmptyQueryCallbackStage::new(
+                                origin,
+                                mapper,
+                                EmptyQueryCallbackSource::ClosedUnary(operation),
                                 result.values[&stage.input],
                                 plan,
                             ));
@@ -827,10 +852,14 @@ fn trace(
                     plan.zero_limit_depth = None;
                 }
                 QueryStageKind::Reshape { output, .. } => {
-                    if plan.output_class != QueryTableClass::Empty {
+                    plan.output_class = output.output(plan.output_class);
+                    plan.last_callback = Some(origin);
+                    plan.zero_limit_depth = None;
+                }
+                QueryStageKind::ClosedUnary { .. } => {
+                    if plan.output_class == QueryTableClass::AbsentOptionals {
                         return;
                     }
-                    plan.output_class = output;
                     plan.last_callback = Some(origin);
                     plan.zero_limit_depth = None;
                 }
@@ -1192,6 +1221,13 @@ pub(super) fn constructor_kernel(
             callback_signature(ir, origin).is_some_and(|(actual, ..)| actual == operation)
         }
         CoreOp::QueryReshape => reshape::signature(ir, origin).is_some(),
+        CoreOp::QueryDistinct
+        | CoreOp::QuerySort
+        | CoreOp::QuerySortAsc
+        | CoreOp::QuerySortDesc
+        | CoreOp::QueryWindow => {
+            checked_closed_query_suffix(ir, origin).is_some_and(|site| site.operation == operation)
+        }
         _ => false,
     };
     valid.then_some(super::super::NativeKernelSite {
@@ -1472,11 +1508,24 @@ same(rows:#.{id:z}):#.{id:z} := rows
         let computed = source.replace("query.limit 0n", "query.limit (// 0n 1n)");
         let syntax = crate::parser::parse(&computed).unwrap();
         let checked = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
-        assert!(
-            ExecutableModule::admit_strict_actions(checked.execution_ir())
-                .unwrap()
-                .is_none()
-        );
+        let ir = checked.execution_ir();
+        let image = lower::actions_with_seeded_choices(ir).expect("verified closed Reshape input");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let plan = image
+            .sites
+            .iter()
+            .find_map(|site| match site.empty_query_application {
+                Some(EmptyQueryApplication::Terminal { plan, .. }) => Some(plan),
+                _ => None,
+            })
+            .expect("verified closed Profile terminal");
+        let reshape = image
+            .empty_query_callback(plan.last_callback.unwrap())
+            .unwrap();
+        assert_eq!(plan.output_class, QueryTableClass::Closed);
+        assert_eq!(reshape.input_class, QueryTableClass::Closed);
+        assert_eq!(reshape.output_class, QueryTableClass::Closed);
+        assert_eq!(reshape.zero_limit_depth, None);
     }
 
     #[test]
@@ -1591,7 +1640,7 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         let ExprKind::Closure { body, .. } = ir.program().node(args[0]).kind else {
             panic!("authored mapper");
         };
-        assert_eq!(stage.mapper, EmptyQueryMapper::User(body));
+        assert_eq!(stage.mapper, Some(EmptyQueryMapper::User(body)));
         for last_callback in [None, Some(plan.source)] {
             image.sites[terminal].callee = Callee::Query(QuerySite {
                 empty_plan: Some(EmptyQueryPlan {
@@ -1606,7 +1655,7 @@ empty(unit:()):#.{id:z,cell:~a} := #[]
         for forged in [
             EmptyQueryCallbackStage { depth: 2, ..stage },
             EmptyQueryCallbackStage {
-                mapper: EmptyQueryMapper::Projection(args[0]),
+                mapper: Some(EmptyQueryMapper::Projection(args[0])),
                 ..stage
             },
         ] {

@@ -24,7 +24,9 @@ pub(super) fn is_authored_zero(source: &HirProgram, origin: ExprId, kind: QueryS
             },
             _ => return false,
         },
-        QueryStageKind::Callback { .. } | QueryStageKind::Reshape { .. } => return false,
+        QueryStageKind::Callback { .. }
+        | QueryStageKind::ClosedUnary { .. }
+        | QueryStageKind::Reshape { .. } => return false,
     };
 
     let node = source.node(count);

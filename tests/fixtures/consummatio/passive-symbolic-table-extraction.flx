@@ -1,0 +1,24 @@
+<< df
+<< query
+make(unit:()):#.{item:?~t,id:z} := #[.{id := 7z, item := ?0}]
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+held := make ()
+boxed := ("stored", held)
+alias := boxed
+startup := .2 alias
+startup_schema := df.schema startup
+schema:#.{item:?~t,id:z} -> [(s,s)] := &df.schema
+count:#.{item:?~t,id:z} -> n := & #
+!^ =>
+    ! print "before"
+    ! print alias
+    ! print (startup_schema, # startup)
+    bundle := .{live := ("local", make ()), zero := empty (), vacant := ?0}
+    chosen := .2 (.live bundle)
+    no_rows := .zero bundle
+    selected := query.run (query.limit 1n (query.from chosen))
+    answer := query.run (query.limit 2n (query.from no_rows))
+    stored := (selected, .{after := answer})
+    again := .after (.2 stored)
+    ! print (@ schema selected, @ count selected, .id selected, df.schema again, # again)
+    ! print "after"

@@ -1,0 +1,12 @@
+<< query
+make(unit:()):#.{id:z,value:?~t} :=
+    #[.{id := 3z, value := ?0} .{value := ?0, id := 1z}]
+pick(row:.{id:z,value:?~t}):.{key:z} := .{key := .id row}
+scores(rows:#.{key:z}):[z] :=
+    earlier := // 1z (: z (# rows))
+    []
+!^ =>
+    ! print "before"
+    closed := query.select &pick (query.from (make ()))
+    ! print (query.run (query.window &scores (query.limit 0n closed)))
+    ! print "unreachable"

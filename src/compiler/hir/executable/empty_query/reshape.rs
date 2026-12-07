@@ -1,8 +1,23 @@
-//! A checked whole-table callback can consume an exact empty input. A symbolic
-//! result needs an exact empty or absent-Optional producer.
+//! Reconstruct an authored whole-table return and the table guarantee it
+//! retains from the checked input or from its own producer.
 use super::*;
 use crate::hir::executable::table_operand::TableOperandProof;
 use crate::hir::{kernel_call::tabular_transport::TableMaterializer, TableSchema};
+
+#[derive(Clone, Copy)]
+pub(super) enum ReshapeResult {
+    Input,
+    Produced(QueryTableClass),
+}
+
+impl ReshapeResult {
+    pub(super) fn output(self, input: QueryTableClass) -> QueryTableClass {
+        match self {
+            Self::Input => input,
+            Self::Produced(output) => output,
+        }
+    }
+}
 
 pub(super) fn stage(
     ir: ExecutionIr<'_>,
@@ -56,16 +71,18 @@ pub(super) fn stage(
     if !control_types_match(&value.ty, result, true) {
         return None;
     }
-    let output = if (matches!(value.kind, ExprKind::Load(symbol) if symbol == *formal)
-        && control_types_match(&value.ty, parameter, true))
-        || scopes.verified_table_layout(result_expr) == Some(TableValueKind::Empty)
+    let output = if matches!(value.kind, ExprKind::Load(symbol) if symbol == *formal)
+        && control_types_match(&value.ty, parameter, true)
+    {
+        ReshapeResult::Input
+    } else if scopes.verified_table_layout(result_expr) == Some(TableValueKind::Empty)
         || literal_empty_table(ir, result_expr)
     {
-        QueryTableClass::Empty
+        ReshapeResult::Produced(QueryTableClass::Empty)
     } else if literal_absent_table(ir, bindings, scopes, result_expr, closed) {
-        QueryTableClass::AbsentOptionals
+        ReshapeResult::Produced(QueryTableClass::AbsentOptionals)
     } else if closed[body.0] && closed_type(result) {
-        QueryTableClass::Closed
+        ReshapeResult::Produced(QueryTableClass::Closed)
     } else {
         return None;
     };
@@ -249,7 +266,10 @@ absent(rows:#.{id:z,cell:~a}):#.{item:?~a,id:z} := #[.{id := 2z, item := ?0}]
         };
         let (empty, live, absent) = (*empty, *live, *absent);
         for stage in [empty, live, absent] {
-            assert_eq!(stage.source, EmptyQueryCallbackSource::Reshape);
+            assert!(matches!(
+                stage.source,
+                EmptyQueryCallbackSource::Reshape { .. }
+            ));
             assert_eq!(stage.input_class, QueryTableClass::Empty);
         }
         assert_eq!(empty.output_class, QueryTableClass::Empty);

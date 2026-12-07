@@ -576,14 +576,39 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/passive-symbolic-table-packages.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/passive-symbolic-table-extraction.flx"),
+                0,
+                include_str!("../fixtures/consummatio/passive-symbolic-table-extraction.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/passive-symbolic-package-read.flx"),
+                0,
+                include_str!("../fixtures/consummatio/passive-symbolic-package-read.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/fused-symbolic-query-graph.flx"),
                 0,
                 include_str!("../fixtures/consummatio/fused-symbolic-query-graph.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/symbolic-query-closed-suffix.flx"),
+                0,
+                include_str!("../fixtures/consummatio/symbolic-query-closed-suffix.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-reshape-composition.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-input.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-input.stdout"),
+            ),
+            (
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-composition.flx"),
+                0,
+                include_str!("../fixtures/consummatio/live-symbolic-query-reshape-composition.stdout"),
             ),
             (
                 include_str!("../fixtures/consummatio/symbolic-query-zero-limit-forms.flx"),
@@ -1400,16 +1425,40 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
-        "vm-only-symbolic-package-read",
-        include_str!("../fixtures/consummatio/unowned-symbolic-package-read.flx"),
+        "vm-only-passive-symbolic-table-extraction-fault",
+        include_str!("../fixtures/consummatio/passive-symbolic-table-extraction-fault.flx"),
+        b"before\nsibling\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-projected-symbolic-cell",
+        include_str!("../fixtures/consummatio/unowned-projected-symbolic-cell.flx"),
         b"",
         "VM backend cannot own",
     );
     assert_vm_only_fault(
-        "vm-only-symbolic-query-live-reshape-input",
-        include_str!("../fixtures/consummatio/unowned-symbolic-query-live-reshape-input.flx"),
+        "vm-only-live-symbolic-query-reshape-input-fault",
+        include_str!("../fixtures/consummatio/live-symbolic-query-reshape-input-fault.flx"),
+        b"before\nselected\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-opaque-live-symbolic-reshape",
+        include_str!("../fixtures/consummatio/unowned-opaque-live-symbolic-reshape.flx"),
         b"",
         "VM backend cannot own",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-closed-window-length",
+        include_str!("../fixtures/consummatio/symbolic-query-closed-window-length-fault.flx"),
+        b"before\n",
+        "query window length differs from input row count",
+    );
+    assert_vm_only_fault(
+        "vm-only-symbolic-query-closed-window-empty",
+        include_str!("../fixtures/consummatio/symbolic-query-closed-window-empty-fault.flx"),
+        b"before\n",
+        "division by zero",
     );
     assert_vm_only_fault(
         "vm-only-opaque-symbolic-reshape",

@@ -1,0 +1,11 @@
+<< df
+<< query
+empty(unit:()):#.{tag:s,cell:~a} := #[]
+fill(rows:#.{tag:s,cell:~a}):#.{id:z} := #[.{id := 8z} .{id := 3z}]
+fault(rows:#.{id:z}):#.{new:z} := #[.{new := // 1z 0z}]
+!^ =>
+    ! print "before"
+    grown := query.reshape &fill (query.from (empty ()))
+    ! print "selected"
+    ! print (query.run (query.limit 0n (query.reshape &fault grown)))
+    ! print "after"
