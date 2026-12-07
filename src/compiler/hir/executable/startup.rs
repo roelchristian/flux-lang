@@ -93,13 +93,19 @@ pub(super) fn initializer_signature(
     source: &HirProgram,
     def: &Definition,
     complete_callables: bool,
+    retained_query_bundle: impl FnOnce() -> bool,
 ) -> bool {
     def.formals.is_empty()
         && def.scheme.ty == source.node(def.body).ty
         && (def.scheme.vars.is_empty()
             && def.scheme.constraints.is_empty()
             && def.scheme.row_lacks.is_empty()
-            || complete_callables && initializer_template(source, def))
+            || complete_callables
+                && (initializer_template(source, def)
+                    || def.scheme.constraints.is_empty()
+                        && def.scheme.row_lacks.is_empty()
+                        && matches!(def.scheme.ty, Type::Tuple(_))
+                        && retained_query_bundle()))
 }
 
 /// Startup may publish a generalized syntactic value. Ordinary expression

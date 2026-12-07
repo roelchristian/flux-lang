@@ -11,18 +11,22 @@ pub(super) struct UnaryCoreReference<'a> {
     pub(super) output: &'a Type,
 }
 
-/// Recover the authored unary reference through immutable aliases and
-/// validate the precise application types before a caller checks its lane.
-pub(super) fn checked_unary_core_reference<'a>(
-    source: &'a HirProgram,
-    bindings: &captura::CapturaBindings,
+pub(super) struct UnaryApplication<'a> {
+    pub(super) callee: ExprId,
+    pub(super) operand: ExprId,
+    pub(super) input: &'a Type,
+    pub(super) output: &'a Type,
+}
+
+pub(super) fn checked_unary_application(
+    source: &HirProgram,
     call: ExprId,
-) -> Option<UnaryCoreReference<'a>> {
+) -> Option<UnaryApplication<'_>> {
     let application = source.node(call);
     let ExprKind::Call(Target::Builtin(CoreOp::Apply), args) = &application.kind else {
         return None;
     };
-    let &[mut reference, operand] = args.as_slice() else {
+    let &[callee, operand] = args.as_slice() else {
         return None;
     };
     if application.lift_mode.is_some()
@@ -32,8 +36,7 @@ pub(super) fn checked_unary_core_reference<'a>(
     {
         return None;
     }
-    let signature = &source.node(reference).ty;
-    let Type::Fun(input, output) = signature else {
+    let Type::Fun(input, output) = &source.node(callee).ty else {
         return None;
     };
     if !equivalent_type(input, &source.node(operand).ty)
@@ -41,6 +44,20 @@ pub(super) fn checked_unary_core_reference<'a>(
     {
         return None;
     }
+    Some(UnaryApplication {
+        callee,
+        operand,
+        input,
+        output,
+    })
+}
+
+pub(super) fn checked_core_reference(
+    source: &HirProgram,
+    bindings: &captura::CapturaBindings,
+    mut reference: ExprId,
+) -> Option<(ExprId, CoreOp)> {
+    let signature = &source.node(reference).ty;
     for _ in 0..32 {
         let node = source.node(reference);
         match node.kind {
@@ -49,19 +66,31 @@ pub(super) fn checked_unary_core_reference<'a>(
                     && node.callee_type.is_none()
                     && signature_instance_in(Some(source), &node.ty, signature)
                     && node.table_schema == source.instance_schema(&node.ty))
-                .then_some(UnaryCoreReference {
-                    reference,
-                    operation,
-                    operand,
-                    input,
-                    output,
-                });
+                .then_some((reference, operation));
             }
             ExprKind::Load(symbol) => reference = bindings.immutable_value(symbol)?,
             _ => return None,
         }
     }
     None
+}
+
+/// Recover the authored unary reference through immutable aliases and
+/// validate the precise application types before a caller checks its lane.
+pub(super) fn checked_unary_core_reference<'a>(
+    source: &'a HirProgram,
+    bindings: &captura::CapturaBindings,
+    call: ExprId,
+) -> Option<UnaryCoreReference<'a>> {
+    let checked = checked_unary_application(source, call)?;
+    let (reference, operation) = checked_core_reference(source, bindings, checked.callee)?;
+    Some(UnaryCoreReference {
+        reference,
+        operation,
+        operand: checked.operand,
+        input: checked.input,
+        output: checked.output,
+    })
 }
 use crate::{
     builtins::{Availability, Effect},

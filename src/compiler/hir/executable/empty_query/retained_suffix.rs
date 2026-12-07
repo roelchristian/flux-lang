@@ -3,6 +3,8 @@
 use super::*;
 use crate::hir::validate;
 
+mod factory;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EmptyQuerySuffixApplication {
     pub(crate) reference: ExprId,
@@ -22,9 +24,11 @@ impl EmptyQuerySuffixApplication {
 fn suffix_arity(operation: CoreOp) -> Option<u8> {
     match operation {
         CoreOp::QueryDistinct => Some(1),
-        CoreOp::QuerySort => Some(3),
+        CoreOp::QuerySort | CoreOp::QueryAggregate => Some(3),
         CoreOp::QuerySortAsc
         | CoreOp::QuerySortDesc
+        | CoreOp::QuerySelect
+        | CoreOp::QueryFilter
         | CoreOp::QueryWindow
         | CoreOp::QueryReshape => Some(2),
         _ => None,
@@ -63,11 +67,13 @@ pub(super) struct RetainedSuffix {
     pub(super) input_bundle: Option<ExprId>,
     pub(super) callback: Option<ExprId>,
     pub(super) callback_parent: ExprId,
+    pub(super) summary: Option<(ExprId, ExprId)>,
     pub(super) operands: Vec<ExprId>,
     pub(super) callees: Vec<ExprId>,
     pub(super) bundles: Vec<ArgumentBundle>,
     pub(super) applications: Vec<(ExprId, EmptyQuerySuffixApplication)>,
     pub(super) symbolic: bool,
+    pub(super) factory: Option<factory::SortFactory>,
 }
 
 impl RetainedSuffix {
@@ -83,12 +89,14 @@ impl RetainedSuffix {
         application(source, bindings, origin)?;
         let mut groups = Vec::<ArgumentGroup<'_>>::new();
         let mut callees = Vec::new();
+        let mut factory = None;
         let mut arity = 0;
         let mut current = origin;
         for _ in 0..32 {
             let node = source.node(current);
             if node.lift_mode.is_some()
                 || node.callee_type.is_some()
+                    && !matches!(node.kind, ExprKind::Call(Target::Symbol(_), _))
                 || node.table_schema != source.instance_schema(&node.ty)
             {
                 return None;
@@ -102,26 +110,61 @@ impl RetainedSuffix {
                     current = value;
                     callees.push(value);
                 }
+                ExprKind::Call(Target::Symbol(_), _) => {
+                    if factory.is_some() || arity == 0 {
+                        return None;
+                    }
+                    let producer = factory::admit(source, bindings, current)?;
+                    current = producer.body;
+                    callees.push(current);
+                    factory = Some(producer);
+                }
                 ExprKind::Reference(Target::Builtin(operation)) => {
                     if arity != usize::from(suffix_arity(operation)?) {
                         return None;
                     }
                     groups.reverse();
+                    let input_bundle = groups.last()?.bundle.as_ref().map(|bundle| bundle.literal);
+                    if matches!(
+                        operation,
+                        CoreOp::QuerySelect | CoreOp::QueryFilter | CoreOp::QueryAggregate
+                    ) && input_bundle.is_none()
+                    {
+                        return None;
+                    }
                     let first = groups.first()?;
                     let callback_parent = first
                         .bundle
                         .as_ref()
                         .map_or(first.origin, |bundle| bundle.literal);
-                    let input_bundle = groups.last()?.bundle.as_ref().map(|bundle| bundle.literal);
+                    let summary = if operation == CoreOp::QueryAggregate {
+                        let (group, index) = if first.operands.len() == 1 {
+                            (groups.get(1)?, 0)
+                        } else {
+                            (first, 1)
+                        };
+                        let parent = group
+                            .bundle
+                            .as_ref()
+                            .map_or(group.origin, |bundle| bundle.literal);
+                        Some((*group.operands.get(index)?, parent))
+                    } else {
+                        None
+                    };
                     let operands: Vec<_> = groups
                         .iter()
                         .flat_map(|group| group.operands)
                         .copied()
                         .collect();
-                    let inputs: Vec<_> = groups
+                    let mut inputs: Vec<_> = groups
                         .iter()
                         .flat_map(|group| group.inputs(source))
                         .collect();
+                    let rebound_key;
+                    if factory.is_some() {
+                        rebound_key = factory::checked_key(source, inputs[0], *inputs.last()?)?;
+                        inputs[0] = &rebound_key;
+                    }
                     let signature = method_signature(inputs.iter().copied(), output);
                     let symbolic = signature.find_map(Type::variable_id).is_some();
                     if !signature_instance_in(Some(source), &node.ty, &signature) {
@@ -132,7 +175,7 @@ impl RetainedSuffix {
                         .iter()
                         .zip(&inputs)
                         .any(|(&id, ty)| !equivalent_type(&source.node(id).ty, ty));
-                    if symbolic || specialized_bundle {
+                    if symbolic || specialized_bundle || factory.is_some() {
                         if !validate::deferred_signature(Some(source), operation, &inputs, output) {
                             return None;
                         }
@@ -168,6 +211,7 @@ impl RetainedSuffix {
                         input_bundle,
                         callback: (arity > 1).then_some(operands[0]),
                         callback_parent,
+                        summary,
                         operands,
                         callees,
                         bundles: groups
@@ -176,6 +220,7 @@ impl RetainedSuffix {
                             .collect(),
                         applications,
                         symbolic,
+                        factory,
                     });
                 }
                 _ => {
@@ -375,5 +420,44 @@ two(row:.{id:z}):z := - 0z (.id row)
         assert_ne!(left, right);
         image.empty_query_callbacks[first].source = right;
         assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+    }
+
+    #[test]
+    fn retained_aggregate_requires_its_authored_summary_and_closure() {
+        let text = include_str!(
+            "../../../../../tests/fixtures/consummatio/first-class-query-tuple-summary-fault.flx"
+        );
+        let syntax = crate::parser::parse(text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified tuple aggregate");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let (index, reference, input, key, summary, closure) = image
+            .empty_query_callbacks
+            .iter()
+            .enumerate()
+            .find_map(|(index, stage)| match stage.source {
+                EmptyQueryCallbackSource::RetainedUnary {
+                    reference,
+                    input,
+                    callback: Some(key),
+                    preserves_input: false,
+                    summary: Some(summary),
+                    summary_closure: Some(closure),
+                } => Some((index, reference, input, key, summary, closure)),
+                _ => None,
+            })
+            .expect("verified curried summary attached to a tuple aggregate");
+        for (summary, summary_closure) in [((key, summary.1), closure), (summary, key)] {
+            image.empty_query_callbacks[index].source = EmptyQueryCallbackSource::RetainedUnary {
+                reference,
+                input,
+                callback: Some(key),
+                preserves_input: false,
+                summary: Some(summary),
+                summary_closure: Some(summary_closure),
+            };
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
     }
 }

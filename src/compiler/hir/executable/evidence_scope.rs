@@ -470,6 +470,11 @@ impl EvidenceScopes {
                 summary: Some(EmptyQueryMapper::User(factory)),
                 summary_closure: Some(body),
                 ..
+            }
+            | EmptyQueryCallbackSource::RetainedUnary {
+                summary: Some((_, EmptyQueryMapper::User(factory))),
+                summary_closure: Some(body),
+                ..
             } = stage.source
             {
                 result.read_only_tables.activate_curried(factory, body);
@@ -738,8 +743,8 @@ impl EvidenceScopes {
         self.empty_queries.application(origin)
     }
 
-    pub(super) fn symbolic_plan_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
-        self.empty_queries.plan_return(origin)
+    pub(super) fn symbolic_query_return(&self, origin: ExprId) -> Option<EmptyQueryReturn> {
+        self.empty_queries.query_return(origin)
     }
 
     pub(super) fn symbolic_plan_supplier(&self, origin: ExprId) -> bool {
@@ -748,6 +753,10 @@ impl EvidenceScopes {
 
     pub(super) fn empty_query_reference(&self, origin: ExprId) -> bool {
         self.empty_queries.reference(origin)
+    }
+
+    pub(super) fn retained_query_bundle(&self, origin: ExprId) -> bool {
+        self.empty_queries.retains_bundle(origin)
     }
 
     pub(super) fn table_layout_count(
@@ -890,7 +899,9 @@ impl EvidenceScopes {
         if !matches!(callee, Callee::Direct(_)) {
             return None;
         }
-        self.native_prefixes.prefix_template(origin)
+        self.native_prefixes
+            .prefix_template(origin)
+            .or_else(|| self.empty_queries.sort_factory_call(origin))
     }
 
     pub(super) fn checked_native_prefix_return(
@@ -899,6 +910,7 @@ impl EvidenceScopes {
         def: &Definition,
     ) -> bool {
         self.native_prefixes.checked_return(source, def)
+            || self.empty_queries.sort_factory(def.body)
     }
 
     pub(super) fn predicate_return(&self, origin: ExprId) -> Option<ExprId> {

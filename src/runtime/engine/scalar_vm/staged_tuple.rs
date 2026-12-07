@@ -232,6 +232,15 @@ impl Machine<'_> {
         {
             return Err(invalid());
         }
+        if let V::Fun(function) = &mut callable {
+            if proof.operation == CoreOp::QueryFilter
+                && matches!(function.origin, CallableOrigin::NativeTemplate(_))
+            {
+                // This tuple owns the exact row witness. Keep other reads of
+                // the original Filter reference stamped for their own sites.
+                Rc::make_mut(function).origin = CallableOrigin::None;
+            }
+        }
 
         let mut mark = self.scopes.last().ok_or_else(invalid)?.mark;
         let mut residual = &signature;
@@ -240,10 +249,12 @@ impl Machine<'_> {
                 return Err(invalid());
             };
             let last = index + 1 == width;
+            let position = usize::from(proof.bound) + index;
+            let callback =
+                position == 0 || proof.operation == CoreOp::QueryAggregate && position == 1;
             let value =
                 if proof.bundle != Some(*bundle)
-                    && index == 0
-                    && proof.bound == 0
+                    && callback
                     && matches!(actual, Type::Fun(..))
                     && !equivalent_type(&eval.type_at(&authored_types[index], env), &actual)
                 {

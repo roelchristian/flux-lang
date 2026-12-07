@@ -1,0 +1,13 @@
+<< df
+<< query
+produce(unit:()):#.{tag:s,hole:?~a,id:z} :=
+    #[.{hole := ?0, id := 3z, tag := "last"}
+      .{tag := "first", hole := ?0, id := 1z}]
+forward(run:query[.{id:z,hole:?~a,tag:s}] -> #.{id:z,hole:?~a,tag:s}, plan:query[.{id:z,hole:?~a,tag:s}]):#.{id:z,hole:?~a,tag:s} := @ run plan
+bad(row:.{id:z,hole:?~a,tag:s}):z := // 1z (- (.id row) 3z)
+!^ =>
+    ! print "before"
+    raw := query.sort &bad 0b (query.from (produce ()))
+    ! print "planned"
+    ! print (df.schema (forward &query.run raw))
+    ! print "after"

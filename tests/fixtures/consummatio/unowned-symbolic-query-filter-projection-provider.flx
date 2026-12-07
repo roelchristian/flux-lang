@@ -1,0 +1,10 @@
+<< query
+make(unit:()):#.{id:z,active:b,ghost:?~a} :=
+    #[.{id := 2z, active := 1b, ghost := ?0}
+      .{id := 1z, active := 0b, ghost := ?0}]
+opaque(unit:()):(.{id:z,active:b,ghost:?~a} -> b) := &.active
+!^ =>
+    ! print "before"
+    plan := query.from (make ())
+    final := @@ &query.filter (opaque (), plan)
+    ! print (.id (query.run final))

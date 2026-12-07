@@ -1,0 +1,22 @@
+<< df
+<< query
+produce(unit:()):#.{tag:s,hole:?~a,id:z,active:b} :=
+    #[.{hole := ?0, id := 3z, tag := "last", active := 1b}
+      .{tag := "first", hole := ?0, id := 1z, active := 0b}
+      .{id := 2z, tag := "second", active := 1b, hole := ?0}]
+order(row:.{id:z,hole:?~a,tag:s,active:b}):z := .id row
+prepare(unit:()):b -> query[.{id:z,hole:?~a,tag:s,active:b}] -> query[.{id:z,hole:?~a,tag:s,active:b}] :=
+    @ &query.sort &order
+forward(run:query[.{id:z,hole:?~a,tag:s,active:b}] -> #.{id:z,hole:?~a,tag:s,active:b}, plan:query[.{id:z,hole:?~a,tag:s,active:b}]):#.{id:z,hole:?~a,tag:s,active:b} :=
+    @ run plan
+operator := &query.filter
+!^ =>
+    ! print "before"
+    raw := query.from (produce ())
+    predicate := @ operator &.active
+    sequential := @ predicate raw
+    bundled := @@ operator (&.active, raw)
+    ordered := @@ (prepare ()) (1b, bundled)
+    outcome := forward &query.run ordered
+    ! print (.id (query.run sequential), df.schema outcome, .id outcome)
+    ! print "after"

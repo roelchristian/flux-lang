@@ -15,7 +15,9 @@ use crate::hir::{
     },
     CoreOp, ExprNode,
 };
-use crate::hir_eval::relational::query::{checked_user_predicate, retained_filter_predicate};
+use crate::hir_eval::relational::query::{
+    checked_user_predicate, retained_filter_predicate, retained_sort_key,
+};
 use crate::hir_eval::value::{function, native_template, BoundArgs, CallableOrigin, Fun};
 
 /// Resolve the live callable epoch and residual signature, not merely an
@@ -191,6 +193,11 @@ pub(super) fn instantiate_native_reference(
         retained_filter_predicate(program, fun, &signature).ok_or_else(invalid)?;
         // Saturation owns the copied argument packet. A read of this alias
         // leaves its generic callback and original backing intact.
+        return Ok(value);
+    }
+    if residual_template && *operation == CoreOp::QuerySort {
+        let signature = instance().ok_or_else(invalid)?;
+        retained_sort_key(program, fun, &signature).ok_or_else(invalid)?;
         return Ok(value);
     }
     let retained_type = if let Some(bound) = &fun.bound {
@@ -493,6 +500,9 @@ pub(super) fn checked_query_suffix_application(
             | CoreOp::QuerySort
             | CoreOp::QuerySortAsc
             | CoreOp::QuerySortDesc
+            | CoreOp::QuerySelect
+            | CoreOp::QueryFilter
+            | CoreOp::QueryAggregate
             | CoreOp::QueryWindow
             | CoreOp::QueryReshape
     ) {
@@ -538,15 +548,38 @@ pub(super) fn checked_query_suffix_application(
         NativeCallableContract::admit_reference(Some(program), operation, signature, layout, true)
             == Some(NativeCallableContract::DeferredConstructor)
     };
+    let retained_key = if operation == CoreOp::QuerySort
+        && matches!(fun.origin, CallableOrigin::NativeTemplate(origin) if origin == proof.reference)
+    {
+        retained_sort_key(program, fun, signature)
+    } else {
+        None
+    };
     let whole;
     let checked = if retained_types.is_empty() {
         signature
+    } else if let Some(key) = &retained_key {
+        whole = method_signature(std::iter::once(key).chain(&retained_types[1..]), signature);
+        &whole
     } else {
         whole = signature_with_prefix(retained_types, signature);
         &whole
     };
+    let origin_matches = match fun.origin {
+        CallableOrigin::None => true,
+        CallableOrigin::NativeTemplate(origin) => {
+            origin == proof.reference
+                && (retained_key.is_some()
+                    || operation == CoreOp::QueryFilter
+                        && bound == 0
+                        && width == 2
+                        && *declared == reference.ty
+                        && *schema == reference.table_schema)
+        }
+        _ => false,
+    };
     if *live_operation != operation
-        || !matches!(fun.origin, CallableOrigin::None)
+        || !origin_matches
         || reference.table_schema != program.instance_schema(&reference.ty)
         || *schema != program.instance_schema(declared)
         || !admits(&reference.ty, reference.table_schema.as_deref())
@@ -581,7 +614,7 @@ pub(super) fn checked_query_suffix_application(
                 if index + 1 == spec.arity {
                     matches!((value, ty.query_row()), (V::Query(plan), Some(row))
                         if same(row, plan.row_type()))
-                } else if index == 0 {
+                } else if index == 0 || operation == CoreOp::QueryAggregate {
                     matches!((value, ty), (V::Fun(_), Type::Fun(..)))
                 } else {
                     operation == CoreOp::QuerySort
@@ -714,6 +747,23 @@ pub(super) fn checked_native_prefix_result(
         return instantiate_native_reference(program, value, || Some(signature), span);
     }
     let source = native_template_source(program, template, *operation).ok_or_else(invalid)?;
+    if *operation == CoreOp::QuerySort && matches!(fun.origin, CallableOrigin::None) {
+        if !crate::hir::executable::signature_instance_in(Some(program), &source.ty, declared) {
+            return Err(invalid());
+        }
+        let V::Fun(mut prefix) = value else {
+            unreachable!("checked Sort prefix")
+        };
+        let fun = Rc::make_mut(&mut prefix);
+        fun.code = Function::Core(
+            CoreOp::QuerySort,
+            source.ty.clone(),
+            source.table_schema.clone(),
+        );
+        fun.origin = CallableOrigin::NativeTemplate(template);
+        retained_sort_key(program, fun, &signature).ok_or_else(invalid)?;
+        return Ok(V::Fun(prefix));
+    }
     let arity = pending_native_arity(*operation, &source.ty).ok_or_else(invalid)?;
     let prefix = fun
         .bound
@@ -1740,6 +1790,15 @@ impl Machine<'_> {
                             span,
                             "empty query lost its verified mapper argument",
                         ));
+                    }
+                    if let (EmptyQueryMapper::Projection(_), V::Fun(fun)) =
+                        (proof.mapper, &mut callable)
+                    {
+                        if matches!(fun.origin, CallableOrigin::NativeTemplate(_)) {
+                            // The verified projection supplies this prefix's row.
+                            // Other uses keep the unbound reference witness.
+                            Rc::make_mut(fun).origin = CallableOrigin::None;
+                        }
                     }
                 }
                 EmptyQueryApplication::Mapper(proof) => {

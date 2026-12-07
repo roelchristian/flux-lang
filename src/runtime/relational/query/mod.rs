@@ -143,6 +143,94 @@ pub(in crate::hir_eval) fn retained_filter_predicate(
     Some(predicate)
 }
 
+/// Bind an exact returned Sort key to the row supplied by a later application.
+/// The retained callback and its argument storage remain shared until saturation.
+pub(in crate::hir_eval) fn retained_sort_key(
+    program: &crate::hir::HirProgram,
+    function: &crate::hir_eval::value::Fun,
+    signature: &Type,
+) -> Option<Type> {
+    use crate::hir::{
+        executable::{
+            equivalent_type, method_signature, signature_instance_in, NativeCallableContract,
+        },
+        ExprKind, Target,
+    };
+    use crate::hir_eval::value::{CallableOrigin, Function};
+
+    let CallableOrigin::NativeTemplate(origin) = function.origin else {
+        return None;
+    };
+    let Function::Core(CoreOp::QuerySort, template, schema) = &function.code else {
+        return None;
+    };
+    let source = program.arena.get(origin.0)?;
+    if !matches!(
+        source.kind,
+        ExprKind::Reference(Target::Builtin(CoreOp::QuerySort))
+    ) || source.lift_mode.is_some()
+        || source.callee_type.is_some()
+        || source.ty != *template
+        || source.table_schema != *schema
+    {
+        return None;
+    }
+    let bound = function.bound.as_deref()?;
+    let (V::Fun(callback), Type::Fun(authored, key)) =
+        (bound.values.first()?, bound.types.first()?)
+    else {
+        return None;
+    };
+    if callback.bound.is_some()
+        || bound.types.len() != bound.values.len()
+        || key.find_map(Type::variable_id).is_some()
+    {
+        return None;
+    }
+    let residual = match (&bound.values[..], &bound.types[..], signature) {
+        ([_], [_], Type::Fun(direction, residual))
+            if **direction == Type::Prim(crate::types::Prim::B) =>
+        {
+            residual.as_ref()
+        }
+        ([_, V::Bool(_)], [_, Type::Prim(crate::types::Prim::B)], _) => signature,
+        _ => return None,
+    };
+    let Type::Fun(input, output) = residual else {
+        return None;
+    };
+    let row = input.query_row()?;
+    let fits =
+        |pattern: &Type, actual: &Type| signature_instance_in(Some(program), pattern, actual);
+    if !equivalent_type(row, output.query_row()?) || !fits(authored, row) || !fits(row, authored) {
+        return None;
+    }
+    let key = Type::Fun(Box::new(row.clone()), key.clone());
+    let whole = method_signature(std::iter::once(&key).chain(&bound.types[1..]), signature);
+    let compatible_callback = match &callback.code {
+        Function::User { .. } => checked_user_predicate(program, callback, &key),
+        Function::Projection(..) => callback
+            .instance
+            .as_ref()
+            .is_none_or(|earlier| fits(earlier, &key)),
+        _ => false,
+    };
+    (compatible_callback
+        && function
+            .instance
+            .as_ref()
+            .is_some_and(|earlier| fits(earlier, signature))
+        && fits(template, &whole)
+        && NativeCallableContract::admit_reference(
+            Some(program),
+            CoreOp::QuerySort,
+            &whole,
+            None,
+            true,
+        ) == Some(NativeCallableContract::DeferredConstructor))
+    .then_some(key)
+}
+
 pub(in crate::hir_eval) struct Query {
     row: Type,
     schema: Rc<TableSchema>,

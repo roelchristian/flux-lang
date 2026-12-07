@@ -360,6 +360,8 @@ fn checked_symbolic_spine<'a>(
                 EmptyQueryCallbackSource::RetainedUnary {
                     reference,
                     preserves_input,
+                    summary,
+                    summary_closure,
                     ..
                 } => {
                     let crate::hir::ExprKind::Reference(crate::hir::Target::Builtin(operation)) =
@@ -367,8 +369,8 @@ fn checked_symbolic_spine<'a>(
                     else {
                         return None;
                     };
-                    if operation == CoreOp::QueryReshape {
-                        (
+                    match operation {
+                        CoreOp::QueryReshape => (
                             checked_symbolic_reshape(
                                 node,
                                 stage,
@@ -381,15 +383,25 @@ fn checked_symbolic_spine<'a>(
                                 output: stage.output_class,
                                 preserves_input,
                             },
-                        )
-                    } else {
-                        (
-                            closed_suffix::check(node, stage, operation, None, None, program)?,
+                        ),
+                        CoreOp::QuerySelect | CoreOp::QueryFilter => (
+                            checked_symbolic_mapper(node, stage, program, same_row)?,
+                            SymbolicStage::Rows(stage.input_class),
+                        ),
+                        _ => (
+                            closed_suffix::check(
+                                node,
+                                stage,
+                                operation,
+                                summary.map(|(_, mapper)| mapper),
+                                summary_closure,
+                                program,
+                            )?,
                             SymbolicStage::ClosedUnary {
                                 input: stage.input_class,
-                                curried_summary: false,
+                                curried_summary: summary_closure.is_some(),
                             },
-                        )
+                        ),
                     }
                 }
                 _ => (
@@ -636,13 +648,13 @@ fn checked_symbolic_mapper<'a>(
     use crate::hir::{executable::signature_instance_in, ExecutionIr, ExprKind, Target};
 
     let owner = program.arena.get(stage.origin.0)?;
-    let (operation, callback) = match stage.source {
+    let (operation, callback, authored_input) = match stage.source {
         EmptyQueryCallbackSource::Direct => {
             let call = ExecutionIr::from_prepared(program).kernel_call(stage.origin)?;
             let [callback, _] = call.operands() else {
                 return None;
             };
-            (call.operation(), *callback)
+            (call.operation(), *callback, None)
         }
         EmptyQueryCallbackSource::Staged { prefix, reference } => {
             let ExprKind::Call(Target::Builtin(CoreOp::Apply), _) = &owner.kind else {
@@ -661,7 +673,26 @@ fn checked_symbolic_mapper<'a>(
             else {
                 return None;
             };
-            (operation, *callback)
+            (operation, *callback, None)
+        }
+        EmptyQueryCallbackSource::RetainedUnary {
+            reference,
+            input,
+            callback: Some(callback),
+            summary: None,
+            summary_closure: None,
+            ..
+        } => {
+            let ExprKind::Reference(Target::Builtin(operation)) =
+                program.arena.get(reference.0)?.kind
+            else {
+                return None;
+            };
+            (
+                operation,
+                callback,
+                Some(program.node(input).ty.query_row()?),
+            )
         }
         EmptyQueryCallbackSource::Reshape { .. }
         | EmptyQueryCallbackSource::ClosedUnary { .. }
@@ -707,6 +738,7 @@ fn checked_symbolic_mapper<'a>(
         || !fits(owner.ty.query_row()?, &node.row)
         || !fits(&program.node(callback).ty, &mapper.ty)
         || !same_row(input, &child.row)
+        || authored_input.is_some_and(|authored| !same_row(authored, &child.row))
         || !output_matches
     {
         return None;

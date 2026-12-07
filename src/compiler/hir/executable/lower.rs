@@ -2049,9 +2049,9 @@ impl<'a> Lower<'a> {
                     || self.image.complete_callables)
                     .then(|| self.evidence_scopes.as_ref()?.empty_query_application(id))
                     .flatten();
-                let symbolic_plan_return = (self.strict_action_claims
+                let symbolic_query_return = (self.strict_action_claims
                     || self.image.complete_callables)
-                    .then(|| self.evidence_scopes.as_ref()?.symbolic_plan_return(id))
+                    .then(|| self.evidence_scopes.as_ref()?.symbolic_query_return(id))
                     .flatten();
                 let symbolic_plan_supplier = (self.strict_action_claims
                     || self.image.complete_callables)
@@ -2062,7 +2062,7 @@ impl<'a> Lower<'a> {
                 if (empty_table_observer.is_some() || empty_table_materializer.is_some())
                     && !matches!(callee, Callee::Indirect)
                     || empty_query_application.is_some_and(|site| !site.accepts_callee(callee))
-                    || (symbolic_plan_return.is_some() || symbolic_plan_supplier)
+                    || (symbolic_query_return.is_some() || symbolic_plan_supplier)
                         && !matches!(callee, Callee::Direct(_))
                 {
                     return None;
@@ -2075,7 +2075,7 @@ impl<'a> Lower<'a> {
                     empty_table_observer,
                     empty_table_materializer,
                     empty_query_application,
-                    symbolic_plan_return,
+                    symbolic_query_return,
                     native_prefix_return,
                     empty_extension_return,
                     table_materializer_return,
@@ -2471,10 +2471,20 @@ fn island_image_with_retention<const RETAIN_COMPLETE: bool>(
 
 impl<'a> Lower<'a> {
     fn add_initializer(&mut self, origin: Origin, def: &'a Definition) -> Option<()> {
-        if self.decls.len() >= MAX_NODES
-            || !startup::initializer_signature(self.source, def, self.image.complete_callables)
-        {
+        if self.decls.len() >= MAX_NODES {
             return None;
+        }
+        let complete_callables = self.image.complete_callables;
+        if !startup::initializer_signature(self.source, def, complete_callables, || false) {
+            complete_callables.then_some(())?;
+            self.ensure_evidence_scopes()?;
+            if !startup::initializer_signature(self.source, def, complete_callables, || {
+                self.evidence_scopes
+                    .as_ref()
+                    .is_some_and(|scopes| scopes.retained_query_bundle(def.body))
+            }) {
+                return None;
+            }
         }
         if !self.local_template(def.body)
             && !startup::may_evaluate(

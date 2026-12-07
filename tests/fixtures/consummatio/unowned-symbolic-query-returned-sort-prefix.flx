@@ -1,0 +1,17 @@
+<< df
+<< query
+make(unit:()):#.{id:z,hole:?~a} :=
+    #[.{id := 3z, hole := ?0} .{hole := ?0, id := 1z} .{id := 2z, hole := ?0}]
+key(row:.{id:z,hole:?~a}):z := .id row
+prepare(unit:()):b -> query[.{id:z,hole:?~a}] -> query[.{id:z,hole:?~a}] :=
+    @ &query.sort &key
+!^ =>
+    ! print "before"
+    plan := query.from (make ())
+    prefix := prepare ()
+    alias := prefix
+    descending := @@ alias (1b, plan)
+    ascending := @ (@ prefix 0b) plan
+    ! print (.id (query.run descending), .id (query.run ascending))
+    ! print alias
+    ! print "after"

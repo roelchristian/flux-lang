@@ -1,0 +1,11 @@
+<< query
+make(unit:()):#.{id:z,ghost:?~a} := #[.{ghost := ?0, id := 3z}]
+key(row:.{id:z,ghost:?~a}):z := // 1z (- (.id row) 3z)
+summary(group:z, rows:#.{id:z,ghost:?~a}):.{id:z,count:n} :=
+    .{id := group, count := // (# rows) 0n}
+!^ =>
+    ! print "before"
+    plan := query.from (make ())
+    grouped := @@ &query.aggregate (&key, &summary, query.limit (// 1n 0n) plan)
+    ! print "planned"
+    ! print (query.run grouped)
