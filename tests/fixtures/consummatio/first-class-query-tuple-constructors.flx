@@ -1,0 +1,43 @@
+<< df
+<< query
+reading ::
+    key : z
+    label : s
+make(unit:()):#.{label:s,ghost:?~a,id:z} :=
+    #[.{label := "first", ghost := ?0, id := 3z}
+      .{id := 1z, ghost := ?0, label := "second"}
+      .{ghost := ?0, id := 3z, label := "third"}]
+keep(row:.{id:z,ghost:?~a,label:s}):b := > (.id row) 1z
+project(row:.{id:z,ghost:?~a,label:s}):reading :=
+    reading {label := .label row, key := .id row}
+key(row:.{id:z,ghost:?~a,label:s}):z := .id row
+summary(group:z, rows:#.{id:z,ghost:?~a,label:s}):.{count:n,group:z} :=
+    .{group := group, count := # rows}
+curried(group:z):(#.{id:z,ghost:?~a,label:s} -> .{count:n,group:z,labels:[s]}) :=
+    \ rows -> =>
+        alias := rows
+        .{group := group, count := @ & # alias, labels := .label alias}
+closed_keep(row:reading):b := > (.key row) 2z
+closed_project(row:reading):.{label:s} := .{label := .label row}
+grouping:(.{id:z,ghost:?~a,label:s} -> z) -> (z -> #.{id:z,ghost:?~a,label:s} -> .{count:n,group:z,labels:[s]}) -> query[.{id:z,ghost:?~a,label:s}] -> query[.{count:n,group:z,labels:[s]}] := &query.aggregate
+operator := &query.filter
+source := query.from (make ())
+filter_input := (&keep, source)
+retained := filter_input
+filtered := @@ operator retained
+!^ =>
+    ! print "before"
+    prior := @ (@ operator &keep) source
+    ! print (.id (query.run prior))
+    selected := @@ &query.select (&project, filtered)
+    closed := @@ &query.filter (&closed_keep, selected)
+    ! print (query.run (@@ &query.select (&closed_project, closed)))
+    with_key := @ grouping &key
+    group_input := (&curried, filtered)
+    grouped := @@ with_key group_input
+    info := @ &query.profile grouped
+    ! print (.table info, .rows info)
+    named_input := (&key, &summary, source)
+    result := @@ &query.aggregate named_input
+    ! print (query.run result)
+    ! print "after"

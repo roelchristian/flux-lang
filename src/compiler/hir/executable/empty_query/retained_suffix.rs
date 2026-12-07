@@ -421,4 +421,43 @@ two(row:.{id:z}):z := - 0z (.id row)
         image.empty_query_callbacks[first].source = right;
         assert!(verify::module_with_seeded_choices(ir, &image).is_err());
     }
+
+    #[test]
+    fn retained_aggregate_requires_its_authored_summary_and_closure() {
+        let text = include_str!(
+            "../../../../../tests/fixtures/consummatio/first-class-query-tuple-summary-fault.flx"
+        );
+        let syntax = crate::parser::parse(text).unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("verified tuple aggregate");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+        let (index, reference, input, key, summary, closure) = image
+            .empty_query_callbacks
+            .iter()
+            .enumerate()
+            .find_map(|(index, stage)| match stage.source {
+                EmptyQueryCallbackSource::RetainedUnary {
+                    reference,
+                    input,
+                    callback: Some(key),
+                    preserves_input: false,
+                    summary: Some(summary),
+                    summary_closure: Some(closure),
+                } => Some((index, reference, input, key, summary, closure)),
+                _ => None,
+            })
+            .expect("verified curried summary attached to a tuple aggregate");
+        for (summary, summary_closure) in [((key, summary.1), closure), (summary, key)] {
+            image.empty_query_callbacks[index].source = EmptyQueryCallbackSource::RetainedUnary {
+                reference,
+                input,
+                callback: Some(key),
+                preserves_input: false,
+                summary: Some(summary),
+                summary_closure: Some(summary_closure),
+            };
+            assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        }
+    }
 }

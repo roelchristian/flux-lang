@@ -676,6 +676,11 @@ fn vm_only_qualification_embedding_default_and_explicit_vm_use_owned_execution()
                 include_str!("../fixtures/consummatio/symbolic-query-returned-sort-prefix.stdout"),
             ),
             (
+                include_str!("../fixtures/consummatio/first-class-query-tuple-constructors.flx"),
+                0,
+                include_str!("../fixtures/consummatio/first-class-query-tuple-constructors.stdout"),
+            ),
+            (
                 include_str!("../fixtures/consummatio/symbolic-query-explain-cold.flx"),
                 0,
                 include_str!("../fixtures/consummatio/symbolic-query-explain-cold.stdout"),
@@ -1734,8 +1739,26 @@ fn vm_only_qualification_preserves_symbolic_query_fault_order_and_ownership() {
         "division by zero",
     );
     assert_vm_only_fault(
+        "vm-only-first-class-query-tuple-construction-fault",
+        include_str!("../fixtures/consummatio/first-class-query-tuple-construction-fault.flx"),
+        b"before\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
         "vm-only-unowned-symbolic-query-returned-sort-prefix",
         include_str!("../fixtures/consummatio/unowned-symbolic-query-returned-sort-prefix.flx"),
+        b"",
+        "VM backend cannot own",
+    );
+    assert_vm_only_fault(
+        "vm-only-first-class-query-tuple-summary-fault",
+        include_str!("../fixtures/consummatio/first-class-query-tuple-summary-fault.flx"),
+        b"before\nplanned\n",
+        "division by zero",
+    );
+    assert_vm_only_fault(
+        "vm-only-unowned-first-class-query-tuple-escape",
+        include_str!("../fixtures/consummatio/unowned-first-class-query-tuple-escape.flx"),
         b"",
         "VM backend cannot own",
     );

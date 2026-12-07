@@ -1,0 +1,11 @@
+<< query
+make(unit:()):#.{id:z,ghost:?~a} := #[.{ghost := ?0, id := 3z}]
+key(row:.{id:z,ghost:?~a}):z := .id row
+summary(group:z, rows:#.{id:z,ghost:?~a}):.{count:n,group:z} :=
+    .{group := group, count := # rows}
+!^ =>
+    ! print "before"
+    plan := query.from (make ())
+    bundle := (&key, &summary, plan)
+    ! print bundle
+    ! print (query.run (@@ &query.aggregate bundle))

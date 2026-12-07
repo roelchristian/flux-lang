@@ -1,0 +1,6 @@
+before
+[3 3]
+#[{label := first} {label := third}]
+(#[{count := 2; group := 3; labels := [first third]}], 1)
+#[{count := 2; group := 3} {count := 1; group := 1}]
+after
