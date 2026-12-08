@@ -251,6 +251,44 @@ fn vm_only_qualification_lowering_wrapped_residual_table_witnesses() {
 }
 
 #[test]
+fn vm_only_qualification_lowering_residual_tables_returned_by_callbacks() {
+    let declarations = include_str!("../fixtures/consummatio/callback-table-source.flx");
+    let producer = "empty:() -> #.{id:z} := \\unit -> #[]";
+    for (startup, local, failure_output) in [
+        ("", "    retained := grow empty\n", "before\n"),
+        ("retained := grow empty\n", "", ""),
+    ] {
+        let source = format!(
+            "{declarations}{startup}!^ =>\n    ! print \"before\"\n{local}    ! print retained\n    ! print (df.schema retained)\n"
+        );
+        check_parity(&source, "before\n#[]\n[(id, z) (x, n)]\n", &[], None);
+
+        let populated = source.replace(
+            producer,
+            "empty:() -> #.{memo:s,id:z} := \\unit -> #[.{memo := \"keep\", id := 4z}]",
+        );
+        check_parity(
+            &populated.replace(".{x := []}", ".{x := [7n]}"),
+            "before\n#[{memo := keep; id := 4; x := 7}]\n[(memo, s) (id, z) (x, n)]\n",
+            &[],
+            None,
+        );
+        check_parity(
+            &populated,
+            failure_output,
+            &[],
+            Some("R0001: extension column length does not match table height"),
+        );
+        check_parity(
+            &populated.replace("id := 4z", "id := // 1z 0z"),
+            failure_output,
+            &[],
+            Some("R0001: division by zero"),
+        );
+    }
+}
+
+#[test]
 fn vm_only_qualification_lowering_query_run_on_independent_plans() {
     let source = include_str!("../fixtures/consummatio/query-run-independent-suppliers.flx");
     check_parity(source, "before\n[2 1]\n[3 1]\nafter\n", &[], None);

@@ -1,0 +1,3 @@
+dense(values:array[~a], denominator:~b):array[q] | exact ~a, exact ~b :=
+    / values denominator
+ratio(unit:()):array[q] := dense (form [2n] [12z 21z]) 3n

@@ -485,6 +485,30 @@ specializes when its checked arguments determine the row. The shared
 kernel retains the source table's live field order and appends the new
 fields in the checked order, including for typed empty tables.
 
+A checked callback formal can supply the table for `df.extend`. Its
+instantiated return signature supplies the residual row and checked
+exclusions. The VM returns the callback's table through the ordinary
+call path, then the extension checks the instantiated operand and
+result types and uses the live layout. The same kernel appends fields
+and checks height in eager initialization and entry execution. The
+regression tests verify empty and populated tables under both optimizer
+policies. Callback faults keep the callback's source span, and a column
+height mismatch keeps the extension's span.
+[Callback table fixture](../tests/fixtures/consummatio/callback-table-source.flx)
+
+Generic dense division with independently quantified exact types
+still declines strict VM ownership before execution. Checked HIR
+executes the same program. This remains a separate D-B02 coverage gap.
+[Generic dense division fixture](../tests/fixtures/consummatio/unowned-generic-dense-division.flx)
+
+Source extracted from five other existing Rust tests also ran in HIR
+and declined strict VM ownership with either optimizer policy. These
+cover [nominal empty-table composition](../tests/compiler/builtin_witnesses.rs#L1804),
+[shape-guarded local calls](../tests/compiler/forma.rs#L225),
+[first-class and tacit stream folds](../tests/data/fluxus.rs#L309),
+[tensor symbols](../tests/data/tensor_symbols.rs#L18), and
+[stored and tacit Signa modifiers](../tests/tooling/canon.rs#L112).
+
 A direct table-to-rows-to-table round trip with no attached result layout
 evaluates the original table once and passes through the live table.
 The VM verifier rederives that exact source expression and evaluation

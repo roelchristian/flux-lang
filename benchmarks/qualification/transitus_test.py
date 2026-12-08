@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 from transitus import (
     MAX_AUDIT_BYTES, REFERENCE_BOUNDARY, REFERENCE_ENV, REFERENCE_MODE, REFERENCE_REFUSALS,
-    Case, Witness, compare, embedding_case, perf_report, read_audit, validate_reference_trace,
+    PHASES, STRUCTURE_OUTPUT, Case, Witness, check_phases, compare, embedding_case,
+    perf_report, read_audit, validate_reference_trace,
     CENSUS, CORPUS, ORACLE, invocation, main, packed_witness,
 )
 from harness.common import sha256
@@ -37,9 +38,12 @@ class GateTests(unittest.TestCase):
         self.assertEqual(invocation([Path("/bin/flux"), "--backend", "vm"], ["repl"]),
                          [Path("/bin/flux"), "--backend", "vm", "repl"])
 
-    def test_candidate_collection_uses_strict_explicit_vm_without_requiring_prior_go(self):
-        for skip_perf, drift in product((False, True), (None, "candidate", "candidate_probe", "build", "runner")):
-            with self.subTest(skip_perf=skip_perf, drift=drift), TemporaryDirectory() as directory:
+    def test_strict_collection_uses_requested_vm_without_requiring_prior_go(self):
+        modes = (("--qualify-candidate", False), ("--qualify-candidate", True), ("--cutover", True))
+        failures = (None, "candidate", "candidate_probe", "build", "runner", "hir-audit")
+        for (flag, skip_perf), failure in product(modes, failures):
+            default = flag == "--cutover"
+            with self.subTest(flag=flag, skip_perf=skip_perf, failure=failure), TemporaryDirectory() as directory:
                 root = Path(directory)
                 bins = {name: root / name for name in
                         ("reference", "candidate", "reference_probe", "candidate_probe")}
@@ -58,56 +62,74 @@ class GateTests(unittest.TestCase):
                 argv = [str(bins["reference"]), str(bins["candidate"]),
                         "--reference-probe", str(bins["reference_probe"]),
                         "--candidate-probe", str(bins["candidate_probe"]),
-                        "--receipt", str(receipt), "--qualify-candidate"]
+                        "--receipt", str(receipt), flag]
                 if skip_perf:
-                    argv.append("--skip-perf")
+                    argv.extend(["--skip-perf", "--runs", "1"])
                 output = io.StringIO()
                 case = Case("closed-root", (str(CORPUS / "closed-root.flx"),), b"", status=42)
                 runner_reads = 0
 
                 def checksum(path):
                     nonlocal runner_reads
-                    if drift == "runner" and Path(path).name == "transitus.py":
+                    if failure == "runner" and Path(path).name == "transitus.py":
                         runner_reads += 1
                         if runner_reads > 1:
                             return "f" * 64
                     return sha256(path)
 
                 def observe(*args, **kwargs):
-                    if drift in ("candidate", "candidate_probe", "build"):
-                        (receipt if drift == "build" else bins[drift]).write_text("changed during execution")
+                    if failure in ("candidate", "candidate_probe", "build"):
+                        (receipt if failure == "build" else bins[failure]).write_text("changed during execution")
+                    if failure == "hir-audit" and args[0].name == "closed-root":
+                        raise ValueError("candidate execution was not VM-only")
                     return {}
 
-                with patch("transitus.corpus_cases", return_value=[case]), \
+                with patch.dict("os.environ", {"FLUX_BACKEND": "vm", "FLUX_REGISTRUM": "1"}), \
+                        patch("transitus.corpus_cases", return_value=[case]), \
                         patch("transitus.workloads", return_value=[]), \
                         patch("transitus.sha256", side_effect=checksum), \
                         patch("transitus.run_cli", return_value=SimpleNamespace(stdout="synthetic version\n")), \
                         patch("transitus.resource_profile", return_value={}) as profile, \
+                        patch("transitus.check_phases") as phases, \
                         patch("transitus.read_audit", return_value={}) as audit, \
                         patch("transitus.compare", side_effect=observe) as compared, \
                         patch("transitus.perf_report", return_value=[]) as perf, \
                         redirect_stdout(output):
-                    self.assertEqual(main(argv), int(drift is not None))
+                    self.assertEqual(main(argv), int(failure is not None))
                 report = json.loads(output.getvalue())
-                self.assertEqual(report["mode"], "candidate-qualification")
                 self.assertFalse(report["cutover_eligible"])
                 self.assertEqual(report["verdict"], "NO-GO")
-                self.assertEqual(report["strict_candidate_evidence_passed"], not skip_perf and drift is None)
-                self.assertEqual(bool(report["blockers"]), drift is not None)
-                if drift is not None:
+                self.assertEqual(report["performance_requested"], not skip_perf)
+                cli = bins["candidate"] if default else [bins["candidate"], "--backend", "vm"]
+                probe = (bins["candidate_probe"] if default
+                         else [bins["candidate_probe"], "--candidate-vm"])
+                if default:
+                    self.assertEqual(report["mode"], "cutover-correctness")
+                    self.assertEqual(report["default_correctness_passed"], failure is None)
+                    self.assertNotIn("strict_candidate_evidence_passed", report)
+                    self.assertIsNone(report["consummatio_receipt_sha256"])
+                else:
+                    self.assertEqual(report["mode"], "candidate-qualification")
+                    self.assertEqual(report["strict_candidate_evidence_passed"], not skip_perf and failure is None)
+                self.assertEqual(bool(report["blockers"]), failure is not None)
+                if failure == "hir-audit":
+                    self.assertIn("not VM-only", " ".join(report["blockers"]))
+                elif failure is not None:
                     self.assertIn("changed during execution", " ".join(report["blockers"]))
                 self.assertTrue(all(call.kwargs["strict"] for call in compared.call_args_list))
                 for call in compared.call_args_list:
                     compared_case, _, candidate, _ = call.args
-                    expected = ([bins["candidate_probe"], "--candidate-vm"]
-                                if compared_case.route == "embedding"
-                                else [bins["candidate"], "--backend", "vm"])
-                    self.assertEqual(candidate, expected)
+                    self.assertEqual(candidate, probe if compared_case.route == "embedding" else cli)
                 self.assertTrue(all(call.kwargs["strict"] for call in audit.call_args_list))
-                self.assertTrue(any(call.args[0] == [bins["candidate"], "--backend", "vm"]
-                                    for call in profile.call_args_list))
+                for calls in (profile.call_args_list, phases.call_args_list):
+                    candidates = [call.args[1] for call in calls if call.args[0] == cli]
+                    self.assertEqual({env["FLUX_OPTIMIZE"] for env in candidates}, {"0", "1"})
+                    self.assertTrue(all("FLUX_BACKEND" not in env and "FLUX_REGISTRUM" not in env
+                                        for env in candidates))
+                    self.assertEqual(sum(env.get(REFERENCE_ENV) == "strict" for env in candidates), 2)
                 if skip_perf:
                     perf.assert_not_called()
+                    self.assertNotIn("performance", report)
                 else:
                     self.assertEqual(perf.call_args.args[1], [bins["candidate"], "--backend", "vm"])
                     self.assertTrue(perf.call_args.kwargs["strict"])
@@ -118,6 +140,28 @@ class GateTests(unittest.TestCase):
                     patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as error:
                 main(["ref", "candidate", "--qualify-candidate", mode])
             self.assertEqual(error.exception.code, 2)
+
+    def test_untimed_default_collection_still_requires_both_probes_and_build_identity(self):
+        evidence = ["--reference-probe", "ref-probe", "--candidate-probe", "candidate-probe"]
+        for flags in (evidence, ["--receipt", "build.json"]):
+            with self.subTest(flags=flags), patch("sys.stderr", new_callable=io.StringIO) as error, \
+                    self.assertRaises(SystemExit) as status:
+                main(["ref", "candidate", "--cutover", "--skip-perf", *flags])
+            self.assertEqual(status.exception.code, 2)
+            self.assertIn("cutover needs a receipt, both probes", error.getvalue())
+
+    def test_phases_checks_output_and_metric_shape_without_using_timings(self):
+        good = b"".join(name.encode("ascii") + b"\t0\n" for name in PHASES)
+        with patch("transitus.process", return_value=SimpleNamespace(
+                returncode=0, stdout=STRUCTURE_OUTPUT, stderr=good)):
+            check_phases("candidate", {})
+        for stdout, stderr in ((b"", good), (STRUCTURE_OUTPUT, b""),
+                               (STRUCTURE_OUTPUT, good + b"eval_ns\t10\n"),
+                               (STRUCTURE_OUTPUT, good + b"unexpected diagnostic\n")):
+            with self.subTest(stdout=stdout, stderr=stderr), \
+                    patch("transitus.process", return_value=SimpleNamespace(
+                        returncode=0, stdout=stdout, stderr=stderr)), self.assertRaises(ValueError):
+                check_phases("candidate", {})
 
     def check(self, rows, *, route="cli", required=("scalar",), strict=True, witnesses=()):
         raw = None if rows is None else b"".join(

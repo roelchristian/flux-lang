@@ -28,9 +28,13 @@
       "remediation": {
         "state": "implemented-in-working-tree",
         "evidence": "docs/consummatio-remediation.md",
-        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Closed data uses the compiler's shared type authority for width, depth and arity. Canonical reconciliation exercises VM-owned inclusive sequence Scan, closed record replacement and a tuple application that fully saturates one checked callable. Full HIR/native totality and aggregate image bounds remain open. Lexically witnessed Action Map constructs and forces a VM-owned suspension."
+        "scope": "Complete startup, ordinary generic invocation, retained lexical and constructor evidence, dynamic authored forcing, structural table transport and shared native demand have focused passing evidence. Checked callback return types can carry residual table rows into df.extend in eager startup and entry execution. Closed data uses the compiler's shared type authority for width, depth and arity. Canonical reconciliation exercises VM-owned inclusive sequence Scan, closed record replacement and a tuple application that fully saturates one checked callable. Full HIR/native totality and aggregate image bounds remain open. Lexically witnessed Action Map constructs and forces a VM-owned suspension."
       },
       "remaining_examples": [
+        {
+          "reproduction": "Run the generic dense division fixture in tests/fixtures/consummatio/unowned-generic-dense-division.flx with the root or eager initializer added by tests/tooling/electio.rs, selecting HIR and strict VM under both optimizer policies.",
+          "reason": "Dense division whose input and denominator have independent checked exact type parameters executes in HIR. Strict VM declines before execution."
+        },
         {
           "reproduction": "Run the strict dependent stream case in tests/tooling/consummatio_routes.rs and the work and cancellation sweep in stream_demand/linear_tests.rs.",
           "reason": "Bounded Iterate, Unfold, and FlatMap use owned generator callbacks. Zip, Concat, and Interleave use the owned merge cursor. Direct stream fold and foldwith terminals use the same verified reader. The complete native demand scheduler also owns saturated fold callbacks. Complete images own typed tuple applications through dynamically resolved verified producers. Controlled resource qualification remains open."

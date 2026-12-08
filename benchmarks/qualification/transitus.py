@@ -25,6 +25,7 @@ CORPUS = Path(__file__).resolve().parent / "transitus"
 CLOSED_ROOT = BENCH / "transitus" / "closed-root.flx"
 ORACLE = "a507ce80dda58cb3b24b459bd1ca180fdb25e5f6"
 PHASES = ("parse_ns", "resolve_ns", "infer_ns", "elaborate_ns", "eval_ns")
+STRUCTURE_OUTPUT = b"[2 2]\n[19 22 43 50]\n"
 PACKED = {
     "packed-expression": ("dense_vm_native_dispatch",),
     "fused-comparison": ("dense_vm_native_dispatch",),
@@ -126,7 +127,7 @@ def corpus_cases():
                  paths=("closure_capture", "indirect_call", "native_callback"))
     yield script("evidence", b"?1 42\n[2 3 4]\n",
                  paths=("contextual_evidence", "native_callback"))
-    yield script("structure", b"[2 2]\n[19 22 43 50]\n",
+    yield script("structure", STRUCTURE_OUTPUT,
                  paths=("shape_guard", "native_kernel"))
     yield script("shape-fault", b"entered\n",
                  errors=(b"shape-fault.flx:8:13:", b"array argument 1 axis 1 dimension mismatch"),
@@ -568,7 +569,7 @@ def perf_report(reference, candidate, root, runs, switches, baseline, *, strict)
 def resource_profile(binary, settings):
     args = ("profile", CORPUS / "structure.flx")
     result = process(binary, args, settings)
-    if result.returncode or result.stdout != b"[2 2]\n[19 22 43 50]\n":
+    if result.returncode or result.stdout != STRUCTURE_OUTPUT:
         raise ValueError(f"profile changed ordinary execution: {fingerprint(result)!r}")
     lines = result.stderr.splitlines()
     if not lines or lines[0] != b"Resource profile":
@@ -582,7 +583,19 @@ def resource_profile(binary, settings):
     return {key: metrics[key] for key in ("work_units", "input_bytes", "output_bytes")}
 
 
-def verify_receipt(args, binaries):
+def check_phases(binary, settings):
+    result = process(binary, ("phases", CORPUS / "structure.flx"), settings)
+    if result.returncode or result.stdout != STRUCTURE_OUTPUT:
+        raise ValueError(f"phases changed ordinary execution: {fingerprint(result)!r}")
+    lines = result.stderr.splitlines()
+    labels = {line.partition(b"\t")[0] for line in lines}
+    if (not all(re.fullmatch(rb"\w+\t[0-9]+", line) for line in lines)
+            or len(labels) != len(lines)
+            or not {name.encode("ascii") for name in PHASES}.issubset(labels)):
+        raise ValueError(f"invalid phase data: {result.stderr!r}")
+
+
+def verify_receipt(args, binaries, *, require_review=True):
     receipt = json.loads(args.receipt.read_text(encoding="utf-8"),
                          object_pairs_hook=unique_pairs, parse_constant=reject_constant)
     if (not isinstance(receipt, dict) or type(receipt.get("schema")) is not int
@@ -597,7 +610,7 @@ def verify_receipt(args, binaries):
         raise ValueError("candidate/reference binaries do not match the build receipt")
     if binaries["reference"] == binaries["candidate"]:
         raise ValueError("candidate must not be the pinned reference executable")
-    if getattr(args, "qualify_candidate", False):
+    if not require_review:
         # Collect strict observations before review; do not force a reviewer
         # to assert closure merely to reproduce an open execution gap.
         return receipt
@@ -619,7 +632,8 @@ def main(argv=None):
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--reference-probe", type=Path)
     parser.add_argument("--candidate-probe", type=Path)
-    parser.add_argument("--cutover", action="store_true")
+    parser.add_argument("--cutover", action="store_true",
+                        help="Require the unflagged default VM. Add --skip-perf to replay correctness checks only.")
     parser.add_argument("--qualify-candidate", action="store_true",
                         help="Collect strict explicit-VM historical/ingress evidence before T.13; never authorizes cutover")
     parser.add_argument("--receipt", type=Path, help="Matched release build and review receipt (JSON)")
@@ -629,7 +643,8 @@ def main(argv=None):
                         help="Opt in on the CLI only for today's scalar preview; not a cutover check")
     parser.add_argument("--audit-preview", action="store_true",
                         help="Validate actual backend sidecars without certifying a cutover")
-    parser.add_argument("--skip-perf", action="store_true")
+    parser.add_argument("--skip-perf", action="store_true",
+                        help="Skip performance measurements and leave release cutover ineligible")
     parser.add_argument("--runs", type=int, default=9)
     args = parser.parse_args(argv)
     if args.runs < 1:
@@ -637,14 +652,18 @@ def main(argv=None):
     if bool(args.reference_probe) != bool(args.candidate_probe):
         parser.error("supply both embedding probes or neither")
     if args.qualify_candidate and (args.cutover or args.registrum_preview or args.audit_preview
-                                   or not args.receipt or not args.reference_probe or args.runs < 9):
-        parser.error("candidate qualification needs a receipt, both probes, >=9 pairs and no other mode")
-    if args.cutover and (not args.receipt or not args.consummatio_receipt
-                         or not args.reference_probe or args.registrum_preview
-                         or args.audit_preview or args.skip_perf or args.runs < 9):
-        parser.error("cutover needs a receipt, Consummatio evidence, both probes, >=9 measured pairs, and the default VM")
+                                   or not args.receipt or not args.reference_probe):
+        parser.error("candidate qualification needs a receipt, both probes and no other mode")
+    release_cutover = args.cutover and not args.skip_perf
+    if args.cutover and (not args.receipt or not args.reference_probe or args.registrum_preview
+                         or args.audit_preview or (release_cutover and not args.consummatio_receipt)):
+        parser.error("cutover needs a receipt, both probes and the default VM. "
+                     "Timed cutover also needs Consummatio evidence.")
+    strict = args.cutover or args.qualify_candidate
+    if strict and not args.skip_perf and args.runs < 9:
+        parser.error("strict performance qualification needs >=9 measured pairs")
     if not args.skip_perf and platform.system() != "Linux":
-        parser.error("RSS gate requires Linux wait4; use --skip-perf for calibration elsewhere")
+        parser.error("RSS gate requires Linux wait4; use --skip-perf for correctness observations elsewhere")
     binaries = {
         key: digest
         for key, value in {
@@ -658,11 +677,14 @@ def main(argv=None):
     candidate_probe_execution = args.candidate_probe.resolve() if args.candidate_probe else None
     if args.qualify_candidate:
         candidate_probe_execution = [candidate_probe_execution, "--candidate-vm"]
-    strict = args.cutover or args.qualify_candidate
     switches = {"FLUX_REGISTRUM": "1"} if args.registrum_preview else {}
-    receipt = verify_receipt(args, binaries) if strict else None
+    receipt = verify_receipt(args, binaries, require_review=release_cutover) if strict else None
+    if args.cutover:
+        mode = "cutover" if release_cutover else "cutover-correctness"
+    else:
+        mode = "candidate-qualification" if args.qualify_candidate else "calibration"
     report = {
-        "mode": "cutover" if args.cutover else "candidate-qualification" if args.qualify_candidate else "calibration",
+        "mode": mode,
         "cutover_eligible": False,
         "candidate_backend": "explicit-vm" if args.qualify_candidate else "default",
         "performance_requested": not args.skip_perf,
@@ -682,7 +704,7 @@ def main(argv=None):
         },
         "runner_sha256": sha256(Path(__file__)),
         "build_receipt_sha256": sha256(args.receipt) if strict else None,
-        "consummatio_receipt_sha256": sha256(args.consummatio_receipt) if args.cutover else None,
+        "consummatio_receipt_sha256": sha256(args.consummatio_receipt) if release_cutover else None,
         "corpus": {path.name: sha256(path) for path in sorted(CORPUS.iterdir()) if path.is_file()},
         "comparisons": [],
         "blockers": [],
@@ -712,16 +734,18 @@ def main(argv=None):
                 cases.append(Case(workload.name, (str(path),), workload.stdout.encode("utf-8"),
                                   paths=native_paths[workload.name]))
         for optimize in (0, 1):
+            settings = {"FLUX_OPTIMIZE": str(optimize)}
+            reference_env = process_env(settings)
+            candidate_env = process_env({**settings, **switches})
             try:
-                settings = {"FLUX_OPTIMIZE": str(optimize)}
-                expected_profile = resource_profile(reference, process_env(settings))
-                if resource_profile(candidate_execution, process_env({**settings, **switches})) != expected_profile:
+                expected_profile = resource_profile(reference, reference_env)
+                if resource_profile(candidate_execution, candidate_env) != expected_profile:
                     raise ValueError("candidate changed logical-work or wire-byte observations")
                 profile_audit = None
                 if strict or args.audit_preview:
                     proof = work / f"profile-{optimize}.jsonl"
                     audited = resource_profile(candidate_execution, audit_settings(
-                        process_env({**settings, **switches}), proof, strict=strict,
+                        candidate_env, proof, strict=strict,
                     ))
                     if audited != expected_profile:
                         raise ValueError("audit changed the logical profile")
@@ -734,6 +758,18 @@ def main(argv=None):
                 })
             except (ValueError, KeyError, subprocess.SubprocessError) as error:
                 report["blockers"].append(f"profile (optimize={optimize}): {error}")
+            if strict:
+                try:
+                    check_phases(reference, reference_env)
+                    check_phases(candidate_execution, candidate_env)
+                    proof = work / f"phases-{optimize}.jsonl"
+                    check_phases(candidate_execution, audit_settings(candidate_env, proof, strict=True))
+                    report["comparisons"].append({
+                        "case": "phases", "optimize": optimize,
+                        "audit": read_audit(proof, "phases", ("native_kernel",), strict=True),
+                    })
+                except (ValueError, subprocess.SubprocessError) as error:
+                    report["blockers"].append(f"phases (optimize={optimize}): {error}")
             modes = [(case, reference, candidate_execution, switches) for case in cases]
             modes += [
                 (replace(case, name=f"{case.name}-checked", args=("run-hir", *case.args)),
@@ -776,12 +812,17 @@ def main(argv=None):
             ("Consummatio receipt", args.consummatio_receipt, report["consummatio_receipt_sha256"])):
         if initial is not None and sha256(path) != initial:
             report["blockers"].append(f"{label} changed during execution; observations invalid")
-    report["cutover_eligible"] = args.cutover and not report["blockers"]
+    report["cutover_eligible"] = release_cutover and not report["blockers"]
     report["verdict"] = "GO" if report["cutover_eligible"] else "NO-GO"
     if args.qualify_candidate:
         report["strict_candidate_evidence_passed"] = not args.skip_perf and not report["blockers"]
         report["qualification_only"] = (
             "Strict explicit candidate VM observations for independent D review; no production-default switch or GO."
+        )
+    elif args.cutover and args.skip_perf:
+        report["default_correctness_passed"] = not report["blockers"]
+        report["qualification_only"] = (
+            "Strict correctness observations of the unflagged default VM. Release cutover requires full review and performance evidence."
         )
     elif not args.cutover:
         report["calibration_only"] = (
