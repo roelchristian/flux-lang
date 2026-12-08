@@ -39,7 +39,7 @@ the range, and `!` runs the print action.
 - Find contributor checks and runtime limits.
   [Implementation guide](docs/implementation.md)
 - Find CI requirements and measure performance. [Testing policy](TESTING.md) ·
-  [Probatio VI evidence](docs/testing/README.md) · [Benchmark suite](benchmarks/README.md)
+  [Benchmark suite](benchmarks/README.md)
 - Follow the VM qualification gates and blockers. [Transitus D](docs/transitus-d.md)
 - Convert older source with a pinned tool. [Migration guide](docs/migration.md)
 - Read about the design, type evidence, and release changes.

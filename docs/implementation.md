@@ -113,51 +113,36 @@ empty-lane behavior and seedless reduction order.
 [Numerical execution plans](#numerical-execution-plans) ·
 [Observation contract](observational-equivalence.md)
 
-### Executable IR inspection (Machina VII)
-
-`FLUX_EXECUTABLE_IR=1 flux plan FILE` adds admission and startup information to the static
-plan report. Lowering builds private register images from admitted HIR. A separate
-verifier checks each image against the source HIR, including lexical ownership, operand
-and startup order, types and evidence, register initialization, and source spans. The
-report can show a valid startup schedule independently of body eligibility.
-[Execution IR](execution-ir.md#principium-09802-root-schedule-inspection) ·
-[Backend audit tests](../tests/tooling/backend_audit.rs)
-
 ### Registrum scalar execution (experimental)
 
-Use a leading `--backend default|hir|vm` for scripts, `run-hir`, `profile`, `phases`,
-and the REPL. When the flag is absent, selection checks `FLUX_BACKEND`, then the
+For scripts, `run-hir`, `profile`, `phases`, and the REPL, selection checks
+the leading `--backend default|hir|vm` flag, then `FLUX_BACKEND`, then the
 developer preview toggle.
 
 | Selection | Behavior |
 | --- | --- |
-| `default` | Use HIR in ordinary builds. |
+| `default` | Use HIR in ordinary builds and VM in the `vm-only-qualification` build. |
 | `hir` | Use the reference evaluator. |
-| `vm` | Require independently verified VM ownership. Incomplete startup or root admission fails before authored effects. Later unsupported execution fails at that point. |
+| `vm` | Require independently verified VM ownership. Unsupported startup or root admission fails before authored effects. Later refusal ends execution at the failure. |
 | `FLUX_REGISTRUM=1` | Developer preview. With neither explicit selector, verified VM regions can run alongside HIR. |
 
-`run-hir` is a checked-input alias. Use `flux --backend hir run-hir FILE` to select HIR
-explicitly. Rust embedders can use `ExecutionBackend::Hir.during(|| prepared.run())` or
-`ExecutionBackend::Vm.during(|| prepared.run())`. The thread-local scope restores the
-previous choice on return or unwind. Strict VM checks invalid host options and
-pre-cancellation before ownership admission, in that order.
+`run-hir` follows backend selection. Use `flux --backend hir run-hir FILE`
+to request HIR explicitly. Rust embedders can use
+`ExecutionBackend::Hir.during(|| prepared.run())` or
+`ExecutionBackend::Vm.during(|| prepared.run())`. The thread-local scope
+restores the previous choice on return or unwind. Strict VM checks host
+options, pre-cancellation, and ownership in that order.
 
-The VM shares lexical frames, scalar and native kernels, host grants, and resource checks
-with HIR. It records non-tail continuations in the machine and replaces the active window
-on tail transfer. VM instructions and kernel counters show where work ran. Establish
-whole-program ownership with the route evidence. [Ownership census](transitus-census.md) ·
-[Ownership verification](../benchmarks/qualification/TRANSITUS-OWNERSHIP.md)
+The VM shares lexical frames, scalar and native kernels, host grants, and
+resource checks with HIR. The `vm-only-qualification` build removes recursive
+HIR expression and action dispatch and rejects HIR and preview selection at
+ingress. [Structural qualification](transitus-d.md#structural-qualification-artifact)
 
-Verified closed callables use the shared evidence fitter for ordinary type variables.
-The VM checks return types against the caller's resolved destination and reads inherited
-witnesses from their retained lexical owners. Closed data and callable types share the
-compiler's 16,384-node and depth-128 limits. Constructor-polymorphic Map has a separate
-Functor proof for Sequence, Optional, and Result.
-[Lexical evidence and closed data](consummatio-remediation.md#lexical-evidence-and-closed-data--d-b02-d-b03)
-
-The `vm-only-qualification` build removes the recursive HIR dispatchers and resolves
-`default` to VM. See the qualification contract for its tests and the remaining
-coverage requirements. [Transitus D](transitus-d.md#structural-qualification-artifact)
+Use `FLUX_EXECUTABLE_IR=1 flux plan FILE` for static image and startup
+inspection. Use an execution audit to verify ownership across startup,
+root execution, and continuations. [Execution IR](execution-ir.md#inspect-vm-admission) ·
+[Ownership verification](../benchmarks/qualification/TRANSITUS-OWNERSHIP.md) ·
+[Ownership census](transitus-census.md)
 
 ### Explicit evidence and closed relations
 
