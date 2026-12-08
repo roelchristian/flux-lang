@@ -1,5 +1,5 @@
 //! Backend selection does not imply executable closure or change the default.
-use crate::support::{configure_execution, flux, piped_output, TempDir};
+use crate::support::{configure_execution, flux, phase_count as count, piped_output, TempDir};
 use flux_lang::{
     hir::ExecutionIr,
     hir_eval, parser,
@@ -24,16 +24,6 @@ const GUARDED: &str =
 
 fn stderr(output: &Output) -> &str {
     std::str::from_utf8(&output.stderr).unwrap()
-}
-
-fn count(output: &Output, key: &str) -> usize {
-    stderr(output)
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once('\t')?;
-            (name == key).then(|| value.parse().unwrap())
-        })
-        .unwrap_or_else(|| panic!("missing {key} in {output:?}"))
 }
 
 #[test]

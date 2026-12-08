@@ -1,5 +1,4 @@
-use super::support::{flux, TempDir};
-use std::process::Output;
+use super::support::{flux, phase_count as count, TempDir};
 
 fn script(source: &str) -> TempDir {
     TempDir::with_script("transitus-structural", "test.flx", source)
@@ -10,14 +9,6 @@ fn text(bytes: &[u8]) -> &str {
 }
 
 const STRUCTURAL: &str = include_str!("../fixtures/transitus/structural.flx");
-
-fn count(out: &Output, key: &str) -> usize {
-    text(&out.stderr)
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(name, value)| (name == key).then(|| value.parse().unwrap()))
-        .unwrap_or_else(|| panic!("missing {key}: {}", text(&out.stderr)))
-}
 
 #[test]
 fn closed_nested_records_and_tuples_run_as_verified_vm_projections() {

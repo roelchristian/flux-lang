@@ -55,6 +55,19 @@ pub fn script_output(
         .expect("invoke Flux CLI")
 }
 
+#[track_caller]
+pub fn phase_count(output: &Output, name: &str) -> usize {
+    let report = std::str::from_utf8(&output.stderr).expect("phase report is UTF-8");
+    let value = report
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(key, value)| (key == name).then_some(value))
+        .unwrap_or_else(|| panic!("missing counter {name} in {output:?}"));
+    value
+        .parse()
+        .unwrap_or_else(|error| panic!("invalid counter {name}={value:?}: {error}"))
+}
+
 /// Check admission, HIR introspection, and both CLI execution routes.
 pub fn assert_script(f: &TempDir, from: &str, path: &str, expected: &str) {
     for cmd in ["check", "hir", "run-hir", ""] {
