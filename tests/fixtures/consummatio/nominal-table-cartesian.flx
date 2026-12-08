@@ -1,0 +1,11 @@
+
+<< "io"
+row :: { x:q }
+empty:#row := #[]
+full:#row := #[row { x := 1q }]
+joined := +: empty full
+cross := *: empty full
+! =>
+    (^= ! io.print (.x joined,# cross,:# cross) =>
+        _ : ()
+    )

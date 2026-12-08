@@ -251,6 +251,107 @@ fn vm_only_qualification_lowering_wrapped_residual_table_witnesses() {
 }
 
 #[test]
+fn vm_only_qualification_lowering_residual_tables_returned_by_callbacks() {
+    let declarations = include_str!("../fixtures/consummatio/callback-table-source.flx");
+    let producer = "empty:() -> #.{id:z} := \\unit -> #[]";
+    for (startup, local, failure_output) in [
+        ("", "    retained := grow empty\n", "before\n"),
+        ("retained := grow empty\n", "", ""),
+    ] {
+        let source = format!(
+            "{declarations}{startup}!^ =>\n    ! print \"before\"\n{local}    ! print retained\n    ! print (df.schema retained)\n"
+        );
+        check_parity(&source, "before\n#[]\n[(id, z) (x, n)]\n", &[], None);
+
+        let populated = source.replace(
+            producer,
+            "empty:() -> #.{memo:s,id:z} := \\unit -> #[.{memo := \"keep\", id := 4z}]",
+        );
+        check_parity(
+            &populated.replace(".{x := []}", ".{x := [7n]}"),
+            "before\n#[{memo := keep; id := 4; x := 7}]\n[(memo, s) (id, z) (x, n)]\n",
+            &[],
+            None,
+        );
+        check_parity(
+            &populated,
+            failure_output,
+            &[],
+            Some("R0001: extension column length does not match table height"),
+        );
+        check_parity(
+            &populated.replace("id := 4z", "id := // 1z 0z"),
+            failure_output,
+            &[],
+            Some("R0001: division by zero"),
+        );
+    }
+}
+
+#[test]
+fn vm_only_qualification_lowering_nominal_table_cartesian_product() {
+    check_parity(
+        include_str!("../fixtures/consummatio/nominal-table-cartesian.flx"),
+        "([1], 0, [])\n",
+        &[],
+        None,
+    );
+}
+
+#[test]
+fn vm_only_qualification_lowering_shaped_local_contraction() {
+    check_parity(
+        include_str!("../fixtures/consummatio/shaped-local-contraction.flx"),
+        "[3 2]\n",
+        &[],
+        None,
+    );
+}
+
+#[test]
+fn vm_only_qualification_lowering_generic_exact_division() {
+    check_parity(
+        include_str!("../fixtures/consummatio/generic-exact-division.flx"),
+        "(16/21, [4/5 9/5], array [2] [4 7])\n(3/7, 2/9, 4/7)\n",
+        &[],
+        None,
+    );
+    let declarations = include_str!("../fixtures/consummatio/generic-dense-division.flx");
+    let eager = format!("{declarations}retained := ratio ()\n!^ =>\n    ! print retained\n");
+    check_parity(&eager, "array [2] [4 7]\n", &[], None);
+}
+
+#[test]
+fn vm_only_qualification_lowering_stream_foldwith_call_forms() {
+    check_parity(
+        include_str!("../fixtures/consummatio/stream-foldwith-call-forms.flx"),
+        "(4123, 4123)\n4123\n4123\n",
+        &[],
+        None,
+    );
+}
+
+#[test]
+fn vm_only_qualification_lowering_tensor_symbol_call_forms() {
+    check_parity(
+        include_str!("../fixtures/consummatio/tensor-symbol-call-forms.flx"),
+        "([2 2], [4], [])\n([5 11 11 25], [5 11 11 25])\n(13, 13, [13], [4 6 6 9])\n([13], [13])\n",
+        &[],
+        None,
+    );
+}
+
+#[test]
+fn vm_only_qualification_lowering_signa_call_forms() {
+    check_parity(
+        include_str!("../fixtures/consummatio/signa-call-forms.flx"),
+        "(5, 5, 5, 25, 7, 6)\n([3 7], [3 7], [8 12 12 16], [8 12 12 16])\n",
+        &[],
+        None,
+    );
+}
+
+#[test]
 fn vm_only_qualification_lowering_query_run_on_independent_plans() {
     let source = include_str!("../fixtures/consummatio/query-run-independent-suppliers.flx");
     check_parity(source, "before\n[2 1]\n[3 1]\nafter\n", &[], None);

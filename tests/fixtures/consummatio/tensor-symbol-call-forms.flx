@@ -1,0 +1,26 @@
+shape : array[z] -> [n] => #. .
+reshape/2 : [n] -> array[z] -> array[z] => #* $1 $2
+dot/2 : array[z] -> array[z] -> z => */. $1 $2
+matrix/2 : array[z | ~m ~k] -> array[z | ~k ~n] -> array[z | ~m ~n] =>
+    */: $1 $2
+contract/4 : [n] -> [n] -> array[z] -> array[z] -> array[z] => */# $1 $2 $3 $4
+
+shape_ref : array[z] -> [n] := &#.
+make_ref : [n] -> [z] -> array[z] := &#*
+dot_ref : array[z] -> array[z] -> z := &*/.
+matrix_ref : array[z] -> array[z] -> array[z] := &*/:
+contract_ref : [n] -> [n] -> array[z] -> array[z] -> array[z] := &*/#
+
+a := #* [2n 2n] [1z 2z 3z 4z]
+v := #* [2n] [2z 3z]
+v_ref := @@ make_ref ([2n], [2z 3z])
+table : #.{ value:z } := #[]
+m : array[z | 2 2] := matrix a (|: a)
+zero : array[z |] := */# [1n] [1n] v v
+outer : array[z | 2 2] := */# [] [] v v
+
+!^ =>
+    ! print (shape a, #. (reshape [4n] (|: a)), @ shape_ref zero)
+    ! print (,. m, ,. (@@ matrix_ref (a, |: a)))
+    ! print (dot v v, @@ dot_ref (v, v_ref), ,. zero, ,. outer)
+    ! print (,. (contract [1n] [1n] v v), ,. (@@ contract_ref ([1n], [1n], v, v)))

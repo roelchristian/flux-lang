@@ -308,7 +308,15 @@ mod tests {
 
     #[test]
     fn stream_fold_verifies_its_spelling_operand_roles_and_finish() {
-        let source = "<< stream\nadd(a:n,b:n):n := + a b\nplan := stream.range 1n 2n\nfirst := stream.fold 0n &add plan\nsecond := stream.foldwith &add 0n plan\n! =>\n    0n\n";
+        let source = r#"<< stream
+add(a:n,b:n):n := + a b
+first(plan:stream[n]):n := stream.fold 0n &add plan
+second : stream[n] -> n => stream.foldwith add 0n
+plan := stream.range 1n 2n
+result := (first plan, second plan)
+! =>
+    0n
+"#;
         let syntax = crate::parser::parse(source).unwrap();
         let ready = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
         let ir = ready.execution_ir();

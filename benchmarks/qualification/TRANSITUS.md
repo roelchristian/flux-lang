@@ -1,11 +1,9 @@
 # 0.91.08 Transitus: production cutover gate
 
 **Blocked: do not switch the default or delete the HIR evaluator.**
-The versioned [Transitus D acceptance contract](../../docs/transitus-d.md)
-now governs final qualification. `--cutover` requires its independently
-accepted twelve-gate evidence archive as well as the existing build/review
-receipt and all executable checks below. Earlier partial receipts cannot
-bypass that contract.
+Production qualification with `--cutover` requires the independently
+accepted twelve-gate evidence archive, build and review receipt, and
+complete executable checks. [Transitus D acceptance contract](../../docs/transitus-d.md)
 The checked HIR evaluator remains the production default while execution
 closure and controlled release performance qualification are outstanding. A nonzero
 VM instruction or kernel count proves only the measured route; production
@@ -17,9 +15,16 @@ embedding probe with the additional rustc flag `--cfg transitus_candidate`;
 the historical build uses the source without that flag. This mode selects
 explicit VM on every candidate ingress, requires matched build identities,
 and does not require a completed census or D review merely to reproduce
-open blockers. Its strict reports remain non-certifying and
-`cutover_eligible` stays false. See [Consummatio](../../docs/transitus-d.md) for
-the evidence/review/default-switch sequence.
+open blockers. Its strict reports retain `cutover_eligible: false`.
+
+Use `--cutover --skip-perf` to check the unflagged VM default in a
+staged release build. Supply both embedding probes and the matched
+build receipt. The runner compares the pinned historical oracle with
+the candidate and requires real strict audit records from CLI, REPL,
+`profile`, `phases`, and embedding. The `cutover-correctness` report records
+`default_correctness_passed` and retains `cutover_eligible: false`.
+The production gate uses the full receipts and performance checks.
+[Consummatio replay sequence](../../docs/transitus-d.md#replay-the-candidate-and-the-default)
 
 ## Build the two implementations and replay the gate
 
@@ -68,18 +73,15 @@ enabled. With optimization disabled it must execute the authored operations
 without attempting a ready comparison. The optimized matrix case also
 requires a completed packed matrix product.
 
-Without `--cutover`, stdout/stderr, exit, exact source spans and profile
-charges are still checked. Use `--registrum-preview` to opt into the existing
-scalar route on the CLI, `--audit-preview` to verify real sidecar rows
-without a release receipt, or `--skip-perf` when measuring performance is
-not appropriate. `--registrum-preview` does not select a backend for the
-embedding probe. An overall success exit means **calibration passed**;
-`cutover_eligible` is always false. Audit calibration reports whether each
-observed request was HIR, mixed, VM-only or not entered; a route label
-is checked against its actual counters even in preview. Compare exactly the same files,
-including imported modules, under both policies. The report records file
-and binary hashes; do not substitute a different binary into an earlier
-receipt.
+Calibration checks stdout, stderr, exit status, exact source spans and
+profile charges. Use `--registrum-preview` for the scalar CLI route,
+`--audit-preview` to verify real sidecar rows, and `--skip-perf` to collect
+untimed observations. Preview selection applies to the CLI alone.
+A successful calibration retains `cutover_eligible: false`. Audit
+calibration checks each route label against its actual counters.
+Compare exactly the same files, including imported modules, under both
+optimizer policies. Keep the report with the binaries whose hashes it
+records.
 
 ## Positive execution evidence
 
@@ -230,30 +232,28 @@ build provenance from a hash alone.
   Cancellation is induced by a controlled host call, not a wall timer;
   the exact authored span and ordered effect prefix must match.
 
-After the gate is green in an independently reviewed staging commit,
-route all runtime ingress to the validated executable. The public
-`hir::ExecutionIr` borrow and read-only admission stay; raw graphs still
-must independently validate. Keep native leaf kernels, the authoritative
-resource/host checks, suspension replay and optimized-kernel reference
-paths as needed. In particular, do not replace strict failed effects with
-a runtime choice of evaluator. A `run-hir` spelling may stay as a documented
-checked-input alias to the **same** VM, not as a backend toggle; remove
-the preview flag and temporary UI in the final production patch.
-Remove the old recursive evaluation, HIR call preparation and fallback
-dispatch only after proving there are no remaining production callers.
-The pinned Git revision serves as the ongoing external HIR oracle; do
-not leave a production or user-dispatch path to it. Rerun the complete
-gate, corpus and test suite after deletion. Any failed gates, missing
-audit rows, unsupported cases or timing regressions block release.
+After independent candidate review, T.13 routes unflagged execution to
+the verified VM and repeats qualification against that actual default.
+`run-hir` remains a checked-input alias to the selected executor. Public
+`hir::ExecutionIr` borrows and raw graph admission retain independent
+validation. Native leaf kernels, resource and host checks, suspension
+replay and optimized kernel reference paths remain part of the execution
+contract. An authored failure preserves its original effect prefix and
+diagnostic.
+
+After stabilization, T.14 retires recursive evaluation, HIR call
+preparation and fallback dispatch once production callers have migrated.
+The pinned Git revision serves as the external HIR oracle. Rerun the
+complete gate, corpus and test suite after deletion. Failed gates,
+missing audit rows, unsupported cases and timing regressions block
+release.
 
 ## Current qualification status
 
-The checked HIR evaluator remains the production default. Programme C is
-active, and controlled release performance qualification remains outstanding.
-A sampled VM-only route, passing calibration or local speedup does not satisfy
-the production census, independent release review or controlled performance
-requirements above. Preserve every unresolved requirement until the cutover
-has been reviewed and the complete gate rerun after evaluator retirement.
+The checked HIR evaluator remains the production default. Transitus D
+requires integrated execution closure, independent review, and controlled
+release performance evidence. The full gate also runs after evaluator
+retirement.
 
 Use the [current source census](../../docs/transitus-census.md) to inspect
 ownership boundaries and the [Programme C protocol](transitus_c/T.C.01.md)

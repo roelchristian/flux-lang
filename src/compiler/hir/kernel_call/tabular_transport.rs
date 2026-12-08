@@ -783,6 +783,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cartesian_table_products_require_the_checked_nominal_pair_layout() {
+        use crate::hir::executable::NativeCallableContract;
+
+        let syntax = crate::parser::parse(
+            r#"leftrow :: { x:q }
+rightrow :: { y:s }
+empty:#leftrow := #[]
+rows:#rightrow := #[rightrow { y := "paired" }]
+result := *: empty rows
+product:#leftrow -> #rightrow -> #(leftrow, rightrow) := &*:
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let program = prepared.hir();
+        let ir = ExecutionIr::from_prepared(program);
+        let origin = (0..program.arena.len())
+            .map(ExprId)
+            .find(|&origin| {
+                ir.kernel_call(origin)
+                    .is_some_and(|call| call.operation() == CoreOp::Cartesian)
+            })
+            .unwrap();
+        let callable = program
+            .arena
+            .iter()
+            .find(|node| {
+                matches!(
+                    node.kind,
+                    ExprKind::Reference(Target::Builtin(CoreOp::Cartesian))
+                )
+            })
+            .unwrap();
+        let checked = NativeKernelSite::admit_leaf(ir, origin).unwrap();
+        assert_eq!(checked.operation, CoreOp::Cartesian);
+        assert_eq!(checked.family, KernelFamily::Leaf);
+        assert_eq!(
+            NativeCallableContract::admit_reference(
+                Some(program),
+                CoreOp::Cartesian,
+                &callable.ty,
+                callable.table_schema.as_deref(),
+                false,
+            ),
+            Some(NativeCallableContract::ValueTransport)
+        );
+        let Some(TableSchema::Positional(fields)) = callable.table_schema.as_deref() else {
+            panic!("Cartesian table reference must carry the positional pair layout");
+        };
+        let reversed = TableSchema::Positional(fields.iter().rev().cloned().collect());
+        for layout in [None, Some(reversed)] {
+            assert!(NativeCallableContract::admit_reference(
+                Some(program),
+                CoreOp::Cartesian,
+                &callable.ty,
+                layout.as_ref(),
+                false,
+            )
+            .is_none());
+            let mut forged = program.clone();
+            forged.arena[origin.0].table_schema = layout.map(Rc::new);
+            assert!(
+                NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(&forged), origin).is_none()
+            );
+        }
+
+        let mut forged = program.clone();
+        let ExprKind::Call(_, operands) = &mut forged.arena[origin.0].kind else {
+            unreachable!();
+        };
+        operands.swap(0, 1);
+        assert!(
+            NativeKernelSite::admit_leaf(ExecutionIr::from_prepared(&forged), origin).is_none()
+        );
+    }
+
+    #[test]
     fn table_roundtrip_requires_an_absent_layout_and_matching_rows() {
         let syntax = crate::parser::parse(
             "open(rows:#.{x:z, | ~r}):#.{x:z, | ~r} := #: (:# rows)\n\

@@ -339,8 +339,8 @@ fn host_reentry_is_independent_even_when_the_nested_execution_has_no_audit() {
 #[test]
 fn static_unsupported_receipt_cannot_claim_execution_ingress_or_runtime_events() {
     let source = concat!(
-        include_str!("../../../../../tests/fixtures/consummatio/refused-callback-table-source.flx"),
-        "!^ =>\n    ! print \"before\"\n    ! print (grow empty)\n",
+        include_str!("../../../../../tests/fixtures/consummatio/unowned-callback-record-merge.flx"),
+        "!^ =>\n    ! print \"before\"\n    ! print (probe ())\n",
     );
     for optimize in [false, true] {
         let syntax = parser::parse(source).unwrap();

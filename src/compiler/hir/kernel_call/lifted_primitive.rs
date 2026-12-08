@@ -44,6 +44,68 @@ impl NativeKernelSite {
                 family: KernelFamily::Leaf,
             })
     }
+
+    /// The ordinary lifted dispatcher evaluates both operands before running
+    /// the rational kernel. An abstract element needs its own Exact witness.
+    pub(in crate::compiler::hir) fn admit_lifted_exact_division(
+        ir: ExecutionIr<'_>,
+        origin: ExprId,
+        exact: impl Fn(u32) -> bool,
+    ) -> Option<Self> {
+        let call = ir.kernel_call(origin)?;
+        let [left, right] = call.operands() else {
+            return None;
+        };
+        let mode = call.lift().filter(|mode| *mode != LiftMode::Scalar)?;
+        let inputs = [&ir.program().node(*left).ty, &ir.program().node(*right).ty];
+        (call.operation() == CoreOp::Div
+            && call.schema().is_none()
+            && call.source.callee_type.is_none()
+            && call.result() == &call.source.ty
+            && matches!(&call.source.evidence, Some(Operation::Numeric { operator, .. })
+                if crate::builtins::lookup(operator).and_then(|spec| spec.op) == Some(CoreOp::Div))
+            && inputs
+                .iter()
+                .any(|ty| ty.find_map(Type::variable_id).is_some())
+            && exact_division_mode(&inputs, call.result(), exact) == Some(mode))
+        .then_some(Self {
+            origin,
+            operation: CoreOp::Div,
+            family: KernelFamily::CollectionTemplate,
+        })
+    }
+}
+
+/// Check the collection lift and its rational result independently of how
+/// each of the two exact operand types was instantiated.
+pub(super) fn exact_division_mode(
+    inputs: &[&Type],
+    output: &Type,
+    exact: impl Fn(u32) -> bool,
+) -> Option<LiftMode> {
+    let [_, _] = inputs else {
+        return None;
+    };
+    let mode = super::collection_lift_mode(inputs)?;
+    (lift_shape(mode).inner(output) == Some(&Type::Prim(Prim::Q))
+        && inputs
+            .iter()
+            .all(|input| match MathShape::of(input).inner(input) {
+                Some(Type::Prim(Prim::N | Prim::Z | Prim::Q | Prim::D)) => true,
+                Some(Type::Var(id)) => exact(*id),
+                _ => false,
+            }))
+    .then_some(mode)
+}
+
+fn lift_shape(mode: LiftMode) -> MathShape {
+    match mode {
+        LiftMode::Scalar => MathShape::Scalar,
+        LiftMode::LeftSequence | LiftMode::RightSequence | LiftMode::Pairwise => {
+            MathShape::Sequence
+        }
+        LiftMode::LeftArray | LiftMode::RightArray | LiftMode::ArrayPair => MathShape::Dense,
+    }
 }
 
 fn lifted_primitive_mode(
@@ -56,18 +118,11 @@ fn lifted_primitive_mode(
         return None;
     }
     let mode = super::collection_lift_mode(inputs)?;
-    let shape = match mode {
-        LiftMode::LeftSequence | LiftMode::RightSequence | LiftMode::Pairwise => {
-            MathShape::Sequence
-        }
-        LiftMode::LeftArray | LiftMode::RightArray | LiftMode::ArrayPair => MathShape::Dense,
-        LiftMode::Scalar => return None,
-    };
     let leaves: Vec<_> = inputs
         .iter()
         .map(|ty| MathShape::of(ty).inner(ty))
         .collect::<Option<_>>()?;
-    primitive_signature(operation, spec, &leaves, shape.inner(output)?).then_some(mode)
+    primitive_signature(operation, spec, &leaves, lift_shape(mode).inner(output)?).then_some(mode)
 }
 
 fn numeric(primitive: Prim) -> Option<Numeric> {
@@ -194,5 +249,51 @@ mod tests {
         program.arena[id.0] = original;
         program.arena[id.0].evidence = Some(Operation::Builtin("-".into()));
         assert!(!admits(&program));
+    }
+
+    #[test]
+    fn lifted_exact_division_requires_both_lexical_witnesses_and_the_rational_lift() {
+        let syntax =
+            parser::parse("divide(xs:array[~a],y:~b):array[q] | exact ~a, exact ~b := / xs y\n")
+                .unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        let source = prepared.hir();
+        let definition = &source.groups[0][0];
+        let id = definition.body;
+        let admits = |program: &HirProgram, rejected: Option<u32>| {
+            NativeKernelSite::admit_lifted_exact_division(
+                ExecutionIr::from_prepared(program),
+                id,
+                |id| rejected != Some(id),
+            )
+            .is_some()
+        };
+        assert!(admits(source, None));
+        for constraint in &definition.scheme.constraints {
+            let Type::Var(id) = constraint.ty else {
+                unreachable!();
+            };
+            assert!(!admits(source, Some(id)));
+        }
+
+        let mut forged = source.clone();
+        forged.arena[id.0].lift_mode = Some(LiftMode::ArrayPair);
+        assert!(!admits(&forged, None));
+
+        let mut forged = source.clone();
+        let wrong = Type::dense_array(Type::Prim(Prim::R));
+        forged.arena[id.0].ty = wrong.clone();
+        forged.arena[id.0].evidence = Some(Operation::Numeric {
+            operator: "/".into(),
+            result: wrong,
+        });
+        assert!(!admits(&forged, None));
+
+        let mut forged = source.clone();
+        forged.arena[id.0].evidence = Some(Operation::Numeric {
+            operator: "*".into(),
+            result: forged.arena[id.0].ty.clone(),
+        });
+        assert!(!admits(&forged, None));
     }
 }

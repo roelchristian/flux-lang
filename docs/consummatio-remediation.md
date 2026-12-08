@@ -485,6 +485,22 @@ specializes when its checked arguments determine the row. The shared
 kernel retains the source table's live field order and appends the new
 fields in the checked order, including for typed empty tables.
 
+A checked callback formal can supply the table for `df.extend`. Its
+instantiated return signature supplies the residual row and checked
+exclusions. The VM returns the callback's table through the ordinary
+call path, then the extension checks the instantiated operand and
+result types and uses the live layout. The same kernel appends fields
+and checks height in eager initialization and entry execution. The
+regression tests verify empty and populated tables under both optimizer
+policies. Callback faults keep the callback's source span, and a column
+height mismatch keeps the extension's span.
+[Callback table fixture](../tests/fixtures/consummatio/callback-table-source.flx)
+
+A record prefix operation whose open-row operand comes from a callback
+still declines strict VM admission. The same checked program exercises
+the fail-closed tests for eager startup and entry execution.
+[Callback record merge fixture](../tests/fixtures/consummatio/unowned-callback-record-merge.flx)
+
 A direct table-to-rows-to-table round trip with no attached result layout
 evaluates the original table once and passes through the live table.
 The VM verifier rederives that exact source expression and evaluation
@@ -590,6 +606,36 @@ sequences. The shared qualification fixture composes eager generic
 bindings, partial section application, and reads from strided and empty
 views. Differential controls preserve jagged-sequence and invalid-bound
 diagnostics.
+
+## Callable and collection coverage — D-B02 and D-B03
+
+The HIR and VM-only suites share the six source programs that reproduced
+the reported ownership refusals. The strict VM checks run each program
+under both optimizer policies.
+
+- Exact division over scalar, sequence, and dense operands preserves
+  each operand's checked Exact constraint and returns rational values.
+  The dense case also runs as an eager initializer.
+  [Generic division fixture](../tests/fixtures/consummatio/generic-exact-division.flx)
+- Cartesian products of tables with nominal rows use the verified
+  positional pair layout. The empty product retains both checked row
+  types.
+  [Nominal Cartesian fixture](../tests/fixtures/consummatio/nominal-table-cartesian.flx)
+- A shape-guarded local tensor contraction uses the scoped callable's
+  own dimension bindings, including when the local name shadows a
+  global callable.
+  [Scoped contraction fixture](../tests/fixtures/consummatio/shaped-local-contraction.flx)
+- Stored dot and matrix-product references use their checked operand
+  and result domains. Direct, tacit, and first-class tensor symbols
+  share the same operations.
+  [Tensor symbol fixture](../tests/fixtures/consummatio/tensor-symbol-call-forms.flx)
+- The stream fold continuation owns direct calls, stored references,
+  partial applications, and a tacit callable whose body folds a stream.
+  [Stream fold fixture](../tests/fixtures/consummatio/stream-foldwith-call-forms.flx)
+- An inferred stored Signa reversal carries its numeric evidence into
+  later applications. The full fixture also checks the tacit and
+  first-class forms of repetition, rank application, and outer product.
+  [Signa fixture](../tests/fixtures/consummatio/signa-call-forms.flx)
 
 ## Constrained scalar arithmetic — D-B02
 

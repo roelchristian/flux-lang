@@ -661,6 +661,67 @@ kept := grow empty
     }
 
     #[test]
+    fn callback_return_supplies_row_evidence_without_bypassing_its_call() {
+        let syntax = crate::parser::parse(
+            r#"<< df
+grow(build:() -> #.{id:z, | ~r}, other:() -> #.{id:z, | ~r}):#.{id:z,x:n, | ~r} :=
+    df.extend .{x := [7n]} (@ build ())
+first:() -> #.{note:s,id:z} := \unit -> #[.{note := "first", id := 1z}]
+second:() -> #.{note:s,id:z} := \unit -> #[.{note := "second", id := 2z}]
+kept := grow first second
+"#,
+        )
+        .unwrap();
+        let prepared = crate::semantic::prepare(&syntax, crate::semantic::Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let source = ir.program();
+        let grow = &source.groups[0][0];
+        let (&tail, exclusions) = grow.scheme.row_lacks.iter().next().unwrap();
+        assert_eq!(
+            scopes(source).row_exclusions(grow.body, tail),
+            Some(exclusions)
+        );
+
+        let mut image = lower::complete_startup(ir).expect("callback-driven extension");
+        verify::module(ir, &image).unwrap();
+        let kernel = ir.kernel_call(grow.body).unwrap();
+        let callback = kernel.operands()[1];
+        let ExprKind::Call(Target::Builtin(CoreOp::Apply), arguments) = &source.node(callback).kind
+        else {
+            panic!("expected an ordinary callback application");
+        };
+        assert!(image.code.iter().any(|located| {
+            located.source == callback
+                && matches!(&located.op, Instruction::Call { site, .. }
+                    if matches!(image.sites[site.0 as usize].callee, Callee::Indirect))
+        }));
+        assert!(image.sites.iter().any(|site| {
+            matches!(site.callee, Callee::Native(kernel)
+                if kernel.origin == grow.body && kernel.family == crate::hir::KernelFamily::CollectionTemplate)
+        }));
+
+        let located = image
+            .code
+            .iter_mut()
+            .find(|located| {
+                located.source == arguments[0] && matches!(located.op, Instruction::Read { .. })
+            })
+            .unwrap();
+        let Instruction::Read { binding, .. } = &mut located.op else {
+            unreachable!()
+        };
+        assert_eq!(*binding, Binding::Formal(Reg(0)));
+        *binding = Binding::Formal(Reg(1));
+        assert!(verify::module(ir, &image).is_err());
+
+        let mut forged = source.clone();
+        let exclusions = forged.groups[0][0].scheme.row_lacks.get_mut(&tail).unwrap();
+        assert!(exclusions.remove("x"));
+        exclusions.insert("different".into());
+        assert!(scopes(&forged).row_exclusions(grow.body, tail).is_none());
+    }
+
+    #[test]
     fn a_slice_of_an_opaque_sequence_uses_ordinary_extension() {
         let text = SOURCE.replace(
             "nil(unit:()):[~a] := []",

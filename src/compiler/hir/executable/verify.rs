@@ -2160,6 +2160,7 @@ impl<'a> Verify<'a> {
                             frame.owner.body,
                             id,
                             self.strict_action_claims || self.image.complete_callables,
+                            self.evidence_scopes.as_ref(),
                         )
                     }
                 })

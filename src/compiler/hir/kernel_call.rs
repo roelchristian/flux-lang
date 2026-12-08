@@ -821,7 +821,8 @@ impl NativeKernelSite {
                 | CoreOp::Fill
                 | CoreOp::PresentOnly
                 | CoreOp::CrossJoin
-        ) {
+        ) || operation == CoreOp::Cartesian && matches!(call.result(), Type::Table(_))
+        {
             return Self::admit_relational_leaf(ir, origin, call);
         }
         if matches!(
@@ -847,10 +848,15 @@ impl NativeKernelSite {
             return Self::admit_dense_access(ir, origin, call, template);
         }
         let spec = crate::builtins::for_operation(operation)?;
-        // Dense reads and section retain their own admission and schedule.
+        // Dense reads, section and binary contractions retain their own
+        // direct admission and schedule.
         if matches!(
             operation,
-            CoreOp::ArrayShape | CoreOp::ArrayRavel | CoreOp::ArraySection
+            CoreOp::ArrayShape
+                | CoreOp::ArrayRavel
+                | CoreOp::ArraySection
+                | CoreOp::ArrayDot
+                | CoreOp::ArrayMatMul
         ) {
             return None;
         }
@@ -1038,7 +1044,7 @@ impl NativeKernelSite {
                 table_inspector_signature(operation, &[ty(*table)], result)
                     && ir.program().instance_schema(result).as_ref() == Some(layout)
             }
-            (CoreOp::CrossJoin, [left, right], result, Some(layout)) => {
+            (CoreOp::CrossJoin | CoreOp::Cartesian, [left, right], result, Some(layout)) => {
                 tabular_transport::cross_join_signature(&[ty(*left), ty(*right)], result)
                     && ir.program().instance_schema(result).as_ref() == Some(layout)
             }
@@ -1239,7 +1245,8 @@ impl NativeKernelSite {
             return matches!(inputs, [input] if input.query_row().is_some())
                 && *output == Type::Prim(Prim::S);
         }
-        if operation.callback_free_tensor()
+        if (operation.callback_free_tensor()
+            || matches!(operation, CoreOp::ArrayDot | CoreOp::ArrayMatMul))
             && !super::validate::checked_tensor_signature(operation, inputs, output)
         {
             return false;
@@ -1266,6 +1273,8 @@ impl NativeKernelSite {
     ) -> bool {
         if operation == CoreOp::Count {
             Self::leaf_signature_domain(operation, inputs, output, false)
+        } else if operation == CoreOp::Div {
+            lifted_primitive::exact_division_mode(inputs, output, |_| false).is_some()
         } else if operation == CoreOp::Extend {
             // The checked layout relates each column to its result field.
             // Extension compares lengths and names and transports cell values.
@@ -1696,6 +1705,19 @@ impl NativeKernelSite {
             && !dense_view_signature(ir, &call, spec, false)
         {
             return None;
+        }
+        if matches!(operation, CoreOp::ArrayDot | CoreOp::ArrayMatMul) {
+            let [left, right] = call.operands() else {
+                return None;
+            };
+            let inputs = [&ir.program().node(*left).ty, &ir.program().node(*right).ty];
+            if call.schema().is_some()
+                || call.source.callee_type.is_some()
+                || !call.source_operation_matches(ir)
+                || !super::validate::checked_tensor_signature(operation, &inputs, call.result())
+            {
+                return None;
+            }
         }
         if family == KernelFamily::Spectrum {
             if !closed_dense_spectrum(ir, &call, spec) {

@@ -164,7 +164,9 @@ fn initializer_template_expression(source: &HirProgram, def: &Definition, id: Ex
             ExprKind::Reference(Target::OrderedContext(..)) => {
                 map_site::leaf_reference(source, id, true, None, None)
             }
-            ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), _) if id == def.body => {
+            ExprKind::Call(Target::Builtin(CoreOp::Apply | CoreOp::ApplyTuple), _)
+                if id == def.body =>
+            {
                 super::scalar_evidence::closure_factory(source, def).is_some()
             }
             ExprKind::Block { .. } if id == def.body => {

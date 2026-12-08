@@ -190,14 +190,16 @@ impl EvidenceScopes {
                         local_values.insert(returned, LocalValueTemplate::Value);
                     }
                 }
-                if let Some(factory) = global
-                    .then(|| scalar_evidence::closure_factory(source, def))
-                    .flatten()
-                {
+                if let Some(factory) = scalar_evidence::closure_factory(source, def) {
                     value_schemes.insert(factory.returned, &def.scheme);
                     for &argument in factory.arguments {
-                        if matches!(source.node(argument).kind, ExprKind::Closure { .. }) {
+                        let node = source.node(argument);
+                        if matches!(node.kind, ExprKind::Closure { .. }) {
                             value_schemes.insert(argument, &def.scheme);
+                        } else if scalar_evidence::numeric_reference_in_scheme(node, &def.scheme) {
+                            // The checked factory retains this reference. Its
+                            // eventual invocation still needs a closed instance.
+                            local_values.insert(argument, LocalValueTemplate::NativeReference);
                         }
                     }
                 } else if let Some(returned) = closure {

@@ -14,7 +14,8 @@ pub(super) fn shaped_declaration(
     owner: Origin,
     typed: bool,
 ) -> Option<&Definition> {
-    if !matches!(owner, Origin::Named { .. }) {
+    // Scoped declarations need the complete image's checked lexical slots.
+    if !(matches!(owner, Origin::Named { .. }) || typed && matches!(owner, Origin::Scoped { .. })) {
         return None;
     }
     let def = owner.definition(source)?;
@@ -76,5 +77,54 @@ impl ShapeSite {
             body: def.body,
             returns_shape: source.shape_contracts(def.symbol)?.output.is_some(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::semantic::{prepare, Mode};
+
+    #[test]
+    fn scoped_shape_call_retains_its_source_owned_guard() {
+        let syntax = crate::parser::parse(
+            r#"<< arr
+outer(a:array[z | ~f...], p:[n]):array[z | ~f...] :=
+    leaf(a:array[z | ~f...], p:[n]):array[z | ~f...] := arr.axes p a
+    leaf a p
+!^ =>
+    ! print (outer (form [2n 3n] [1z 2z 3z 4z 5z 6z]) [1n 2n])
+"#,
+        )
+        .unwrap();
+        let prepared = prepare(&syntax, Mode::Script).unwrap();
+        let ir = prepared.execution_ir();
+        let mut image = lower::actions_with_seeded_choices(ir).expect("scoped checked shape call");
+        verify::module_with_seeded_choices(ir, &image).unwrap();
+
+        let (index, shape) = image
+            .sites
+            .iter()
+            .enumerate()
+            .find_map(|(index, site)| match site.callee {
+                Callee::Shaped(shape)
+                    if matches!(
+                        image.functions[shape.target.0 as usize].origin,
+                        Origin::Scoped { .. }
+                    ) =>
+                {
+                    Some((index, shape))
+                }
+                _ => None,
+            })
+            .expect("site for the local definition");
+        assert!(shape.returns_shape);
+        image.sites[index].callee = Callee::Direct(shape.target);
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
+        image.sites[index].callee = Callee::Shaped(ShapeSite {
+            returns_shape: false,
+            ..shape
+        });
+        assert!(verify::module_with_seeded_choices(ir, &image).is_err());
     }
 }

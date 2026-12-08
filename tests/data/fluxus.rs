@@ -308,19 +308,7 @@ mapper : (n -> n) -> stream[n] -> stream[n] := &@:
 #[test]
 fn ordered_stream_folds_share_checked_fold_semantics_but_keep_written_operand_order() {
     equivalent(
-        r#"
-<< "stream"
-digits(acc:n, digit:n):n := + (* 10n acc) digit
-fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
-compact : stream[n] -> n => stream.foldwith digits 4n
-source := stream.range 1n 3n
-!^ =>
-    ! print (stream.fold 4n &digits source, stream.foldwith &digits 4n source)
-    seed := @ fold &digits
-    evaluate := @ seed 4n
-    ! print (@ evaluate source)
-    ! print compact source
-"#,
+        include_str!("../fixtures/consummatio/stream-foldwith-call-forms.flx"),
         Outcome::Ok("(4123, 4123)\n4123\n4123\n"),
         &[],
     );

@@ -157,15 +157,9 @@ review assertions, as with the existing production census. The script
 verifies their identity declarations and bytes, not their truth,
 authorship, signatures or build provenance.
 
-The final existing gate requires both receipts:
+## Replay the candidate and the default
 
-```sh
-python3 -B benchmarks/qualification/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
-  --reference-probe "$REFERENCE/transitus-probe" \
-  --candidate-probe "$CANDIDATE/transitus-probe" \
-  --cutover --receipt /archive/build-and-review.json \
-  --consummatio-receipt /archive/consummatio-review.json
-```
+### Explicit VM on the candidate
 
 Collect historical and ingress evidence **before** independent D review
 without changing the production default. Compile the candidate embedding
@@ -189,17 +183,50 @@ accepted D review or a falsely complete production census. Every audit is
 strict. It records named failures and `strict_candidate_evidence_passed`,
 always retaining `cutover_eligible: false` and a non-certifying NO-GO verdict.
 An optional `--skip-perf` collects only correctness/ingress observations and
-cannot complete candidate evidence. Independent D review must accept these
-observations alongside all other mandatory evidence. The `--cutover` mode
-then repeats the actual-default gate after T.13; it cannot be combined with
-candidate collection. This keeps pre-switch evidence collection separate
-from final production-default authorization.
+leaves `strict_candidate_evidence_passed: false`.
 
-The `--cutover` mode first validates all D evidence and closures, then runs the historical
-semantic, resource, ingress, strict ownership and performance checks.
-Only all of these together can produce `verdict: "GO"` and
-`cutover_eligible: true`. Calibration remains non-certifying. No receipt
-is checked in as an accepted release assertion.
+### Actual default with timing disabled
+
+Use `--cutover --skip-perf` to rehearse correctness on a staged build
+where `Default` resolves to VM. Both candidate processes run unflagged,
+including the embedding probe. Build the probe against the same audited
+library as the candidate CLI. The matched release build receipt names
+the exact revisions and all four executable digests.
+
+```sh
+python3 -B benchmarks/qualification/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
+  --reference-probe "$REFERENCE/transitus-probe" \
+  --candidate-probe "$CANDIDATE/transitus-candidate-probe" \
+  --cutover --skip-perf --receipt /archive/matched-builds.json
+```
+
+The rehearsal uses the pinned HIR oracle and both optimizer policies.
+It checks CLI execution, `run-hir`, REPL, embedding, and the `phases`
+and `profile` routes with strict ownership audits. Profile comparisons
+cover logical resource charges. A passing `cutover-correctness` report
+has `default_correctness_passed: true`,
+`cutover_eligible: false` and `verdict: "NO-GO"`. For the
+`vm-only-qualification` build, that result applies to the feature
+artifact. Repeat it against the actual production build for T.13.
+
+### Production cutover
+
+The production gate validates the completed census and independently
+accepted D evidence, then replays the semantic, resource, ingress,
+strict ownership and performance checks against the actual default.
+It requires both receipts.
+
+```sh
+python3 -B benchmarks/qualification/transitus.py "$REFERENCE/release/flux" "$CANDIDATE/release/flux" \
+  --reference-probe "$REFERENCE/transitus-probe" \
+  --candidate-probe "$CANDIDATE/transitus-candidate-probe" \
+  --cutover --receipt /archive/build-and-review.json \
+  --consummatio-receipt /archive/consummatio-review.json
+```
+
+All checks must pass to produce `verdict: "GO"` and
+`cutover_eligible: true`. Archive evidence bound to the build that
+will ship. T.14 retires recursive evaluation after stabilization.
 
 See the [independent development review](consummatio-review.md) for
 reproduced failures and remaining obligations. Controlled production

@@ -111,25 +111,7 @@ pulled := stream.collect (stream.take 1n deferred)
 #[test]
 fn signa_modifiers_preserve_ordinary_tacit_and_reference_contracts() {
     check_and_run(
-        r#"
-add1 : z -> z => + . 1z
-back/2 : z -> z -> z => @~ -
-both : z -> z => @* * . .
-times3 := @** 3n &add1
-ordinary := @~ &-
-reversed : z -> z -> z := @ &@~ &-
-twice := @@ &@** (2n, &add1)
-row_total : array[z] -> z => +/ ,.
-rows : array[z] -> array[z] => @# 1n row_total
-row_fn := @@ &@# (1n, &row_total)
-outer/2 : array[z] -> array[z] -> array[z] => @*: +
-outer_fn : array[z] -> array[z] -> array[z] := @ &@*: &+
-a := form [2n 2n] [1z 2z 3z 4z]
-b := form [2n] [4z 8z]
-!^ =>
-    ! print (back 3z 8z, @@ ordinary (3z, 8z), @@ reversed (3z, 8z), both 5z, @ times3 4z, @ twice 4z)
-    ! print (,. rows a, ,. (@ row_fn a), ,. outer b b, ,. (@@ outer_fn (b, b)))
-"#,
+        include_str!("../fixtures/consummatio/signa-call-forms.flx"),
         b"(5, 5, 5, 25, 7, 6)\n([3 7], [3 7], [8 12 12 16], [8 12 12 16])\n",
     );
 }

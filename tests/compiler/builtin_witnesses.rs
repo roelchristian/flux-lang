@@ -1804,18 +1804,7 @@ sub := &-
 fn empty_table_compositions_keep_collection_and_schema_shape() {
     let f = script(
         "builtin-coverage",
-        r#"
-<< "io"
-row :: { x:q }
-empty:#row := #[]
-full:#row := #[row { x := 1q }]
-joined := +: empty full
-cross := *: empty full
-! =>
-    (^= ! io.print (.x joined,# cross,:# cross) =>
-        _ : ()
-    )
-"#,
+        include_str!("../fixtures/consummatio/nominal-table-cartesian.flx"),
     );
     let out = run_script(&f, &["run-hir"]);
     assert!(

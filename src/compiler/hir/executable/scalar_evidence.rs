@@ -94,15 +94,19 @@ pub(super) fn numeric_reference_definition(
     let Some(spec) = crate::builtins::for_operation(operation) else {
         return false;
     };
-    let numeric = |id| {
-        def.scheme.constraints.iter().any(|constraint| {
-            constraint.ty == Type::Var(id) && constraint.class.entails(Class::Num)
-        })
-    };
     def.formals.is_empty()
         && node.ty == def.scheme.ty
-        && numeric_reference(node, numeric)
+        && numeric_reference_in_scheme(node, &def.scheme)
         && signature(&def.scheme, spec.arity)
+}
+
+pub(super) fn numeric_reference_in_scheme(node: &super::super::ExprNode, scheme: &Scheme) -> bool {
+    numeric_reference(node, |id| {
+        scheme.vars.contains(&id)
+            && scheme.constraints.iter().any(|constraint| {
+                constraint.ty == Type::Var(id) && constraint.class.entails(Class::Num)
+            })
+    })
 }
 
 pub(super) fn numeric_reference(
@@ -164,10 +168,12 @@ pub(super) fn closure_factory<'a>(
     def: &Definition,
 ) -> Option<ClosureFactory<'a>> {
     let node = source.node(def.body);
-    let ExprKind::Call(Target::Builtin(CoreOp::ApplyTuple), operands) = &node.kind else {
+    let ExprKind::Call(Target::Builtin(operation @ (CoreOp::Apply | CoreOp::ApplyTuple)), operands) =
+        &node.kind
+    else {
         return None;
     };
-    let [factory, bundle] = operands.as_slice() else {
+    let [factory, operand] = operands.as_slice() else {
         return None;
     };
     let factory = source.node(*factory);
@@ -182,9 +188,25 @@ pub(super) fn closure_factory<'a>(
     else {
         return None;
     };
-    let bundle = source.node(*bundle);
-    let (ExprKind::Tuple(items), Type::Tuple(types)) = (&bundle.kind, &bundle.ty) else {
-        return None;
+    let (arguments, spelling) = match operation {
+        CoreOp::Apply => (std::slice::from_ref(operand), "@"),
+        CoreOp::ApplyTuple => {
+            let bundle = source.node(*operand);
+            let (ExprKind::Tuple(items), Type::Tuple(types)) = (&bundle.kind, &bundle.ty) else {
+                return None;
+            };
+            if items.len() < 2
+                || items.len() != types.len()
+                || !items
+                    .iter()
+                    .zip(types)
+                    .all(|(&item, ty)| source.node(item).ty == *ty)
+            {
+                return None;
+            }
+            (items.as_slice(), "@@")
+        }
+        _ => unreachable!("matched factory application"),
     };
     if !def.formals.is_empty()
         || def.scheme.vars.is_empty()
@@ -194,27 +216,25 @@ pub(super) fn closure_factory<'a>(
         || node.lift_mode.is_some()
         || node.table_schema.is_some()
         || node.callee_type.is_some()
-        || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == "@@")
-        || items.len() < 2
-        || items.len() != types.len()
-        || items.len() != formals.len()
+        || !matches!(&node.evidence, Some(Operation::Builtin(name)) if name == spelling)
+        || arguments.len() != formals.len()
         || !def.scheme.constraints.is_empty() && !signature(&def.scheme, result_formals.len())
     {
         return None;
     }
     let mut residual = &factory.ty;
-    for (&item, ty) in items.iter().zip(types) {
+    for &argument in arguments {
         let Type::Fun(input, output) = residual else {
             return None;
         };
-        if input.as_ref() != ty || &source.node(item).ty != ty {
+        if **input != source.node(argument).ty {
             return None;
         }
         residual = output;
     }
     (residual == &node.ty).then_some(ClosureFactory {
         returned: *body,
-        arguments: items,
+        arguments,
     })
 }
 

@@ -1,0 +1,5 @@
+<< rec
+merge(make:() -> .{ x:z, | ~r }):.{ label:s, x:z, | ~r } :=
+    rec.merge .{ label := "kept" } (@ make ())
+data(unit:()):.{ x:z, y:z } := .{ x := 1z, y := 2z }
+probe(unit:()):.{ label:s, x:z, y:z } := merge &data

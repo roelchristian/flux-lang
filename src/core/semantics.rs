@@ -261,6 +261,8 @@ fn callback_free(op: CoreOp) -> bool {
             | ArraySection
             | ArrayShape
             | ArrayRavel
+            | ArrayDot
+            | ArrayMatMul
             | TableSchemaInfo
             | TableDescribeInfo
             | Fill

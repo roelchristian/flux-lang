@@ -1281,10 +1281,10 @@ fn row_matches_exclusions(
             .eq(exclusions)
 }
 
-/// Follow table types in structural value carriers. A callable formal's
-/// signature alone supplies no table operand. On the result side, a
-/// returned callable can describe a table in its eventual return type.
-fn table_value_rows(ty: &Type, follow_returns: bool) -> impl Iterator<Item = &crate::types::Row> {
+/// Follow table types in structural carriers and checked callable results.
+/// A callback formal supplies the row instance through its instantiated
+/// return type. Ordinary application still evaluates the table operand.
+fn table_value_rows(ty: &Type) -> impl Iterator<Item = &crate::types::Row> {
     use super::kernel_call::tabular_transport::structural_table_row;
 
     let mut pending = vec![ty];
@@ -1299,7 +1299,7 @@ fn table_value_rows(ty: &Type, follow_returns: bool) -> impl Iterator<Item = &cr
                 }
                 Type::Tuple(items) => pending.extend(items),
                 Type::Record(row) => pending.extend(row.fields.iter().map(|(_, field)| field)),
-                Type::Fun(_, result) if follow_returns => pending.push(result),
+                Type::Fun(_, result) => pending.push(result),
                 Type::Table(_) => {
                     if let Some(row) = structural_table_row(ty) {
                         return Some(row);
@@ -1314,8 +1314,8 @@ fn table_value_rows(ty: &Type, follow_returns: bool) -> impl Iterator<Item = &cr
 
 /// Every exposed label must be excluded from the shared tail. A checked
 /// formal can exhibit the complete set. For table extension the checked
-/// result can expose extra labels on that same tail, while an actual table
-/// formal still supplies the row instance.
+/// result can expose extra labels on that same tail. The underlying table
+/// formal or callback result must supply the same row instance.
 fn checked_structural_row_signature(
     scheme: &crate::types::Scheme,
     arity: usize,
@@ -1339,7 +1339,7 @@ fn checked_structural_row_signature(
         if let Type::Record(row) = input.as_ref() {
             fully_witnessed.extend(row.tail.filter(|&id| excludes(row, id)));
         }
-        for row in table_value_rows(input, false) {
+        for row in table_value_rows(input) {
             if let Some(id) = row.tail {
                 if excludes(row, id) {
                     fully_witnessed.insert(id);
@@ -1351,7 +1351,7 @@ fn checked_structural_row_signature(
     }
     let mut extended_table_tails = std::collections::BTreeSet::new();
     if !table_prefixes.is_empty() {
-        for row in table_value_rows(result, true) {
+        for row in table_value_rows(result) {
             if let Some(id) = row.tail.filter(|&id| excludes(row, id)) {
                 if table_prefixes
                     .iter()
@@ -1619,7 +1619,7 @@ fn formal_type_evidence<'a>(
             _ => {}
         });
         if let Some(checked) = checked {
-            for id in table_value_rows(input, false).filter_map(|row| row.tail) {
+            for id in table_value_rows(input).filter_map(|row| row.tail) {
                 if checked.extended_table_tails.contains(&id) {
                     rows.insert(id, &checked.scheme.row_lacks[&id]);
                 }
@@ -2571,6 +2571,7 @@ impl ExecutableModule {
         body: ExprId,
         source: ExprId,
         complete: bool,
+        scopes: Option<&evidence_scope::EvidenceScopes>,
     ) -> Option<super::NativeKernelSite> {
         // Preserve pre-existing named packed forks and their ordinary
         // suffix. The new pure leaf is not evidence of a ready candidate,
@@ -2589,6 +2590,16 @@ impl ExecutableModule {
                     .then(|| {
                         super::NativeKernelSite::admit_dense_binary(ir, source)
                             .or_else(|| super::NativeKernelSite::admit_lifted_primitive(ir, source))
+                            .or_else(|| {
+                                let scopes = scopes?;
+                                super::NativeKernelSite::admit_lifted_exact_division(
+                                    ir,
+                                    source,
+                                    |id| {
+                                        scopes.scalar_permits(body, id, crate::types::Class::Exact)
+                                    },
+                                )
+                            })
                     })
                     .flatten()
             })
