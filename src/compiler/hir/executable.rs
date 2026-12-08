@@ -2571,6 +2571,7 @@ impl ExecutableModule {
         body: ExprId,
         source: ExprId,
         complete: bool,
+        scopes: Option<&evidence_scope::EvidenceScopes>,
     ) -> Option<super::NativeKernelSite> {
         // Preserve pre-existing named packed forks and their ordinary
         // suffix. The new pure leaf is not evidence of a ready candidate,
@@ -2589,6 +2590,16 @@ impl ExecutableModule {
                     .then(|| {
                         super::NativeKernelSite::admit_dense_binary(ir, source)
                             .or_else(|| super::NativeKernelSite::admit_lifted_primitive(ir, source))
+                            .or_else(|| {
+                                let scopes = scopes?;
+                                super::NativeKernelSite::admit_lifted_exact_division(
+                                    ir,
+                                    source,
+                                    |id| {
+                                        scopes.scalar_permits(body, id, crate::types::Class::Exact)
+                                    },
+                                )
+                            })
                     })
                     .flatten()
             })

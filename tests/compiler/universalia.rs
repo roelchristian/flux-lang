@@ -131,16 +131,7 @@ invalid := alg.ratio 1r 2z
 fn exact_division_generalizes_across_scalar_sequence_dense_and_first_class_calls() {
     let dir = script(
         "universalia-relations",
-        r#"
-ratio(a:~a,b:~b):q | exact ~a, exact ~b := / a b
-vector(a:[~a],b:~b):[q] | exact ~a, exact ~b := / a b
-dense(a:array[~a],b:~b):array[q] | exact ~a, exact ~b := / a b
-indirect(a:~a,b:~b):q | exact ~a, exact ~b := @@ &/ (a,b)
-relay(x,y) := ratio x y
-!^ =>
-    ! print (ratio 4n 5.25d, vector [4n 9n] 5z, dense (form [2n] [12z 21z]) 3n)
-    ! print (indirect 3q 7n, relay 2d 9q, relay 4n 7d)
-"#,
+        include_str!("../fixtures/consummatio/generic-exact-division.flx"),
     );
     let out = run_script(&dir, &["run-hir"]);
     assert!(

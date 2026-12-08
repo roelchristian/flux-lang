@@ -1,0 +1,12 @@
+
+<< "stream"
+digits(acc:n, digit:n):n := + (* 10n acc) digit
+fold : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+compact : stream[n] -> n => stream.foldwith digits 4n
+source := stream.range 1n 3n
+!^ =>
+    ! print (stream.fold 4n &digits source, stream.foldwith &digits 4n source)
+    seed := @ fold &digits
+    evaluate := @ seed 4n
+    ! print (@ evaluate source)
+    ! print compact source

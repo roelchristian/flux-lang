@@ -211,7 +211,7 @@ impl NativeCallableContract {
             CoreOp::TableSchemaInfo | CoreOp::TableDescribeInfo => Some(
                 super::super::kernel_call::table_inspector_signature(operation, &inputs, output),
             ),
-            CoreOp::CrossJoin => Some(
+            CoreOp::CrossJoin | CoreOp::Cartesian if matches!(output, Type::Table(_)) => Some(
                 super::super::kernel_call::tabular_transport::cross_join_signature(&inputs, output),
             ),
             CoreOp::Count if residual_table => Some(
@@ -494,6 +494,7 @@ impl NativeCallableContract {
                     operation,
                     CoreOp::TableDescribeInfo
                         | CoreOp::CrossJoin
+                        | CoreOp::Cartesian
                         | CoreOp::Extend
                         | CoreOp::TableFrom
                 ) =>
@@ -716,6 +717,34 @@ fn passive_input(ty: &Type, template: bool) -> bool {
 mod tests {
     use super::*;
     use crate::types::NominalId;
+
+    #[test]
+    fn dense_contraction_references_require_the_promoted_result_domain() {
+        let left = Type::dense_array(Type::Prim(Prim::N));
+        let right = Type::dense_array(Type::Prim(Prim::Z));
+        let signature = |output| {
+            Type::Fun(
+                Box::new(left.clone()),
+                Box::new(Type::Fun(Box::new(right.clone()), Box::new(output))),
+            )
+        };
+        for operation in [CoreOp::ArrayDot, CoreOp::ArrayMatMul] {
+            let result = |primitive| {
+                let ty = Type::Prim(primitive);
+                if operation == CoreOp::ArrayDot {
+                    ty
+                } else {
+                    Type::dense_array(ty)
+                }
+            };
+            assert_eq!(
+                NativeCallableContract::admit(operation, &signature(result(Prim::Z)), false),
+                Some(NativeCallableContract::Leaf),
+            );
+            let wrong_result = signature(result(Prim::Q));
+            assert!(NativeCallableContract::admit(operation, &wrong_result, false).is_none());
+        }
+    }
 
     #[test]
     fn stored_residual_table_constructor_requires_the_exact_declaration() {

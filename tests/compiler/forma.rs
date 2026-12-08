@@ -224,15 +224,7 @@ fn imported_shapes_are_visible_and_hir_validates_the_admitted_guards() {
 #[test]
 fn guarded_locals_shadow_without_sharing_dimension_bindings() {
     pass(
-        r#"<< "arr"
-id(x: array[z | ~n]): array[z | ~n] := x
-both(a: array[z | ~n], b: array[z | ~m]): array[z | ~m ~n] :=
-    id(x: array[z | ~n], y: array[z | ~m]): array[z | ~m ~n] :=
-        arr.contract [] [] y x
-    id a b
-!^ =>
-    ! print (dim (both (id (form [2] [1z 2z])) (form [3] [2z 3z 4z])))
-"#,
+        include_str!("../fixtures/consummatio/shaped-local-contraction.flx"),
         "[3 2]\n",
     );
 }

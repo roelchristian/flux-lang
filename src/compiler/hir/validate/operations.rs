@@ -403,6 +403,14 @@ pub(super) fn tensor_signature(op: CoreOp, inputs: &[&Type], output: &Type) -> O
                     output.array_element()?,
                 )
         }
+        (ArrayDot | ArrayMatMul, [left, right]) => {
+            let result = if op == ArrayDot {
+                output
+            } else {
+                output.array_element()?
+            };
+            tensor_number(left.array_element()?, right.array_element()?, result)
+        }
         (ArrayConvolve, [order, kernel, array]) => {
             axes(order)
                 && tensor_number(

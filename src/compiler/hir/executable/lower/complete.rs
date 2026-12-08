@@ -139,39 +139,43 @@ mod tests {
 
     #[test]
     fn generalized_factory_requires_a_closure_return_and_lexical_numeric_evidence() {
-        let source = program(include_str!(
-            "../../../../../examples/mathematics/shape-frames.flx"
-        ));
-        let (definition, factory) = source
-            .groups
-            .iter()
-            .flatten()
-            .find_map(|definition| {
-                Some((
-                    definition,
-                    scalar_evidence::closure_factory(&source, definition)?,
-                ))
-            })
-            .unwrap();
-        let ir = ExecutionIr::from_prepared(&source);
-        let image = complete_startup(ir).expect("verified generalized closure factory");
-        verify::module(ir, &image).unwrap();
+        for authored in [
+            include_str!("../../../../../examples/mathematics/shape-frames.flx"),
+            "flipped := @~ &-\n",
+        ] {
+            let source = program(authored);
+            let (definition, factory) = source
+                .groups
+                .iter()
+                .flatten()
+                .find_map(|definition| {
+                    Some((
+                        definition,
+                        scalar_evidence::closure_factory(&source, definition)?,
+                    ))
+                })
+                .unwrap();
+            let ir = ExecutionIr::from_prepared(&source);
+            let image = complete_startup(ir).expect("verified generalized closure factory");
+            verify::module(ir, &image).unwrap();
 
-        let mut forged = source.clone();
-        forged.arena[factory.returned.0].kind = ExprKind::Load(definition.symbol);
-        assert!(scalar_evidence::closure_factory(&forged, definition).is_none());
+            let mut forged = source.clone();
+            forged.arena[factory.returned.0].kind = ExprKind::Load(definition.symbol);
+            assert!(scalar_evidence::closure_factory(&forged, definition).is_none());
 
-        let mut forged = source.clone();
-        forged
-            .groups
-            .iter_mut()
-            .flatten()
-            .find(|def| def.symbol == definition.symbol)
-            .unwrap()
-            .scheme
-            .constraints
-            .clear();
-        assert!(complete_startup(ExecutionIr::from_prepared(&forged)).is_none());
+            let mut forged = source.clone();
+            forged
+                .groups
+                .iter_mut()
+                .flatten()
+                .find(|def| def.symbol == definition.symbol)
+                .unwrap()
+                .scheme
+                .constraints
+                .clear();
+            assert!(complete_startup(ExecutionIr::from_prepared(&forged)).is_none());
+            assert!(verify::module(ExecutionIr::from_prepared(&forged), &image).is_err());
+        }
     }
 
     fn remove_last_owner(image: &mut ExecutableModule) {

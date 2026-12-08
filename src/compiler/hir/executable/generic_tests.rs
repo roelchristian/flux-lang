@@ -2575,6 +2575,14 @@ const NUMERIC_CALLABLE_RETURNS: &str =
     include_str!("../../../../tests/fixtures/consummatio/numeric-callable-returns.flx");
 
 #[test]
+fn generalized_unary_factory_specializes_its_retained_numeric_callable() {
+    compare_instances(
+        "flipped := @~ &-\nbound := @ flipped 3z\n!^ =>\n    ! print (@ bound 8z, @@ flipped (2.25d, 9.50d), @@ flipped (3z, 9z))\n",
+        b"(5, 7.25, 6)\n",
+    );
+}
+
+#[test]
 fn retained_numeric_callables_keep_checked_domains_and_work() {
     for (source, expected) in [
         (

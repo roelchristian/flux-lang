@@ -1237,6 +1237,7 @@ impl<'a> Lower<'a> {
                             *root,
                             id,
                             self.strict_action_claims || self.image.complete_callables,
+                            self.evidence_scopes.as_ref(),
                         )?)
                     }
                 } else {
@@ -2684,6 +2685,8 @@ impl<'a> Lower<'a> {
                 || (self.strict_action_claims || self.image.complete_callables)
                     && ScalarLiftSite::admit(self.source, body, |_| None).is_some()
                 || StreamSite::can_stage(op)
+                || self.image.generic_calls()
+                    && StreamSite::admit_generic(self.source, body).is_some()
                 || QuerySite::can_stage(op, self.image.query_window_lane())
                 || TraversalSite::supports(op)
                 || (self.strict_action_claims || self.image.complete_callables)
@@ -2698,6 +2701,7 @@ impl<'a> Lower<'a> {
                         body,
                         body,
                         self.strict_action_claims || self.image.complete_callables,
+                        self.evidence_scopes.as_ref(),
                     )
                     .is_some()
                 || super::super::SeededSite::admit(ExecutionIr::from_prepared(self.source), body)

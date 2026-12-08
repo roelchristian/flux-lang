@@ -286,15 +286,18 @@ append(acc:n, item:n):n := + (* 10n acc) item
 curried(acc:n):(n -> n) := \item -> append acc item
 by_seed : n -> (n -> n -> n) -> stream[n] -> n := &stream.fold
 by_reducer : (n -> n -> n) -> n -> stream[n] -> n := &stream.foldwith
+compact : stream[n] -> n => stream.foldwith append 4n
 first := @ (@ by_seed 4n) &curried
 second := @ (@ by_reducer &append) 4n
 plan := stream.range 1n 3n
 dependent := stream[y ; x: plan, y: stream.range x 2n]
 startup := @ first (stream.take 1n plan)
+tacit_startup := compact (stream.take 2n plan)
 !^ =>
-    ! print startup
+    ! print (startup, tacit_startup)
     ! print (@ first dependent)
     ! print (@ second plan)
+    ! print (compact plan)
     ! print (@ second (stream.take 0n plan))
 "#;
 
@@ -447,7 +450,7 @@ fn generic_linear_streams_preserve_every_work_and_cancellation_boundary() {
     compare_every_boundary(FOLD, Some(b"41\n4123\n4122334\n41234\n4\n7\n"));
     compare_every_boundary(FOLD_PREFIX_FAULT, Some(b"before\n"));
     compare_every_boundary(FOLD_ITEM_FAULT, Some(b"before\n"));
-    compare_every_boundary(FOLD_REFERENCE, Some(b"41\n4122334\n4123\n4\n"));
+    compare_every_boundary(FOLD_REFERENCE, Some(b"(41, 412)\n4122334\n4123\n4123\n4\n"));
     compare_every_boundary(FOLD_REFERENCE_FAULT, Some(b"before\n"));
     compare_every_boundary(FOLD_TUPLE, Some(b"41\n4122334\n4123\n4\n4123\n"));
     compare_every_boundary(FOLD_TUPLE_FAULT, Some(b"before\n"));

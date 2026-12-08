@@ -1244,8 +1244,8 @@ fn failed_eager_capture_stops_before_callable_publication() {
 #[test]
 fn initium_closed_data_does_not_publish_before_refusal_or_cancellation() {
     let declarations = concat!(
-        include_str!("../../../../tests/fixtures/consummatio/unowned-generic-dense-division.flx"),
-        "retained := ratio ()\n",
+        include_str!("../../../../tests/fixtures/consummatio/unowned-callback-record-merge.flx"),
+        "retained := probe ()\n",
     );
     let unsupported = RANGE_CAST.replace("!^ =>", &format!("{declarations}!^ =>"));
     program(&unsupported, |ready| {
