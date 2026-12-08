@@ -1,8 +1,8 @@
 //! Checked text template parsing and provenance-preserving lowering.
 
 use super::{
-    annotation::annotation_tokens, originated, Expr, PResult, Parser, TypeAnnotation,
-    TypeAnnotationKind, DIRECT_ARITY_LIMIT,
+    annotation::annotation_tokens, normalize_canonical_source, originated, rebase_tokens, Expr,
+    PResult, Parser, TypeAnnotation, TypeAnnotationKind, DIRECT_ARITY_LIMIT,
 };
 use crate::{
     compiler::syntax::text_template::{decode_text, scan, Kind, Part},
@@ -15,35 +15,42 @@ use std::{mem, ops::Range};
 
 impl Parser {
     pub(super) fn interpolated_string(&mut self, token: &Token) -> PResult<Expr> {
+        let segments = self.text_segments(token, Kind::Interpolation, |parser, source, span| {
+            let value = parser.interpolated_expression(source, span.start + 1)?;
+            Ok(Expr::Call(RENDER_SCALAR.to_owned(), vec![value]))
+        })?;
+        Ok(self.finish_text_segments(segments))
+    }
+
+    fn text_segments(
+        &mut self,
+        token: &Token,
+        kind: Kind,
+        mut lower_field: impl FnMut(&mut Self, &str, &Range<usize>) -> PResult<Expr>,
+    ) -> PResult<Vec<Expr>> {
+        let base = token.start;
+        let source = token.text.as_str();
         let mut parts = Vec::new();
-        let template = scan(&token.text, 0, Kind::Interpolation, |part| parts.push(part))
-            .map_err(|err| err.offset_by(token.start))?;
+        let template =
+            scan(source, 0, kind, |part| parts.push(part)).map_err(|err| err.offset_by(base))?;
         let mut segments = Vec::with_capacity(parts.len());
         for part in parts {
             let (segment, span) = match part {
                 Part::Text(range) => {
-                    let text = decode_text(&token.text, range.clone(), template.margin)
-                        .map_err(|err| err.offset_by(token.start))?;
-                    (
-                        Expr::Str(text),
-                        (token.start + range.start)..(token.start + range.end),
-                    )
+                    let span = (base + range.start)..(base + range.end);
+                    let text = decode_text(source, range, template.margin)
+                        .map_err(|err| err.offset_by(base))?;
+                    (Expr::Str(text), span)
                 }
                 Part::Field(range) => {
-                    let value = self.interpolated_expression(
-                        &token.text[range.clone()],
-                        token.start + range.start,
-                    )?;
-                    let render = Expr::Call(RENDER_SCALAR.to_owned(), vec![value]);
-                    (
-                        render,
-                        (token.start + range.start - 1)..(token.start + range.end + 1),
-                    )
+                    // Use the braced span for provenance and its contents for parsing.
+                    let span = (base + range.start - 1)..(base + range.end + 1);
+                    (lower_field(self, &source[range], &span)?, span)
                 }
             };
             segments.push(originated(segment, Some(span), &mut self.origins));
         }
-        Ok(self.finish_text_segments(segments))
+        Ok(segments)
     }
 
     fn finish_text_segments(&mut self, mut segments: Vec<Expr>) -> Expr {
@@ -63,18 +70,13 @@ impl Parser {
     }
 
     fn interpolated_expression(&mut self, source: &str, base: usize) -> PResult<Expr> {
-        let mut tokens = super::lex_canonical_source(source)
-            .and_then(|tokens| layout::translate(source, tokens))
-            .map_err(|err| err.offset_by(base))?;
+        let mut tokens = normalize_canonical_source(source).map_err(|err| err.offset_by(base))?;
         if tokens.is_empty() {
             return Err(
                 Error::new(base, "empty interpolation field").with_excerpt(base + source.len())
             );
         }
-        for token in &mut tokens {
-            token.start += base;
-            token.end += base;
-        }
+        rebase_tokens(&mut tokens, base);
 
         // Parse precisely one ordinary pure expression, using the containing
         // declaration's lexical scope and provenance stack. The opaque token
@@ -218,43 +220,23 @@ impl FormatParameters {
 
 impl Parser {
     pub(super) fn formatting_function(&mut self, token: &Token) -> PResult<Expr> {
-        let mut parts = Vec::new();
-        let template = scan(&token.text, 0, Kind::Formatting, |part| parts.push(part))
-            .map_err(|err| err.offset_by(token.start))?;
         let mut parameters = FormatParameters::default();
-        let mut segments = Vec::with_capacity(parts.len());
-        for part in parts {
-            let (segment, span) = match part {
-                Part::Text(range) => {
-                    let text = decode_text(&token.text, range.clone(), template.margin)
-                        .map_err(|err| err.offset_by(token.start))?;
-                    (
-                        Expr::Str(text),
-                        (token.start + range.start)..(token.start + range.end),
-                    )
-                }
-                Part::Field(range) => {
-                    let span = (token.start + range.start - 1)..(token.start + range.end + 1);
-                    let hole =
-                        self.format_hole(&token.text[range.clone()], token.start + range.start)?;
-                    let index = parameters.add(hole.index, hole.annotation, span.clone())?;
-                    let arg = originated(
-                        Expr::Name(parameter_name(index)),
-                        Some(span.clone()),
-                        &mut self.origins,
-                    );
-                    let render = if let Some((options, option_span)) = hole.options {
-                        let options =
-                            originated(Expr::Str(options), Some(option_span), &mut self.origins);
-                        Expr::Call(RENDER_FORMAT.to_owned(), vec![arg, options])
-                    } else {
-                        Expr::Call(RENDER_SCALAR.to_owned(), vec![arg])
-                    };
-                    (render, span)
-                }
-            };
-            segments.push(originated(segment, Some(span), &mut self.origins));
-        }
+        let segments = self.text_segments(token, Kind::Formatting, |parser, source, span| {
+            let hole = parser.format_hole(source, span.start + 1)?;
+            let index = parameters.add(hole.index, hole.annotation, span.clone())?;
+            let arg = originated(
+                Expr::Name(parameter_name(index)),
+                Some(span.clone()),
+                &mut parser.origins,
+            );
+            if let Some((options, option_span)) = hole.options {
+                let options =
+                    originated(Expr::Str(options), Some(option_span), &mut parser.origins);
+                Ok(Expr::Call(RENDER_FORMAT.to_owned(), vec![arg, options]))
+            } else {
+                Ok(Expr::Call(RENDER_SCALAR.to_owned(), vec![arg]))
+            }
+        })?;
         let (names, annotations) = parameters.finish(token)?;
         let body = self.finish_text_segments(segments);
         let body = Box::new(originated(
@@ -304,10 +286,7 @@ impl Parser {
                 let offset = annotation_start;
                 let mut tokens =
                     super::lex_canonical_source(annotation).map_err(|err| err.offset_by(offset))?;
-                for token in &mut tokens {
-                    token.start += offset;
-                    token.end += offset;
-                }
+                rebase_tokens(&mut tokens, offset);
                 let ann = annotation_tokens(&tokens, offset + annotation.len())?;
                 if !matches!(ann.kind, TypeAnnotationKind::Primitive(_)) {
                     return Err(Error::new(
