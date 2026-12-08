@@ -1,10 +1,9 @@
-//! Strict startup → root → native continuation integration. HIR is the
-//! differential oracle, not part of any tested VM execution.
-use crate::support::{configure_execution, flux, TempDir};
+//! Backend integration from startup through native continuations.
+use crate::support::{configure_execution, flux, phase_count, TempDir};
 use std::process::{Command, Output};
 
 const QUERY: &str = include_str!("../../benchmarks/nucleus_ii/ready-in-query.flx");
-const TRAVERSAL: &str = include_str!("../../tests/fixtures/traversal/owned-contextual.flx");
+const TRAVERSAL: &str = include_str!("../fixtures/traversal/owned-contextual.flx");
 const STORED_STREAM: &str = include_str!("../../tests/fixtures/streams/opaque.flx");
 const ROWS: &str = include_str!("../fixtures/compositio/rows-closed.flx");
 const EMPTY_ROWS: &str = include_str!("../fixtures/compositio/rows-empty.flx");
@@ -14,31 +13,10 @@ fn cmd(dir: &TempDir, backend: &str, generic: bool, limits: &[(&str, &str)]) -> 
     configure_execution(&mut run, generic, limits);
     run.current_dir(dir.path())
         .args(["--backend", backend])
-        .env_remove("FLUX_REGISTRUM")
-        .env_remove("FLUX_BACKEND_AUDIT")
-        .env_remove("FLUX_BACKEND_AUDIT_REFERENCE")
         .env_remove("FLUX_BACKEND_AUDIT_TRACE_LIMIT")
-        .env_remove("FLUX_EXECUTION_METRICS")
         .env_remove("FLUX_MACHINA_METRICS")
         .env("NO_COLOR", "1");
     run
-}
-
-fn count(output: &Output, name: &str) -> usize {
-    let report = std::str::from_utf8(&output.stderr).unwrap();
-    report
-        .lines()
-        .find_map(|line| {
-            let (key, value) = line.split_once('\t')?;
-            (key == name).then(|| value.parse().unwrap())
-        })
-        .unwrap_or_else(|| panic!("missing metric {name}: {report}"))
-}
-
-fn same(out: &Output, reference: &Output) {
-    assert_eq!(out.status, reference.status, "{reference:?} vs {out:?}");
-    assert_eq!(out.stdout, reference.stdout, "{reference:?} vs {out:?}");
-    assert_eq!(out.stderr, reference.stderr, "{reference:?} vs {out:?}");
 }
 
 fn cli(dir: &TempDir, backend: &str, generic: bool, limits: &[(&str, &str)]) -> Output {
@@ -48,13 +26,13 @@ fn cli(dir: &TempDir, backend: &str, generic: bool, limits: &[(&str, &str)]) -> 
         .unwrap()
 }
 
-fn phases(dir: &TempDir, backend: &str, generic: bool) -> Output {
-    cmd(dir, backend, generic, &[])
+fn phases_command(dir: &TempDir, backend: &str, generic: bool) -> Command {
+    let mut command = cmd(dir, backend, generic, &[]);
+    command
         .args(["phases", "root.flx"])
         .env("FLUX_EXECUTION_METRICS", "1")
-        .env("FLUX_MACHINA_METRICS", "1")
-        .output()
-        .unwrap()
+        .env("FLUX_MACHINA_METRICS", "1");
+    command
 }
 
 fn whole_vm(output: &Output, initializers: usize) {
@@ -68,9 +46,9 @@ fn whole_vm(output: &Output, initializers: usize) {
         ("vm_root_action_constructed", 1),
         ("vm_root_action_forced", 1),
     ] {
-        assert_eq!(count(output, name), expected, "{name}: {output:?}");
+        assert_eq!(phase_count(output, name), expected, "{name}: {output:?}");
     }
-    assert!(count(output, "scalar_vm_instructions") > 0);
+    assert!(phase_count(output, "scalar_vm_instructions") > 0);
 }
 
 #[cfg(feature = "backend-audit")]
@@ -79,13 +57,22 @@ fn strict_row(
     generic: bool,
     limits: &[(&str, &str)],
 ) -> (Output, serde_json::Value) {
-    let audit = dir.join("strict.jsonl");
+    run_with_strict_audit(
+        cmd(dir, "vm", generic, limits).args(["run-hir", "root.flx"]),
+        &dir.join("strict.jsonl"),
+    )
+}
+
+#[cfg(feature = "backend-audit")]
+fn run_with_strict_audit(
+    command: &mut Command,
+    audit: &std::path::Path,
+) -> (Output, serde_json::Value) {
     if audit.exists() {
-        std::fs::remove_file(&audit).unwrap();
+        std::fs::remove_file(audit).unwrap();
     }
-    let out = cmd(dir, "vm", generic, limits)
-        .args(["run-hir", "root.flx"])
-        .env("FLUX_BACKEND_AUDIT", &audit)
+    let out = command
+        .env("FLUX_BACKEND_AUDIT", audit)
         .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict")
         .env("FLUX_BACKEND_AUDIT_TRACE_LIMIT", "64")
         .output()
@@ -108,8 +95,6 @@ fn no_reference(row: &serde_json::Value, unsupported: usize) {
         assert_eq!(row[key], 0, "{key}: {row}");
     }
     assert_eq!(row["unsupported_entries"], unsupported);
-    // The joined stack has Probatio V. Strict positive evidence must
-    // include the explicitly requested, complete, empty per-entry trace.
     let trace = row
         .get("reference_trace")
         .expect("missing requested reference trace");
@@ -133,18 +118,18 @@ fn query_startup_to_final_print_stays_vm_owned_under_both_policies() {
         for generic in [true, false] {
             let hir = cli(&dir, "hir", generic, &[]);
             let vm = cli(&dir, "vm", generic, &[]);
-            same(&vm, &hir);
+            assert_eq!(vm, hir);
             assert!(vm.status.success(), "{vm:?}");
             assert_eq!(vm.stdout, expected);
-            let hir_phases = phases(&dir, "hir", generic);
-            let vm_phases = phases(&dir, "vm", generic);
+            let hir_phases = phases_command(&dir, "hir", generic).output().unwrap();
+            let vm_phases = phases_command(&dir, "vm", generic).output().unwrap();
             assert!(vm_phases.status.success(), "{vm_phases:?}");
             assert_eq!(vm_phases.stdout, expected);
             assert_eq!(
-                count(&hir_phases, "work_units"),
-                count(&vm_phases, "work_units"),
+                phase_count(&hir_phases, "work_units"),
+                phase_count(&vm_phases, "work_units"),
             );
-            assert_eq!(count(&vm_phases, "work_units"), expected_work);
+            assert_eq!(phase_count(&vm_phases, "work_units"), expected_work);
             whole_vm(&vm_phases, 3);
             for (name, expected) in [
                 ("vm_owned_query_materialize", 1),
@@ -165,12 +150,16 @@ fn query_startup_to_final_print_stays_vm_owned_under_both_policies() {
                 ("vm_ready_packed_commits", usize::from(!generic)),
                 ("vm_ready_packed_replays", 0),
             ] {
-                assert_eq!(count(&vm_phases, name), expected, "{name}: {vm_phases:?}");
+                assert_eq!(
+                    phase_count(&vm_phases, name),
+                    expected,
+                    "{name}: {vm_phases:?}"
+                );
             }
             #[cfg(feature = "backend-audit")]
             {
                 let (audited, row) = strict_row(&dir, generic, &[]);
-                same(&audited, &vm);
+                assert_eq!(audited, vm);
                 no_reference(&row, 0);
                 assert_eq!(row["backend"], "vm");
                 assert_eq!(row["startup"]["initializers_published"], 3);
@@ -182,47 +171,114 @@ fn query_startup_to_final_print_stays_vm_owned_under_both_policies() {
     }
 }
 
-#[test]
-fn root_preserves_traversal_publications_and_typed_short_circuits() {
-    let minimized = TRAVERSAL
+fn short_circuit_traversal() -> String {
+    TRAVERSAL
         .lines()
-        .filter(|line| !line.contains("print") || line.contains("[16n 9n 0n]"))
+        .filter(|line| !line.starts_with("    ! print ") || line.contains("[16n 9n 0n]"))
         .collect::<Vec<_>>()
         .join("\n")
-        + "\n";
-    for (source, expected, publications, callbacks, expected_work) in [
+        + "\n"
+}
+
+#[test]
+fn root_preserves_traversal_publications_and_typed_short_circuits() {
+    let minimized = short_circuit_traversal();
+    for (case, source, expected, publications, callbacks, expected_work) in [
         (
+            "full",
             TRAVERSAL,
             b"?1 []\n?1 [2 4]\n?0\nok []\nok [2 4]\nerr 44\n".as_slice(),
             6,
             8,
             178,
         ),
-        (minimized.as_str(), b"?0\nerr 44\n".as_slice(), 2, 4, 76),
+        (
+            "short circuit",
+            minimized.as_str(),
+            b"?0\nerr 44\n".as_slice(),
+            2,
+            4,
+            76,
+        ),
     ] {
         let dir = TempDir::with_script("compositio-traversal", "root.flx", source);
         for generic in [true, false] {
-            let hir = cli(&dir, "hir", generic, &[]);
+            let context = format!("{case} (generic = {generic})\n{source}");
             let vm = cli(&dir, "vm", generic, &[]);
-            same(&vm, &hir);
-            assert!(vm.status.success(), "{vm:?}");
-            assert_eq!(vm.stdout, expected);
-            let hp = phases(&dir, "hir", generic);
-            let vp = phases(&dir, "vm", generic);
-            assert_eq!(count(&vp, "work_units"), count(&hp, "work_units"));
-            assert_eq!(count(&vp, "work_units"), expected_work);
-            whole_vm(&vp, 0);
-            assert_eq!(count(&vp, "vm_owned_sequence_traversals"), publications);
-            assert_eq!(count(&vp, "vm_traversal_publications"), publications);
-            assert_eq!(count(&vp, "vm_traversal_callback_entries"), callbacks);
-            assert_eq!(count(&vp, "vm_traversal_callback_returns"), callbacks);
+            assert_eq!(vm, cli(&dir, "hir", generic, &[]), "{context}");
+            assert!(vm.status.success(), "{context}: {vm:?}");
+            assert_eq!(vm.stdout, expected, "{context}");
+
+            let hir_phases = phases_command(&dir, "hir", generic).output().unwrap();
+            let mut vm_command = phases_command(&dir, "vm", generic);
+            #[cfg(feature = "backend-audit")]
+            let (vm_phases, row) =
+                run_with_strict_audit(&mut vm_command, &dir.join("phases.jsonl"));
+            #[cfg(not(feature = "backend-audit"))]
+            let vm_phases = vm_command.output().unwrap();
+            for output in [&hir_phases, &vm_phases] {
+                assert_eq!(output.status, vm.status, "{context}: {output:?}");
+                assert_eq!(output.stdout, expected, "{context}");
+                assert_eq!(
+                    phase_count(output, "work_units"),
+                    expected_work,
+                    "{context}"
+                );
+            }
+            whole_vm(&vm_phases, 0);
+            for (name, count) in [
+                ("vm_owned_sequence_traversals", publications),
+                ("vm_traversal_publications", publications),
+                ("vm_traversal_callback_entries", callbacks),
+                ("vm_traversal_callback_returns", callbacks),
+            ] {
+                assert_eq!(phase_count(&vm_phases, name), count, "{context}: {name}");
+            }
             #[cfg(feature = "backend-audit")]
             {
-                let (audited, row) = strict_row(&dir, generic, &[]);
-                same(&audited, &vm);
-                no_reference(&row, 0);
+                assert_eq!(row["route"], "phases");
                 assert_eq!(row["backend"], "vm");
+                no_reference(&row, 0);
+
+                let (audited, row) = strict_row(&dir, generic, &[]);
+                assert_eq!(audited, vm, "{context}");
+                assert_eq!(row["backend"], "vm");
+                no_reference(&row, 0);
             }
+        }
+    }
+}
+
+#[test]
+fn developer_preview_keeps_its_mixed_traversal_calibration() {
+    let minimized = short_circuit_traversal();
+    for (case, source, dispatches) in [
+        ("full", TRAVERSAL, 42),
+        ("short circuit", minimized.as_str(), 18),
+    ] {
+        let dir = TempDir::with_script("compositio-preview-traversal", "root.flx", source);
+        for generic in [false, true] {
+            let mut command = flux();
+            configure_execution(&mut command, generic, &[]);
+            let output = command
+                .current_dir(dir.path())
+                .args(["phases", "root.flx"])
+                .env("FLUX_EXECUTION_METRICS", "1")
+                .env("FLUX_REGISTRUM", "1")
+                .output()
+                .unwrap();
+            let context = format!("{case} (generic = {generic})\n{source}");
+            assert!(output.status.success(), "{context}: {output:?}");
+            assert_eq!(
+                phase_count(&output, "hir_dispatches"),
+                dispatches,
+                "{context}"
+            );
+            assert_eq!(
+                phase_count(&output, "hir_root_action_entries"),
+                1,
+                "{context}"
+            );
         }
     }
 }
@@ -240,7 +296,7 @@ fn rows_preserves_closed_schema_field_order_and_typed_empty_results() {
         for generic in [true, false] {
             let hir = cli(&dir, "hir", generic, &[]);
             let vm = cli(&dir, "vm", generic, &[]);
-            same(&vm, &hir);
+            assert_eq!(vm, hir);
             assert!(vm.status.success(), "{vm:?}");
             assert_eq!(vm.stdout, expected);
         }
@@ -275,13 +331,13 @@ fn composition_keeps_failure_source_and_effect_prefix() {
         for generic in [true, false] {
             let hir = cli(&dir, "hir", generic, &[]);
             let vm = cli(&dir, "vm", generic, &[]);
-            same(&vm, &hir);
+            assert_eq!(vm, hir);
             assert_eq!(vm.status.success(), succeeds, "{vm:?}");
             assert_eq!(vm.stdout, prefix);
             #[cfg(feature = "backend-audit")]
             {
                 let (audited, row) = strict_row(&dir, generic, &[]);
-                same(&audited, &vm);
+                assert_eq!(audited, vm);
                 no_reference(&row, 0);
                 assert_eq!(row["backend"], "vm");
                 if !succeeds {
@@ -299,13 +355,13 @@ fn output_budget_cannot_replay_a_completed_root_effect() {
         let limits = [("FLUX_MAX_OUTPUT_BYTES", "7")];
         let hir = cli(&dir, "hir", generic, &limits);
         let vm = cli(&dir, "vm", generic, &limits);
-        same(&vm, &hir);
+        assert_eq!(vm, hir);
         assert!(!vm.status.success(), "{vm:?}");
         assert_eq!(vm.stdout, b"before\n");
         #[cfg(feature = "backend-audit")]
         {
             let (audited, row) = strict_row(&dir, generic, &limits);
-            same(&audited, &vm);
+            assert_eq!(audited, vm);
             no_reference(&row, 0);
             assert_eq!(row["paths"]["query_published"], 1);
         }
@@ -320,11 +376,11 @@ fn verified_startup_stream_drains_through_its_sealed_collector() {
         assert!(hir.status.success(), "{hir:?}");
         assert_eq!(hir.stdout, b"before\n[2 3]\nafter\n");
         let vm = cli(&dir, "vm", generic, &[]);
-        same(&vm, &hir);
+        assert_eq!(vm, hir);
         #[cfg(feature = "backend-audit")]
         {
             let (audit, row) = strict_row(&dir, generic, &[]);
-            same(&audit, &vm);
+            assert_eq!(audit, vm);
             no_reference(&row, 0);
             assert_eq!(row["startup"]["initializers_published"], 1);
             assert_eq!(row["paths"]["stream_owned"], 1);
@@ -356,7 +412,7 @@ twice(x:n):n := * x 2n
         assert!(hir.status.success(), "{hir:?}");
         assert_eq!(hir.stdout, b"before\n[2 4 6 8]\n");
         let vm = cli(&dir, "vm", generic, &[]);
-        same(&vm, &hir);
+        assert_eq!(vm, hir);
         #[cfg(feature = "backend-audit")]
         {
             let (_, row) = strict_row(&dir, generic, &[]);
@@ -379,7 +435,7 @@ fn composed_work_cutoffs_keep_the_first_failing_operation() {
             let limit = [("FLUX_MAX_WORK", work)];
             let reference = cli(&dir, "hir", generic, &limit);
             let candidate = cli(&dir, "vm", generic, &limit);
-            same(&candidate, &reference);
+            assert_eq!(candidate, reference);
             assert_eq!(
                 candidate.status.success(),
                 work == "163",

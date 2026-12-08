@@ -1,9 +1,6 @@
 //! Registered callable formals use exact, verified runtime producers.
 use crate::support::{configure_execution, flux};
-use std::{
-    path::PathBuf,
-    process::{Command, Output},
-};
+use std::{path::PathBuf, process::Command};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -33,12 +30,6 @@ fn run(name: &str, backend: &str, generic: bool, caps: &[(&str, &str)]) -> Comma
     command
 }
 
-fn same(a: &Output, b: &Output) {
-    assert_eq!(a.status, b.status, "left: {a:?}; right: {b:?}");
-    assert_eq!(a.stdout, b.stdout);
-    assert_eq!(a.stderr, b.stderr);
-}
-
 #[test]
 fn vocatio_formals_preserve_partial_escape_and_ordered_fault() {
     for generic in [false, true] {
@@ -49,7 +40,7 @@ fn vocatio_formals_preserve_partial_escape_and_ordered_fault() {
         ] {
             let hir = run(name, "hir", generic, &[]).output().unwrap();
             let vm = run(name, "vm", generic, &[]).output().unwrap();
-            same(&hir, &vm);
+            assert_eq!(hir, vm);
             assert_eq!(vm.stdout, expected);
             assert_eq!(vm.status.success(), success);
             if !success {
@@ -59,7 +50,7 @@ fn vocatio_formals_preserve_partial_escape_and_ordered_fault() {
                 let limits = [("FLUX_MAX_WORK", cap)];
                 let hir = run(name, "hir", generic, &limits).output().unwrap();
                 let vm = run(name, "vm", generic, &limits).output().unwrap();
-                same(&hir, &vm);
+                assert_eq!(hir, vm);
             }
         }
     }
@@ -77,13 +68,13 @@ fn vocatio_formals_generic_invocation_owns_projected_reified_and_captured_donors
             assert!(hir.status.success());
             assert!(hir.stdout.starts_with(b"before\n"));
             let vm = run(name, "vm", generic, &[]).output().unwrap();
-            same(&hir, &vm);
+            assert_eq!(hir, vm);
             assert_eq!(vm.stdout, expected);
             for cap in ["1", "8", "19", "29", "41", "57", "100"] {
                 let limits = [("FLUX_MAX_WORK", cap)];
-                same(
-                    &run(name, "hir", generic, &limits).output().unwrap(),
-                    &run(name, "vm", generic, &limits).output().unwrap(),
+                assert_eq!(
+                    run(name, "hir", generic, &limits).output().unwrap(),
+                    run(name, "vm", generic, &limits).output().unwrap(),
                 );
             }
         }
@@ -115,7 +106,7 @@ fn vocatio_formals_use_strict_vm_without_changing_preview() {
             }
             let seen = command.output().unwrap();
             let reference = run(name, "hir", generic, &[]).output().unwrap();
-            same(&seen, &reference);
+            assert_eq!(seen, reference);
             let row: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&receipt).unwrap()).unwrap();
             if backend == "vm" {
@@ -154,16 +145,16 @@ fn vocatio_formals_startup_aliases_and_generic_factory_results_are_owned() {
     for generic in [false, true] {
         let hir = run("startup-formal", "hir", generic, &[]).output().unwrap();
         let vm = run("startup-formal", "vm", generic, &[]).output().unwrap();
-        same(&hir, &vm);
+        assert_eq!(hir, vm);
         assert_eq!(vm.stdout, b"before\n(8, 8, 6)\n");
         assert!(vm.status.success());
         for cap in ["1", "8", "19", "29", "41", "57", "100"] {
             let limits = [("FLUX_MAX_WORK", cap)];
-            same(
-                &run("startup-formal", "hir", generic, &limits)
+            assert_eq!(
+                run("startup-formal", "hir", generic, &limits)
                     .output()
                     .unwrap(),
-                &run("startup-formal", "vm", generic, &limits)
+                run("startup-formal", "vm", generic, &limits)
                     .output()
                     .unwrap(),
             );
@@ -176,12 +167,12 @@ fn vocatio_formals_startup_aliases_and_generic_factory_results_are_owned() {
             assert!(hir.status.success());
             assert_eq!(hir.stdout, output);
             let vm = run(name, "vm", generic, &[]).output().unwrap();
-            same(&hir, &vm);
+            assert_eq!(hir, vm);
             for cap in ["1", "8", "19", "29", "41", "57", "100"] {
                 let limits = [("FLUX_MAX_WORK", cap)];
-                same(
-                    &run(name, "hir", generic, &limits).output().unwrap(),
-                    &run(name, "vm", generic, &limits).output().unwrap(),
+                assert_eq!(
+                    run(name, "hir", generic, &limits).output().unwrap(),
+                    run(name, "vm", generic, &limits).output().unwrap(),
                 );
             }
         }

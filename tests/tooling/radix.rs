@@ -1,4 +1,4 @@
-use crate::support::{configure_execution, flux, piped_output, TempDir};
+use crate::support::{flux, piped_output, TempDir};
 use flux_lang::{
     hir::ExecutionIr,
     hir_eval, parser,
@@ -8,138 +8,12 @@ use flux_lang::{
 };
 use std::io::{self, Write};
 
-const TRAVERSAL: &str = include_str!("../../tests/fixtures/traversal/owned-contextual.flx");
-const MIN_TRAVERSAL: &str = r#"pick(x:n):?n := ? (= x 9n) ?0 (?1 (// 32n x))
-check(x:n):n^n := ^ =>
-    ? (= x 9n) (^: 44n) (// 32n x)
-optional(xs:[n]):?[n] := @>/ pick xs
-result(xs:[n]):[n]^n := @>/ check xs
-!^ =>
-    ! print (optional [16n 9n 0n])
-    ! print (result [16n 9n 0n])
-"#;
 const EFFECT: &str = r#"<< io
 !^ =>
     ! print "before"
     text := ^? ! io.read "missing.flx"
     ! print text
 "#;
-
-#[test]
-fn strict_root_owns_the_full_and_minimized_traversal_and_its_ordered_prints() {
-    for (source, stdout, traversals, callbacks) in [
-        (
-            TRAVERSAL,
-            b"?1 []\n?1 [2 4]\n?0\nok []\nok [2 4]\nerr 44\n".as_slice(),
-            "6",
-            "8",
-        ),
-        (MIN_TRAVERSAL, b"?0\nerr 44\n".as_slice(), "2", "4"),
-    ] {
-        let dir = TempDir::with_script("radix-traversal", "root.flx", source);
-        for generic in [false, true] {
-            let mut command = flux();
-            configure_execution(&mut command, generic, &[]);
-            let measured = command
-                .current_dir(dir.path())
-                .args(["--backend", "vm", "phases", "root.flx"])
-                .env("FLUX_EXECUTION_METRICS", "1")
-                .env("FLUX_MACHINA_METRICS", "1");
-            #[cfg(feature = "backend-audit")]
-            let sidecar = dir.join(format!("strict-{generic}.jsonl"));
-            #[cfg(feature = "backend-audit")]
-            measured
-                .env("FLUX_BACKEND_AUDIT", &sidecar)
-                .env("FLUX_BACKEND_AUDIT_REFERENCE", "strict");
-
-            let vm = measured.output().unwrap();
-            assert!(vm.status.success(), "{vm:?}");
-            assert_eq!(vm.stdout, stdout);
-            let stderr = std::str::from_utf8(&vm.stderr).unwrap();
-            for (key, count) in [
-                ("hir_dispatches", "0"),
-                ("hir_fallback_dispatches", "0"),
-                ("hir_root_action_entries", "0"),
-                ("vm_root_action_constructed", "1"),
-                ("vm_root_action_forced", "1"),
-                ("vm_owned_sequence_traversals", traversals),
-                ("vm_traversal_publications", traversals),
-                ("vm_traversal_callback_entries", callbacks),
-                ("vm_traversal_callback_returns", callbacks),
-            ] {
-                assert!(
-                    stderr
-                        .lines()
-                        .any(|line| line.split_once('\t') == Some((key, count))),
-                    "missing {key}={count}: {stderr}"
-                );
-            }
-
-            #[cfg(feature = "backend-audit")]
-            {
-                let row: serde_json::Value =
-                    serde_json::from_str(&std::fs::read_to_string(sidecar).unwrap()).unwrap();
-                assert_eq!(row["backend"], "vm");
-                for key in [
-                    "reference_eval_entries",
-                    "reference_reentries_refused",
-                    "unsupported_entries",
-                    "hir_root_action_entries",
-                ] {
-                    assert_eq!(row[key], 0, "{key}: {row}");
-                }
-            }
-
-            let mut command = flux();
-            configure_execution(&mut command, generic, &[]);
-            let hir = command
-                .current_dir(dir.path())
-                .args(["--backend", "hir", "phases", "root.flx"])
-                .env("FLUX_MACHINA_METRICS", "1")
-                .output()
-                .unwrap();
-            assert_eq!(hir.status, vm.status);
-            assert_eq!(hir.stdout, vm.stdout);
-            fn work(bytes: &[u8]) -> &str {
-                std::str::from_utf8(bytes)
-                    .unwrap()
-                    .lines()
-                    .find_map(|line| line.strip_prefix("work_units\t"))
-                    .unwrap()
-            }
-            assert_eq!(work(&vm.stderr), work(&hir.stderr));
-        }
-    }
-}
-
-#[test]
-fn developer_preview_keeps_its_mixed_traversal_calibration() {
-    for (source, expected) in [(TRAVERSAL, "42"), (MIN_TRAVERSAL, "18")] {
-        let dir = TempDir::with_script("radix-preview", "root.flx", source);
-        for generic in [false, true] {
-            let mut command = flux();
-            configure_execution(&mut command, generic, &[]);
-            let output = command
-                .current_dir(dir.path())
-                .args(["phases", "root.flx"])
-                .env("FLUX_EXECUTION_METRICS", "1")
-                .env("FLUX_REGISTRUM", "1")
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            let counters = std::str::from_utf8(&output.stderr).unwrap();
-            assert!(
-                counters
-                    .lines()
-                    .any(|line| { line.split_once('\t') == Some(("hir_dispatches", expected)) }),
-                "{counters}"
-            );
-            assert!(counters
-                .lines()
-                .any(|line| line == "hir_root_action_entries\t1"));
-        }
-    }
-}
 
 #[test]
 fn inspection_publishes_non_integral_structured_and_suspended_values_without_forcing_them() {

@@ -1,4 +1,4 @@
-use crate::support::{configure_execution, flux, TempDir};
+use crate::support::{configure_execution, flux, phase_count as metric, TempDir};
 use std::process::{Command, Output};
 
 const SOURCE: &str = include_str!("../../tests/fixtures/embedding/action-form.flx");
@@ -50,22 +50,8 @@ fn check(dir: &TempDir, generic: bool, limits: &[(&str, &str)]) -> Output {
     };
     let candidate = run("vm");
     let reference = run("hir");
-    assert_eq!(candidate.status, reference.status, "{candidate:?}");
-    assert_eq!(candidate.stdout, reference.stdout, "{candidate:?}");
-    assert_eq!(candidate.stderr, reference.stderr, "{candidate:?}");
+    assert_eq!(candidate, reference);
     candidate
-}
-
-fn metric(output: &Output, name: &str) -> usize {
-    std::str::from_utf8(&output.stderr)
-        .unwrap()
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find(|(key, _)| *key == name)
-        .unwrap_or_else(|| panic!("missing {name}: {output:?}"))
-        .1
-        .parse()
-        .unwrap()
 }
 
 #[test]
