@@ -60,6 +60,17 @@ pub(crate) fn lex_canonical_source(source: &str) -> PResult<Vec<Token>> {
     canonical_tokens(lex(source)?)
 }
 
+pub(crate) fn normalize_canonical_source(source: &str) -> PResult<Vec<Token>> {
+    crate::layout::translate(source, lex_canonical_source(source)?)
+}
+
+fn rebase_tokens(tokens: &mut [Token], base: usize) {
+    for token in tokens {
+        token.start += base;
+        token.end += base;
+    }
+}
+
 fn canonical_tokens(tokens: Vec<Token>) -> PResult<Vec<Token>> {
     let stages = if tokens.iter().any(|token| token.text == ";") {
         crate::lexer::stage_separators(&tokens)

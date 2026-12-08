@@ -3,7 +3,9 @@ use crate::{
     builtins,
     diagnostic::{Category, Diagnostic, Related, Span},
     lexer::Token,
-    parser::{ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt},
+    parser::{
+        normalize_canonical_source, ImportedModule, ModuleMember, ModuleSyntax, Program, Stmt,
+    },
     semantic::{self, Mode, ModuleInput, Prepared, Timings},
     Error,
 };
@@ -273,8 +275,7 @@ impl ReplSourceCache {
             }
             return syntax.append_normalized(tokens.clone(), source.len(), base);
         }
-        let tokens =
-            ModuleSyntax::normalize_canonical(&source).map_err(|error| error.offset_by(base))?;
+        let tokens = normalize_canonical_source(&source).map_err(|error| error.offset_by(base))?;
         let bytes = tokens.iter().fold(
             source
                 .len()

@@ -2,12 +2,12 @@
 
 use super::ast::ContextDecl;
 use super::{
-    Binding, Expr, ImportDecl, ImportedModule, MemberKind, ModuleMember, PResult, Parser, Program,
-    Stmt,
+    normalize_canonical_source, rebase_tokens, Binding, Expr, ImportDecl, ImportedModule,
+    MemberKind, ModuleMember, PResult, Parser, Program, Stmt,
 };
 use crate::core::operation::ContextMethod;
 use crate::{
-    builtins, layout,
+    builtins,
     lexer::{decode_literal, is_ident, is_ordinary_string_literal},
     standard_errors, Error,
 };
@@ -55,13 +55,9 @@ impl ModuleSyntax {
     /// REPL fragment cannot accidentally extend an earlier offside region.
     pub(crate) fn append(&mut self, source: &str, base: usize) -> PResult<()> {
         let eof = Self::source_end(source.len(), base)?;
-        let tokens = Self::normalize_canonical(source).map_err(|error| error.offset_by(base))?;
+        let tokens = normalize_canonical_source(source).map_err(|error| error.offset_by(base))?;
         self.append_rebased(tokens, base, eof);
         Ok(())
-    }
-
-    pub(crate) fn normalize_canonical(source: &str) -> PResult<Vec<crate::lexer::Token>> {
-        layout::translate(source, super::lex_canonical_source(source)?)
     }
 
     /// Normalized tokens are relative to an independent fragment. Global
@@ -84,10 +80,7 @@ impl ModuleSyntax {
     }
 
     fn append_rebased(&mut self, mut tokens: Vec<crate::lexer::Token>, base: usize, eof: usize) {
-        for token in &mut tokens {
-            token.start += base;
-            token.end += base;
-        }
+        rebase_tokens(&mut tokens, base);
         self.0.toks.append(&mut tokens);
         self.0.eof = eof;
     }
